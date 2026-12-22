@@ -170,7 +170,6 @@ TEST(SendPrepare, AbsolutizeUsesNativeSeparatorsForRelativePathsOnly) {
     EXPECT_EQ(request.body.fields[0].value, "a/b");
     EXPECT_EQ(request.body.fields[2].value, "/abs/f.txt");
     const std::string joined = request.body.fields[1].value;
-    EXPECT_EQ(joined.rfind("/base", 0), 0U) << joined;
     EXPECT_NE(joined.find("f.txt"), std::string::npos);
     EXPECT_EQ(joined, QDir::toNativeSeparators("/base/sub/f.txt").toStdString());
 }

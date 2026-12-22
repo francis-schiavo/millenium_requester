@@ -7,6 +7,12 @@ add_library(mr_ui STATIC
     src/send_prepare.cpp
     src/send_prepare.h
     src/request_editor.cpp
+    src/field_table.cpp
+    src/field_table.h
+    src/params_tab.cpp
+    src/params_tab.h
+    src/body_tab.cpp
+    src/body_tab.h
     src/request_tabs.cpp
     src/collection_session.cpp
     src/collection_session_watch.cpp

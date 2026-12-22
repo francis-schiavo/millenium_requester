@@ -1,8 +1,11 @@
 #include "mr/ui/request_editor.h"
 
+#include "body_tab.h"
+#include "field_table.h"
 #include "mr/core/json_format.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/request_controller.h"
+#include "params_tab.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -25,7 +28,7 @@ namespace mr::ui {
 
 namespace {
 
-constexpr int kInitialHeaderRows = 6;
+constexpr int kHeadersTab = 1;
 
 QString formatSize(std::size_t bytes) {
     constexpr double kKb = 1024.0;
@@ -117,50 +120,28 @@ QWidget* RequestEditor::buildRequestPane() {
     layout->addLayout(row);
     connect(urlEdit_, &QLineEdit::returnPressed, this, &RequestEditor::sendOrCancel);
     connect(methodCombo_, &QComboBox::currentTextChanged, this, [this] { markEdited(); });
-    connect(urlEdit_, &QLineEdit::textEdited, this, [this] { markEdited(); });
+    connect(urlEdit_, &QLineEdit::textEdited, this, &RequestEditor::onUrlEdited);
 
     auto* tabs = new QTabWidget;
     tabs->setObjectName("requestPartTabs");
 
-    headersTable_ = makeHeaderTable("headersTable");
-    headersTable_->setRowCount(kInitialHeaderRows);
-    for (int r = 0; r < kInitialHeaderRows; ++r) {
-        auto* name = new QTableWidgetItem;
-        name->setFlags(name->flags() | Qt::ItemIsUserCheckable);
-        name->setCheckState(Qt::Checked);
-        headersTable_->setItem(r, 0, name);
-        headersTable_->setItem(r, 1, new QTableWidgetItem);
-    }
-    connect(headersTable_, &QTableWidget::itemChanged, this, [this] { markEdited(); });
+    paramsTable_ = makeParamsTable();
+    tabs->addTab(paramsTable_, "Params");
+    headersTable_ = new FieldTable({"Name", "Value"});
+    headersTable_->setObjectName("headersTable");
     tabs->addTab(headersTable_, "Headers");
+    bodyTab_ =
+        new BodyTab([this] { return sendContext_ ? sendContext_().collectionDir : QString(); });
+    bodyTab_->setObjectName("bodyTab");
+    tabs->addTab(bodyTab_, "Body");
+    requestTabs_ = tabs;
 
-    auto* bodyPage = new QWidget;
-    auto* bodyLayout = new QVBoxLayout(bodyPage);
-    auto* kinds = new QHBoxLayout;
-    bodyKindNone_ = new QRadioButton("None");
-    bodyKindNone_->setObjectName("bodyKindNone");
-    bodyKindJson_ = new QRadioButton("JSON");
-    bodyKindJson_->setObjectName("bodyKindJson");
-    bodyKindRaw_ = new QRadioButton("Raw");
-    bodyKindRaw_->setObjectName("bodyKindRaw");
-    bodyKindNone_->setChecked(true);
-    for (QRadioButton* button : {bodyKindNone_, bodyKindJson_, bodyKindRaw_}) {
-        kinds->addWidget(button);
-    }
-    kinds->addStretch(1);
-    bodyEditor_ = new CodeEditor;
-    bodyEditor_->setObjectName("bodyEditor");
-    bodyLayout->addLayout(kinds);
-    bodyLayout->addWidget(bodyEditor_, 1);
-    for (QRadioButton* button : {bodyKindNone_, bodyKindJson_, bodyKindRaw_}) {
-        connect(button, &QRadioButton::toggled, this, [this] { markEdited(); });
-    }
-    connect(bodyEditor_, &QPlainTextEdit::textChanged, this, [this] { markBodyEdited(); });
-    connect(bodyKindJson_, &QRadioButton::toggled, this, [this](bool on) {
-        bodyEditor_->setLanguage(on ? "JSON" : "");
-        bodyEditor_->setContent(bodyEditor_->toPlainText());
+    connect(paramsTable_, &FieldTable::changed, this, &RequestEditor::onParamsEdited);
+    connect(headersTable_, &FieldTable::changed, this, [this] {
+        updateHeadersTitle();
+        markEdited();
     });
-    tabs->addTab(bodyPage, "Body");
+    connect(bodyTab_, &BodyTab::changed, this, [this] { markEdited(); });
 
     layout->addWidget(tabs, 1);
     return pane;
@@ -196,6 +177,7 @@ RequestEditor::RequestEditor(QWidget* parent)
     splitter->addWidget(buildRequestPane());
     splitter->addWidget(buildResponsePane());
     layout->addWidget(splitter);
+    updateHeadersTitle();
 
     connect(sendButton_, &QPushButton::clicked, this, &RequestEditor::sendOrCancel);
     connect(controller_, &RequestController::started, this, [this] {
@@ -216,15 +198,6 @@ void RequestEditor::emitStatus(const QString& message) {
     emit statusMessage(message);
 }
 
-void RequestEditor::markBodyEdited() {
-    // Re-highlighting also fires textChanged (format-only); only a text change is an edit.
-    const QString text = bodyEditor_->toPlainText();
-    if (text != lastBody_) {
-        lastBody_ = text;
-        markEdited();
-    }
-}
-
 void RequestEditor::markEdited() {
     if (!loading_) {
         emit edited();
@@ -232,21 +205,43 @@ void RequestEditor::markEdited() {
 }
 
 void RequestEditor::fillHeaders(const std::vector<core::Header>& headers) {
-    const int rows = std::max<int>(kInitialHeaderRows, static_cast<int>(headers.size()));
-    headersTable_->clearContents();
-    headersTable_->setRowCount(rows);
-    for (int r = 0; r < rows; ++r) {
-        const auto index = static_cast<std::size_t>(r);
-        const bool has = index < headers.size();
-        auto* name =
-            new QTableWidgetItem(has ? QString::fromStdString(headers[index].name) : QString());
-        name->setFlags(name->flags() | Qt::ItemIsUserCheckable);
-        name->setCheckState(!has || headers[index].enabled ? Qt::Checked : Qt::Unchecked);
-        headersTable_->setItem(r, 0, name);
-        headersTable_->setItem(
-            r, 1,
-            new QTableWidgetItem(has ? QString::fromStdString(headers[index].value) : QString()));
+    std::vector<FieldTable::Row> rows;
+    rows.reserve(headers.size());
+    for (const core::Header& header : headers) {
+        rows.push_back(
+            {.enabled = header.enabled,
+             .cells = {QString::fromStdString(header.name), QString::fromStdString(header.value)},
+             .isFile = false});
     }
+    headersTable_->setRows(rows);
+    updateHeadersTitle();
+}
+
+void RequestEditor::updateHeadersTitle() {
+    int count = 0;
+    for (const FieldTable::Row& row : headersTable_->rows()) {
+        if (row.enabled && !row.cells.at(0).trimmed().isEmpty()) {
+            ++count;
+        }
+    }
+    requestTabs_->setTabText(kHeadersTab, QString("Headers (%1)").arg(count));
+}
+
+void RequestEditor::onUrlEdited() {
+    showParams(*paramsTable_, core::splitQuery(urlEdit_->text().toStdString()));
+    markEdited();
+}
+
+void RequestEditor::onParamsEdited() {
+    // Only a table edit rewrites the URL; editing the URL only refreshes the table.
+    const int cursor = urlEdit_->cursorPosition();
+    const QString url = QString::fromStdString(
+        core::withQuery(urlEdit_->text().toStdString(), readParams(*paramsTable_)));
+    if (url != urlEdit_->text()) {
+        urlEdit_->setText(url);
+        urlEdit_->setCursorPosition(std::min(cursor, static_cast<int>(url.size())));
+    }
+    markEdited();
 }
 
 void RequestEditor::setItem(const core::RequestItem& item) {
@@ -256,15 +251,8 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     methodCombo_->setCurrentText(QString::fromStdString(request.method));
     urlEdit_->setText(QString::fromStdString(request.url));
     fillHeaders(request.headers);
-    QRadioButton* kind = bodyKindNone_;
-    if (request.body.kind == core::BodyKind::Json) {
-        kind = bodyKindJson_;
-    } else if (request.body.kind == core::BodyKind::Raw) {
-        kind = bodyKindRaw_;
-    }
-    kind->setChecked(true);
-    bodyEditor_->setContent(QString::fromStdString(request.body.text));
-    lastBody_ = bodyEditor_->toPlainText();
+    showParams(*paramsTable_, core::splitQuery(request.url));
+    bodyTab_->setBody(request.body);
     statusLabel_->clear();
     responseEditor_->setLanguage("");
     responseEditor_->setContent({});
@@ -284,41 +272,23 @@ void RequestEditor::setSendContextProvider(std::function<SendContext()> provider
 core::RequestItem RequestEditor::item() const {
     core::RequestItem result = item_;
     result.request = currentRequest();
-    result.request.body.contentType = item_.request.body.contentType;
     return result;
 }
 
 core::Request RequestEditor::currentRequest() const {
-    // Start from the stored request: auth, options and the body kinds this editor has no widgets
-    // for yet (form, multipart, file) must survive an edit and a save.
+    // Start from the stored request: auth and options have no widgets here yet and must survive.
     core::Request request = item_.request;
     request.headers.clear();
     request.method = methodCombo_->currentText().trimmed().toStdString();
     request.url = urlEdit_->text().trimmed().toStdString();
-    for (int r = 0; r < headersTable_->rowCount(); ++r) {
-        const QTableWidgetItem* name = headersTable_->item(r, 0);
-        const QTableWidgetItem* value = headersTable_->item(r, 1);
-        if (name == nullptr || name->text().trimmed().isEmpty()) {
-            continue;
-        }
-        request.headers.push_back({name->text().trimmed().toStdString(),
-                                   value != nullptr ? value->text().toStdString() : std::string{},
-                                   name->checkState() == Qt::Checked});
-    }
-    const core::BodyKind stored = item_.request.body.kind;
-    if (stored == core::BodyKind::None || stored == core::BodyKind::Json ||
-        stored == core::BodyKind::Raw) {
-        request.body.kind = core::BodyKind::None;
-        if (bodyKindJson_->isChecked()) {
-            request.body.kind = core::BodyKind::Json;
-        } else if (bodyKindRaw_->isChecked()) {
-            request.body.kind = core::BodyKind::Raw;
-        }
-        request.body.text.clear();
-        if (request.body.kind != core::BodyKind::None) {
-            request.body.text = bodyEditor_->toPlainText().toStdString();
+    for (const FieldTable::Row& row : headersTable_->rows()) {
+        const QString name = row.cells.at(0).trimmed();
+        if (!name.isEmpty()) {
+            request.headers.push_back(
+                {name.toStdString(), row.cells.at(1).toStdString(), row.enabled});
         }
     }
+    request.body = bodyTab_->body();
     return request;
 }
 

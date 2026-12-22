@@ -14,12 +14,14 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QRadioButton;
 class QTableWidget;
+class QTabWidget;
 
 namespace mr::ui {
 
+class BodyTab;
 class CodeEditor;
+class FieldTable;
 class RequestController;
 
 /// Editor and response viewer for a single request. Hosted by `RequestTabs`.
@@ -39,9 +41,10 @@ class RequestEditor : public QWidget {
     /// response. Does not emit `edited`.
     void setIdentity(const std::string& slug, const std::string& name);
 
-    /// The stored item with its request fields read back from the widgets; name, slug, scripts
-    /// and the body content type are carried through unchanged. Normalisations: method and URL
-    /// are trimmed, header names are trimmed and headers with an empty name are dropped.
+    /// The stored item with its request fields read back from the widgets; name, slug, scripts,
+    /// auth and options are carried through unchanged. Normalisations: method and URL are
+    /// trimmed, header names are trimmed and headers with an empty name are dropped; form and
+    /// multipart rows without a name are dropped. Disabled params live only in the open editor.
     [[nodiscard]] core::RequestItem item() const;
 
     /// Sets the function asked, at each send, for the inherited auth and options and the
@@ -58,7 +61,7 @@ class RequestEditor : public QWidget {
     [[nodiscard]] bool isBusy() const;
 
   signals:
-    /// The user changed the method, URL, headers, body kind or body text.
+    /// The user changed the method, URL, params, headers or anything in the body.
     void edited();
     /// A request started (`true`) or ended (`false`).
     void busyChanged(bool busy);
@@ -74,24 +77,24 @@ class RequestEditor : public QWidget {
     void showFailure(const QString& message);
     void showError(const QString& message);
     void markEdited();
-    void markBodyEdited();
+    void onUrlEdited();
+    void onParamsEdited();
+    void updateHeadersTitle();
     void emitStatus(const QString& message);
     void fillHeaders(const std::vector<core::Header>& headers);
 
     core::RequestItem item_;
     bool loading_ = false;
-    QString lastBody_;
     QString status_ = "Ready";
     RequestController* controller_;
     std::function<SendContext()> sendContext_;
     QComboBox* methodCombo_ = nullptr;
     QLineEdit* urlEdit_ = nullptr;
     QPushButton* sendButton_ = nullptr;
-    QTableWidget* headersTable_ = nullptr;
-    QRadioButton* bodyKindNone_ = nullptr;
-    QRadioButton* bodyKindJson_ = nullptr;
-    QRadioButton* bodyKindRaw_ = nullptr;
-    CodeEditor* bodyEditor_ = nullptr;
+    QTabWidget* requestTabs_ = nullptr;
+    FieldTable* paramsTable_ = nullptr;
+    FieldTable* headersTable_ = nullptr;
+    BodyTab* bodyTab_ = nullptr;
     CodeEditor* responseEditor_ = nullptr;
     QTableWidget* responseHeadersTable_ = nullptr;
     QLabel* statusLabel_ = nullptr;
