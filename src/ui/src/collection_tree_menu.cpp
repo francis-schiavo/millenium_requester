@@ -36,6 +36,7 @@ void CollectionTree::askRename(CollectionSession* session, const core::ItemPath&
     } else if (const auto* r = core::findRequest(session->collection(), path)) {
         current = QString::fromStdString(r->name);
     } else {
+        emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
         return;
     }
     QPointer<CollectionSession> guard(session);
@@ -55,6 +56,7 @@ void CollectionTree::askDelete(CollectionSession* session, const core::ItemPath&
     } else if (const auto* r = core::findRequest(session->collection(), path)) {
         what = QString("\"%1\"").arg(QString::fromStdString(r->name));
     } else {
+        emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
         return;
     }
     QPointer<CollectionSession> guard(session);
@@ -68,9 +70,11 @@ void CollectionTree::askDelete(CollectionSession* session, const core::ItemPath&
 void CollectionTree::createActions() {
     newRequestAction_ = new QAction("New &Request...", this);
     newFolderAction_ = new QAction("New &Folder...", this);
-    renameAction_ = new QAction("Re&name...", this);
+    // F2 and Del are only shown (after the tab): keyPressEvent handles them while the tree has
+    // focus, so a registered shortcut would trigger a second time or act from other widgets.
+    renameAction_ = new QAction("Re&name...\tF2", this);
     duplicateAction_ = new QAction("D&uplicate", this);
-    deleteAction_ = new QAction("&Delete...", this);
+    deleteAction_ = new QAction("&Delete...\tDel", this);
     closeAction_ = new QAction("&Close Collection", this);
 
     // Each handler copies what the current item says before any dialog: a reload may rebuild
@@ -80,6 +84,7 @@ void CollectionTree::createActions() {
             const QTreeWidgetItem* item = currentItem();
             CollectionSession* session = sessionOf(item);
             if (session == nullptr) {
+                emit statusMessage("Nothing selected");
                 return;
             }
             const core::ItemPath path = pathOf(item);

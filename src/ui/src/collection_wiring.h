@@ -79,6 +79,8 @@ class CollectionWiring : public QObject {
     QSet<RequestEditor*> orphans_;
     /// The editor whose tab is being closed (flushing on close may reload from disk).
     RequestEditor* closing_ = nullptr;
+    /// The orphaned editor whose request is being put back.
+    RequestEditor* restoring_ = nullptr;
 };
 
 } // namespace mr::ui

@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <mr/storage/store.h>
 #include <string_view>
@@ -29,6 +30,11 @@ std::string utf8(const fs::path& p) {
 }
 
 fs::path fromUtf8(const std::string& s) { return {std::u8string(s.begin(), s.end())}; }
+
+bool sameIgnoringAsciiCase(std::string_view a, std::string_view b) {
+    return std::ranges::equal(
+        a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+}
 
 /// The folder with its children sorted by slug, so two loads compare equal whatever the order
 /// of their vectors.
@@ -290,6 +296,64 @@ std::optional<core::ItemPath> CollectionSession::duplicateRequest(const core::It
     pending_.insert(*copy);
     afterStructuralChange();
     return copy;
+}
+
+std::optional<core::ItemPath> CollectionSession::restoreRequest(const core::ItemPath& path,
+                                                                const core::RequestItem& item) {
+    if (path.empty()) {
+        return std::nullopt;
+    }
+    syncWithDisk();
+    if (gone_) {
+        emit problem(QString("Collection folder %1 is no longer available")
+                         .arg(QDir::toNativeSeparators(dir_)));
+        return std::nullopt;
+    }
+    const core::ItemPath folder(path.begin(), path.end() - 1);
+    // A missing parent folder is recreated, unless a folder of that slug exists on disk but
+    // cannot be read: its files are never overwritten.
+    core::ItemPath parent;
+    for (const auto& slug : folder) {
+        core::ItemPath next = parent;
+        next.push_back(slug);
+        if (core::findFolder(model_, next) == nullptr &&
+            std::ranges::any_of(reservedSlugs(parent), [&](const std::string& reserved) {
+                return sameIgnoringAsciiCase(reserved, slug);
+            })) {
+            emit problem(QString::fromStdString(item.name) + " could not be put back: " +
+                         QString::fromStdString(slug) + " could not be read on disk");
+            return std::nullopt;
+        }
+        parent = std::move(next);
+    }
+    core::RequestItem restored = item;
+    restored.slug = path.back();
+    core::ItemPath finalPath = path;
+    const core::Folder* existing = core::findFolder(model_, folder);
+    const auto taken = [&](const std::string& slug) {
+        const auto same = [&](const auto& other) {
+            return sameIgnoringAsciiCase(other.slug, slug);
+        };
+        return std::ranges::any_of(existing->folders, same) ||
+               std::ranges::any_of(existing->requests, same) ||
+               std::ranges::any_of(reservedSlugs(folder), [&](const std::string& reserved) {
+                   return sameIgnoringAsciiCase(reserved, slug);
+               });
+    };
+    if (existing != nullptr && taken(restored.slug)) {
+        restored.slug = withReservedSlugs(
+            folder, [&] { return core::uniqueSlug(*core::findFolder(model_, folder), item.name); });
+        finalPath.back() = restored.slug;
+    }
+    reinsert(model_, onDisk_, finalPath, restored);
+    pending_.insert(finalPath);
+    dirty_ = true;
+    save(Sync::AlreadyDone);
+    if (finalPath != path) {
+        emit itemMoved(path, finalPath);
+    }
+    emit structureChanged();
+    return finalPath;
 }
 
 bool CollectionSession::removeItem(const core::ItemPath& path) {

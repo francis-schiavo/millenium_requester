@@ -142,10 +142,26 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
     if (session == nullptr) {
         return;
     }
-    // An orphan's path is unknown to the model: the session ignores the update, the tab keeps
-    // the edits and its marker.
-    session->updateRequest(tabs_->pathOf(editor), editor->item());
-    tabs_->setModified(editor, session->hasPendingSave() || orphans_.contains(editor));
+    if (!orphans_.contains(editor)) {
+        session->updateRequest(tabs_->pathOf(editor), editor->item());
+        tabs_->setModified(editor, session->hasPendingSave());
+        return;
+    }
+    // The first edit in an orphaned tab puts its request back (`itemMoved` retargets the tab if
+    // the slug had to change). While restoring, the editor is not judged by structureChanged.
+    RequestEditor* const outer = restoring_;
+    restoring_ = editor;
+    const auto restored = session->restoreRequest(tabs_->pathOf(editor), editor->item());
+    restoring_ = outer;
+    if (!restored) {
+        tabs_->setModified(editor, true); // the session reported why
+        return;
+    }
+    orphans_.remove(editor);
+    tabs_->setModified(editor, session->hasPendingSave());
+    emit statusMessage(QString::fromStdString(editor->item().name) +
+                       " was recreated from your edits");
+    emit locationsChanged();
 }
 
 void CollectionWiring::onSaved(CollectionSession* session) {
@@ -198,7 +214,7 @@ void CollectionWiring::onChangedOnDisk(CollectionSession* session, const core::I
 
 void CollectionWiring::onStructureChanged(CollectionSession* session) {
     for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
-        if (editor == closing_) {
+        if (editor == closing_ || editor == restoring_) {
             continue;
         }
         const core::ItemPath path = tabs_->pathOf(editor);

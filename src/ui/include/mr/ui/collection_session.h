@@ -91,6 +91,16 @@ class CollectionSession : public QObject {
     std::optional<core::ItemPath> renameItem(const core::ItemPath& path, const QString& newName);
     /// Copies a request (name + " copy") right after the original and saves; returns its path.
     std::optional<core::ItemPath> duplicateRequest(const core::ItemPath& path);
+    /// Puts back a request that vanished on disk while open (for example in a tab): takes in
+    /// changes on disk first, recreates missing parent folders (named after their slugs), and
+    /// inserts `item` at `path` if that slug is free in its folder (ASCII case-insensitively,
+    /// slugs of unreadable files count as taken), else under a fresh slug of `item.name`. Saves
+    /// at once, emits `itemMoved(path, newPath)` if the slug changed, then `structureChanged`.
+    /// Returns the final path (a failed save is reported by `problem` and retried like any
+    /// edit); nullopt, after `problem`, if it cannot be put back (collection gone, a parent
+    /// folder that cannot be read on disk).
+    std::optional<core::ItemPath> restoreRequest(const core::ItemPath& path,
+                                                 const core::RequestItem& item);
     /// Removes a folder or request and deletes its files; false if there is no such item.
     bool removeItem(const core::ItemPath& path);
 

@@ -505,3 +505,45 @@ TEST_F(CollectionSession, ReportsCollectionRenamedAway) {
     QTest::qWait(800);
     EXPECT_FALSE(QFileInfo::exists(dir));
 }
+
+TEST_F(CollectionSession, RestoreRequestRecreatesFolders) {
+    const auto folder = session->addFolder({}, "Dogs");
+    ASSERT_TRUE(folder.has_value());
+    const auto rex = session->addRequest(*folder, "Rex");
+    ASSERT_TRUE(rex.has_value());
+    ASSERT_TRUE(session->flush());
+    core::RequestItem item = *core::findRequest(session->collection(), *rex);
+    ASSERT_TRUE(QDir(file("dogs")).removeRecursively());
+
+    item.request.url = "http://127.0.0.1/rex";
+    const auto restored = session->restoreRequest(*rex, item);
+    ASSERT_TRUE(restored.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*restored, *rex);
+    EXPECT_TRUE(QFile::exists(file("dogs/folder.yaml")));
+    EXPECT_TRUE(readText(file("dogs/rex.request.yaml")).contains("http://127.0.0.1/rex"));
+    const auto* found = core::findRequest(session->collection(), *rex);
+    ASSERT_NE(found, nullptr);
+    EXPECT_EQ(found->name, "Rex");
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, RestoreRequestPicksFreshSlugOnClash) {
+    std::vector<std::pair<core::ItemPath, core::ItemPath>> moves;
+    QObject::connect(session.get(), &Session::itemMoved,
+                     [&](const core::ItemPath& from, const core::ItemPath& to) {
+                         moves.emplace_back(from, to);
+                     });
+    core::RequestItem item = *core::findRequest(session->collection(), listPets);
+    item.request.url = "http://127.0.0.1/restored";
+    const core::ItemPath wanted{"List-Pets"}; // clashes with list-pets, ignoring ASCII case
+    const auto restored = session->restoreRequest(wanted, item);
+    ASSERT_TRUE(restored.has_value()) << problems.join('\n').toStdString();
+    EXPECT_NE(*restored, wanted);
+    EXPECT_NE(*restored, listPets);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/old");
+    EXPECT_EQ(urlOf(*restored), "http://127.0.0.1/restored");
+    EXPECT_TRUE(readText(file(describePath(*restored) + ".request.yaml")).contains("/restored"));
+    ASSERT_EQ(moves.size(), 1U);
+    EXPECT_EQ(moves[0].first, wanted);
+    EXPECT_EQ(moves[0].second, *restored);
+}
