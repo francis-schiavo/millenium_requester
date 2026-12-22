@@ -1,0 +1,289 @@
+#include "mr/ui/code_editor.h"
+#include "mr/ui/request_editor.h"
+#include "mr/ui/response_view.h"
+#include "response_format.h"
+
+#include <QBuffer>
+#include <QClipboard>
+#include <QComboBox>
+#include <QGuiApplication>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTest>
+#include <QTimer>
+#include <algorithm>
+#include <chrono>
+#include <gtest/gtest.h>
+#include <qt_wait.h>
+#include <test_server.h>
+
+namespace {
+
+namespace core = mr::core;
+using mr::ui::CodeEditor;
+using mr::ui::RequestEditor;
+using mr::ui::ResponseView;
+
+core::Response makeResponse(int status, const std::string& body, const std::string& type = "") {
+    core::Response response;
+    response.status = status;
+    response.reason = status == 200 ? "OK" : (status == 301 ? "Moved Permanently" : "Not Found");
+    response.httpVersion = "HTTP/2";
+    if (!type.empty()) {
+        response.headers.push_back({"Content-Type", type, true});
+    }
+    response.body = body;
+    using std::chrono::microseconds;
+    response.timings = {microseconds(1500), microseconds(2500), microseconds(3500),
+                        microseconds(12000), microseconds(25000)};
+    return response;
+}
+
+std::string pngBytes() {
+    QImage image(1, 1, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return {bytes.constData(), static_cast<std::size_t>(bytes.size())};
+}
+
+std::string bigJson(std::size_t minBytes) {
+    std::string json = "[";
+    for (std::size_t i = 0; json.size() < minBytes; ++i) {
+        json += (i == 0 ? "" : ",") + std::string("{\"id\":") + std::to_string(i) +
+                ",\"name\":\"item\"}";
+    }
+    return json + "]";
+}
+
+} // namespace
+
+TEST(ResponseView, StatusIsColouredByClass) {
+    ResponseView view;
+    FIND(status, QLabel, view, "statusLabel");
+    view.showResponse(makeResponse(200, "x"));
+    EXPECT_TRUE(status->text().contains("#008000")) << status->text().toStdString();
+    EXPECT_TRUE(status->text().contains("200 OK"));
+    view.showResponse(makeResponse(301, "x"));
+    EXPECT_TRUE(status->text().contains("#000080")) << status->text().toStdString();
+    view.showResponse(makeResponse(404, "x"));
+    EXPECT_TRUE(status->text().contains("#c00000")) << status->text().toStdString();
+    view.showResponse(makeResponse(500, "x"));
+    EXPECT_TRUE(status->text().contains("#c00000"));
+}
+
+TEST(ResponseView, TimingTooltipListsPhases) {
+    ResponseView view;
+    FIND(time, QLabel, view, "timeLabel");
+    view.showResponse(makeResponse(200, "x"));
+    EXPECT_EQ(time->text(), "25 ms");
+    const QString tip = time->toolTip();
+    EXPECT_TRUE(tip.contains("DNS: 1.5 ms")) << tip.toStdString();
+    EXPECT_TRUE(tip.contains("Connect: 2.5 ms"));
+    EXPECT_TRUE(tip.contains("TLS: 3.5 ms"));
+    EXPECT_TRUE(tip.contains("First byte: 12.0 ms"));
+    EXPECT_TRUE(tip.contains("Total: 25.0 ms"));
+}
+
+TEST(ResponseView, SizeIsHumanReadable) {
+    ResponseView view;
+    FIND(size, QLabel, view, "sizeLabel");
+    view.showResponse(makeResponse(200, std::string(512, 'a')));
+    EXPECT_EQ(size->text(), "512 B");
+    view.showResponse(makeResponse(200, std::string(1229, 'a')));
+    EXPECT_EQ(size->text(), "1.2 KB");
+    view.showResponse(makeResponse(200, std::string(3500000, 'a')));
+    EXPECT_EQ(size->text(), "3.3 MB");
+}
+
+TEST(ResponseView, HttpVersionShown) {
+    ResponseView view;
+    FIND(version, QLabel, view, "versionLabel");
+    view.showResponse(makeResponse(200, "x"));
+    EXPECT_EQ(version->text(), "HTTP/2");
+}
+
+TEST(ResponseView, JsonDefaultsToPretty) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.showResponse(makeResponse(200, R"({"a":[1,2]})", "application/json; charset=utf-8"));
+    EXPECT_EQ(mode->currentText(), "Pretty");
+    EXPECT_EQ(editor->toPlainText(), QString("{\n  \"a\": [\n    1,\n    2\n  ]\n}"));
+    EXPECT_TRUE(editor->isHighlighting());
+}
+
+TEST(ResponseView, RawToggleShowsBytesAsSent) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.showResponse(makeResponse(200, R"({"a":1})", "application/json"));
+    mode->setCurrentText("Raw");
+    EXPECT_EQ(editor->toPlainText(), QString(R"({"a":1})"));
+    mode->setCurrentText("Pretty");
+    EXPECT_EQ(editor->toPlainText(), QString("{\n  \"a\": 1\n}"));
+}
+
+TEST(ResponseView, BinaryDefaultsToHex) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.showResponse(
+        makeResponse(200, std::string("\xff\xfe\x00\x41", 4), "application/octet-stream"));
+    EXPECT_EQ(mode->currentText(), "Hex");
+    EXPECT_TRUE(editor->toPlainText().startsWith("00000000  ff fe 00 41 "))
+        << editor->toPlainText().toStdString();
+    EXPECT_TRUE(editor->toPlainText().contains("...A"));
+}
+
+TEST(ResponseView, MultiByteCharacterAtTheLimitIsNotBinary) {
+    // "é" (2 bytes) straddling the 64 KiB cut must not make a text body binary.
+    std::string body(mr::ui::detail::kHexBytes - 1, 'a');
+    body += "\xc3\xa9";
+    body += std::string(100, 'b');
+    EXPECT_FALSE(mr::ui::detail::looksBinary(body));
+    EXPECT_TRUE(mr::ui::detail::looksBinary(std::string("ab\xff", 3)));
+}
+
+TEST(ResponseView, ImageDefaultsToPreview) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(image, QLabel, view, "imageLabel");
+    view.showResponse(makeResponse(200, pngBytes(), "image/png"));
+    ASSERT_TRUE(waitFor([&] { return !image->pixmap().isNull(); }, [&] { return image->text(); }));
+    EXPECT_EQ(mode->currentText(), "Image");
+    EXPECT_EQ(image->pixmap().width(), 1);
+}
+
+TEST(ResponseView, BrokenImageShowsMessage) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(note, QLabel, view, "noteLabel");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.showResponse(makeResponse(200, "this is not a png", "image/png"));
+    ASSERT_TRUE(waitForContains([&] { return note->text(); }, "Cannot display image"));
+    EXPECT_EQ(mode->currentText(), "Hex");
+    EXPECT_TRUE(editor->toPlainText().contains("this is not a png") ||
+                editor->toPlainText().contains("this is not a"));
+    EXPECT_EQ(mode->findText("Image"), -1);
+}
+
+TEST(ResponseView, LargeBodyIsPlainUntilForced) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(force, QPushButton, view, "forceHighlightButton");
+    view.show();
+    const std::string json = bigJson(3 * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    EXPECT_EQ(mode->currentText(), "Raw");
+    EXPECT_FALSE(editor->isHighlighting());
+    EXPECT_TRUE(force->isVisible());
+    EXPECT_EQ(editor->toPlainText().toUtf8().size(), static_cast<qsizetype>(json.size()));
+
+    QTest::mouseClick(force, Qt::LeftButton);
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return mode->currentText() == "Pretty" && editor->isHighlighting() &&
+                   editor->toPlainText().startsWith("[\n  {");
+        },
+        [&] { return editor->toPlainText().left(40); }, 20000));
+    EXPECT_FALSE(force->isVisible());
+}
+
+TEST(ResponseView, ErrorClearsTheView) {
+    ResponseView view;
+    FIND(status, QLabel, view, "statusLabel");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(table, QTableWidget, view, "responseHeadersTable");
+    view.showResponse(makeResponse(200, "x", "text/plain"));
+    EXPECT_EQ(table->rowCount(), 1);
+    view.showError("boom");
+    EXPECT_TRUE(status->text().isEmpty());
+    EXPECT_EQ(editor->toPlainText(), "boom");
+    EXPECT_EQ(table->rowCount(), 0);
+}
+
+TEST(ResponseView, TruncatedResponseSaysSo) {
+    ResponseView view;
+    QStringList messages;
+    QObject::connect(&view, &ResponseView::statusMessage, [&](const QString& m) { messages << m; });
+    core::Response response = makeResponse(200, "abc", "text/plain");
+    response.truncated = true;
+    view.showResponse(response);
+    ASSERT_EQ(messages.size(), 1);
+    EXPECT_EQ(messages[0], "Response truncated at 200 MB");
+    FIND(note, QLabel, view, "noteLabel");
+    EXPECT_TRUE(note->text().contains("Response truncated at 200 MB"));
+}
+
+TEST(ResponseView, LargeBinaryResponseStaysResponsive) {
+    TestServer server;
+    server.server().Get("/big", [](const httplib::Request&, httplib::Response& res) {
+        std::string body(50 * 1024 * 1024, '\0');
+        res.set_content(std::move(body), "application/octet-stream");
+    });
+    RequestEditor editor;
+    editor.show();
+    FIND(url, QLineEdit, editor, "urlEdit");
+    FIND(send, QPushButton, editor, "sendButton");
+    FIND(note, QLabel, editor, "noteLabel");
+    FIND(size, QLabel, editor, "sizeLabel");
+    url->setText(QString::fromStdString(server.url("/big")));
+
+    // A 20 ms ticker: the longest gap between two ticks is how long the UI thread was blocked.
+    std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+    long long maxGapMs = 0;
+    QTimer ticker;
+    ticker.setInterval(20);
+    QObject::connect(&ticker, &QTimer::timeout, [&] {
+        const auto now = std::chrono::steady_clock::now();
+        maxGapMs = std::max<long long>(
+            maxGapMs, std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
+        last = now;
+    });
+    ticker.start();
+    QTest::mouseClick(send, Qt::LeftButton);
+    ASSERT_TRUE(waitForContains([&] { return note->text(); }, "Showing the first 64 KiB of 50.0 MB",
+                                10000));
+    ticker.stop();
+    EXPECT_EQ(size->text(), "50.0 MB");
+    EXPECT_LT(maxGapMs, 500);
+}
+
+TEST(ResponseView, CopyAsCurlPutsResolvedCommandOnClipboard) {
+    RequestEditor editor;
+    editor.setSendContextProvider([] {
+        mr::ui::SendContext context;
+        context.auth.kind = core::AuthKind::Bearer;
+        context.auth.token = "tok";
+        context.options.followRedirects = true;
+        return context;
+    });
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setText("http://example.test/pets");
+    QString status;
+    QObject::connect(&editor, &RequestEditor::statusMessage, [&](const QString& m) { status = m; });
+    editor.copyAsCurl();
+    const QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.startsWith("curl 'http://example.test/pets'")) << text.toStdString();
+    EXPECT_TRUE(text.contains("Authorization: Bearer tok")) << text.toStdString();
+    EXPECT_TRUE(text.contains("--location")) << text.toStdString();
+    EXPECT_EQ(status, "Copied as curl");
+}
+
+TEST(ResponseView, CopyAsCurlKeepsUnresolvedVariables) {
+    RequestEditor editor;
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setText("http://{{host}}/{{path}}");
+    QString status;
+    QObject::connect(&editor, &RequestEditor::statusMessage, [&](const QString& m) { status = m; });
+    editor.copyAsCurl();
+    EXPECT_TRUE(QGuiApplication::clipboard()->text().contains("{{host}}"));
+    EXPECT_EQ(status, "Copied as curl (unresolved: host, path)");
+}

@@ -3,10 +3,12 @@
 #pragma once
 
 #include "mr/core/model.h"
+#include "mr/core/variables.h"
 #include "mr/http/client.h"
 
 #include <QString>
 #include <string>
+#include <vector>
 
 namespace mr::ui::detail {
 
@@ -23,5 +25,24 @@ void absolutizePaths(core::Options& options, const QString& collectionDir);
 /// 30 s timeout (0 = none), verify TLS, no client certificate, proxy from the environment variables
 /// (System).
 http::SendOptions toSendOptions(const core::Options& options);
+
+/// A request ready to send (or to export), with its settings.
+struct PreparedRequest {
+    /// The request with variables resolved, the auth applied and file paths absolute.
+    core::Request request;
+    /// The effective options with variables resolved and file paths absolute.
+    core::Options options;
+    /// Names of the variables that could not be resolved, each once, in order of appearance. The
+    /// `{{name}}` text stays in `request` and `options`.
+    std::vector<std::string> unresolved;
+};
+
+/// What Send and Copy as curl both do first, in this order: resolve the request, resolve the
+/// effective auth and the text options (proxy URL, certificate paths) with `scopes`, apply the
+/// auth (an explicit header of the same name wins), make file paths absolute against
+/// `collectionDir`.
+PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
+                               const core::Auth& effectiveAuth,
+                               const core::Options& effectiveOptions, const QString& collectionDir);
 
 } // namespace mr::ui::detail

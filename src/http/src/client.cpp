@@ -35,6 +35,8 @@ struct CurlStringDeleter {
 struct Transfer {
     const CancelToken* cancel = nullptr;
     std::string body;
+    std::size_t maxBody = 0;
+    bool truncated = false;
     std::string reason;
     std::vector<core::Header> headers;
 };
@@ -58,8 +60,15 @@ bool equalsIgnoreCase(std::string_view a, std::string_view b) {
 
 size_t onBody(char* data, size_t size, size_t count, void* user) {
     auto* t = static_cast<Transfer*>(user);
-    t->body.append(data, size * count);
-    return size * count;
+    const std::size_t length = size * count;
+    const std::size_t room = t->maxBody > t->body.size() ? t->maxBody - t->body.size() : 0;
+    if (length > room) {
+        t->body.append(data, room);
+        t->truncated = true;
+        return 0; // makes libcurl stop the transfer with CURLE_WRITE_ERROR
+    }
+    t->body.append(data, length);
+    return length;
 }
 
 size_t onHeader(char* data, size_t size, size_t count, void* user) {
@@ -315,6 +324,7 @@ SendResult send(const core::Request& request, const SendOptions& options,
     CURL* h = easy.get();
     Transfer transfer;
     transfer.cancel = &cancel;
+    transfer.maxBody = options.maxResponseBytes;
     std::array<char, CURL_ERROR_SIZE> errorBuffer{};
 
     const std::string url = withScheme(request.url);
@@ -458,7 +468,10 @@ SendResult send(const core::Request& request, const SendOptions& options,
                     std::string("Could not configure request: ") + curl_easy_strerror(o.status())};
     }
 
-    const CURLcode code = perform(h, cancel);
+    CURLcode code = perform(h, cancel);
+    if (code == CURLE_WRITE_ERROR && transfer.truncated) {
+        code = CURLE_OK; // our own abort at the size cap: keep what was read
+    }
     if (code != CURLE_OK) {
         if (const std::string readError = prepared.readError(); !readError.empty()) {
             return {.response = std::nullopt, .error = ErrorKind::Other, .message = readError};
@@ -479,6 +492,7 @@ SendResult send(const core::Request& request, const SendOptions& options,
     response.reason = std::move(transfer.reason);
     response.headers = std::move(transfer.headers);
     response.body = std::move(transfer.body);
+    response.truncated = transfer.truncated;
     response.timings = readTimings(h);
     return {.response = std::move(response), .error = ErrorKind::None, .message = {}};
 }

@@ -413,9 +413,8 @@ bool CollectionSession::save(Sync sync) {
             return false;
         }
         const QString message = QString::fromStdString(result.error);
-        // A folder that lost its folder.yaml stays unsaved until it is restored: say so once.
-        const bool folderGone = message.contains("is not a folder of this collection any more");
-        if (!folderGone || !reportedFolderProblems_.contains(message)) {
+        // The same message is not repeated while the retries below keep failing.
+        if (!reportedFolderProblems_.contains(message)) {
             reportedFolderProblems_.insert(message);
             emit problem(message);
         }
@@ -424,6 +423,9 @@ bool CollectionSession::save(Sync sync) {
             onDisk_ = std::move(*loaded.collection);
         }
         rearmWatcher();
+        if (dirty_) {
+            autosaveTimer_.start(); // edits are still pending: try again
+        }
         return false;
     }
     onDisk_ = model_;

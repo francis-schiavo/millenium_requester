@@ -7,6 +7,9 @@ add_library(mr_ui STATIC
     src/send_prepare.cpp
     src/send_prepare.h
     src/request_editor.cpp
+    src/response_view.cpp
+    src/response_format.cpp
+    src/response_format.h
     src/field_table.cpp
     src/field_table.h
     src/params_tab.cpp
@@ -34,6 +37,7 @@ add_library(mr_ui STATIC
     include/mr/ui/code_editor.h
     include/mr/ui/request_controller.h
     include/mr/ui/request_editor.h
+    include/mr/ui/response_view.h
     include/mr/ui/request_tabs.h
     include/mr/ui/collection_session.h
     include/mr/ui/collection_tree.h

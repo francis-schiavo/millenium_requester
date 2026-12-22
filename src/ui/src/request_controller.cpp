@@ -1,6 +1,5 @@
 #include "mr/ui/request_controller.h"
 
-#include "mr/core/inherit.h"
 #include "send_prepare.h"
 
 #include <QtConcurrent>
@@ -33,35 +32,18 @@ void RequestController::send(const core::Request& request, const core::VariableS
     if (busy_) {
         return;
     }
-    // Order: resolve the request, then its auth and options, then apply the auth.
-    std::vector<std::string> unresolved;
-    core::Request resolved = core::resolveRequest(request, scopes, unresolved);
-    const core::Auth auth = core::resolveAuth(effectiveAuth, scopes, unresolved);
-    core::Options options = effectiveOptions;
-    for (std::optional<std::string>* text : {&options.proxyUrl, &options.clientCert,
-                                             &options.clientKey, &options.clientKeyPassphrase}) {
-        if (text->has_value()) {
-            core::Resolved r = core::resolveVariables(**text, scopes);
-            for (std::string& name : r.unresolved) {
-                if (std::ranges::find(unresolved, name) == unresolved.end()) {
-                    unresolved.push_back(std::move(name));
-                }
-            }
-            *text = std::move(r.text);
-        }
-    }
-    if (!unresolved.empty()) {
+    detail::PreparedRequest prepared =
+        detail::prepareRequest(request, scopes, effectiveAuth, effectiveOptions, collectionDir);
+    if (!prepared.unresolved.empty()) {
         QString names;
-        for (const std::string& name : unresolved) {
+        for (const std::string& name : prepared.unresolved) {
             names += (names.isEmpty() ? "" : ", ") + QString::fromStdString(name);
         }
         emit failed("Unresolved variable: " + names);
         return;
     }
-    core::applyAuth(resolved, auth);
-    detail::absolutizePaths(resolved, collectionDir);
-    detail::absolutizePaths(options, collectionDir);
-    http::SendOptions sendOptions = detail::toSendOptions(options);
+    core::Request resolved = std::move(prepared.request);
+    http::SendOptions sendOptions = detail::toSendOptions(prepared.options);
     busy_ = true;
     token_ = std::make_shared<http::CancelToken>();
     watcher_.setFuture(

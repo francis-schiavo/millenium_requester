@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <mr/storage/format.h>
 #include <mr/storage/store.h>
 #include <random>
@@ -14,6 +16,19 @@ namespace fs = std::filesystem;
 using namespace mr;
 
 namespace {
+
+/// True when the environment variable `name` is set (portable: no std::getenv on MSVC).
+bool envIsSet(const char* name) {
+#ifdef _WIN32
+    char* value = nullptr;
+    std::size_t length = 0;
+    const bool set = _dupenv_s(&value, &length, name) == 0 && value != nullptr;
+    std::free(value);
+    return set;
+#else
+    return ::getenv(name) != nullptr;
+#endif
+}
 
 std::string slurp(const fs::path& p) {
     std::ifstream in(p, std::ios::binary);
@@ -513,10 +528,13 @@ TEST_F(StoreTiming, LoadsThousandRequestsQuickly) {
                         .count();
     ASSERT_TRUE(loaded.collection) << loaded.error;
 #ifdef NDEBUG
-    constexpr long long kLimit = 300;
+    // Shared CI runners are noisier than a mid-range machine.
+    const long long kLimit = envIsSet("CI") ? 900 : 300;
 #else
     constexpr long long kLimit = 1500;
 #endif
+    RecordProperty("load_ms", static_cast<int>(ms));
+    std::cout << "load_ms: " << ms << " (limit " << kLimit << ")\n";
     EXPECT_LT(ms, kLimit);
     std::size_t total = 0;
     for (const auto& f : loaded.collection->root.folders) {

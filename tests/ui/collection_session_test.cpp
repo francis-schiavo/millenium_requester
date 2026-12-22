@@ -11,6 +11,9 @@
 #include <memory>
 #include <qt_wait.h>
 #include <thread>
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -791,3 +794,26 @@ TEST_F(CollectionSession, GoneMessageShownOnce) {
     ASSERT_TRUE(QFile::remove(file("collection.yaml")));
     ASSERT_TRUE(waitFor([&] { return gone() == 2; }, [this] { return problems.join('\n'); }));
 }
+
+#ifndef Q_OS_WIN
+TEST_F(CollectionSession, FailedSaveRetriesPendingEdits) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    const QFileDevice::Permissions normal = QFileInfo(dir).permissions();
+    ASSERT_TRUE(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    editUrl(listPets, "http://127.0.0.1/retried");
+    // The autosave fails: the problem is reported once and the edit stays pending.
+    ASSERT_TRUE(
+        waitFor([this] { return !problems.isEmpty(); }, [this] { return problems.join('\n'); }));
+    EXPECT_TRUE(session->hasPendingSave());
+    QTest::qWait(1200); // two more retries, still failing: not reported again
+    EXPECT_EQ(problems.size(), 1) << problems.join('\n').toStdString();
+    EXPECT_TRUE(session->hasPendingSave());
+    // The folder is writable again: the timer saves without any new edit.
+    ASSERT_TRUE(QFile::setPermissions(dir, normal));
+    ASSERT_TRUE(waitFor([this] { return !session->hasPendingSave(); },
+                        [] { return QString("still pending"); }));
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/retried"));
+}
+#endif

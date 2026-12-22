@@ -107,6 +107,9 @@ struct Response {
     std::vector<Header> headers;
     std::string body;
     Timings timings;
+    /// True when the body was cut at the client's size cap (`mr::http::kMaxResponseBytes`);
+    /// `body` then holds the first bytes only.
+    bool truncated = false;
 };
 
 } // namespace mr::core

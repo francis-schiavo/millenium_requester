@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -22,6 +23,10 @@ enum class HttpVersion : std::uint8_t {
     /// HTTP/2, also over plain http (prior knowledge).
     Http2
 };
+
+/// Largest response body kept, in bytes (200 MB). Past it the transfer is aborted and the response
+/// is returned with `Response::truncated` set.
+inline constexpr std::size_t kMaxResponseBytes = std::size_t{200} * 1000 * 1000;
 
 /// Per-request transport options.
 struct SendOptions {
@@ -56,6 +61,8 @@ struct SendOptions {
     Proxy proxy = Proxy::System;
     /// Proxy URL for `Proxy::Manual`, e.g. `http://127.0.0.1:8080`.
     std::string proxyUrl;
+    /// Most body bytes kept; the default is `kMaxResponseBytes`. Lowered by tests only.
+    std::size_t maxResponseBytes = kMaxResponseBytes;
 };
 
 /// Classification of a failed request.
@@ -104,6 +111,8 @@ bool http2Available();
 /// A URL without a scheme gets `http://` prepended. Disabled headers are not sent. Form,
 /// multipart and file bodies are built here; a file that cannot be read fails the request with
 /// `ErrorKind::Other` and "Cannot read file <path>: <reason>" before anything is sent.
+/// A body longer than `SendOptions::maxResponseBytes` aborts the transfer cleanly: the response
+/// keeps the first bytes, `truncated` is set and the error is `None`.
 /// Thread-safe: every call uses its own libcurl handle.
 /// @param request what to send
 /// @param options transport options

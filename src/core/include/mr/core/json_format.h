@@ -15,4 +15,8 @@ inline constexpr std::size_t kMaxPrettyPrintBytes = std::size_t{2} * 1024 * 1024
 /// than `kMaxPrettyPrintBytes`.
 std::optional<std::string> prettyPrintJson(std::string_view text);
 
+/// Like `prettyPrintJson(text)` with another size limit: returns `std::nullopt` when `text` is
+/// larger than `maxBytes`. For callers that run it off the UI thread after the user asked for it.
+std::optional<std::string> prettyPrintJson(std::string_view text, std::size_t maxBytes);
+
 } // namespace mr::core

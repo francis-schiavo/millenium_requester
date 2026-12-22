@@ -87,6 +87,7 @@ class MainWindow : public QMainWindow {
     QLabel* statusMessage_;
     QLabel* offlineLabel_;
     QAction* sendAction_;
+    QAction* copyCurlAction_;
 };
 
 } // namespace mr::ui

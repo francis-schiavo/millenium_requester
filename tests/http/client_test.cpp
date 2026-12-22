@@ -389,6 +389,28 @@ TEST(HttpClient, AutoVersionOverPlainHttpIsHttp1_1) {
     EXPECT_EQ(result.response->httpVersion, "HTTP/1.1");
 }
 
+TEST(HttpClient, ResponseIsTruncatedAtCap) {
+    TestServer server;
+    server.server().Get("/big", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content(std::string(2 * 1024 * 1024, 'x'), "text/plain");
+    });
+    SendOptions options;
+    options.maxResponseBytes = 1024 * 1024;
+    CancelToken token;
+    const auto result = mr::http::send(get(server.url("/big")), options, token);
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    ASSERT_TRUE(result.response.has_value());
+    EXPECT_TRUE(result.response->truncated);
+    EXPECT_EQ(result.response->body.size(), std::size_t{1024 * 1024});
+    EXPECT_EQ(result.response->status, 200);
+    // A body that fits is not marked.
+    options.maxResponseBytes = 4 * 1024 * 1024;
+    const auto whole = mr::http::send(get(server.url("/big")), options, token);
+    ASSERT_TRUE(whole.response.has_value());
+    EXPECT_FALSE(whole.response->truncated);
+    EXPECT_EQ(whole.response->body.size(), std::size_t{2 * 1024 * 1024});
+}
+
 TEST(HttpVersionChoice, CoversEveryCombination) {
     using mr::http::HttpVersion;
     using mr::http::detail::chooseHttpVersion;

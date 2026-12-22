@@ -69,6 +69,13 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
             editor->sendOrCancel();
         }
     });
+    copyCurlAction_ = new QAction("Copy as &curl", this);
+    copyCurlAction_->setShortcut(QKeySequence("Ctrl+Shift+C"));
+    connect(copyCurlAction_, &QAction::triggered, this, [this] {
+        if (RequestEditor* editor = tabs_->currentEditor()) {
+            editor->copyAsCurl();
+        }
+    });
     buildMenus();
     addToolBar("Main")->addAction(sendAction_);
 
@@ -347,7 +354,9 @@ void MainWindow::buildMenus() {
     connect(exit, &QAction::triggered, this, &QWidget::close);
     menuBar()->addMenu("&Edit");
     menuBar()->addMenu("&View");
-    menuBar()->addMenu("&Request")->addAction(sendAction_);
+    QMenu* request = menuBar()->addMenu("&Request");
+    request->addAction(sendAction_);
+    request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
     menuBar()->addMenu("E&nvironment");
     menuBar()->addMenu("&Tools");

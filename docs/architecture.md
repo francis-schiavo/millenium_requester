@@ -7,7 +7,7 @@ Rows marked *planned* do not exist yet.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `core` | Data model (Request, Response, Header, Body, Timings), variable resolution, JSON pretty printing | std, nlohmann/json |
+| `core` | Data model (Request, Response, Header, Body, Auth, Options, Timings), variable resolution, auth/option inheritance, URL query helpers, curl export, JSON pretty printing | std, nlohmann/json |
 | `storage` | Collections as YAML + JS files on disk: format, atomic writes, directory load/save | core, yaml-cpp |
 | `http` | Execute requests with libcurl; timings, timeouts, cancel | core, libcurl |
 | `scripting` *(planned)* | QuickJS-ng sandbox and the `req`/`res`/`env` API | core |
@@ -29,17 +29,36 @@ reused (for example by a future CLI runner).
 ## Request flow
 
 1. The user clicks Send in `MainWindow`, which asks the current tab's `RequestEditor` to build a `core::Request` from its widgets.
-2. `RequestController::send` calls `core::resolveRequest`, then resolves the effective auth and
-   options (`core::effectiveAuth` / `effectiveOptions`, computed by the session at send time) with
-   the same variable scopes. If any `{{variable}}` stays unresolved it emits
-   `failed("Unresolved variable: ...")` and sends nothing. Otherwise it applies the auth
-   (`core::applyAuth`) and makes relative file paths absolute against the collection folder.
-3. It emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`), passing a
+2. The editor asks its send-context provider (`CollectionWiring`) for the effective auth and
+   options: `core::effectiveAuth` / `effectiveOptions` over the current folder tree, with the
+   editor's own unsaved settings standing in for the stored request's, plus the collection folder.
+3. `RequestController::send` calls `detail::prepareRequest` (`send_prepare.h`): it resolves the
+   request with `core::resolveRequest`, then the auth and the text options (proxy URL, certificate
+   paths) with the same variable scopes, applies the auth (`core::applyAuth`) and makes relative
+   file paths absolute. If any `{{variable}}` stays unresolved it emits
+   `failed("Unresolved variable: ...")` and sends nothing. **Copy as curl** calls the same
+   `prepareRequest`, so the command is what Send would send; it differs only in tolerating
+   unresolved variables (they stay as `{{name}}` and are named in the status message).
+4. It emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`), passing a
    shared `http::CancelToken`; the System proxy mode is libcurl's environment-variable handling.
-4. `http::send` returns a `SendResult` (a `core::Response` or an `ErrorKind` plus message).
-5. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
-   `failed(QString)`; the tab's `RequestEditor` shows it. Clicking Send again while busy cancels (the button
-   reads "Cancel").
+   The body is kept up to `http::kMaxResponseBytes` (200 MB); past that the transfer is aborted and
+   the response comes back with `truncated` set.
+5. `http::send` returns a `SendResult` (a `core::Response` or an `ErrorKind` plus message).
+6. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
+   `failed(QString)`; the tab's `RequestEditor` hands it to its `ResponseView`. Clicking Send again
+   while busy cancels (the button reads "Cancel").
+
+## Response view
+
+`ResponseView` shows the status (coloured by class), time (phases in the tooltip), size, HTTP
+version, the headers, and the body in one of four modes: Pretty (JSON), Raw, Hex (the first 64 KiB)
+and Image. The default is chosen from the content: images by `Content-Type: image/*`, binary
+(NUL or invalid UTF-8 in the first 64 KiB) as Hex, JSON as Pretty. Work that can be heavy never
+runs on the UI thread by default: image decoding and the pretty-printing of a body the user forced
+past 2 MB run on a worker thread; the hex view only formats 64 KiB; at most 8 MiB of text enter the
+editor. Above 2 MB (`core::kMaxPrettyPrintBytes`) a body is shown raw and unhighlighted until the
+user presses **Highlight anyway**, which highlights it (highlighting itself runs on the UI thread,
+so it can take seconds on a multi-megabyte body).
 
 ## Collections
 

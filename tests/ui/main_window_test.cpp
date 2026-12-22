@@ -109,7 +109,7 @@ TEST(MainWindow, SendButtonTogglesToCancel) {
     ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Cancelled", 1000));
 }
 
-TEST(MainWindow, ShowsBinaryBodySummary) {
+TEST(MainWindow, ShowsBinaryBodyAsHex) {
     TestServer server;
     server.server().Get("/bin", [](const httplib::Request&, httplib::Response& res) {
         res.set_content(std::string("\xff\xfe\x00\x01", 4), "application/octet-stream");
@@ -122,7 +122,7 @@ TEST(MainWindow, ShowsBinaryBodySummary) {
     url->setText(QString::fromStdString(server.url("/bin")));
     clickSend(send);
 
-    ASSERT_TRUE(waitFor([&] { return editor->toPlainText() == "Binary body, 4 bytes"; },
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("00000000  ff fe 00 01 "); },
                         [&] { return editor->toPlainText(); }));
 }
 

@@ -1,0 +1,98 @@
+/// @file
+/// The response of a request: status, timings, size, HTTP version, body views and headers.
+#pragma once
+
+#include "mr/core/model.h"
+
+#include <QFutureWatcher>
+#include <QImage>
+#include <QWidget>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QStackedWidget;
+class QTableWidget;
+class QTabWidget;
+
+namespace mr::ui {
+
+class CodeEditor;
+
+/// Shows one response. Tabs `Response` (body) and `Headers (n)`; at the right of the tab row the
+/// coloured status (`statusLabel`), the total time with the phases in its tooltip (`timeLabel`),
+/// the size (`sizeLabel`) and the HTTP version (`versionLabel`).
+///
+/// The body is shown as Pretty (JSON), Raw, Hex (the first 64 KiB) or Image (`image/*`),
+/// chosen in `bodyModeCombo`; JSON starts as Pretty, binary as Hex, images as Image. A body above
+/// `core::kMaxPrettyPrintBytes` is shown raw and unhighlighted until the user presses
+/// `forceHighlightButton`. At most 8 MiB of text go into the editor. Decoding images and
+/// pretty-printing a forced large body run on a worker thread.
+class ResponseView : public QWidget {
+    Q_OBJECT
+  public:
+    /// Creates an empty view.
+    explicit ResponseView(QWidget* parent = nullptr);
+
+    /// Waits for no worker: results of a running decode or format are dropped.
+    ~ResponseView() override;
+
+    /// Shows `response` (copied), replacing whatever was shown. Emits `statusMessage` when the
+    /// response was truncated.
+    void showResponse(const core::Response& response);
+
+    /// Shows `message` in the body area instead of a response and clears status, timings and
+    /// headers.
+    void showError(const QString& message);
+
+    /// Back to the empty state.
+    void clear();
+
+  signals:
+    /// A message for the status bar ("Response truncated at 200 MB").
+    void statusMessage(QString message);
+
+  private:
+    enum class Mode : std::uint8_t { Pretty, Raw, Hex, Image };
+
+    void buildModes();
+    void render();
+    void renderImage();
+    void showModeNote(const QStringList& notes);
+    void onModeChanged();
+    void forceHighlight();
+    void onImageDecoded();
+    void onPrettyDone();
+    void fillHeaders(const std::vector<core::Header>& headers);
+    void resetLabels();
+    [[nodiscard]] Mode currentMode() const;
+    [[nodiscard]] bool prettyAvailable() const;
+
+    std::shared_ptr<const core::Response> response_;
+    bool binary_ = false;
+    bool json_ = false;
+    bool image_ = false;
+    bool forced_ = false;
+    bool imageFailed_ = false;
+    QImage decoded_;
+    QTabWidget* tabs_;
+    QLabel* statusLabel_;
+    QLabel* timeLabel_;
+    QLabel* sizeLabel_;
+    QLabel* versionLabel_;
+    QComboBox* modeCombo_;
+    QPushButton* forceButton_;
+    QLabel* noteLabel_;
+    QStackedWidget* stack_;
+    CodeEditor* editor_;
+    QLabel* imageLabel_;
+    QTableWidget* headersTable_;
+    QFutureWatcher<QImage> imageWatcher_;
+    QFutureWatcher<std::optional<std::string>> prettyWatcher_;
+};
+
+} // namespace mr::ui

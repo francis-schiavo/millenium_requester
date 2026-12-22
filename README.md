@@ -12,15 +12,27 @@ highlighting. Built with C++20, Qt 6 Widgets and libcurl.
 Early development. Collections work: requests live in folders of readable YAML files, shown
 as a tree on the left and opened in tabs on the right. Edits are saved automatically, changes
 made by other programs are picked up live, and open collections and tabs come back on restart.
-You can send an HTTP request (method,
-URL, headers, raw or JSON body, `{{variable}}` placeholders resolved in the core) and see the
-status, time, size, headers and the pretty-printed, syntax-highlighted body of the response.
-Errors (connection refused, timeout, unresolved variable) are shown in the response pane, and a
-request in flight can be cancelled. The app makes no network calls except your own requests.
+The app makes no network calls except your own requests.
+
+## What works
+
+- **Requests:** method, URL with a Params table kept in sync, headers, and every body kind (JSON,
+  URL-encoded form, multipart with files, raw text with a content type, binary file).
+- **Auth and options:** none, Basic, Bearer or API key (header or query), inherited from the
+  folder or collection by default; follow redirects, timeout, TLS verification, client
+  certificate, proxy (none, the `http_proxy` family of environment variables, or a URL), HTTP/2.
+  `{{variable}}` placeholders are resolved before sending.
+- **Responses:** HTTP version, coloured status, time (the phases in its tooltip) and size; JSON
+  pretty-printed and highlighted with a Raw toggle, hex view for binary bodies, image preview for
+  `image/*`; bodies above 2 MB stay plain until you press Highlight anyway; bodies above 200 MB are
+  cut with a message. Errors are shown in the response pane, and a request in flight can be cancelled.
+- **Copy as curl** (Request menu, `Ctrl+Shift+C`): the request as a `curl` command, resolved like
+  Send, ready to paste into bash or zsh.
+- **Collections:** see above.
 
 Planned, in order:
 
-1. Complete request editing (params, forms, auth, environments, cookies, history, copy as curl)
+1. Environments, variables UI, cookies and history
 2. Scripting (JavaScript sandbox, tests, console)
 3. OpenAPI import/export
 4. Skins, performance hardening, packaging and releases

@@ -21,11 +21,11 @@ namespace mr::ui {
 
 class AuthEditor;
 class BodyTab;
-class CodeEditor;
 class FieldTable;
 struct InheritedSettings;
 class OptionsEditor;
 class RequestController;
+class ResponseView;
 
 /// Editor and response viewer for a single request. Hosted by `RequestTabs`.
 class RequestEditor : public QWidget {
@@ -61,6 +61,11 @@ class RequestEditor : public QWidget {
     /// Sends the request, or cancels it when one is in flight.
     void sendOrCancel();
 
+    /// Puts the request as a `curl` command on the clipboard. It is prepared exactly as Send does
+    /// it (inherited auth and options, variables, file paths); variables that cannot be resolved
+    /// stay as `{{name}}` and are named in the status message.
+    void copyAsCurl();
+
     /// The last status message emitted ("Ready" initially).
     [[nodiscard]] QString statusText() const { return status_; }
 
@@ -77,12 +82,10 @@ class RequestEditor : public QWidget {
 
   private:
     QWidget* buildRequestPane();
-    QWidget* buildResponsePane();
     [[nodiscard]] core::Request currentRequest() const;
     void setBusy(bool busy);
     void showResponse(const core::Response& response);
     void showFailure(const QString& message);
-    void showError(const QString& message);
     void markEdited();
     void onUrlEdited();
     void onParamsEdited();
@@ -104,9 +107,7 @@ class RequestEditor : public QWidget {
     BodyTab* bodyTab_ = nullptr;
     AuthEditor* authEditor_ = nullptr;
     OptionsEditor* optionsEditor_ = nullptr;
-    CodeEditor* responseEditor_ = nullptr;
-    QTableWidget* responseHeadersTable_ = nullptr;
-    QLabel* statusLabel_ = nullptr;
+    ResponseView* responseView_ = nullptr;
 };
 
 } // namespace mr::ui

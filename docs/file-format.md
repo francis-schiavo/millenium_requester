@@ -108,7 +108,7 @@ and is omitted when empty. A multipart part that sends a file has `file: <path>`
 
 File paths (`file`, `clientCert`, `clientKey`) are relative to the collection folder when the file
 is inside it, otherwise absolute. They are always written with `/` separators; `\` is accepted when
-reading.
+reading and rewritten as `/` the next time the file is saved.
 
 ```yaml
 body:
@@ -136,7 +136,44 @@ body:
 | `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
 
 Requests and folders default to `inherit`, the collection to `none`; the default is not written.
-Values may contain `{{variables}}`.
+Values may contain `{{variables}}`. Only the keys of the chosen kind are kept: keys of other kinds
+(for example a `token` next to `kind: basic`) are ignored when reading and **dropped the next time
+the file is rewritten**.
+
+A request with auth and options, all keys shown:
+
+```yaml
+name: Create pet
+method: POST
+url: '{{baseUrl}}/pets'
+auth:
+  kind: apikey
+  key: X-Api-Key
+  value: '{{apiKey}}'
+  in: header
+options:
+  followRedirects: false
+  timeoutMs: 10000
+  verifyTls: true
+  clientCert: certs/client.pem
+  clientKey: certs/client.key
+  clientKeyPassphrase: '{{keyPassphrase}}'
+  proxy: manual
+  proxyUrl: http://127.0.0.1:8080
+```
+
+A folder (`folder.yaml`) or the collection (`collection.yaml`) carries the same two shapes as
+`auth:` and `defaults:`:
+
+```yaml
+name: Pets
+auth:
+  kind: bearer
+  token: '{{token}}'
+defaults:
+  timeoutMs: 5000
+  verifyTls: false
+```
 
 **Secrets are stored exactly as typed in this version**, in the file that is committed to git. Put
 `{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values

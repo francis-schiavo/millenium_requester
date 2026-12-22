@@ -8,7 +8,9 @@
 library and nlohmann/json.
 
 **Public entry points** (`include/mr/core/`, namespace `mr::core`): `resolveVariables`,
-`resolveRequest`, `VariableScopes`, `prettyPrintJson`, `kMaxPrettyPrintBytes` (2 MB).
+`resolveRequest`, `VariableScopes`, `prettyPrintJson`, `kMaxPrettyPrintBytes` (2 MB), `toCurl`
+(curl_export.h), `effectiveAuth` / `effectiveOptions` / `applyAuth` (inherit.h), URL query helpers
+(url.h). `Response::truncated` marks a body cut at the client's size cap.
 
 **Test:** `ctest --preset dev -R 'Variables|Json'` or run `build/dev/tests/mr_core_tests`
 (sources in `tests/core`).

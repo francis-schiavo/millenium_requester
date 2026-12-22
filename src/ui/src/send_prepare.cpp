@@ -1,7 +1,10 @@
 #include "send_prepare.h"
 
+#include "mr/core/inherit.h"
+
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace mr::ui::detail {
 
@@ -64,6 +67,33 @@ http::SendOptions toSendOptions(const core::Options& options) {
         out.proxyUrl = options.proxyUrl.value_or("");
         break;
     }
+    return out;
+}
+
+PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
+                               const core::Auth& effectiveAuth,
+                               const core::Options& effectiveOptions,
+                               const QString& collectionDir) {
+    PreparedRequest out;
+    out.request = core::resolveRequest(request, scopes, out.unresolved);
+    const core::Auth auth = core::resolveAuth(effectiveAuth, scopes, out.unresolved);
+    out.options = effectiveOptions;
+    for (std::optional<std::string>* text :
+         {&out.options.proxyUrl, &out.options.clientCert, &out.options.clientKey,
+          &out.options.clientKeyPassphrase}) {
+        if (text->has_value()) {
+            core::Resolved r = core::resolveVariables(**text, scopes);
+            for (std::string& name : r.unresolved) {
+                if (std::ranges::find(out.unresolved, name) == out.unresolved.end()) {
+                    out.unresolved.push_back(std::move(name));
+                }
+            }
+            *text = std::move(r.text);
+        }
+    }
+    core::applyAuth(out.request, auth);
+    absolutizePaths(out.request, collectionDir);
+    absolutizePaths(out.options, collectionDir);
     return out;
 }
 

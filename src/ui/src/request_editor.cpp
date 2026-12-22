@@ -3,14 +3,17 @@
 #include "auth_editor.h"
 #include "body_tab.h"
 #include "field_table.h"
-#include "mr/core/json_format.h"
-#include "mr/ui/code_editor.h"
+#include "mr/core/curl_export.h"
 #include "mr/ui/request_controller.h"
+#include "mr/ui/response_view.h"
 #include "options_editor.h"
 #include "params_tab.h"
+#include "send_prepare.h"
 
 #include <QButtonGroup>
+#include <QClipboard>
 #include <QComboBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -31,74 +34,6 @@ namespace mr::ui {
 namespace {
 
 constexpr int kHeadersTab = 1;
-
-QString formatSize(std::size_t bytes) {
-    constexpr double kKb = 1024.0;
-    const auto size = static_cast<double>(bytes);
-    if (size < kKb) {
-        return QString::number(bytes) + " B";
-    }
-    if (size < kKb * kKb) {
-        return QString::number(size / kKb, 'f', 1) + " KB";
-    }
-    return QString::number(size / (kKb * kKb), 'f', 1) + " MB";
-}
-
-bool isBinary(const QByteArray& bytes) {
-    if (bytes.contains('\0')) {
-        return true;
-    }
-    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
-    const QString decoded = decoder.decode(bytes);
-    return decoder.hasError();
-}
-
-bool isJsonContentType(const core::Response& response) {
-    return std::ranges::any_of(response.headers, [](const core::Header& header) {
-        return QString::fromStdString(header.name).compare("content-type", Qt::CaseInsensitive) ==
-                   0 &&
-               QString::fromStdString(header.value).contains("json", Qt::CaseInsensitive);
-    });
-}
-
-/// Text shown in the response editor for `response`, and whether it is JSON worth highlighting.
-struct BodyDisplay {
-    QString text;
-    bool json = false;
-};
-
-BodyDisplay displayBody(const core::Response& response) {
-    const QByteArray bytes(response.body.data(), static_cast<qsizetype>(response.body.size()));
-    if (isBinary(bytes)) {
-        return {.text = QString("Binary body, %1 bytes").arg(bytes.size()), .json = false};
-    }
-    if (isJsonContentType(response)) {
-        if (auto pretty = core::prettyPrintJson(response.body)) {
-            return {.text = QString::fromStdString(*pretty), .json = true};
-        }
-        return {.text = QString::fromUtf8(bytes), .json = true};
-    }
-    return {.text = QString::fromUtf8(bytes), .json = false};
-}
-
-void fillHeaderTable(QTableWidget* table, const std::vector<core::Header>& headers) {
-    table->setRowCount(static_cast<int>(headers.size()));
-    int row = 0;
-    for (const core::Header& header : headers) {
-        table->setItem(row, 0, new QTableWidgetItem(QString::fromStdString(header.name)));
-        table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(header.value)));
-        ++row;
-    }
-}
-
-QTableWidget* makeHeaderTable(const QString& objectName) {
-    auto* table = new QTableWidget(0, 2);
-    table->setObjectName(objectName);
-    table->setHorizontalHeaderLabels({"Name", "Value"});
-    table->horizontalHeader()->setStretchLastSection(true);
-    table->verticalHeader()->hide();
-    return table;
-}
 
 } // namespace
 
@@ -161,27 +96,6 @@ QWidget* RequestEditor::buildRequestPane() {
     return pane;
 }
 
-QWidget* RequestEditor::buildResponsePane() {
-    auto* pane = new QWidget;
-    auto* layout = new QVBoxLayout(pane);
-    statusLabel_ = new QLabel;
-    statusLabel_->setObjectName("statusLabel");
-    statusLabel_->setTextFormat(Qt::RichText);
-    layout->addWidget(statusLabel_);
-
-    auto* tabs = new QTabWidget;
-    tabs->setObjectName("responseTabs");
-    responseEditor_ = new CodeEditor;
-    responseEditor_->setObjectName("responseEditor");
-    responseEditor_->setReadOnly(true);
-    tabs->addTab(responseEditor_, "Response");
-    responseHeadersTable_ = makeHeaderTable("responseHeadersTable");
-    responseHeadersTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tabs->addTab(responseHeadersTable_, "Headers");
-    layout->addWidget(tabs, 1);
-    return pane;
-}
-
 RequestEditor::RequestEditor(QWidget* parent)
     : QWidget(parent), controller_(new RequestController(this)) {
     item_.name = "Untitled";
@@ -189,16 +103,18 @@ RequestEditor::RequestEditor(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     auto* splitter = new QSplitter(Qt::Vertical);
     splitter->addWidget(buildRequestPane());
-    splitter->addWidget(buildResponsePane());
+    responseView_ = new ResponseView;
+    responseView_->setObjectName("responseView");
+    splitter->addWidget(responseView_);
     layout->addWidget(splitter);
     updateHeadersTitle();
 
     connect(sendButton_, &QPushButton::clicked, this, &RequestEditor::sendOrCancel);
     connect(controller_, &RequestController::started, this, [this] {
         setBusy(true);
-        statusLabel_->clear();
-        responseEditor_->setContent({});
+        responseView_->clear();
     });
+    connect(responseView_, &ResponseView::statusMessage, this, &RequestEditor::emitStatus);
     connect(controller_, &RequestController::finished, this, &RequestEditor::showResponse);
     connect(controller_, &RequestController::failed, this, &RequestEditor::showFailure);
 }
@@ -269,10 +185,7 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     bodyTab_->setBody(request.body);
     authEditor_->setAuth(request.auth);
     optionsEditor_->setOptions(request.options);
-    statusLabel_->clear();
-    responseEditor_->setLanguage("");
-    responseEditor_->setContent({});
-    responseHeadersTable_->setRowCount(0);
+    responseView_->clear();
     loading_ = false;
 }
 
@@ -333,37 +246,33 @@ void RequestEditor::setBusy(bool busy) {
 
 void RequestEditor::showResponse(const core::Response& response) {
     setBusy(false);
-    const bool ok = response.status >= 200 && response.status < 300;
-    const bool bad = response.status >= 400;
-    const QString colour = ok ? "#006400" : (bad ? "#a31515" : "#000000");
-    const long long millis =
-        std::chrono::duration_cast<std::chrono::milliseconds>(response.timings.total).count();
-    statusLabel_->setText(
-        QString("<span style=\"white-space:pre\"><span style=\"color:%1\">Status: %2 %3</span>"
-                "   Time: %4 ms   Size: %5</span>")
-            .arg(colour)
-            .arg(response.status)
-            .arg(QString::fromStdString(response.reason).toHtmlEscaped())
-            .arg(millis)
-            .arg(formatSize(response.body.size())));
-
-    const BodyDisplay display = displayBody(response);
-    responseEditor_->setLanguage(display.json ? "JSON" : "");
-    responseEditor_->setContent(display.text);
-    fillHeaderTable(responseHeadersTable_, response.headers);
+    responseView_->showResponse(response);
 }
 
 void RequestEditor::showFailure(const QString& message) {
     setBusy(false);
     emitStatus(message);
-    showError(message);
+    responseView_->showError(message);
 }
 
-void RequestEditor::showError(const QString& message) {
-    statusLabel_->clear();
-    responseEditor_->setLanguage("");
-    responseEditor_->setContent(message);
-    responseHeadersTable_->setRowCount(0);
+void RequestEditor::copyAsCurl() {
+    // The same preparation as Send, minus the refusal on unresolved variables: they stay as
+    // `{{name}}` in the command.
+    const SendContext context = sendContext_ ? sendContext_() : SendContext{};
+    detail::PreparedRequest prepared =
+        detail::prepareRequest(currentRequest(), core::VariableScopes{}, context.auth,
+                               context.options, context.collectionDir);
+    prepared.request.options = prepared.options;
+    QGuiApplication::clipboard()->setText(QString::fromStdString(core::toCurl(prepared.request)));
+    QString message = "Copied as curl";
+    if (!prepared.unresolved.empty()) {
+        QStringList names;
+        for (const std::string& name : prepared.unresolved) {
+            names << QString::fromStdString(name);
+        }
+        message += " (unresolved: " + names.join(", ") + ")";
+    }
+    emitStatus(message);
 }
 
 } // namespace mr::ui
