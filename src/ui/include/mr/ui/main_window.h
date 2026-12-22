@@ -1,57 +1,31 @@
 /// @file
-/// The application's main window: request editor above, response viewer below.
+/// The application's main window: menus, toolbar, request tabs and status bar.
 #pragma once
-
-#include "mr/core/model.h"
 
 #include <QMainWindow>
 
-class QComboBox;
+class QAction;
 class QLabel;
-class QLineEdit;
-class QPushButton;
-class QRadioButton;
-class QTableWidget;
-class QTabWidget;
 
 namespace mr::ui {
 
-class CodeEditor;
-class RequestController;
+class RequestTabs;
 
-/// Single-request window: method, URL, headers and body on top, the response below.
+/// Main window hosting the request tabs (one `RequestEditor` each).
 class MainWindow : public QMainWindow {
     Q_OBJECT
   public:
-    /// Builds the window with all widgets, menus and the toolbar.
+    /// Builds the window with menus, the toolbar and one scratch tab.
     explicit MainWindow(QWidget* parent = nullptr);
 
-    /// Cancels any request in flight.
+    /// Destroys the tabs, cancelling any request in flight.
     ~MainWindow() override;
 
   private:
     void buildMenus();
-    QWidget* buildRequestPane();
-    QWidget* buildResponsePane();
-    void sendOrCancel();
-    [[nodiscard]] core::Request currentRequest() const;
-    void setBusy(bool busy);
-    void showResponse(const core::Response& response);
-    void showFailure(const QString& message);
-    void showError(const QString& message);
+    void updateSendAction();
 
-    RequestController* controller_;
-    QComboBox* methodCombo_;
-    QLineEdit* urlEdit_;
-    QPushButton* sendButton_;
-    QTableWidget* headersTable_;
-    QRadioButton* bodyKindNone_;
-    QRadioButton* bodyKindJson_;
-    QRadioButton* bodyKindRaw_;
-    CodeEditor* bodyEditor_;
-    CodeEditor* responseEditor_;
-    QTableWidget* responseHeadersTable_;
-    QLabel* statusLabel_;
+    RequestTabs* tabs_;
     QLabel* statusMessage_;
     QLabel* offlineLabel_;
     QAction* sendAction_;
