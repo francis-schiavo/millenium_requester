@@ -3,29 +3,66 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QString>
+#include <memory>
 
 class QAction;
 class QLabel;
+class QSettings;
 
 namespace mr::ui {
 
+class CollectionSession;
+class CollectionTree;
+class CollectionWiring;
 class RequestTabs;
 
-/// Main window hosting the request tabs (one `RequestEditor` each).
+/// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
+/// the right, menus, toolbar and status bar. Owns the open collections.
 class MainWindow : public QMainWindow {
     Q_OBJECT
   public:
-    /// Builds the window with menus, the toolbar and one scratch tab.
-    explicit MainWindow(QWidget* parent = nullptr);
+    /// Builds the window with menus, the toolbar, an empty tree and one scratch tab. `settings`
+    /// (may be null) will hold the window state; it must outlive the window.
+    explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
 
-    /// Destroys the tabs, cancelling any request in flight.
+    /// Saves pending edits of every collection and destroys the tabs, cancelling any request
+    /// in flight.
     ~MainWindow() override;
+
+    MainWindow(const MainWindow&) = delete;
+    MainWindow& operator=(const MainWindow&) = delete;
+    MainWindow(MainWindow&&) = delete;
+    MainWindow& operator=(MainWindow&&) = delete;
+
+    /// Opens the collection in `dir` and shows it in the tree; if it is already open, selects
+    /// it. On failure shows the error on the status bar and returns nullptr.
+    CollectionSession* openCollection(const QString& dir);
+
+    /// Creates a collection named `name` in `dir` (missing or empty) and opens it. On failure
+    /// shows the error on the status bar and returns nullptr.
+    CollectionSession* createCollection(const QString& dir, const QString& name);
+
+    /// Saves `session`, closes its tabs, removes it from the tree and destroys it.
+    void closeCollection(CollectionSession* session);
+
+  protected:
+    /// Saves pending edits of every collection before the window closes.
+    void closeEvent(QCloseEvent* event) override;
 
   private:
     void buildMenus();
     void updateSendAction();
+    void updateLocation();
+    void askNewCollection();
+    void askOpenCollection();
+    void closeCurrentCollection();
 
+    [[maybe_unused]] QSettings* settings_;
     RequestTabs* tabs_;
+    CollectionTree* tree_;
+    std::unique_ptr<CollectionWiring> wiring_;
+    QLabel* fileLabel_;
     QLabel* statusMessage_;
     QLabel* offlineLabel_;
     QAction* sendAction_;

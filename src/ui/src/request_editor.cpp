@@ -272,6 +272,11 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     loading_ = false;
 }
 
+void RequestEditor::setIdentity(const std::string& slug, const std::string& name) {
+    item_.slug = slug;
+    item_.name = name;
+}
+
 core::RequestItem RequestEditor::item() const {
     core::RequestItem result = item_;
     result.request = currentRequest();

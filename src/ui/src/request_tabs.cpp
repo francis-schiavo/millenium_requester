@@ -42,7 +42,10 @@ RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabIn
     const int index = addTab(editor, QString());
     refreshTitle(editor);
     connect(editor, &QObject::destroyed, this, [this, editor] { infos_.remove(editor); });
-    connect(editor, &RequestEditor::edited, this, [this, editor] { refreshTitle(editor); });
+    connect(editor, &RequestEditor::edited, this, [this, editor] {
+        refreshTitle(editor);
+        emit edited(editor);
+    });
     connect(editor, &RequestEditor::statusMessage, this, [this, editor](const QString& message) {
         if (editor == currentEditor()) {
             emit statusMessage(message);
@@ -81,6 +84,33 @@ RequestEditor* RequestTabs::editorFor(const QString& collectionDir,
         }
     }
     return nullptr;
+}
+
+QList<RequestEditor*> RequestTabs::editorsIn(const QString& collectionDir) const {
+    QList<RequestEditor*> editors;
+    for (auto it = infos_.cbegin(); it != infos_.cend(); ++it) {
+        if (!it->path.empty() && it->collectionDir == collectionDir) {
+            editors << it.key();
+        }
+    }
+    return editors;
+}
+
+QString RequestTabs::collectionDirOf(RequestEditor* editor) const {
+    return infos_.value(editor).collectionDir;
+}
+
+core::ItemPath RequestTabs::pathOf(RequestEditor* editor) const {
+    return infos_.value(editor).path;
+}
+
+bool RequestTabs::isModified(RequestEditor* editor) const { return infos_.value(editor).modified; }
+
+void RequestTabs::closeEditor(RequestEditor* editor) {
+    const int index = indexOf(editor);
+    if (index >= 0) {
+        closeTabAt(index);
+    }
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): `from` and `to` are the documented order

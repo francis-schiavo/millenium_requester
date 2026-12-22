@@ -1,0 +1,96 @@
+/// @file
+/// Tree of the open collections: folders and requests, with a context menu for edits.
+#pragma once
+
+#include "mr/core/collection.h"
+
+#include <QString>
+#include <QTreeWidget>
+#include <cstdint>
+#include <optional>
+
+namespace mr::ui {
+
+class CollectionSession;
+
+/// One root item per open collection, then its folders and requests in `core::displayOrder`.
+/// Requests read "<METHOD> <name>" (`DELETE` shows as `DEL`, `OPTIONS` as `OPT`); folders carry
+/// the style's directory icon. Each item stores its session (`Qt::UserRole`) and its item path
+/// as a QStringList of UTF-8 slugs (`Qt::UserRole + 1`). A session's subtree is rebuilt on
+/// `structureChanged`, keeping expanded folders and the selection by path, so no item pointer is
+/// ever kept across a session call.
+///
+/// Edits (`newRequest`, `newFolder`, `renameItem`, `duplicateItem`, `deleteItem`) take an already
+/// chosen name or confirmation; the context menu and the F2 / Delete keys ask with a dialog first.
+class CollectionTree : public QTreeWidget {
+    Q_OBJECT
+  public:
+    /// Builds an empty tree (object name `collectionTree`, header hidden).
+    explicit CollectionTree(QWidget* parent = nullptr);
+
+    /// Shows `session` as a new expanded root item and follows its changes.
+    void addSession(CollectionSession* session);
+    /// Removes the root item of `session` and stops following it.
+    void removeSession(CollectionSession* session);
+
+    /// The item of `session` at `path` (empty path: the root item), or nullptr.
+    [[nodiscard]] QTreeWidgetItem* itemFor(CollectionSession* session,
+                                           const core::ItemPath& path) const;
+
+    /// The session of the current item, or nullptr.
+    [[nodiscard]] CollectionSession* currentSession() const;
+
+    /// Makes the root item of `session` the current item.
+    void selectSession(CollectionSession* session);
+
+    /// The text shown for a request: "<METHOD> <name>" with `DEL` / `OPT` abbreviations.
+    [[nodiscard]] static QString requestLabel(const core::RequestItem& item);
+
+    /// Adds a request named `name` to the folder at `folder`; reports failure on the status bar.
+    std::optional<core::ItemPath> newRequest(CollectionSession* session,
+                                             const core::ItemPath& folder, const QString& name);
+    /// Adds a folder named `name` below `parent`; reports failure on the status bar.
+    std::optional<core::ItemPath> newFolder(CollectionSession* session,
+                                            const core::ItemPath& parent, const QString& name);
+    /// Renames the folder or request at `path`; reports failure on the status bar.
+    std::optional<core::ItemPath> renameItem(CollectionSession* session, const core::ItemPath& path,
+                                             const QString& newName);
+    /// Duplicates the request at `path`; reports failure on the status bar.
+    std::optional<core::ItemPath> duplicateItem(CollectionSession* session,
+                                                const core::ItemPath& path);
+    /// Deletes the folder or request at `path` and its files; reports failure on the status bar.
+    bool deleteItem(CollectionSession* session, const core::ItemPath& path);
+
+    /// Updates the text of the request item at `path` from the session's model.
+    void refreshRequest(CollectionSession* session, const core::ItemPath& path);
+
+  signals:
+    /// A request was clicked or Enter was pressed on it.
+    void requestActivated(mr::ui::CollectionSession* session, mr::core::ItemPath path);
+    /// "Close Collection" was chosen on the root item of `session`.
+    void closeRequested(mr::ui::CollectionSession* session);
+    /// A one-line message for the status bar.
+    void statusMessage(QString message);
+
+  protected:
+    /// Enter activates a request, F2 renames, Delete deletes (both after a dialog).
+    void keyPressEvent(QKeyEvent* event) override;
+
+  private:
+    enum class Kind : std::uint8_t { Root, Folder, Request };
+
+    QTreeWidgetItem* rootFor(CollectionSession* session) const;
+    void rebuild(CollectionSession* session);
+    void fill(QTreeWidgetItem* parent, CollectionSession* session, const core::Folder& folder,
+              const core::ItemPath& prefix);
+    void refreshLabels(CollectionSession* session);
+    void showMenu(const QPoint& pos);
+    void askRename(CollectionSession* session, const core::ItemPath& path);
+    void askDelete(CollectionSession* session, const core::ItemPath& path);
+    void askNew(CollectionSession* session, const core::ItemPath& folder, bool isFolder);
+    static CollectionSession* sessionOf(const QTreeWidgetItem* item);
+    static core::ItemPath pathOf(const QTreeWidgetItem* item);
+    static Kind kindOf(const QTreeWidgetItem* item);
+};
+
+} // namespace mr::ui

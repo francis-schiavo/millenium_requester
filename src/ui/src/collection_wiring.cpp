@@ -1,0 +1,208 @@
+#include "collection_wiring.h"
+
+#include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
+#include "mr/ui/request_editor.h"
+#include "mr/ui/request_tabs.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <algorithm>
+
+namespace mr::ui {
+
+namespace {
+
+bool startsWith(const core::ItemPath& path, const core::ItemPath& prefix) {
+    return path.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), path.begin());
+}
+
+} // namespace
+
+CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
+    : QObject(parent), tabs_(tabs), tree_(tree) {
+    connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
+    connect(tree_, &CollectionTree::closeRequested, this, &CollectionWiring::close);
+    connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
+    connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
+    connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
+        orphans_.remove(editor);
+        if (CollectionSession* session = sessionOf(editor);
+            session != nullptr && session->hasPendingSave()) {
+            session->flush();
+        }
+    });
+}
+
+CollectionWiring::~CollectionWiring() {
+    tabs_->disconnect(this);
+    tree_->disconnect(this);
+    for (const auto& session : sessions_) {
+        session->disconnect(this);
+        tree_->removeSession(session.get());
+    }
+    sessions_.clear();
+}
+
+QString CollectionWiring::key(const QString& dir) {
+    return QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
+}
+
+CollectionSession* CollectionWiring::find(const QString& dir) const {
+    const QString wanted = key(dir);
+    for (const auto& session : sessions_) {
+        if (key(session->directory()) == wanted) {
+            return session.get();
+        }
+    }
+    return nullptr;
+}
+
+CollectionSession* CollectionWiring::sessionOf(RequestEditor* editor) const {
+    const QString dir = tabs_->collectionDirOf(editor);
+    return dir.isEmpty() ? nullptr : find(dir);
+}
+
+std::vector<CollectionSession*> CollectionWiring::sessions() const {
+    std::vector<CollectionSession*> result;
+    result.reserve(sessions_.size());
+    for (const auto& session : sessions_) {
+        result.push_back(session.get());
+    }
+    return result;
+}
+
+CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> owned) {
+    CollectionSession* session = owned.get();
+    sessions_.push_back(std::move(owned));
+    connect(session, &CollectionSession::problem, this, &CollectionWiring::statusMessage);
+    connect(session, &CollectionSession::structureChanged, this,
+            [this, session] { onStructureChanged(session); });
+    connect(session, &CollectionSession::saved, this, [this, session] { onSaved(session); });
+    connect(session, &CollectionSession::itemMoved, this,
+            [this, session](const core::ItemPath& from, const core::ItemPath& to) {
+                onMoved(session, from, to);
+            });
+    connect(session, &CollectionSession::itemRemoved, this,
+            [this, session](const core::ItemPath& path) { onRemoved(session, path); });
+    connect(session, &CollectionSession::requestChangedOnDisk, this,
+            [this, session](const core::ItemPath& path) { onChangedOnDisk(session, path); });
+    tree_->addSession(session);
+    tree_->selectSession(session);
+    if (!session->warnings().isEmpty()) {
+        emit statusMessage(session->warnings().join("; "));
+    }
+    return session;
+}
+
+void CollectionWiring::close(CollectionSession* session) {
+    const auto it =
+        std::ranges::find_if(sessions_, [&](const auto& s) { return s.get() == session; });
+    if (it == sessions_.end()) {
+        return;
+    }
+    session->flush(); // reports a failure through `problem`; the destructor tries again
+    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+        orphans_.remove(editor);
+        tabs_->closeEditor(editor);
+    }
+    tree_->removeSession(session);
+    session->disconnect(this);
+    sessions_.erase(it);
+    emit locationsChanged();
+}
+
+void CollectionWiring::flushAll() {
+    for (const auto& session : sessions_) {
+        session->flush();
+    }
+}
+
+void CollectionWiring::openRequest(CollectionSession* session, const core::ItemPath& path) {
+    if (find(session->directory()) != session) {
+        return;
+    }
+    const core::RequestItem* item = core::findRequest(session->collection(), path);
+    if (item == nullptr) {
+        emit statusMessage("That request no longer exists");
+        return;
+    }
+    tabs_->openItem(key(session->directory()), path, *item);
+    emit locationsChanged();
+}
+
+void CollectionWiring::onEdited(RequestEditor* editor) {
+    CollectionSession* session = sessionOf(editor);
+    if (session == nullptr) {
+        return;
+    }
+    // An orphan's path is unknown to the model: the session ignores the update, the tab keeps
+    // the edits and its marker.
+    session->updateRequest(tabs_->pathOf(editor), editor->item());
+    tabs_->setModified(editor, session->hasPendingSave() || orphans_.contains(editor));
+}
+
+void CollectionWiring::onSaved(CollectionSession* session) {
+    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+        tabs_->setModified(editor, orphans_.contains(editor));
+    }
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): `from` and `to` are the signal order
+void CollectionWiring::onMoved(CollectionSession* session, const core::ItemPath& from,
+                               const core::ItemPath& to) {
+    const QString dir = key(session->directory());
+    for (RequestEditor* editor : tabs_->editorsIn(dir)) {
+        const core::ItemPath path = tabs_->pathOf(editor);
+        if (!startsWith(path, from)) {
+            continue;
+        }
+        core::ItemPath moved = to;
+        moved.insert(moved.end(), path.begin() + static_cast<std::ptrdiff_t>(from.size()),
+                     path.end());
+        tabs_->retarget(dir, path, moved);
+        if (const auto* item = core::findRequest(session->collection(), moved)) {
+            editor->setIdentity(item->slug, item->name);
+        }
+        tabs_->refreshTitle(editor);
+    }
+    emit locationsChanged();
+}
+
+void CollectionWiring::onRemoved(CollectionSession* session, const core::ItemPath& path) {
+    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+        if (startsWith(tabs_->pathOf(editor), path)) {
+            orphans_.remove(editor);
+            tabs_->closeEditor(editor);
+        }
+    }
+    emit locationsChanged();
+}
+
+void CollectionWiring::onChangedOnDisk(CollectionSession* session, const core::ItemPath& path) {
+    RequestEditor* editor = tabs_->editorFor(key(session->directory()), path);
+    if (editor == nullptr || tabs_->isModified(editor)) {
+        return; // a modified tab keeps its edits; the session reported the conflict
+    }
+    if (const auto* item = core::findRequest(session->collection(), path)) {
+        editor->setItem(*item);
+        tabs_->refreshTitle(editor);
+    }
+}
+
+void CollectionWiring::onStructureChanged(CollectionSession* session) {
+    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+        const bool exists =
+            core::findRequest(session->collection(), tabs_->pathOf(editor)) != nullptr;
+        if (!exists && !orphans_.contains(editor)) {
+            orphans_.insert(editor);
+            tabs_->setModified(editor, true);
+            emit statusMessage(QString::fromStdString(editor->item().name) +
+                               " was removed on disk");
+        } else if (exists) {
+            orphans_.remove(editor);
+        }
+    }
+}
+
+} // namespace mr::ui

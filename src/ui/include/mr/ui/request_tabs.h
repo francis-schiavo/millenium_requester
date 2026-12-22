@@ -5,6 +5,7 @@
 #include "mr/core/collection.h"
 
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QTabWidget>
 
@@ -36,6 +37,21 @@ class RequestTabs : public QTabWidget {
     [[nodiscard]] RequestEditor* editorFor(const QString& collectionDir,
                                            const core::ItemPath& path) const;
 
+    /// Every editor opened for `collectionDir`, in no particular order.
+    [[nodiscard]] QList<RequestEditor*> editorsIn(const QString& collectionDir) const;
+
+    /// The collection directory `editor` was opened for; empty for scratch tabs.
+    [[nodiscard]] QString collectionDirOf(RequestEditor* editor) const;
+
+    /// The item path `editor` was opened for; empty for scratch tabs.
+    [[nodiscard]] core::ItemPath pathOf(RequestEditor* editor) const;
+
+    /// True while `editor`'s tab shows the "• " unsaved marker.
+    [[nodiscard]] bool isModified(RequestEditor* editor) const;
+
+    /// Closes the tab of `editor` as if the user had closed it (emits `aboutToClose`).
+    void closeEditor(RequestEditor* editor);
+
     /// Points the tab opened for `from` at `to` (after a rename or move).
     void retarget(const QString& collectionDir, const core::ItemPath& from,
                   const core::ItemPath& to);
@@ -49,6 +65,8 @@ class RequestTabs : public QTabWidget {
   signals:
     /// The current tab changed (nullptr only while the last tab is being replaced).
     void currentEditorChanged(mr::ui::RequestEditor* editor);
+    /// The user edited the request in `editor` (forwarded `RequestEditor::edited`).
+    void edited(mr::ui::RequestEditor* editor);
     /// `editor` is about to be destroyed because its tab was closed.
     void aboutToClose(mr::ui::RequestEditor* editor);
     /// An editor emitted a status message.

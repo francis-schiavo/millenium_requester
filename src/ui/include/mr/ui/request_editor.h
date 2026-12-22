@@ -6,6 +6,7 @@
 
 #include <QString>
 #include <QWidget>
+#include <string>
 
 class QComboBox;
 class QLabel;
@@ -31,6 +32,10 @@ class RequestEditor : public QWidget {
 
     /// Replaces the edited request and clears the response. Does not emit `edited`.
     void setItem(const core::RequestItem& item);
+
+    /// Changes the stored slug and name (after a rename) without touching the widgets or the
+    /// response. Does not emit `edited`.
+    void setIdentity(const std::string& slug, const std::string& name);
 
     /// The stored item with its request fields read back from the widgets; name, slug, scripts
     /// and the body content type are carried through unchanged. Normalisations: method and URL

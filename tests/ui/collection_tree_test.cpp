@@ -1,0 +1,314 @@
+#include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
+#include "mr/ui/main_window.h"
+#include "mr/ui/request_editor.h"
+#include "mr/ui/request_tabs.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTreeWidget>
+#include <filesystem>
+#include <gtest/gtest.h>
+#include <mr/storage/store.h>
+#include <qt_wait.h>
+
+namespace {
+
+namespace core = mr::core;
+using mr::ui::CollectionSession;
+using Tree = mr::ui::CollectionTree;
+using mr::ui::MainWindow;
+using mr::ui::RequestEditor;
+using mr::ui::RequestTabs;
+
+QString readText(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QString::fromUtf8(f.readAll());
+}
+
+void writeText(const QString& path, const QString& text) {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate)) << path.toStdString();
+    f.write(text.toUtf8());
+}
+
+QStringList childTexts(const QTreeWidgetItem* item) {
+    QStringList texts;
+    for (int i = 0; i < item->childCount(); ++i) {
+        texts << item->child(i)->text(0);
+    }
+    return texts;
+}
+
+QStringList tabTexts(const RequestTabs* tabs) {
+    QStringList texts;
+    for (int i = 0; i < tabs->count(); ++i) {
+        texts << tabs->tabText(i);
+    }
+    return texts;
+}
+
+/// A window with collection "Petstore" (folder "petstore") holding folder "pets" with
+/// "List pets" (GET /list), "Create pet" (POST) and "Delete pet" (DELETE).
+class CollectionTree : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(tmp.isValid());
+        dir = tmp.path() + "/petstore";
+        window.show();
+        session = window.createCollection(dir, "Petstore");
+        ASSERT_NE(session, nullptr);
+        tree = window.findChild<Tree*>("collectionTree");
+        ASSERT_NE(tree, nullptr);
+        tabs = window.findChild<RequestTabs*>("requestTabs");
+        ASSERT_NE(tabs, nullptr);
+        const auto folder = session->addFolder({}, "pets");
+        ASSERT_TRUE(folder.has_value());
+        listPets = add("List pets", "GET", "http://127.0.0.1/list");
+        createPet = add("Create pet", "POST", "http://127.0.0.1/create");
+        deletePet = add("Delete pet", "DELETE", "http://127.0.0.1/delete");
+        ASSERT_TRUE(session->flush());
+        tree->expandAll();
+    }
+
+    core::ItemPath add(const QString& name, const std::string& method, const std::string& url) {
+        const auto path = session->addRequest({"pets"}, name);
+        EXPECT_TRUE(path.has_value());
+        if (!path) {
+            return {};
+        }
+        core::RequestItem item = *core::findRequest(session->collection(), *path);
+        item.request.method = method;
+        item.request.url = url;
+        session->updateRequest(*path, item);
+        return *path;
+    }
+
+    [[nodiscard]] QString file(const QString& rel) const { return dir + "/" + rel; }
+
+    /// Clicks the tree row of `path` in `session`.
+    void click(const core::ItemPath& path) {
+        QTreeWidgetItem* item = tree->itemFor(session, path);
+        ASSERT_NE(item, nullptr);
+        tree->scrollToItem(item);
+        const QRect rect = tree->visualItemRect(item);
+        ASSERT_TRUE(rect.isValid());
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, rect.center());
+    }
+
+    static QLineEdit* urlEdit(RequestEditor* editor) {
+        return editor == nullptr ? nullptr : editor->findChild<QLineEdit*>("urlEdit");
+    }
+
+    QTemporaryDir tmp;
+    QString dir;
+    MainWindow window;
+    CollectionSession* session = nullptr;
+    Tree* tree = nullptr;
+    RequestTabs* tabs = nullptr;
+    core::ItemPath listPets;
+    core::ItemPath createPet;
+    core::ItemPath deletePet;
+};
+
+} // namespace
+
+TEST_F(CollectionTree, ShowsCollectionInDisplayOrder) {
+    ASSERT_EQ(tree->topLevelItemCount(), 1);
+    const QTreeWidgetItem* root = tree->topLevelItem(0);
+    EXPECT_EQ(root->text(0), "Petstore");
+    EXPECT_EQ(childTexts(root), QStringList{"pets"});
+    EXPECT_EQ(childTexts(root->child(0)),
+              (QStringList{"GET List pets", "POST Create pet", "DEL Delete pet"}));
+}
+
+TEST_F(CollectionTree, ClickingRequestOpensTab) {
+    const int before = tabs->count();
+    click(listPets);
+    ASSERT_EQ(tabs->count(), before + 1);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "GET List pets");
+    QLineEdit* url = urlEdit(tabs->currentEditor());
+    ASSERT_NE(url, nullptr);
+    EXPECT_EQ(url->text(), "http://127.0.0.1/list");
+}
+
+TEST_F(CollectionTree, ClickingAgainFocusesSameTab) {
+    click(listPets);
+    RequestEditor* first = tabs->currentEditor();
+    click(createPet);
+    EXPECT_NE(tabs->currentEditor(), first);
+    const int count = tabs->count();
+    click(listPets);
+    EXPECT_EQ(tabs->count(), count);
+    EXPECT_EQ(tabs->currentEditor(), first);
+}
+
+TEST_F(CollectionTree, EditingInTabAutosavesToDisk) {
+    click(listPets);
+    QLineEdit* url = urlEdit(tabs->currentEditor());
+    ASSERT_NE(url, nullptr);
+    QTest::keyClicks(url, "/typed");
+    EXPECT_TRUE(tabs->tabText(tabs->currentIndex()).startsWith("• "));
+    const QString path = file("pets/list-pets.request.yaml");
+    ASSERT_TRUE(waitForContains([&] { return readText(path); }, "/list/typed"));
+    ASSERT_TRUE(waitFor([&] { return tabs->tabText(tabs->currentIndex()) == "GET List pets"; },
+                        [&] { return tabs->tabText(tabs->currentIndex()); }));
+}
+
+TEST_F(CollectionTree, RenameUpdatesTreeAndTab) {
+    click(listPets);
+    RequestEditor* editor = tabs->currentEditor();
+    const auto renamed = tree->renameItem(session, listPets, "All pets");
+    ASSERT_TRUE(renamed.has_value());
+    const core::ItemPath expected{"pets", "all-pets"};
+    EXPECT_EQ(*renamed, expected);
+    QTreeWidgetItem* item = tree->itemFor(session, expected);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->text(0), "GET All pets");
+    EXPECT_EQ(tree->itemFor(session, listPets), nullptr);
+    EXPECT_EQ(tabs->editorFor(tabs->collectionDirOf(editor), expected), editor);
+    EXPECT_EQ(tabs->tabText(tabs->indexOf(editor)), "GET All pets");
+
+    QTest::keyClicks(urlEdit(editor), "/renamed");
+    ASSERT_TRUE(waitForContains([&] { return readText(file("pets/all-pets.request.yaml")); },
+                                "/list/renamed"));
+    EXPECT_FALSE(QFile::exists(file("pets/list-pets.request.yaml")));
+}
+
+TEST_F(CollectionTree, RenameFolderRetargetsOpenTabs) {
+    click(listPets);
+    RequestEditor* editor = tabs->currentEditor();
+    ASSERT_TRUE(tree->renameItem(session, {"pets"}, "Animals").has_value());
+    const core::ItemPath expected{"animals", "list-pets"};
+    EXPECT_EQ(tabs->pathOf(editor), expected);
+    QTest::keyClicks(urlEdit(editor), "/moved");
+    ASSERT_TRUE(waitForContains([&] { return readText(file("animals/list-pets.request.yaml")); },
+                                "/list/moved"));
+}
+
+TEST_F(CollectionTree, DeleteClosesTab) {
+    click(listPets);
+    click(createPet);
+    const QString dirKey = tabs->collectionDirOf(tabs->currentEditor());
+    const int count = tabs->count();
+    ASSERT_TRUE(tree->deleteItem(session, listPets));
+    EXPECT_EQ(tabs->count(), count - 1);
+    EXPECT_EQ(tabs->editorFor(dirKey, listPets), nullptr);
+    EXPECT_NE(tabs->editorFor(dirKey, createPet), nullptr);
+    EXPECT_EQ(tree->itemFor(session, listPets), nullptr);
+    EXPECT_FALSE(QFile::exists(file("pets/list-pets.request.yaml")));
+}
+
+TEST_F(CollectionTree, ExternalChangeUpdatesUnmodifiedTab) {
+    click(listPets);
+    QLineEdit* url = urlEdit(tabs->currentEditor());
+    ASSERT_NE(url, nullptr);
+    const QString path = file("pets/list-pets.request.yaml");
+    QString text = readText(path);
+    ASSERT_TRUE(text.contains("http://127.0.0.1/list"));
+    text.replace("http://127.0.0.1/list", "http://127.0.0.1/external");
+    writeText(path, text);
+    ASSERT_TRUE(waitFor([&] { return url->text() == "http://127.0.0.1/external"; },
+                        [&] { return url->text(); }));
+    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).startsWith("• "));
+}
+
+TEST_F(CollectionTree, TitleAndFileLabelFollowCurrentTab) {
+    FIND(fileLabel, QLabel, window, "fileLabel");
+    EXPECT_EQ(window.windowTitle(), "Millenium Requester");
+    click(listPets);
+    EXPECT_EQ(window.windowTitle(), "Millenium Requester - [Petstore]");
+    EXPECT_EQ(fileLabel->text(), "petstore/pets/list-pets");
+    tabs->setCurrentIndex(0); // the scratch tab
+    EXPECT_EQ(window.windowTitle(), "Millenium Requester");
+    EXPECT_EQ(fileLabel->text(), "");
+}
+
+TEST_F(CollectionTree, CloseCollectionClosesTabsAndFlushes) {
+    click(listPets);
+    QTest::keyClicks(urlEdit(tabs->currentEditor()), "/flushed");
+    window.closeCollection(session);
+    session = nullptr;
+    EXPECT_EQ(tree->topLevelItemCount(), 0);
+    EXPECT_EQ(tabTexts(tabs), QStringList{"GET Untitled"});
+    EXPECT_TRUE(readText(file("pets/list-pets.request.yaml")).contains("/list/flushed"));
+}
+
+TEST_F(CollectionTree, OpeningSameDirectoryAgainSelectsIt) {
+    EXPECT_EQ(window.openCollection(dir + "/"), session);
+    EXPECT_EQ(tree->topLevelItemCount(), 1);
+}
+
+TEST_F(CollectionTree, ThousandRequestTreeBuildsQuickly) {
+    QTemporaryDir bigTmp;
+    ASSERT_TRUE(bigTmp.isValid());
+    core::Collection c;
+    c.name = "Big";
+    for (int f = 0; f < 10; ++f) {
+        core::Folder folder;
+        folder.slug = "folder-" + std::to_string(f);
+        folder.name = "Folder " + std::to_string(f);
+        for (int r = 0; r < 100; ++r) {
+            core::RequestItem item;
+            item.slug = "request-" + std::to_string(r);
+            item.name = "Request " + std::to_string(r);
+            item.request.method = r % 2 == 0 ? "GET" : "DELETE";
+            item.request.url = "http://127.0.0.1/" + std::to_string(r);
+            folder.requests.push_back(item);
+        }
+        c.root.folders.push_back(folder);
+    }
+    const QString bigDir = bigTmp.path() + "/big";
+    const std::filesystem::path bigPath = bigDir.toStdU16String();
+    ASSERT_TRUE(mr::storage::createCollection(bigPath, "Big").ok);
+    ASSERT_TRUE(mr::storage::saveCollection(bigPath, c).ok);
+    QString error;
+    auto big = CollectionSession::open(bigDir, error);
+    ASSERT_NE(big, nullptr) << error.toStdString();
+
+    Tree bigTree;
+    QElapsedTimer timer;
+    timer.start();
+    bigTree.addSession(big.get());
+    const qint64 elapsed = timer.elapsed();
+#ifdef NDEBUG
+    constexpr qint64 kLimitMs = 300;
+#else
+    constexpr qint64 kLimitMs = 1500;
+#endif
+    EXPECT_LT(elapsed, kLimitMs);
+    ASSERT_EQ(bigTree.topLevelItemCount(), 1);
+    int requests = 0;
+    for (int i = 0; i < bigTree.topLevelItem(0)->childCount(); ++i) {
+        requests += bigTree.topLevelItem(0)->child(i)->childCount();
+    }
+    EXPECT_EQ(requests, 1000);
+}
+
+TEST_F(CollectionTree, RequestRemovedOnDiskKeepsTabOpen) {
+    click(createPet);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    ASSERT_TRUE(QFile::remove(file("pets/create-pet.request.yaml")));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Create pet was removed on disk"));
+    EXPECT_EQ(tabs->indexOf(editor), tabs->currentIndex());
+    EXPECT_TRUE(tabs->isModified(editor));
+    EXPECT_EQ(tree->itemFor(session, createPet), nullptr);
+    QTest::keyClicks(urlEdit(editor), "/still"); // must not crash or recreate the file
+    EXPECT_EQ(urlEdit(editor)->text(), "http://127.0.0.1/create/still");
+}
+
+TEST_F(CollectionTree, EnterOnRequestOpensTab) {
+    QTreeWidgetItem* item = tree->itemFor(session, deletePet);
+    ASSERT_NE(item, nullptr);
+    tree->setCurrentItem(item);
+    QTest::keyClick(tree, Qt::Key_Return);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "DELETE Delete pet");
+}
