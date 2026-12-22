@@ -73,8 +73,8 @@ class AppStateTest : public ::testing::Test {
 } // namespace
 
 TEST_F(AppStateTest, SaveLoadRoundTrip) {
-    QSettings settings(iniPath, QSettings::IniFormat);
-    AppState state(settings);
+    QSettings ini(iniPath, QSettings::IniFormat);
+    AppState state(ini);
     SavedState saved;
     saved.collections = {"/a/b", "/c|d"};
     saved.tabs = {{"/a/b", "pets/list-pets"}, {"/c|d", "x"}};
