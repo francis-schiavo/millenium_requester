@@ -441,42 +441,64 @@ std::string stemOf(const std::string& name, std::initializer_list<std::string_vi
     return {};
 }
 
-/// Deletes what the loader would take in from `dir` (whose folder.yaml parses): folder.yaml,
-/// the requests it reads and their scripts, and sub-folders under the same rule. Everything
-/// else (files that do not parse, stray scripts, notes, plain directories, symlinks) is kept
-/// and listed; each directory is removed only if it ends up empty.
-void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
+/// What `removeFolderTree` will do, decided before anything is deleted.
+struct RemovalPlan {
+    std::vector<fs::path> files;   ///< Files to delete.
+    std::vector<fs::path> dirs;    ///< Directories to remove if empty, deepest first.
+    std::vector<fs::path> skipped; ///< Entries kept.
+};
+
+/// Classifies everything below `dir` (whose folder.yaml parses) without touching the disk:
+/// folder.yaml, the requests the loader takes in with their scripts, and sub-folders under the
+/// same rule are ours; everything else (files that do not parse, stray scripts, notes, plain
+/// directories, symlinks) is kept. Deciding first keeps the result independent of the order
+/// in which the file system lists entries.
+void planRemoval(const fs::path& dir, RemovalPlan& plan) {
     const auto folderDirs = folderDirsOf(dir);
-    std::vector<fs::directory_entry> all;
+    std::vector<fs::path> all;
     {
         std::error_code ec;
         fs::directory_iterator it(dir, ec);
         for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
-            all.push_back(*it);
+            all.push_back(it->path());
         }
     }
-    for (const auto& entry : all) {
-        const auto& path = entry.path();
+    std::ranges::sort(all);
+    for (const auto& path : all) {
         const auto name = utf8(path.filename());
         const bool plainFile = !isSymlink(path) && isRegularFile(path);
         const bool plainDir = !isSymlink(path) && isDirectory(path);
-        // folder.yaml (it parses: the caller checked), and the requests we load with their
-        // scripts are ours.
         const bool ours =
             plainFile && (name == "folder.yaml" ||
                           isOurRequest(dir, stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix}),
                                        folderDirs));
         if (plainDir && isRegularFile(path / "folder.yaml") && hasReadableFolderYaml(path)) {
-            removeFolderTree(ctx, path);
+            planRemoval(path, plan);
         } else if (ours) {
-            removeFile(ctx, path);
+            plan.files.push_back(path);
         } else {
-            markSkipped(ctx, path);
+            plan.skipped.push_back(path);
         }
     }
-    std::error_code emptyEc;
-    if (fs::is_empty(dir, emptyEc) && !emptyEc) {
-        fs::remove(dir, emptyEc);
+    plan.dirs.push_back(dir); // after its sub-directories: deepest first
+}
+
+/// Deletes what the loader would take in from `dir` (see `planRemoval`); keeps and lists the
+/// rest. Each directory is removed only if it ends up empty.
+void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
+    RemovalPlan plan;
+    planRemoval(dir, plan);
+    for (const auto& path : plan.skipped) {
+        markSkipped(ctx, path);
+    }
+    for (const auto& file : plan.files) {
+        removeFile(ctx, file);
+    }
+    for (const auto& d : plan.dirs) {
+        std::error_code emptyEc;
+        if (fs::is_empty(d, emptyEc) && !emptyEc) {
+            fs::remove(d, emptyEc);
+        }
     }
 }
 

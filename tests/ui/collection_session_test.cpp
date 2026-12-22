@@ -574,7 +574,8 @@ TEST_F(CollectionSession, RenameFolderKeepsUnreadableAndUnknownFiles) {
     EXPECT_TRUE(readText(file("animals/list.request.yaml")).contains("/pending"));
     EXPECT_TRUE(readText(file("collection.yaml")).contains("animals"));
     EXPECT_FALSE(session->hasPendingSave());
-    // A case-only rename of a hand-named folder keeps everything too.
+    // A case-only rename of a hand-named folder keeps everything too. (Renaming the watched
+    // "animals" from here works on Windows: "sub" is not loaded, so nothing below it is watched.)
     ASSERT_TRUE(QDir(dir).rename("animals", "Zoo"));
     ASSERT_TRUE(
         waitFor([this] { return core::findFolder(session->collection(), {"Zoo"}) != nullptr; },
@@ -665,6 +666,8 @@ TEST_F(CollectionSession, RestoreRequestExactPathReappearedUpdates) {
 }
 
 TEST_F(CollectionSession, GoneSessionResumesWhenFolderReturns) {
+    // Renaming the watched directory works on Windows too: no sub-directory of it is watched
+    // (a handle open below a directory would make the rename fail).
     ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
     ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
     editUrl(listPets, "http://127.0.0.1/while-gone");
@@ -696,6 +699,8 @@ TEST_F(CollectionSession, GoneSessionResumesOnFlush) {
 }
 
 TEST_F(CollectionSession, UnsavedRequestNamesListsStuckEdits) {
+    // Renaming the watched directory works on Windows too: no sub-directory of it is watched
+    // (a handle open below a directory would make the rename fail).
     ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
     ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
     editUrl(listPets, "http://127.0.0.1/stuck");

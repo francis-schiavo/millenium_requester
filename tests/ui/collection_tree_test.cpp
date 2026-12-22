@@ -528,12 +528,17 @@ TEST_F(CollectionTree, UnsavedEditsReportListsStuckEdits) {
     RequestEditor* editor = tabs->currentEditor();
     FIND(message, QLabel, window, "statusMessage");
     EXPECT_TRUE(window.unsavedEditsReport().isEmpty());
-    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    // The collection goes away by losing collection.yaml (as `git checkout` of a branch without
+    // it does). Renaming the directory would fail on Windows: the watcher holds handles on its
+    // sub-folder "pets", and a directory with open handles below it cannot be renamed.
+    const QString yaml = readText(file("collection.yaml"));
+    ASSERT_TRUE(QFile::remove(file("collection.yaml")));
     ASSERT_TRUE(waitForContains([&] { return message->text(); }, "no longer available"));
     QTest::keyClicks(urlEdit(editor), "/stuck");
     EXPECT_EQ(window.unsavedEditsReport(), QStringList{"Create pet"});
     EXPECT_EQ(window.unsavedEditsReport(session), QStringList{"Create pet"});
-    ASSERT_TRUE(QDir().rename(dir + "-away", dir));
+    EXPECT_FALSE(readText(file("pets/create-pet.request.yaml")).contains("/create/stuck"));
+    writeText(file("collection.yaml"), yaml);
     ASSERT_TRUE(waitForContains([&] { return message->text(); }, "is back; your edits were saved"));
     EXPECT_TRUE(window.unsavedEditsReport().isEmpty());
     EXPECT_TRUE(readText(file("pets/create-pet.request.yaml")).contains("/create/stuck"));
