@@ -249,7 +249,7 @@ of higher ones:
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `core` | Data model: Collection, Folder, Request, Environment, Variable, Response; variable resolution | (std only) |
+| `core` | Data model: Collection, Folder, Request, Environment, Variable, Response; variable resolution | std, nlohmann/json (header-only) |
 | `storage` | Read/write collections as YAML + JS files; watch for external changes; history and settings persistence | core, yaml-cpp |
 | `http` | Execute requests with libcurl on worker threads; timings, cookies, TLS, proxies; cancel | core, libcurl |
 | `scripting` | QuickJS-ng sandbox, the `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
@@ -257,7 +257,7 @@ of higher ones:
 | `ui` | Qt Widgets: main window, dialogs, editors, skins | all above, Qt 6, KSyntaxHighlighting |
 | `app` | `main()`, wiring, command-line args | ui |
 
-`core` through `openapi` contain no Qt so they stay testable and reusable
+`core` through `openapi` contain no Qt (core uses nlohmann/json for order-preserving JSON formatting) so they stay testable and reusable
 (e.g. a future CLI runner). The UI talks to them through a thin controller
 layer and Qt signals.
 
