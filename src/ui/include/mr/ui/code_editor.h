@@ -1,0 +1,55 @@
+/// @file
+/// Read/write text editor with a line-number gutter and optional syntax highlighting.
+#pragma once
+
+#include <QPlainTextEdit>
+#include <QString>
+
+namespace KSyntaxHighlighting {
+class SyntaxHighlighter;
+}
+
+namespace mr::ui {
+
+/// Plain-text editor with a grey line-number gutter, a monospace font and syntax highlighting
+/// through KSyntaxHighlighting. Highlighting is switched off for content larger than
+/// `mr::core::kMaxPrettyPrintBytes` so huge bodies stay responsive.
+class CodeEditor : public QPlainTextEdit {
+    Q_OBJECT
+  public:
+    /// Creates an empty editor with no language selected.
+    explicit CodeEditor(QWidget* parent = nullptr);
+    ~CodeEditor() override;
+
+    /// Selects the syntax definition by name (for example "JSON"). An unknown name leaves the
+    /// editor without highlighting.
+    void setLanguage(const QString& definitionName);
+
+    /// Replaces the whole content. Highlighting is disabled while the UTF-8 size of `text`
+    /// exceeds `mr::core::kMaxPrettyPrintBytes`, and enabled again for smaller content.
+    void setContent(const QString& text);
+
+    /// True when a highlighter with a valid syntax definition is currently active.
+    [[nodiscard]] bool isHighlighting() const;
+
+    /// Width in pixels the line-number gutter needs for the current line count.
+    [[nodiscard]] int lineNumberAreaWidth() const;
+
+  protected:
+    /// Keeps the gutter aligned with the viewport.
+    void resizeEvent(QResizeEvent* event) override;
+
+  private:
+    class LineNumberArea;
+    void updateGutterWidth();
+    void updateGutter(const QRect& rect, int dy);
+    void paintGutter(QPaintEvent* event);
+    void applyHighlighting(bool allowed);
+
+    LineNumberArea* gutter_;
+    KSyntaxHighlighting::SyntaxHighlighter* highlighter_;
+    bool hasDefinition_ = false;
+    bool tooLarge_ = false;
+};
+
+} // namespace mr::ui
