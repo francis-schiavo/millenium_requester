@@ -10,6 +10,7 @@ using namespace mr::core;
 
 namespace {
 
+#ifdef __linux__
 std::vector<std::string> splitNul(const std::string& text) {
     std::vector<std::string> parts;
     std::string current;
@@ -23,6 +24,7 @@ std::vector<std::string> splitNul(const std::string& text) {
     }
     return parts;
 }
+#endif
 
 /// Runs `command` through /bin/sh with `curl` replaced by `printf '%s\0'` and returns the
 /// arguments curl would receive. False when not on Linux.

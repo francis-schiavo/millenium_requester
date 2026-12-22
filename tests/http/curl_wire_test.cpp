@@ -14,6 +14,7 @@ namespace {
 using mr::core::BodyKind;
 using mr::core::Request;
 
+#ifdef __linux__
 /// Runs `command` in /bin/sh and returns true when it exits with status 0.
 bool runShell(const std::string& command) {
     std::string escaped;
@@ -29,6 +30,7 @@ bool runShell(const std::string& command) {
     }
     return pclose(pipe) == 0;
 }
+#endif
 
 } // namespace
 
