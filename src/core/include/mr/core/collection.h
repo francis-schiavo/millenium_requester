@@ -1,0 +1,80 @@
+#pragma once
+
+#include <mr/core/model.h>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mr::core {
+
+/// A saved request with its file-system slug and optional scripts.
+struct RequestItem {
+    std::string slug;
+    std::string name;
+    Request request;
+    std::string preRequestScript;
+    std::string testScript;
+    bool operator==(const RequestItem&) const = default;
+};
+
+/// A folder of requests and sub-folders. `order` lists child slugs (folders and
+/// requests mixed) in display order.
+struct Folder {
+    std::string slug;
+    std::string name;
+    std::vector<Folder> folders;
+    std::vector<RequestItem> requests;
+    std::vector<std::string> order;
+    bool operator==(const Folder&) const = default;
+};
+
+/// A collection: a name and a root folder (root slug is empty, root name unused).
+struct Collection {
+    std::string name;
+    Folder root;
+    bool operator==(const Collection&) const = default;
+};
+
+/// Child slugs from the root; empty means the root.
+using ItemPath = std::vector<std::string>;
+
+/// Turns a display name into a file-safe slug (lower-case ASCII letters and digits
+/// separated by single dashes, at most 60 characters, never empty, never a
+/// Windows reserved name).
+std::string slugify(std::string_view name);
+
+/// Slug for `name` that no folder or request in `parent` uses yet (`-2`, `-3`, ...).
+std::string uniqueSlug(const Folder& parent, std::string_view name);
+
+/// Child slugs of `folder` in display order: those of `order` that exist, then the
+/// remaining ones sorted by name (case-insensitive), folders before requests.
+std::vector<std::string> displayOrder(const Folder& folder);
+
+/// Finds the folder at `folderPath`; nullptr if absent.
+Folder* findFolder(Collection& c, const ItemPath& folderPath);
+/// Finds the folder at `folderPath`; nullptr if absent.
+const Folder* findFolder(const Collection& c, const ItemPath& folderPath);
+
+/// Finds the request at `path`; nullptr if absent.
+RequestItem* findRequest(Collection& c, const ItemPath& path);
+/// Finds the request at `path`; nullptr if absent.
+const RequestItem* findRequest(const Collection& c, const ItemPath& path);
+
+/// Adds a request named `name` to the folder; returns its path or nullopt if the folder is missing.
+std::optional<ItemPath> addRequest(Collection& c, const ItemPath& folderPath, std::string name,
+                                   Request request);
+
+/// Adds an empty folder named `name`; returns its path or nullopt if the parent is missing.
+std::optional<ItemPath> addFolder(Collection& c, const ItemPath& parentPath, std::string name);
+
+/// Renames a folder or request, giving it a new unique slug and keeping its place in `order`.
+std::optional<ItemPath> renameItem(Collection& c, const ItemPath& path, std::string newName);
+
+/// Copies a request (name + " copy") right after the original; returns the copy's path.
+std::optional<ItemPath> duplicateRequest(Collection& c, const ItemPath& path);
+
+/// Removes a folder or request (and its `order` entry); false if the path does not exist.
+bool removeItem(Collection& c, const ItemPath& path);
+
+} // namespace mr::core
