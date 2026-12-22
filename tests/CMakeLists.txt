@@ -8,7 +8,7 @@ add_executable(mr_core_tests core/variables_test.cpp core/json_format_test.cpp)
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests)
 
-add_executable(mr_http_tests http/smoke_test.cpp)
+add_executable(mr_http_tests http/client_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
 gtest_discover_tests(mr_http_tests)
 

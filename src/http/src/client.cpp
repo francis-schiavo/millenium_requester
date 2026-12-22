@@ -1,0 +1,317 @@
+#include "mr/http/client.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <curl/curl.h>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace mr::http {
+
+namespace {
+
+struct EasyDeleter {
+    void operator()(CURL* h) const noexcept { curl_easy_cleanup(h); }
+};
+struct ListDeleter {
+    void operator()(curl_slist* l) const noexcept { curl_slist_free_all(l); }
+};
+struct UrlDeleter {
+    void operator()(CURLU* u) const noexcept { curl_url_cleanup(u); }
+};
+struct CurlStringDeleter {
+    void operator()(char* s) const noexcept { curl_free(s); }
+};
+
+/// State written by libcurl callbacks during one transfer.
+struct Transfer {
+    const CancelToken* cancel = nullptr;
+    std::string body;
+    std::string reason;
+    std::vector<core::Header> headers;
+};
+
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())) != 0) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())) != 0) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
+bool equalsIgnoreCase(std::string_view a, std::string_view b) {
+    return std::ranges::equal(a, b, [](char x, char y) {
+        return std::tolower(static_cast<unsigned char>(x)) ==
+               std::tolower(static_cast<unsigned char>(y));
+    });
+}
+
+size_t onBody(char* data, size_t size, size_t count, void* user) {
+    auto* t = static_cast<Transfer*>(user);
+    t->body.append(data, size * count);
+    return size * count;
+}
+
+size_t onHeader(char* data, size_t size, size_t count, void* user) {
+    auto* t = static_cast<Transfer*>(user);
+    const std::string_view line = trim(std::string_view(data, size * count));
+    if (line.starts_with("HTTP/")) {
+        // A new status line (redirect hop, 100-continue): keep only the final response.
+        t->headers.clear();
+        t->reason.clear();
+        const auto firstSpace = line.find(' ');
+        if (firstSpace != std::string_view::npos) {
+            const auto secondSpace = line.find(' ', firstSpace + 1);
+            if (secondSpace != std::string_view::npos) {
+                t->reason = std::string(trim(line.substr(secondSpace + 1)));
+            }
+        }
+    } else if (const auto colon = line.find(':'); colon != std::string_view::npos && colon > 0) {
+        t->headers.push_back({std::string(trim(line.substr(0, colon))),
+                              std::string(trim(line.substr(colon + 1))), true});
+    }
+    return size * count;
+}
+
+int onProgress(void* user, curl_off_t /*dlTotal*/, curl_off_t /*dlNow*/, curl_off_t /*ulTotal*/,
+               curl_off_t /*ulNow*/) {
+    const auto* t = static_cast<Transfer*>(user);
+    return t->cancel->isCancelled() ? 1 : 0;
+}
+
+void initCurlOnce() {
+    static std::once_flag flag;
+    std::call_once(flag, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
+}
+
+std::string withScheme(const std::string& url) {
+    const auto trimmed = std::string(trim(url));
+    return trimmed.find("://") == std::string::npos ? "http://" + trimmed : trimmed;
+}
+
+/// "host:port" of `url` for error messages, falling back to the URL itself.
+std::string hostOf(const std::string& url) {
+    const std::unique_ptr<CURLU, UrlDeleter> u(curl_url());
+    if (!u ||
+        curl_url_set(u.get(), CURLUPART_URL, url.c_str(), CURLU_DEFAULT_SCHEME) != CURLUE_OK) {
+        return url;
+    }
+    char* host = nullptr;
+    char* port = nullptr;
+    curl_url_get(u.get(), CURLUPART_HOST, &host, 0);
+    curl_url_get(u.get(), CURLUPART_PORT, &port, CURLU_DEFAULT_PORT);
+    const std::unique_ptr<char, CurlStringDeleter> hostGuard(host);
+    const std::unique_ptr<char, CurlStringDeleter> portGuard(port);
+    if (host == nullptr) {
+        return url;
+    }
+    return port != nullptr ? std::string(host) + ":" + port : std::string(host);
+}
+
+ErrorKind classify(CURLcode code) {
+    switch (code) {
+    case CURLE_OK:
+        return ErrorKind::None;
+    case CURLE_ABORTED_BY_CALLBACK:
+        return ErrorKind::Cancelled;
+    case CURLE_OPERATION_TIMEDOUT:
+        return ErrorKind::Timeout;
+    case CURLE_COULDNT_RESOLVE_HOST:
+    case CURLE_COULDNT_RESOLVE_PROXY:
+        return ErrorKind::Resolve;
+    case CURLE_COULDNT_CONNECT:
+        return ErrorKind::Connect;
+    case CURLE_URL_MALFORMAT:
+    case CURLE_UNSUPPORTED_PROTOCOL:
+    case CURLE_BAD_FUNCTION_ARGUMENT:
+        return ErrorKind::InvalidUrl;
+    case CURLE_SSL_CONNECT_ERROR:
+    case CURLE_PEER_FAILED_VERIFICATION:
+    case CURLE_SSL_CERTPROBLEM:
+    case CURLE_SSL_CACERT_BADFILE:
+    case CURLE_SSL_CIPHER:
+    case CURLE_SSL_ISSUER_ERROR:
+        return ErrorKind::Tls;
+    default:
+        return ErrorKind::Other;
+    }
+}
+
+std::string describe(ErrorKind kind, CURLcode code, const std::string& host, const char* detail) {
+    std::string curlText =
+        (detail != nullptr && *detail != '\0') ? detail : curl_easy_strerror(code);
+    switch (kind) {
+    case ErrorKind::Cancelled:
+        return "Request cancelled";
+    case ErrorKind::Timeout:
+        return "Request to " + host + " timed out: " + curlText;
+    case ErrorKind::Resolve:
+        return "Could not resolve host " + host + ": " + curlText;
+    case ErrorKind::Connect:
+        return "Could not connect to " + host + ": " + curlText;
+    case ErrorKind::Tls:
+        return "TLS error talking to " + host + ": " + curlText;
+    case ErrorKind::InvalidUrl:
+        return "Invalid URL: " + curlText;
+    default:
+        return curlText;
+    }
+}
+
+bool hasHeader(const core::Request& request, std::string_view name) {
+    return std::ranges::any_of(request.headers, [&](const core::Header& h) {
+        return h.enabled && equalsIgnoreCase(h.name, name);
+    });
+}
+std::chrono::microseconds timeInfo(CURL* h, CURLINFO info) {
+    curl_off_t v = 0;
+    curl_easy_getinfo(h, info, &v);
+    return std::chrono::microseconds(v);
+}
+
+core::Timings readTimings(CURL* h) {
+    const auto lookup = timeInfo(h, CURLINFO_NAMELOOKUP_TIME_T);
+    const auto connect = timeInfo(h, CURLINFO_CONNECT_TIME_T);
+    const auto appConnect = timeInfo(h, CURLINFO_APPCONNECT_TIME_T);
+    core::Timings t;
+    t.dns = lookup;
+    t.connect = std::max(connect - lookup, std::chrono::microseconds{0});
+    t.tls = appConnect > connect ? appConnect - connect : std::chrono::microseconds{0};
+    t.firstByte = timeInfo(h, CURLINFO_STARTTRANSFER_TIME_T);
+    t.total = timeInfo(h, CURLINFO_TOTAL_TIME_T);
+    return t;
+}
+
+/// Runs the transfer on the multi interface so cancellation is noticed within ~20 ms
+/// (`curl_easy_perform` only checks progress about once per second while idle).
+CURLcode perform(CURL* easy, const CancelToken& cancel) {
+    struct MultiDeleter {
+        void operator()(CURLM* m) const noexcept { curl_multi_cleanup(m); }
+    };
+    const std::unique_ptr<CURLM, MultiDeleter> multi(curl_multi_init());
+    if (!multi || curl_multi_add_handle(multi.get(), easy) != CURLM_OK) {
+        return CURLE_FAILED_INIT;
+    }
+    CURLcode result = CURLE_OK;
+    int running = 1;
+    while (running > 0) {
+        if (cancel.isCancelled()) {
+            result = CURLE_ABORTED_BY_CALLBACK;
+            break;
+        }
+        if (curl_multi_perform(multi.get(), &running) != CURLM_OK) {
+            result = CURLE_RECV_ERROR;
+            break;
+        }
+        if (running > 0) {
+            curl_multi_poll(multi.get(), nullptr, 0, 20, nullptr);
+        }
+    }
+    if (result == CURLE_OK) {
+        int queued = 0;
+        while (const CURLMsg* msg = curl_multi_info_read(multi.get(), &queued)) {
+            if (msg->msg == CURLMSG_DONE && msg->easy_handle == easy) {
+                result = msg->data.result;
+            }
+        }
+    }
+    curl_multi_remove_handle(multi.get(), easy);
+    return result;
+}
+
+} // namespace
+
+SendResult send(const core::Request& request, const SendOptions& options,
+                const CancelToken& cancel) {
+    initCurlOnce();
+    const std::unique_ptr<CURL, EasyDeleter> easy(curl_easy_init());
+    if (!easy) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message = "Could not initialise libcurl"};
+    }
+    CURL* h = easy.get();
+    Transfer transfer;
+    transfer.cancel = &cancel;
+    std::array<char, CURL_ERROR_SIZE> errorBuffer{};
+
+    const std::string url = withScheme(request.url);
+    curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(h, CURLOPT_ERRORBUFFER, errorBuffer.data());
+    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, options.followRedirects ? 1L : 0L);
+    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(options.timeout.count()));
+    curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, options.verifyTls ? 1L : 0L);
+    curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, options.verifyTls ? 2L : 0L);
+    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, onBody);
+    curl_easy_setopt(h, CURLOPT_WRITEDATA, &transfer);
+    curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, onHeader);
+    curl_easy_setopt(h, CURLOPT_HEADERDATA, &transfer);
+    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
+    curl_easy_setopt(h, CURLOPT_XFERINFODATA, &transfer);
+
+    if (request.method == "HEAD") {
+        curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
+    } else if (request.method != "GET") {
+        curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, request.method.c_str());
+    }
+    const bool hasBody = request.body.kind != core::BodyKind::None;
+    if (hasBody || request.method == "POST" || request.method == "PUT" ||
+        request.method == "PATCH") {
+        curl_easy_setopt(h, CURLOPT_POSTFIELDS, request.body.text.c_str());
+        curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE,
+                         static_cast<curl_off_t>(request.body.text.size()));
+    }
+
+    std::unique_ptr<curl_slist, ListDeleter> list;
+    const auto append = [&list](const std::string& line) {
+        curl_slist* next = curl_slist_append(list.get(), line.c_str());
+        if (next != nullptr) {
+            std::ignore = list.release();
+            list.reset(next);
+        }
+    };
+    for (const auto& header : request.headers) {
+        if (header.enabled && !header.name.empty()) {
+            // "Name:" with an empty value would make libcurl drop the header; ";" sends it empty.
+            append(header.value.empty() ? header.name + ";" : header.name + ": " + header.value);
+        }
+    }
+    if (hasBody && !hasHeader(request, "Content-Type")) {
+        std::string type = request.body.contentType;
+        if (type.empty()) {
+            type = request.body.kind == core::BodyKind::Json ? "application/json" : "text/plain";
+        }
+        append("Content-Type: " + type);
+    }
+    curl_easy_setopt(h, CURLOPT_HTTPHEADER, list.get());
+
+    const CURLcode code = perform(h, cancel);
+    if (code != CURLE_OK) {
+        const ErrorKind kind = cancel.isCancelled() ? ErrorKind::Cancelled : classify(code);
+        return {.response = std::nullopt,
+                .error = kind,
+                .message = describe(kind, code, hostOf(url), errorBuffer.data())};
+    }
+
+    core::Response response;
+    long status = 0;
+    curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
+    response.status = static_cast<int>(status);
+    response.reason = std::move(transfer.reason);
+    response.headers = std::move(transfer.headers);
+    response.body = std::move(transfer.body);
+    response.timings = readTimings(h);
+    return {.response = std::move(response), .error = ErrorKind::None, .message = {}};
+}
+
+} // namespace mr::http
