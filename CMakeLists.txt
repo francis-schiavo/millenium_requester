@@ -22,7 +22,7 @@ function(mr_target_defaults target)
     if(NOT MSVC)
         target_compile_options(${target} PRIVATE -Wall -Wextra)
     else()
-        target_compile_options(${target} PRIVATE /W4)
+        target_compile_options(${target} PRIVATE /W4 /utf-8)
     endif()
     if(WIN32)
         # windows.h (pulled in by curl/winsock) defines min/max macros that break std::min/max.
