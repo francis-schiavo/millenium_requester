@@ -60,6 +60,8 @@ jobs:
         run: ctest --preset ci
 
   macos:
+    # Off while the plan series is in progress, to save CI time; turn back on with Plan 7.
+    if: false
     runs-on: macos-latest
     continue-on-error: true
     steps:

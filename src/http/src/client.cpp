@@ -1,6 +1,7 @@
 #include "mr/http/client.h"
 
 #include "body.h"
+#include "cookies.h"
 #include "http_version.h"
 
 #include <algorithm>
@@ -319,7 +320,8 @@ SendResult send(const core::Request& request, const SendOptions& options,
     if (!easy) {
         return {.response = std::nullopt,
                 .error = ErrorKind::Other,
-                .message = "Could not initialise libcurl"};
+                .message = "Could not initialise libcurl",
+                .cookies = {}};
     }
     CURL* h = easy.get();
     Transfer transfer;
@@ -343,13 +345,17 @@ SendResult send(const core::Request& request, const SendOptions& options,
     if (options.proxy == SendOptions::Proxy::Manual && options.proxyUrl.empty()) {
         return {.response = std::nullopt,
                 .error = ErrorKind::Other,
-                .message = "Manual proxy needs a proxy URL"};
+                .message = "Manual proxy needs a proxy URL",
+                .cookies = {}};
     }
     // Files are opened and checked now, before anything is sent.
     detail::PreparedBody prepared;
     if (streamsBody) {
         if (std::string error = prepared.prepare(h, request); !error.empty()) {
-            return {.response = std::nullopt, .error = ErrorKind::Other, .message = error};
+            return {.response = std::nullopt,
+                    .error = ErrorKind::Other,
+                    .message = error,
+                    .cookies = {}};
         }
     }
     for (const auto& [path, what] : {std::pair{options.clientCert, "client certificate"},
@@ -357,7 +363,10 @@ SendResult send(const core::Request& request, const SendOptions& options,
         // libcurl would only notice at the TLS handshake, i.e. never for an http:// URL.
         if (!path.empty() && !path.starts_with("pkcs11:")) {
             if (std::string error = detail::checkReadable(path, what); !error.empty()) {
-                return {.response = std::nullopt, .error = ErrorKind::Other, .message = error};
+                return {.response = std::nullopt,
+                        .error = ErrorKind::Other,
+                        .message = error,
+                        .cookies = {}};
             }
         }
     }
@@ -382,8 +391,10 @@ SendResult send(const core::Request& request, const SendOptions& options,
     o.set(CURLOPT_TIMEOUT_MS, static_cast<long>(options.timeout.count()));
     const auto versionChoice = detail::chooseHttpVersion(options.httpVersion, http2Available());
     if (!versionChoice.error.empty()) {
-        return {
-            .response = std::nullopt, .error = ErrorKind::Other, .message = versionChoice.error};
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message = versionChoice.error,
+                .cookies = {}};
     }
     if (versionChoice.curlValue) {
         o.set(CURLOPT_HTTP_VERSION, *versionChoice.curlValue);
@@ -407,8 +418,9 @@ SendResult send(const core::Request& request, const SendOptions& options,
         if (const CURLcode attached = prepared.attach(h); attached != CURLE_OK) {
             return {.response = std::nullopt,
                     .error = ErrorKind::Other,
-                    .message = std::string("Could not configure request: ") +
-                               curl_easy_strerror(attached)};
+                    .message =
+                        std::string("Could not configure request: ") + curl_easy_strerror(attached),
+                    .cookies = {}};
         }
     } else if (sendsPostFields) {
         o.set(CURLOPT_POSTFIELDS, request.body.text.c_str());
@@ -461,11 +473,19 @@ SendResult send(const core::Request& request, const SendOptions& options,
         append("Content-Type:");
     }
     o.set(CURLOPT_HTTPHEADER, list.get());
+    if (const CURLcode loaded = detail::loadCookies(h, options.cookies); loaded != CURLE_OK) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message =
+                    std::string("Could not configure cookies: ") + curl_easy_strerror(loaded),
+                .cookies = {}};
+    }
     if (o.status() != CURLE_OK) {
         return {.response = std::nullopt,
                 .error = ErrorKind::Other,
                 .message =
-                    std::string("Could not configure request: ") + curl_easy_strerror(o.status())};
+                    std::string("Could not configure request: ") + curl_easy_strerror(o.status()),
+                .cookies = {}};
     }
 
     CURLcode code = perform(h, cancel);
@@ -474,12 +494,16 @@ SendResult send(const core::Request& request, const SendOptions& options,
     }
     if (code != CURLE_OK) {
         if (const std::string readError = prepared.readError(); !readError.empty()) {
-            return {.response = std::nullopt, .error = ErrorKind::Other, .message = readError};
+            return {.response = std::nullopt,
+                    .error = ErrorKind::Other,
+                    .message = readError,
+                    .cookies = {}};
         }
         const ErrorKind kind = cancel.isCancelled() ? ErrorKind::Cancelled : classify(code);
         return {.response = std::nullopt,
                 .error = kind,
-                .message = describe(kind, code, hostOf(url), errorBuffer.data())};
+                .message = describe(kind, code, hostOf(url), errorBuffer.data()),
+                .cookies = {}};
     }
 
     core::Response response;
@@ -494,7 +518,10 @@ SendResult send(const core::Request& request, const SendOptions& options,
     response.body = std::move(transfer.body);
     response.truncated = transfer.truncated;
     response.timings = readTimings(h);
-    return {.response = std::move(response), .error = ErrorKind::None, .message = {}};
+    return {.response = std::move(response),
+            .error = ErrorKind::None,
+            .message = {},
+            .cookies = detail::readCookies(h)};
 }
 
 } // namespace mr::http

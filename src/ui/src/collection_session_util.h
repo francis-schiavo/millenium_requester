@@ -43,9 +43,14 @@ inline core::Folder normalized(core::Folder f) {
     return f;
 }
 
-inline bool sameCollection(const core::Collection& a, const core::Collection& b) {
+/// Name, auth, defaults and the tree of requests and folders: what the tree view shows.
+inline bool sameStructure(const core::Collection& a, const core::Collection& b) {
     return a.name == b.name && a.auth == b.auth && a.defaults == b.defaults &&
            normalized(a.root) == normalized(b.root);
+}
+
+inline bool sameCollection(const core::Collection& a, const core::Collection& b) {
+    return sameStructure(a, b) && a.variables == b.variables && a.environments == b.environments;
 }
 
 using RequestMap = std::map<core::ItemPath, const core::RequestItem*>;

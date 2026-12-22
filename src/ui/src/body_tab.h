@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mr/core/model.h"
+#include "variable_highlight.h"
 
 #include <QWidget>
 #include <functional>
@@ -29,6 +30,12 @@ class BodyTab : public QWidget {
 
     /// Shows `body`. Emits `changed` like a user edit would; callers silence it while loading.
     void setBody(const core::Body& body);
+
+    /// Colours the `{{variables}}` of the text editor with `lookup` (called on every refresh).
+    void setVariableLookup(VariableLookup lookup);
+
+    /// Recomputes the variable colours now (after the variables changed).
+    void refreshVariables();
 
     /// The body as edited. Only the fields of the chosen kind are filled (the content type of
     /// None, JSON, Form and Multipart is carried through from `setBody`); form and multipart
@@ -71,6 +78,7 @@ class BodyTab : public QWidget {
     QLineEdit* filePath_;
     QComboBox* fileContentType_;
     QString lastText_;
+    BodyVariableHighlighter* variables_ = nullptr;
 };
 
 } // namespace mr::ui

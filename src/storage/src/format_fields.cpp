@@ -126,13 +126,16 @@ core::Auth readAuth(const YAML::Node& map, AuthKind defaultKind) {
     auth.token = readText(n, "token", "", "auth.");
     auth.keyName = readText(n, "key", "", "auth.");
     auth.keyValue = readText(n, "value", "", "auth.");
-    const std::string in = readText(n, "in", "header", "auth.");
-    if (in == "header") {
-        auth.in = core::ApiKeyIn::Header;
-    } else if (in == "query") {
-        auth.in = core::ApiKeyIn::Query;
-    } else {
-        throw FormatError(problem("auth.in", "expected header or query", n["in"]));
+    // `in` means something only for an API key; a stray one on other kinds is ignored.
+    if (auth.kind == AuthKind::ApiKey) {
+        const std::string in = readText(n, "in", "header", "auth.");
+        if (in == "header") {
+            auth.in = core::ApiKeyIn::Header;
+        } else if (in == "query") {
+            auth.in = core::ApiKeyIn::Query;
+        } else {
+            throw FormatError(problem("auth.in", "expected header or query", n["in"]));
+        }
     }
     return auth;
 }

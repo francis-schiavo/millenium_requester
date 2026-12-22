@@ -2,8 +2,11 @@
 
 #include "inherit_info.h"
 #include "mr/core/inherit.h"
+#include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
+#include "mr/ui/cookie_jars.h"
+#include "mr/ui/history_store.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "send_prepare.h"
@@ -11,6 +14,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <algorithm>
+#include <optional>
+#include <utility>
 
 namespace mr::ui {
 
@@ -18,6 +23,77 @@ namespace {
 
 bool startsWith(const core::ItemPath& path, const core::ItemPath& prefix) {
     return path.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), path.begin());
+}
+
+/// Fills `context.scopes` and `context.secretNames` from the model, its local values, the active
+/// environment (when `collection` is not null) and `globals`.
+void fillScopes(SendContext& context, const core::Collection* collection,
+                const core::LocalState* local, const std::optional<std::string>& active,
+                const core::Globals* globals) {
+    static const core::Collection kNoCollection;
+    static const core::LocalState kNoLocal;
+    static const core::Globals kNoGlobals;
+    const core::Collection& c = collection != nullptr ? *collection : kNoCollection;
+    const core::LocalState& l = local != nullptr ? *local : kNoLocal;
+    const core::Globals& g = globals != nullptr ? *globals : kNoGlobals;
+    const std::string* env = active ? &*active : nullptr;
+    context.scopes = core::buildScopes(c, env, l, g);
+    // Every name declared secret in a scope that applies; `missingSecrets` keeps those without a
+    // value on this machine.
+    std::vector<std::string> declared;
+    const auto addSecrets = [&declared](const std::vector<core::Variable>& variables) {
+        for (const core::Variable& v : variables) {
+            if (v.secret) {
+                declared.push_back(v.name);
+            }
+        }
+    };
+    addSecrets(c.variables);
+    addSecrets(g.variables);
+    if (env != nullptr) {
+        for (const core::Environment& e : c.environments) {
+            if (e.slug == *env) {
+                addSecrets(e.variables);
+            }
+        }
+    }
+    context.secretNames = core::missingSecrets(c, env, l, g, declared);
+}
+
+/// Captures the jar of (`collectionKey`, `envSlug`) into `context`: its cookies now, and where the
+/// cookies of the response go when it arrives.
+void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
+                 const QString& collectionKey, const QString& envSlug) {
+    if (jars == nullptr) {
+        return;
+    }
+    context.cookies = jars->jarFor(collectionKey, envSlug);
+    context.storeCookies = [jars, collectionKey, envSlug,
+                            sent = context.cookies](const std::vector<core::Cookie>& received) {
+        if (jars != nullptr) {
+            jars->merge(collectionKey, envSlug, sent, received);
+        }
+    };
+}
+
+/// Makes the editor hand its finished send to `history` with the origin filled in.
+void fillHistory(SendContext& context, const QPointer<HistoryStore>& history,
+                 const QString& collectionKey, const core::ItemPath& path, const QString& envSlug,
+                 std::string name) {
+    if (history == nullptr) {
+        return;
+    }
+    context.recordHistory = [history, collectionKey, path, envSlug,
+                             name = std::move(name)](core::HistoryEntry entry) {
+        if (history == nullptr) {
+            return;
+        }
+        entry.collectionDir = collectionKey.toStdString();
+        entry.name = name;
+        entry.itemPath = path;
+        entry.environment = envSlug.toStdString();
+        history->add(std::move(entry));
+    };
 }
 
 } // namespace
@@ -29,7 +105,12 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         const CollectionSession* session = sessionOf(editor);
         if (session == nullptr) {
-            return detail::ownSendContext(editor->item().request); // a scratch tab
+            // A scratch tab: globals only.
+            SendContext scratch = detail::ownSendContext(editor->item().request);
+            fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
+            fillCookies(scratch, cookieJars_, QString(), QString());
+            fillHistory(scratch, history_, QString(), {}, QString(), {});
+            return scratch;
         }
         SendContext context;
         const core::ItemPath path = tabs_->pathOf(editor);
@@ -39,7 +120,37 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         context.auth = core::effectiveAuth(session->collection(), path, own.auth);
         context.options = core::effectiveOptions(session->collection(), path, own.options);
         context.collectionDir = session->directory();
+        fillScopes(context, &session->collection(), &session->localState(),
+                   session->activeEnvironment(), globals_);
+        fillCookies(context, cookieJars_, keyOf(session),
+                    QString::fromStdString(session->activeEnvironment().value_or("")));
+        fillHistory(context, history_, keyOf(session), path,
+                    QString::fromStdString(session->activeEnvironment().value_or("")),
+                    editor->item().name);
         return context;
+    });
+    tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {
+        static const core::Collection kNoCollection;
+        static const core::LocalState kNoLocal;
+        static const core::Globals kNoGlobals;
+        const CollectionSession* session = sessionOf(editor);
+        const core::Globals& g = globals_ != nullptr ? *globals_ : kNoGlobals;
+        const core::Collection& c = session != nullptr ? session->collection() : kNoCollection;
+        const core::LocalState& l = session != nullptr ? session->localState() : kNoLocal;
+        const std::optional<std::string> active =
+            session != nullptr ? session->activeEnvironment() : std::nullopt;
+        const std::string* env = active ? &*active : nullptr;
+        std::optional<core::VariableSource> source = core::describeVariable(name, c, env, l, g);
+        if (!source) {
+            // A secret declared here without a value on this machine: told apart from an unknown
+            // name (see `isMissingSecret`).
+            const std::vector<std::string> missing =
+                core::missingSecrets(c, env, l, g, {std::string(name)});
+            if (!missing.empty()) {
+                source = core::VariableSource{.value = {}, .scope = {}, .secret = true};
+            }
+        }
+        return source;
     });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
@@ -61,6 +172,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
 
 CollectionWiring::~CollectionWiring() {
     tabs_->setSendContextProvider({});
+    tabs_->setVariableDescriber({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
     for (const auto& session : sessions_) {
@@ -69,6 +181,14 @@ CollectionWiring::~CollectionWiring() {
     }
     sessions_.clear();
 }
+
+void CollectionWiring::setSettings(QSettings* settings) { settings_ = settings; }
+
+void CollectionWiring::setGlobals(const core::Globals* globals) { globals_ = globals; }
+
+void CollectionWiring::setCookieJars(CookieJars* jars) { cookieJars_ = jars; }
+
+void CollectionWiring::setHistoryStore(HistoryStore* history) { history_ = history; }
 
 QString CollectionWiring::key(const QString& dir) {
     const QFileInfo info(dir);
@@ -130,6 +250,29 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
             [this, session](const core::ItemPath& path) { onRemoved(session, path); });
     connect(session, &CollectionSession::requestChangedOnDisk, this,
             [this, session](const core::ItemPath& path) { onChangedOnDisk(session, path); });
+    if (settings_ != nullptr) {
+        const QString saved = AppState(*settings_).activeEnvironment(keys_.value(session));
+        if (!saved.isEmpty()) {
+            session->setActiveEnvironment(saved.toStdString()); // false: it is gone; stays none
+        }
+    }
+    connect(session, &CollectionSession::environmentsChanged, this, [this, session] {
+        if (settings_ != nullptr) {
+            AppState state(*settings_);
+            const QString now = QString::fromStdString(session->activeEnvironment().value_or(""));
+            if (state.activeEnvironment(keys_.value(session)) != now) {
+                state.setActiveEnvironment(keys_.value(session), now);
+            }
+        }
+        tabs_->refreshVariables();
+        emit environmentsChanged();
+    });
+    connect(session, &CollectionSession::environmentRenamed, this,
+            [this, session](const QString& oldSlug, const QString& newSlug) {
+                if (cookieJars_ != nullptr) {
+                    cookieJars_->rename(keys_.value(session), oldSlug, newSlug);
+                }
+            });
     tree_->addSession(session);
     tree_->selectSession(session);
     if (!session->warnings().isEmpty()) {

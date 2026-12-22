@@ -43,6 +43,15 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   presses Highlight anyway; bodies above 200 MB (`http::kMaxResponseBytes`) are truncated.
 - The System proxy mode means libcurl's environment variables (`http_proxy`, ...), never the OS settings.
 - Send and Copy as curl share `detail::prepareRequest` (`send_prepare.h`); change request preparation there only.
+- Current values and secret values live only in `*.local.yaml` (never `collection.yaml` or
+  `environments/<slug>.yaml`); a secret variable has no stored value. Sending, typing a current value
+  and switching environments must leave every tracked file byte-identical.
+- Variable precedence is script-local, environment, collection, global; a current value (even `""`)
+  beats the stored one. The active environment is per collection and lives in `QSettings`, not in the collection.
+- App-level data (globals, history, cookie jars) lives in `AppPaths` directories, never in a
+  collection. Cookie jars are per collection and environment; session cookies are not saved.
+- History stores requests as typed, with typed credentials emptied (`docs/history.md`); do not add a
+  field to it without deciding whether it can hold a secret.
 - Commit with `git commit -s` (DCO).
 
 ## Where things live

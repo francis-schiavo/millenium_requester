@@ -133,6 +133,7 @@ void CollectionSession::reload() {
         return;
     }
     lastLoadError_.clear();
+    const auto envBefore = snapshotEnvironments();
     QStringList warnings;
     for (const auto& w : loaded.warnings) {
         warnings << QString::fromStdString(w);
@@ -157,6 +158,7 @@ void CollectionSession::reload() {
     } else {
         merge(disk);
     }
+    takeInEnvironments(envBefore, loaded.local);
     rearmWatcher();
     for (const auto& w : newWarnings) {
         emit problem(w);
@@ -209,7 +211,7 @@ void CollectionSession::merge(const core::Collection& disk) {
         }
     }
 
-    const bool structureDiffers = !sameCollection(merged, model_);
+    const bool structureDiffers = !sameStructure(merged, model_);
     model_ = std::move(merged);
     onDisk_ = disk;
     dirty_ = !pending_.empty();
@@ -302,6 +304,10 @@ void CollectionSession::rearmWatcher() {
     for (const auto& rel : unreadable_) {
         addFile(root_ / rel);
     }
+    const auto env = watchEnvironmentFiles();
+    dirs += env.dirs;
+    files += env.files;
+    files.removeDuplicates();
     // Files are re-added every time: an editor that saves by renaming leaves the old watch on a
     // deleted inode. Directories are only added when missing.
     if (const auto old = watcher_.files(); !old.isEmpty()) {

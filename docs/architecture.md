@@ -7,9 +7,9 @@ Rows marked *planned* do not exist yet.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `core` | Data model (Request, Response, Header, Body, Auth, Options, Timings), variable resolution, auth/option inheritance, URL query helpers, curl export, JSON pretty printing | std, nlohmann/json |
-| `storage` | Collections as YAML + JS files on disk: format, atomic writes, directory load/save | core, yaml-cpp |
-| `http` | Execute requests with libcurl; timings, timeouts, cancel | core, libcurl |
+| `core` | Data model (Request, Response, Header, Body, Auth, Options, Timings, Variable, Environment, Cookie, HistoryEntry), variable scopes and resolution, auth/option inheritance, URL query helpers, curl export, JSON pretty printing | std, nlohmann/json |
+| `storage` | Collections as YAML + JS files on disk: format, environments and local files, atomic writes, directory load/save; app-level globals, cookie jars and history | core, yaml-cpp |
+| `http` | Execute requests with libcurl; timings, timeouts, cancel, cookies | core, libcurl |
 | `scripting` *(planned)* | QuickJS-ng sandbox and the `req`/`res`/`env` API | core |
 | `openapi` *(planned)* | Import/export | core, yaml-cpp |
 | `ui` | Qt Widgets: main window, collection tree, tabs, editors, sessions, skin, request controller | core, storage, http, Qt 6, KSyntaxHighlighting |
@@ -81,6 +81,10 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   `CollectionWiring` (internal to `ui`) open or focus a `RequestEditor` tab in `RequestTabs`; edits
   flow tab -> session -> autosave, and renames, moves and removals flow back to retarget or close
   tabs.
+- **Recent collections.** File › Recent Collections lists the last 10 opened folders (`AppState`,
+  newest first, deduplicated by canonical path). A folder that is gone is shown disabled with
+  "(not found)"; so are collections remembered as open that could not be reopened at start, and
+  **Forget Missing Collections** drops both kinds.
 - **Restart.** `AppState` keeps the open collections and tabs in `QSettings`; `MainWindow` saves
   them on close (collections also whenever one is opened or closed) and restores them on start.
 - **Never lose data.** The app never deletes or overwrites a file it did not write. Files are
@@ -92,6 +96,34 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   with a newer `version` is refused and left untouched. If the collection folder disappears
   (for example `git checkout`), edits stay in memory and are saved when it comes back; closing
   or quitting with edits that still cannot be saved lists them in a warning first.
+
+## Variables, environments and local files
+
+- **Scopes.** `core::buildScopes` turns the collection, the active environment, the globals and
+  their current values into `VariableScopes`, searched script-local, environment, collection, then
+  global; a current value (even `""`) beats the stored one. `detail::prepareRequest` is the only
+  place that resolves them for Send and Copy as curl; the editors' highlighting asks the same scopes.
+  A request in flight keeps the scopes captured when it was sent.
+- **Stored vs current vs secret.** Stored values live in tracked YAML (`collection.yaml`,
+  `environments/<slug>.yaml`). Current values and the values of secret variables live only in
+  `collection.local.yaml` and `environments/<slug>.local.yaml`. `saveLocal` creates a missing
+  `.gitignore` (`*.local.yaml`) before it creates the first local file; an existing one is never
+  edited, and the session warns once if it does not exclude them. A secret has no stored value at
+  all, and one without a current value falls back to a lower scope's non-secret value. `CollectionSession` saves them on their own and never through
+  `saveCollection`, so sending and switching environments never touch a tracked file.
+- **Active environment.** Each open collection remembers its own, in `QSettings` through
+  `AppState` (not in the collection). If it disappears on disk the combo falls back to "No
+  environment" with a status message.
+- **App-level data directories.** `ui::AppPaths` gives the platform config directory
+  (`globals.yaml`) and data directory (`history/history.jsonl`, `cookies/<key>.json`); the
+  recent-collections list lives in `QSettings`. Nothing app-level is ever written inside a collection.
+- **Cookie jars.** `CookieJars` keeps one jar per collection folder and environment (scratch tabs
+  share one), named by `storage::cookieJarKey`. `http::send` is given the jar's cookies and returns
+  the updated ones through libcurl's in-memory cookie engine.
+  Session cookies are never written. Renaming an environment moves its jar to the new key
+  (`CookieJars::rename`) unless a jar of the new name exists; duplicating copies no cookies.
+- **History.** `HistoryStore` records each sent request as typed (placeholders unresolved, typed
+  credentials emptied) with its response on one background thread; see [history.md](history.md).
 
 ## Threading rule
 

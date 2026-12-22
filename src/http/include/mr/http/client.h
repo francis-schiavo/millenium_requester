@@ -3,6 +3,7 @@
 /// @file
 /// Blocking HTTP client built on libcurl.
 
+#include "mr/core/cookies.h"
 #include "mr/core/model.h"
 
 #include <atomic>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace mr::http {
 
@@ -63,6 +65,10 @@ struct SendOptions {
     std::string proxyUrl;
     /// Most body bytes kept; the default is `kMaxResponseBytes`. Lowered by tests only.
     std::size_t maxResponseBytes = kMaxResponseBytes;
+    /// The cookie jar to start from. The transfer always runs with libcurl's cookie engine on:
+    /// these cookies are sent where they match (redirects included) and `Set-Cookie` headers are
+    /// added to them in memory. Nothing is read from or written to disk.
+    std::vector<core::Cookie> cookies;
 };
 
 /// Classification of a failed request.
@@ -85,6 +91,9 @@ struct SendResult {
     ErrorKind error = ErrorKind::None;
     /// Human-readable failure description; empty on success.
     std::string message;
+    /// The whole jar after the transfer (the cookies passed in, changed by every response of the
+    /// transfer, redirects included). Empty when the request failed.
+    std::vector<core::Cookie> cookies;
 };
 
 /// Cooperative cancellation flag shared between a sender and a canceller thread.

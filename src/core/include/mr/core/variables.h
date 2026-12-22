@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <mr/core/model.h>
@@ -31,6 +32,20 @@ struct Resolved {
     std::string text;
     std::vector<std::string> unresolved;
 };
+
+/// One `{{name}}` occurrence: byte offsets `[begin, end)` including the braces, and the trimmed
+/// name.
+struct Placeholder {
+    std::size_t begin;
+    std::size_t end;
+    std::string name;
+};
+
+/// Finds the `{{ name }}` placeholders of `text` in order, with the exact parsing rules of
+/// `resolveVariables` (which is built on it): `{{}}` has name `""`, spaces and tabs around the name
+/// are trimmed, `{{{x}}}` is `x` with the outer brace outside the span, an unterminated `{{` is
+/// not a placeholder.
+std::vector<Placeholder> findPlaceholders(std::string_view text);
 
 /// Replaces `{{ name }}` placeholders in a single pass. Unresolved
 /// placeholders stay verbatim and are listed (without duplicates) in

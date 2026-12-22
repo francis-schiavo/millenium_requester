@@ -2,20 +2,30 @@
 /// The application's main window: menus, toolbar, request tabs and status bar.
 #pragma once
 
+#include "mr/core/environment.h"
+#include "mr/ui/app_paths.h"
+
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
 #include <memory>
 
 class QAction;
+class QComboBox;
+class QMenu;
 class QLabel;
 class QSettings;
+class QToolBar;
 
 namespace mr::ui {
 
 class CollectionSession;
 class CollectionTree;
 class CollectionWiring;
+class CookieJars;
+class HistoryDock;
+class HistoryStore;
 class RequestTabs;
 
 /// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
@@ -30,6 +40,11 @@ class MainWindow : public QMainWindow {
     /// until it is opened again. The open collections are saved whenever one is opened or
     /// closed; the open tabs only in `close()` (a crash loses the tabs, not the collections).
     explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
+
+    /// As above, with app-level files (globals) in `paths` instead of the platform directories.
+    /// The globals are read from `<paths.configDir>/globals.yaml` once, here; a file that cannot
+    /// be read is reported on the status bar and left alone.
+    MainWindow(AppPaths paths, QSettings* settings, QWidget* parent = nullptr);
 
     /// Saves pending edits of every collection and destroys the tabs, cancelling any request
     /// in flight.
@@ -64,6 +79,22 @@ class MainWindow : public QMainWindow {
 
   private:
     void buildMenus();
+    /// The File › Recent Collections submenu (last 10 opened; missing folders disabled).
+    void buildRecentMenu(QMenu* file);
+    void rebuildRecentMenu();
+    void rememberRecent(const QString& dir);
+    void forgetMissingCollections();
+    void buildEnvironmentToolbar(QToolBar* toolbar);
+    /// Brings the combo, the Environment menu and the status bar section in step with the
+    /// collection of the current tab and its active environment.
+    void refreshEnvironmentUi();
+    void chooseEnvironment(const QString& slug);
+    /// The collection Manage Environments edits: that of the current tab, else the one selected in
+    /// the tree, else the only open one; nullptr when there is none to pick.
+    [[nodiscard]] CollectionSession* managedSession() const;
+    void openEnvironmentEditor();
+    void openGlobalsDialog();
+    void openCookiesDialog();
     void updateSendAction();
     void updateLocation();
     void askNewCollection();
@@ -77,17 +108,43 @@ class MainWindow : public QMainWindow {
     void restoreState();
 
     QSettings* settings_;
+    AppPaths paths_;
+    /// App-level variables, read at start (edited by the Globals dialog).
+    core::Globals globals_;
     bool restoring_ = false;
     /// Saved collections that could not be reopened at start; still remembered.
     QStringList unopened_;
     RequestTabs* tabs_;
     CollectionTree* tree_;
+    /// Cookie jars under `<paths.dataDir>/cookies`; a child of the window, destroyed (and saved)
+    /// after the collections.
+    CookieJars* cookieJars_ = nullptr;
+    /// The request history under `<paths.dataDir>/history`; a child of the window, flushed on
+    /// close and destroyed after the collections and after `historyDock_` (deleted first in the
+    /// destructor, as the dock reads from the store).
+    HistoryStore* history_ = nullptr;
+    HistoryDock* historyDock_ = nullptr;
     std::unique_ptr<CollectionWiring> wiring_;
     QLabel* fileLabel_;
     QLabel* statusMessage_;
     QLabel* offlineLabel_;
     QAction* sendAction_;
     QAction* copyCurlAction_;
+    QComboBox* environmentCombo_ = nullptr;
+    QLabel* environmentStatus_ = nullptr;
+    QMenu* environmentMenu_ = nullptr;
+    QMenu* viewMenu_ = nullptr;
+    QMenu* recentMenu_ = nullptr;
+    QAction* recentSeparator_ = nullptr;
+    QAction* forgetMissingAction_ = nullptr;
+    /// The collection entries of the Recent Collections menu, above the separator.
+    QList<QAction*> recentEntries_;
+    QAction* manageEnvironmentsAction_ = nullptr;
+    QAction* globalsAction_ = nullptr;
+    QAction* cookiesAction_ = nullptr;
+    /// The per-environment items at the end of the Environment menu.
+    QList<QAction*> environmentItems_;
+    bool refreshingEnvironments_ = false;
 };
 
 } // namespace mr::ui

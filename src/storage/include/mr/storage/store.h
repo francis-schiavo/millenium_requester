@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <mr/core/collection.h>
+#include <mr/core/environment.h>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,9 +20,18 @@ struct LoadResult {
     std::vector<std::string> warnings;
     /// Files that failed to parse, relative to the collection directory (`/` separators).
     std::vector<std::filesystem::path> unreadable;
+    /// Current values from `collection.local.yaml` and `environments/*.local.yaml`, including
+    /// those of environments that no longer exist (orphans, kept so they are not lost).
+    core::LocalState local;
 };
 
-/// Loads the collection in `dir`. Fails when there is no `collection.yaml` or its version is
+/// Loads the collection in `dir`, with its variables, `environments/*.yaml` (sorted by name,
+/// ASCII case-insensitively) and local files. An environment file or local file that cannot be
+/// parsed is skipped like a request (listed in `unreadable`, named in a warning). A `value:` on a
+/// secret variable is ignored and reported once per variable in `warnings`:
+/// `<file>: secret variable "<name>" has a value in a tracked file; it was ignored`. A directory
+/// `environments` that has a `folder.yaml` is an ordinary user folder, not an environment store.
+/// Fails when there is no `collection.yaml` or its version is
 /// newer than `kFormatVersion`. A request file or `folder.yaml` that cannot be parsed is skipped
 /// (a bad `folder.yaml` skips the whole folder), listed in `unreadable` and named in a warning;
 /// so is a request whose slug equals a sibling folder's, ASCII case-insensitively ("Skipped
@@ -42,9 +52,15 @@ struct SaveResult {
     /// `removeItemFiles` on a folder, files kept because they are not ours to delete. Relative
     /// to the directory, `/` separators.
     std::vector<std::filesystem::path> skipped;
+    /// Set (and `ok` stays true) when `saveLocal` created a local file in a collection whose
+    /// `.gitignore` does not exclude `*.local.yaml`: "<path>: .gitignore does not exclude
+    /// *.local.yaml; current and secret values may be committed". Empty otherwise.
+    std::string warning;
 };
 
-/// Writes every file of `c` below `dir` whose content differs from what is on disk (unchanged
+/// Writes every file of `c` (including `environments/<slug>.yaml`, never `*.local.yaml`; an
+/// environment file that cannot be parsed is skipped like a request file) below `dir` whose
+/// content differs from what is on disk (unchanged
 /// files keep their mtime). A YAML file that parses to exactly what would be written is left
 /// untouched even if its text differs, so hand-written comments and layout survive until its
 /// content changes. Scripts are written only when non-empty; an empty script deletes its
@@ -64,6 +80,34 @@ struct SaveResult {
 /// The directory and its `collection.yaml` must already exist (else
 /// "Collection folder <dir> is no longer available"); this never creates a collection.
 SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c);
+
+/// Writes the local (untracked) files of `local` below `dir`: `collection.local.yaml` and
+/// `environments/<slug>.local.yaml` for every entry, only when their meaning changed and never
+/// as a new empty file. Before it creates a local file it makes sure git will not see it: a
+/// missing `<dir>/.gitignore` is created with `*.local.yaml`; an existing one is never edited and,
+/// if no line covers the file (`*.local.yaml`, `**/*.local.yaml` or its exact path), `warning` is
+/// set. A local file that cannot be parsed is not touched (listed in `skipped`, `ok == false`).
+/// `saveCollection` never writes local files, and nothing is ever deleted.
+SaveResult saveLocal(const std::filesystem::path& dir, const core::LocalState& local);
+
+/// Every name in use in `<dir>/environments`, ASCII lower-cased: the stem of each `*.yaml`,
+/// `*.local.yaml` and `*.request.yaml` and the full name of every other entry, plus `folder`
+/// (`folder.yaml` is not an environment). A new environment slug must avoid all of these.
+std::vector<std::string> environmentNamesInUse(const std::filesystem::path& dir);
+
+/// Deletes `environments/<slug>.yaml` and `environments/<slug>.local.yaml`, nothing else (notes,
+/// other environments and unknown files stay). A file is deleted only if it parses; one that
+/// does not, or is not a regular file, is kept and listed in `skipped` (not an error). A missing
+/// file is fine. Fails for a slug that cannot name an environment file.
+SaveResult removeEnvironmentFiles(const std::filesystem::path& dir, const std::string& slug);
+
+/// Renames `environments/<oldSlug>.yaml` and `environments/<oldSlug>.local.yaml` (when present)
+/// to `<newSlug>`. Refused when `newSlug` is in use in `environments` (see
+/// `environmentNamesInUse`) unless it differs from `oldSlug` only in ASCII case; such a rename
+/// goes through a temporary name. If the second file cannot be renamed the first is renamed
+/// back. Contents are not rewritten.
+SaveResult renameEnvironmentOnDisk(const std::filesystem::path& dir, const std::string& oldSlug,
+                                   const std::string& newSlug);
 
 /// Creates a new collection named `name` in `dir` (which must not exist or be empty): writes
 /// `collection.yaml` and a `.gitignore` containing `*.local.yaml`.
@@ -86,7 +130,8 @@ SaveResult removeItemFiles(const std::filesystem::path& dir, const core::ItemPat
 /// `folder.yaml`, ...). The entries of `except` (its request and script files and a directory
 /// of that exact name) are left out, so an item being renamed does not block itself. Empty
 /// when the folder does not exist. A new slug must avoid all of these, so the app never adopts
-/// or overwrites a file it did not write.
+/// or overwrites a file it did not write. The collection root (the folder holding a
+/// `collection.yaml`) always includes `environments`, a reserved name.
 std::vector<std::string> namesInUse(const std::filesystem::path& folderDir,
                                     std::string_view except = {});
 

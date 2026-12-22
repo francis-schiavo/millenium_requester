@@ -20,6 +20,9 @@ struct FormatError : std::runtime_error {
 /// Appends `<indent spaces><key>: <text>` as a plain, double-quoted or block scalar.
 void emitKey(std::string& out, int indent, const char* key, const std::string& text);
 
+/// Appends `<indent spaces><key>: <text>` where `key` is arbitrary text (quoted when needed).
+void emitKeyText(std::string& out, int indent, const std::string& key, const std::string& text);
+
 /// Appends the `order:` list; nothing when `order` is empty.
 void emitOrder(std::string& out, const std::vector<std::string>& order);
 
@@ -61,5 +64,19 @@ void emitFormFields(std::string& out, const std::vector<core::FormField>& fields
 
 /// Reads the `fields` list of a body map.
 std::vector<core::FormField> readFormFields(const YAML::Node& body);
+
+/// Appends the `variables:` list (nothing when empty); a secret's value is never written.
+void emitVariables(std::string& out, const std::vector<core::Variable>& variables);
+
+/// Reads the `variables` list. A non-empty `value` on a secret is dropped and its name appended
+/// to `ignoredSecrets` (when not null).
+std::vector<core::Variable> readVariables(const YAML::Node& map,
+                                          std::vector<std::string>* ignoredSecrets);
+
+/// Appends `<key>:` and the sorted `name: value` entries of `values`; nothing when empty.
+void emitValues(std::string& out, const char* key, const core::LocalValues& values);
+
+/// Reads the map `key` of `map` into name -> current value.
+core::LocalValues readValues(const YAML::Node& map, const char* key);
 
 } // namespace mr::storage::detail

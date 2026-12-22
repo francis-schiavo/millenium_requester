@@ -8,7 +8,12 @@ then.
 ```
 my-collection/
   collection.yaml          the collection (required)
-  .gitignore               contains *.local.yaml (created with new collections)
+  .gitignore               contains *.local.yaml (created with new collections, or before the
+                           first local file is written if the collection has none)
+  collection.local.yaml    optional, local only: current values of the collection variables
+  environments/            optional: one file per environment
+    dev.yaml               environment "dev" (tracked)
+    dev.local.yaml         its current values (local only)
   create-pet.request.yaml  one request
   create-pet.pre.js        optional pre-request script (plain text)
   create-pet.test.js       optional test script (plain text)
@@ -30,6 +35,7 @@ and directories you name by hand keep their name as their slug.
 | `name` | Display name. | empty |
 | `auth` | Authentication for requests that inherit all the way up; see [Auth](#auth). Omitted when `none`. | `none` |
 | `defaults` | Option defaults for the whole collection; see [Options](#options). Omitted when nothing is set. | all unset |
+| `variables` | Collection variables: a list of `{name, value, secret}`; see [Variables](#variables-and-environments). Omitted when empty. | none |
 | `order` | Slugs of the top-level folders and requests, in display order. Unlisted items follow, sorted by name, folders first. Omitted when empty. | none |
 
 ```yaml
@@ -139,8 +145,9 @@ body:
 | `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
 
 Requests and folders default to `inherit`, the collection to `none`; the default is not written.
-Values may contain `{{variables}}`, which can only be defined from Plan 4 (environments) on:
-until then any `{{x}}` in a request being sent stops Send with "Unresolved variable". Only the keys of the chosen kind are kept: keys of other kinds
+Values may contain `{{variables}}`, defined in an environment, the collection or the globals (see
+[Variables and environments](#variables-and-environments)); one with no value stops Send with
+"Unresolved variable". Only the keys of the chosen kind are kept: keys of other kinds
 (for example a `token` next to `kind: basic`) are ignored when reading and **dropped the next time
 the file is rewritten**.
 
@@ -179,10 +186,16 @@ defaults:
   verifyTls: false
 ```
 
-**Secrets are stored exactly as typed in this version**, in the file that is committed to git. Put
+**Secrets in auth fields are stored exactly as typed**, in the file that is committed to git. Put
 `{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values
-out of the collection (a later version will keep them in `*.local.yaml`). Until environments exist
-(Plan 4) no `{{variable}}` can be resolved, so such a value cannot be sent yet.
+out of the collection: define each as a **secret variable** (Environment › Manage Environments, tick
+Secret). A secret has no stored value; its value is typed once per machine and lives only in
+`*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each secret is set:
+`Secret variable "token" has no value on this machine; set its current value in Environment ›
+Manage Environments`.
+
+`in` is read only when `kind: apikey`; a stray `in:` next to another kind is ignored (and dropped
+the next time the file is rewritten).
 
 ### Options
 
@@ -200,18 +213,71 @@ collection, then the app's own default):
 | `proxy` | `system`, `none` or `manual` |
 | `proxyUrl` | proxy URL for `manual` |
 
+## Variables and environments
+
+A variable is `{name, value, secret}`. `value` (its *stored* value, tracked by git) is omitted when
+empty; `secret: true` is omitted when false. A secret variable has **no stored value**: a `value:`
+on one is ignored when read (reported once in the load warnings: `<file>: secret variable "<name>"
+has a value in a tracked file; it was ignored`) and dropped the next time the file is rewritten.
+
+```yaml
+version: 1
+name: Production
+variables:
+  - name: baseUrl
+    value: https://api.example.com
+  - name: token
+    secret: true
+```
+
+`environments/<slug>.yaml` holds `version`, `name` (default: the slug) and `variables`. Every
+`environments/*.yaml` is an environment except `folder.yaml`, `*.request.yaml` and `*.local.yaml`;
+the slug is the file name without `.yaml`. They are listed sorted by name, ignoring ASCII case. A
+directory `environments` that contains a `folder.yaml` is an ordinary folder of requests, as before.
+The name `environments` is reserved: new folders never take it.
+
+Names are looked up in this order, first match wins: script-local (empty until scripting exists),
+the active environment, the collection, the globals. Within a variable the current value wins over
+the stored one, and an empty current value (`""`) still wins. A secret that has no current value on
+this machine does not stop the lookup: the next scope down that has a usable (non-secret) value
+provides it, and Send is refused only when no scope does.
+
+Current values live only in local files, which `.gitignore` keeps out of git:
+`collection.local.yaml` (for the collection variables) and `environments/<slug>.local.yaml`:
+
+```yaml
+version: 1
+values:
+  baseUrl: http://localhost:8080
+  token: s3cret
+```
+
+`values` is a map from variable name to current value, written sorted by name; `""` is a value. A
+current value wins over the stored one. Values of variables that no longer exist, and local files of
+environments that no longer exist, are kept as they are. Typing a current value, switching
+environments or sending never changes a tracked file. Global variables are not in a collection:
+they live in the app's configuration directory (`globals.yaml`: `version`, `variables`, `values`).
+Files that cannot be parsed are reported, never overwritten, and the other environments keep working.
+
 ## Scripts and .gitignore
 
 `<slug>.pre.js` and `<slug>.test.js` hold the scripts as plain text next to the request file; they
 are not part of the YAML. `*.local.yaml` files (machine-specific values) are kept out of git by the
-`.gitignore` the app creates.
+`.gitignore` the app creates with a new collection. A collection without a `.gitignore` gets one
+(`*.local.yaml`) just before the app writes its first local file. An existing `.gitignore` is never
+edited: if none of its lines covers `*.local.yaml` (the pattern, `**/*.local.yaml`, or the exact
+path of the file), the app warns once per session that current and secret values may be committed.
 
 ## How the app treats your files
 
+- Loading skips an environment file or local file that cannot be parsed in the same way (named in a
+  warning, never overwritten by a save).
 - Loading skips a request file or `folder.yaml` that cannot be parsed (a bad `folder.yaml` skips the
   whole folder), a request whose `.pre.js` / `.test.js` exists but cannot be read, and a request
   whose slug equals a sibling folder's (ignoring ASCII case; "name clash with folder"); each is
   named in a warning. Sub-directories without `folder.yaml` and symbolic links are ignored.
+- Saving the collection never writes `*.local.yaml`; current values are saved on their own, only
+  when they changed, and an empty local file is never created.
 - Saving writes only files whose content changed and never overwrites or deletes a file it could
   not read or parse (including a `collection.yaml` of a newer version, which fails the whole save).
   Such files are reported and the rest is still saved. It never deletes files it does not know,

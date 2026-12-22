@@ -3,6 +3,8 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/history.h"
 #include "mr/ui/request_controller.h"
 
 #include <QHash>
@@ -10,6 +12,8 @@
 #include <QString>
 #include <QTabWidget>
 #include <functional>
+#include <optional>
+#include <string_view>
 
 namespace mr::ui {
 
@@ -29,8 +33,22 @@ class RequestTabs : public QTabWidget {
     /// send time; applies to every editor, open now or later. Without it nothing is inherited.
     void setSendContextProvider(std::function<SendContext(RequestEditor*)> provider);
 
+    /// Sets the function that says what a `{{name}}` resolves to in the tab of `editor` (see
+    /// `RequestEditor::setVariableDescriber`); applies to every open and future tab.
+    void setVariableDescriber(
+        std::function<std::optional<core::VariableSource>(RequestEditor*, std::string_view)>
+            describer);
+
+    /// Recolours the placeholders of every tab (variables, environments or globals changed).
+    void refreshVariables();
+
     /// Opens a new unsaved "Untitled" GET request tab and focuses it.
     RequestEditor* openScratch();
+
+    /// Opens a new scratch tab for a history entry, titled `<METHOD> <name or URL> (history)`
+    /// (the name is the request's display name when it had one), showing the request as it was
+    /// typed and the stored response (or error). Never sends; always a new tab.
+    RequestEditor* openFromHistory(const core::HistoryEntry& entry);
 
     /// Opens `item` for `collectionDir` + `path`, or focuses and returns the existing tab.
     RequestEditor* openItem(const QString& collectionDir, const core::ItemPath& path,
@@ -99,6 +117,7 @@ class RequestTabs : public QTabWidget {
 
     QHash<RequestEditor*, TabInfo> infos_;
     std::function<SendContext(RequestEditor*)> sendContext_;
+    std::function<std::optional<core::VariableSource>(RequestEditor*, std::string_view)> describer_;
 };
 
 } // namespace mr::ui

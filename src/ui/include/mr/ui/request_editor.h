@@ -3,12 +3,15 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "mr/ui/request_controller.h"
 
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 
 class QComboBox;
 class QLabel;
@@ -26,6 +29,7 @@ struct InheritedSettings;
 class OptionsEditor;
 class RequestController;
 class ResponseView;
+class UrlVariableHighlighter;
 
 /// Editor and response viewer for a single request. Hosted by `RequestTabs`.
 class RequestEditor : public QWidget {
@@ -59,6 +63,16 @@ class RequestEditor : public QWidget {
     /// auth and options are used.
     void setSendContextProvider(std::function<SendContext()> provider);
 
+    /// Sets the function that says what a `{{name}}` resolves to (scope, value, secret); without
+    /// one every placeholder counts as undefined. Recolours the placeholders; does not emit
+    /// `edited`.
+    void setVariableDescriber(
+        std::function<std::optional<core::VariableSource>(std::string_view)> describer);
+
+    /// Recolours the placeholders of the URL and the body now (the environment, the globals or the
+    /// variables changed). Does not emit `edited`.
+    void refreshVariables();
+
     /// Sends the request, or cancels it when one is in flight.
     void sendOrCancel();
 
@@ -68,6 +82,13 @@ class RequestEditor : public QWidget {
     /// as Send (redirects followed, TLS verified). The client key's passphrase is not exported:
     /// curl would ask for it (`--pass`) and it is a secret.
     void copyAsCurl();
+
+    /// Shows a request and what came back for it, as stored in the history: the request replaces
+    /// the edited one (no `edited`), the response (or the error message when there is none) fills
+    /// the response view. A body cut for the history says so on the status line. Does not send.
+    void showHistoryEntry(const core::RequestItem& item,
+                          const std::optional<core::Response>& response, const std::string& error,
+                          bool bodyTruncated);
 
     /// The last status message emitted ("Ready" initially).
     [[nodiscard]] QString statusText() const { return status_; }
@@ -90,6 +111,7 @@ class RequestEditor : public QWidget {
     void setBusy(bool busy);
     void showResponse(const core::Response& response);
     void showFailure(const QString& message);
+    void recordEnd(std::optional<core::Response> response, const std::string& error);
     void markEdited();
     void onUrlEdited();
     void onParamsEdited();
@@ -102,6 +124,15 @@ class RequestEditor : public QWidget {
     QString status_ = "Ready";
     RequestController* controller_;
     std::function<SendContext()> sendContext_;
+    /// Where the cookies of the request in flight go (see `SendContext::storeCookies`).
+    std::function<void(const std::vector<core::Cookie>&)> storeCookies_;
+    /// Where the history entry of the request in flight goes, and what it was sent as.
+    std::function<void(core::HistoryEntry)> recordHistory_;
+    core::HistoryEntry pending_;
+    /// True from `started` until the request ends: only requests that were really sent count.
+    bool sentForHistory_ = false;
+    std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
+    UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;
     QLineEdit* urlEdit_ = nullptr;
     QPushButton* sendButton_ = nullptr;

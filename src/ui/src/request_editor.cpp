@@ -3,16 +3,19 @@
 #include "auth_editor.h"
 #include "body_tab.h"
 #include "field_table.h"
+#include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/response_view.h"
 #include "options_editor.h"
 #include "params_tab.h"
 #include "send_prepare.h"
+#include "variable_highlight.h"
 
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -55,6 +58,11 @@ QWidget* RequestEditor::buildRequestPane() {
     row->addWidget(urlEdit_, 1);
     row->addWidget(sendButton_);
     layout->addLayout(row);
+    const VariableLookup lookup = [this](std::string_view name) {
+        return describer_ ? describer_(name) : std::optional<core::VariableSource>();
+    };
+    urlVariables_ = new UrlVariableHighlighter(urlEdit_, lookup);
+    urlVariables_->setObjectName("urlVariables");
     connect(urlEdit_, &QLineEdit::returnPressed, this, &RequestEditor::sendOrCancel);
     connect(methodCombo_, &QComboBox::currentTextChanged, this, [this] { markEdited(); });
     connect(urlEdit_, &QLineEdit::textEdited, this, &RequestEditor::onUrlEdited);
@@ -81,6 +89,7 @@ QWidget* RequestEditor::buildRequestPane() {
     requestTabs_ = tabs;
     headersTable_->setWarnNamelessRows(true);
 
+    bodyTab_->setVariableLookup(lookup);
     connect(paramsTable_, &FieldTable::changed, this, &RequestEditor::onParamsEdited);
     connect(headersTable_, &FieldTable::changed, this, [this] {
         updateHeadersTitle();
@@ -111,12 +120,23 @@ RequestEditor::RequestEditor(QWidget* parent)
 
     connect(sendButton_, &QPushButton::clicked, this, &RequestEditor::sendOrCancel);
     connect(controller_, &RequestController::started, this, [this] {
+        sentForHistory_ = true;
         setBusy(true);
         responseView_->clear();
     });
     connect(responseView_, &ResponseView::statusMessage, this, &RequestEditor::emitStatus);
+    connect(controller_, &RequestController::cookiesReceived, this,
+            [this](const std::vector<core::Cookie>& cookies) {
+                if (storeCookies_) {
+                    storeCookies_(cookies);
+                }
+            });
     connect(controller_, &RequestController::finished, this, &RequestEditor::showResponse);
+    connect(controller_, &RequestController::finished, this,
+            [this](const core::Response& response) { recordEnd(response, {}); });
     connect(controller_, &RequestController::failed, this, &RequestEditor::showFailure);
+    connect(controller_, &RequestController::failed, this,
+            [this](const QString& message) { recordEnd(std::nullopt, message.toStdString()); });
 }
 
 RequestEditor::~RequestEditor() = default;
@@ -199,6 +219,17 @@ void RequestEditor::setInheritedSettings(const InheritedSettings& inherited) {
     optionsEditor_->setInherited(inherited);
 }
 
+void RequestEditor::setVariableDescriber(
+    std::function<std::optional<core::VariableSource>(std::string_view)> describer) {
+    describer_ = std::move(describer);
+    refreshVariables();
+}
+
+void RequestEditor::refreshVariables() {
+    urlVariables_->refresh();
+    bodyTab_->refreshVariables();
+}
+
 void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {
     sendContext_ = std::move(provider);
 }
@@ -238,8 +269,45 @@ void RequestEditor::sendOrCancel() {
         return;
     }
     const SendContext context = currentSendContext();
-    controller_->send(currentRequest(), core::VariableScopes{}, context.auth, context.options,
-                      context.collectionDir);
+    storeCookies_ = context.storeCookies; // the jar is fixed now, whatever happens meanwhile
+    recordHistory_ = context.recordHistory;
+    pending_ = {};
+    pending_.sentAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    pending_.request = currentRequest(); // as typed: variables stay unresolved
+    controller_->send(currentRequest(), context.scopes, context.auth, context.options,
+                      context.collectionDir, context.secretNames, context.cookies);
+}
+
+void RequestEditor::recordEnd(std::optional<core::Response> response, const std::string& error) {
+    // A send refused before it started (unresolved variable, missing secret) is not history.
+    if (!sentForHistory_) {
+        return;
+    }
+    sentForHistory_ = false;
+    if (!recordHistory_) {
+        return;
+    }
+    core::HistoryEntry entry = std::move(pending_);
+    pending_ = {};
+    entry.response = std::move(response);
+    entry.error = error;
+    recordHistory_(std::move(entry));
+}
+
+void RequestEditor::showHistoryEntry(const core::RequestItem& item,
+                                     const std::optional<core::Response>& response,
+                                     const std::string& error, bool bodyTruncated) {
+    setItem(item);
+    if (response) {
+        responseView_->showResponse(*response);
+        emitStatus(bodyTruncated ? "From history; the body was cut to 1 MB" : "From history");
+    } else {
+        const QString message = QString::fromStdString(error.empty() ? "No response" : error);
+        responseView_->showError(message);
+        emitStatus("From history: " + message);
+    }
 }
 
 void RequestEditor::setBusy(bool busy) {
@@ -263,10 +331,10 @@ void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
     // `{{name}}` in the command.
     const SendContext context = currentSendContext();
-    detail::PreparedRequest prepared =
-        detail::prepareRequest(currentRequest(), core::VariableScopes{}, context.auth,
-                               context.options, context.collectionDir);
+    detail::PreparedRequest prepared = detail::prepareRequest(
+        currentRequest(), context.scopes, context.auth, context.options, context.collectionDir);
     prepared.request.options = prepared.options;
+    detail::addJarCookies(prepared.request, context.cookies, QDateTime::currentSecsSinceEpoch());
     // What Send does when an option is unset, so the command behaves like the app.
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
     prepared.request.options.verifyTls = prepared.options.verifyTls.value_or(true);

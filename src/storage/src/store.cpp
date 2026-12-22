@@ -1,3 +1,5 @@
+#include "store_internal.h"
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -14,68 +16,13 @@
 #include <thread>
 
 namespace mr::storage {
+using namespace detail;
 namespace fs = std::filesystem;
 namespace {
 
 constexpr std::string_view kRequestSuffix = ".request.yaml";
 constexpr std::string_view kPreSuffix = ".pre.js";
 constexpr std::string_view kTestSuffix = ".test.js";
-
-/// Path from UTF-8 text on every platform.
-fs::path pathFromUtf8(std::string_view text) {
-    const std::u8string u8(text.begin(), text.end());
-    return {u8};
-}
-
-/// UTF-8, `/`-separated text of a path on every platform.
-std::string utf8(const fs::path& p) {
-    const auto u8 = p.generic_u8string();
-    return {u8.begin(), u8.end()};
-}
-
-bool readFile(const fs::path& file, std::string& out) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        return false;
-    }
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
-}
-
-bool isRegularFile(const fs::path& p) {
-    std::error_code ec;
-    return fs::is_regular_file(p, ec);
-}
-
-bool isDirectory(const fs::path& p) {
-    std::error_code ec;
-    return fs::is_directory(p, ec);
-}
-
-bool isSymlink(const fs::path& p) {
-    std::error_code ec;
-    return fs::is_symlink(fs::symlink_status(p, ec));
-}
-
-bool pathExists(const fs::path& p) {
-    std::error_code ec;
-    return fs::exists(fs::symlink_status(p, ec));
-}
-
-std::string relPath(const fs::path& root, const fs::path& p) {
-    return utf8(p.lexically_relative(root));
-}
-
-bool endsWith(const std::string& s, std::string_view suffix) {
-    return s.size() >= suffix.size() &&
-           s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
-std::string asciiLower(std::string s) {
-    std::ranges::transform(s, s.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return s;
-}
 
 /// `<slug><suffix>` as a path.
 fs::path withSuffix(const fs::path& dir, const std::string& slug, std::string_view suffix) {
@@ -84,61 +31,7 @@ fs::path withSuffix(const fs::path& dir, const std::string& slug, std::string_vi
     return p;
 }
 
-/// A slug is used as a file name: refuse anything that could leave the folder.
-bool safeSlug(const std::string& slug) {
-    return !slug.empty() && slug != "." && slug != ".." &&
-           slug.find_first_of("/\\") == std::string::npos && slug.find('\0') == std::string::npos;
-}
-
-/// Sorted directory entries, symlinks left out; empty on error.
-std::vector<fs::directory_entry> listDir(const fs::path& dir) {
-    std::vector<fs::directory_entry> entries;
-    std::error_code ec;
-    fs::directory_iterator it(dir, ec);
-    for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
-        if (!isSymlink(it->path())) {
-            entries.push_back(*it);
-        }
-    }
-    std::ranges::sort(entries, [](const auto& a, const auto& b) {
-        return a.path().filename() < b.path().filename();
-    });
-    return entries;
-}
-
-/// The sub-directories of `dir` that hold a `folder.yaml` (symlinks left out), keyed by their
-/// ASCII lower-cased name.
-std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
-    std::map<std::string, std::string> result;
-    for (const auto& entry : listDir(dir)) {
-        if (isDirectory(entry.path()) && isRegularFile(entry.path() / "folder.yaml")) {
-            const auto name = utf8(entry.path().filename());
-            result.emplace(asciiLower(name), name);
-        }
-    }
-    return result;
-}
-
-void fail(SaveResult& r, std::string message) {
-    if (r.ok) {
-        r.ok = false;
-        r.error = std::move(message);
-    }
-}
-
 // ---- loading ----------------------------------------------------------------------------
-
-/// Where a load is happening: the result being built and the collection directory.
-struct LoadCtx {
-    LoadResult& result;
-    const fs::path& root;
-};
-
-void skip(LoadCtx& ctx, const fs::path& file, const std::string& why) {
-    const auto rel = relPath(ctx.root, file);
-    ctx.result.unreadable.emplace_back(pathFromUtf8(rel));
-    ctx.result.warnings.push_back("Skipped " + rel + ": " + why);
-}
 
 /// Reads a script next to a request. Returns false when it exists but cannot be read.
 bool readScript(const fs::path& file, std::string& out) {
@@ -215,53 +108,6 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
 
 // ---- saving -----------------------------------------------------------------------------
 
-/// Where a save is happening: the result being built and the collection directory.
-struct SaveCtx {
-    SaveResult& result;
-    const fs::path& root;
-};
-
-void markSkipped(SaveCtx& ctx, const fs::path& file) {
-    ctx.result.skipped.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
-}
-
-/// True when `file` exists as a regular file whose bytes cannot be read (so leave it alone).
-bool existsButUnreadable(const fs::path& file) {
-    if (!pathExists(file)) {
-        return false;
-    }
-    std::string ignored;
-    return !isRegularFile(file) || !readFile(file, ignored);
-}
-
-/// Writes `contents` to `file` unless it already holds exactly that. Records it in `written`.
-/// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
-/// existing text and write it back in our form; nullopt when it does not parse), a file whose
-/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
-void writeIfChanged(
-    SaveCtx& ctx, const fs::path& file, const std::string& contents,
-    const std::function<std::optional<std::string>(const std::string&)>& canonical = {}) {
-    std::string existing;
-    if (pathExists(file)) {
-        if (!isRegularFile(file) || !readFile(file, existing)) {
-            markSkipped(ctx, file);
-            return;
-        }
-        if (existing == contents) {
-            return;
-        }
-        if (canonical && canonical(existing) == contents) {
-            return;
-        }
-    }
-    std::string error;
-    if (!writeFileAtomically(file, contents, error)) {
-        fail(ctx.result, error);
-        return;
-    }
-    ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
-}
-
 /// Writes or removes a script file next to its request. An empty script deletes the file only
 /// when the request file existed before this save: a script next to a request we have not
 /// written yet is the user's own file.
@@ -283,30 +129,6 @@ void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script,
     if (ec) {
         fail(ctx.result, "Cannot delete " + relPath(ctx.root, file) + ": " + ec.message());
     }
-}
-
-/// True when `file` exists but `parse` rejects its content (so it must not be touched).
-template <class Parse> bool existingIsUnreadable(const fs::path& file, Parse parse) {
-    if (!pathExists(file)) {
-        return false;
-    }
-    std::string text;
-    if (!isRegularFile(file) || !readFile(file, text)) {
-        return true;
-    }
-    return !parse(text);
-}
-
-/// Returns the clash message if two names differ only in ASCII case, else empty.
-std::string findClash(const std::vector<std::string>& names) {
-    std::map<std::string, std::string> seen;
-    for (const auto& name : names) {
-        const auto [it, inserted] = seen.emplace(asciiLower(name), name);
-        if (!inserted) {
-            return it->second + " and " + name;
-        }
-    }
-    return {};
 }
 
 void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
@@ -504,31 +326,6 @@ void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
     }
 }
 
-/// Renames `from` to `to`; a change of ASCII case only goes through a temporary name.
-bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
-    std::error_code ec;
-    if (asciiLower(utf8(from.filename())) == asciiLower(utf8(to.filename()))) {
-        fs::path temp = from;
-        temp += pathFromUtf8(".rename-tmp");
-        fs::rename(from, temp, ec);
-        if (!ec) {
-            fs::rename(temp, to, ec);
-            if (ec) {
-                std::error_code ignored;
-                fs::rename(temp, from, ignored);
-            }
-        }
-    } else {
-        fs::rename(from, to, ec);
-    }
-    if (ec) {
-        error = "Cannot rename " + utf8(from.filename()) + " to " + utf8(to.filename()) + ": " +
-                ec.message();
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 bool writeFileAtomically(const fs::path& file, std::string_view contents, std::string& error) {
@@ -595,13 +392,19 @@ LoadResult loadCollection(const fs::path& dir) {
         r.error = "Cannot read " + utf8(yamlPath);
         return r;
     }
-    auto parsed = parseCollectionYaml(text);
+    std::vector<std::string> ignoredSecrets;
+    auto parsed = parseCollectionYaml(text, &ignoredSecrets);
     if (!parsed.value) {
         r.error = parsed.error;
         return r;
     }
     r.collection = std::move(*parsed.value);
+    for (const auto& name : ignoredSecrets) {
+        r.warnings.push_back("collection.yaml: secret variable \"" + name +
+                             "\" has a value in a tracked file; it was ignored");
+    }
     LoadCtx ctx{.result = r, .root = dir};
+    loadEnvironments(ctx);
     loadChildren(ctx, dir, r.collection->root);
     return r;
 }
@@ -630,6 +433,7 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
                        return writeCollectionYaml(*parsed.value);
                    });
     saveFolder(ctx, dir, c.root);
+    saveEnvironments(ctx, c);
     if (!r.skipped.empty()) {
         fail(r, "Not saved: " + utf8(r.skipped.front()) + " could not be read on disk");
     }
@@ -727,6 +531,9 @@ std::vector<std::string> namesInUse(const fs::path& folderDir, std::string_view 
             continue;
         }
         names.push_back(asciiLower(stem.empty() ? name : stem));
+    }
+    if (isRegularFile(folderDir / "collection.yaml")) {
+        names.emplace_back("environments");
     }
     std::ranges::sort(names);
     const auto [first, last] = std::ranges::unique(names);

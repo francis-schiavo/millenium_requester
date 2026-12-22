@@ -38,6 +38,8 @@ class PropertiesDialog : public QDialog {
     core::ItemPath path_;
     core::Auth storedAuth_;
     core::Auth shownAuth_;
+    /// The user picked something in the auth combo or edited a field (even to the shown value).
+    bool authTouched_ = false;
     AuthEditor* auth_;
     OptionsEditor* options_;
 };

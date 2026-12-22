@@ -79,6 +79,8 @@ AuthEditor::AuthEditor(bool allowInherit, QWidget* parent)
         showKind();
         emit changed();
     });
+    // Picking the entry that is already shown changes no index but is still the user's choice.
+    connect(kind_, &QComboBox::activated, this, &AuthEditor::changed);
     connect(show_, &QCheckBox::toggled, this, [this](bool on) {
         for (QLineEdit* edit : {password_, token_, keyValue_}) {
             edit->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password);

@@ -2,6 +2,7 @@
 
 #include "mr/core/inherit.h"
 
+#include <QStringList>
 #include <algorithm>
 #include <filesystem>
 #include <optional>
@@ -81,10 +82,32 @@ http::SendOptions toSendOptions(const core::Options& options) {
     return out;
 }
 
+QString refusalMessage(const PreparedRequest& prepared) {
+    if (!prepared.missingSecrets.empty()) {
+        QStringList names;
+        for (const std::string& name : prepared.missingSecrets) {
+            names << "\"" + QString::fromStdString(name) + "\"";
+        }
+        const bool several = names.size() > 1;
+        return QString("Secret variable%1 %2 ha%3 no value on this machine; set %4 current value "
+                       "in Environment \u203a Manage Environments")
+            .arg(several ? "s" : "", names.join(", "), several ? "ve" : "s",
+                 several ? "their" : "its");
+    }
+    if (!prepared.unresolved.empty()) {
+        QStringList names;
+        for (const std::string& name : prepared.unresolved) {
+            names << QString::fromStdString(name);
+        }
+        return "Unresolved variable: " + names.join(", ");
+    }
+    return {};
+}
+
 PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
                                const core::Auth& effectiveAuth,
-                               const core::Options& effectiveOptions,
-                               const QString& collectionDir) {
+                               const core::Options& effectiveOptions, const QString& collectionDir,
+                               const std::vector<std::string>& secretNames) {
     PreparedRequest out;
     out.request = core::resolveRequest(request, scopes, out.unresolved);
     const core::Auth auth = core::resolveAuth(effectiveAuth, scopes, out.unresolved);
@@ -104,10 +127,23 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
             *text = std::move(r.text);
         }
     }
+    for (const std::string& name : out.unresolved) {
+        if (std::ranges::find(secretNames, name) != secretNames.end()) {
+            out.missingSecrets.push_back(name);
+        }
+    }
     core::applyAuth(out.request, auth);
     absolutizePaths(out.request, collectionDir);
     absolutizePaths(out.options, collectionDir);
     return out;
+}
+
+void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cookies,
+                   std::int64_t now) {
+    const std::string header = core::cookieHeaderFor(request.url, cookies, now);
+    if (!header.empty()) {
+        request.headers.push_back({"Cookie", header, true});
+    }
 }
 
 } // namespace mr::ui::detail

@@ -1,5 +1,9 @@
 #include "mr/ui/app_state.h"
 
+#include "collection_wiring.h"
+
+#include <QByteArray>
+#include <QDir>
 #include <QSettings>
 
 namespace mr::ui {
@@ -10,7 +14,16 @@ constexpr auto kCollections = "collections/open";
 constexpr auto kTabDirs = "tabs/dirs";
 constexpr auto kTabPaths = "tabs/paths";
 constexpr auto kOldTabs = "tabs/open"; // "dir|path" strings, read when the lists are absent
+constexpr auto kRecent = "recent/collections";
 constexpr auto kActive = "tabs/active";
+constexpr auto kActiveEnvironments = "environments/active/";
+
+/// The settings key of a collection: its cleaned path, percent-encoded so that `/` and `\`
+/// do not become settings groups.
+QString environmentKey(const QString& collectionKey) {
+    return QString::fromLatin1(kActiveEnvironments) +
+           QString::fromLatin1(QDir::cleanPath(collectionKey).toUtf8().toPercentEncoding());
+}
 
 } // namespace
 
@@ -33,6 +46,64 @@ void AppState::save(const SavedState& state) {
 
 void AppState::saveCollections(const QStringList& collections) {
     settings_.setValue(kCollections, collections);
+    settings_.sync();
+}
+
+QString AppState::activeEnvironment(const QString& collectionKey) const {
+    return settings_.value(environmentKey(collectionKey)).toString();
+}
+
+void AppState::setActiveEnvironment(const QString& collectionKey, const QString& slug) {
+    if (slug.isEmpty()) {
+        settings_.remove(environmentKey(collectionKey));
+    } else {
+        settings_.setValue(environmentKey(collectionKey), slug);
+    }
+    settings_.sync();
+}
+
+QStringList AppState::recentCollections() const {
+    QStringList recent = settings_.value(kRecent).toStringList();
+    recent.removeAll(QString());
+    while (recent.size() > kMaxRecentCollections) {
+        recent.removeLast();
+    }
+    return recent;
+}
+
+void AppState::addRecentCollection(const QString& dir) {
+    const QString key = CollectionWiring::key(dir);
+    QStringList recent = recentCollections();
+    for (qsizetype i = recent.size() - 1; i >= 0; --i) {
+        if (CollectionWiring::key(recent[i]) == key) {
+            recent.removeAt(i);
+        }
+    }
+    recent.prepend(key);
+    while (recent.size() > kMaxRecentCollections) {
+        recent.removeLast();
+    }
+    settings_.setValue(kRecent, recent);
+    settings_.sync();
+}
+
+void AppState::forgetRecentCollections(const QStringList& dirs) {
+    QStringList keys;
+    for (const QString& dir : dirs) {
+        keys << CollectionWiring::key(dir);
+    }
+    QStringList recent = recentCollections();
+    for (qsizetype i = recent.size() - 1; i >= 0; --i) {
+        if (keys.contains(CollectionWiring::key(recent[i]))) {
+            recent.removeAt(i);
+        }
+    }
+    settings_.setValue(kRecent, recent);
+    settings_.sync();
+}
+
+void AppState::clearRecentCollections() {
+    settings_.remove(kRecent);
     settings_.sync();
 }
 

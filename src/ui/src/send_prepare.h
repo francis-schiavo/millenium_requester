@@ -2,12 +2,14 @@
 /// Internal: turns the effective settings of a request into what `http::send` needs.
 #pragma once
 
+#include "mr/core/cookies.h"
 #include "mr/core/model.h"
 #include "mr/core/variables.h"
 #include "mr/http/client.h"
 #include "mr/ui/request_controller.h"
 
 #include <QString>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -40,14 +42,30 @@ struct PreparedRequest {
     /// Names of the variables that could not be resolved, each once, in order of appearance. The
     /// `{{name}}` text stays in `request` and `options`.
     std::vector<std::string> unresolved;
+    /// The part of `unresolved` that are secrets without a value on this machine.
+    std::vector<std::string> missingSecrets;
 };
+
+/// Why Send must not go ahead, or empty when it may: the missing-secret message
+/// (`Secret variable "token" has no value on this machine; set its current value in Environment
+/// › Manage Environments`, or the plural wording for several) when `prepared.missingSecrets` is
+/// not empty, else `Unresolved variable: a, b`.
+QString refusalMessage(const PreparedRequest& prepared);
 
 /// What Send and Copy as curl both do first, in this order: resolve the request, resolve the
 /// effective auth and the text options (proxy URL, certificate paths) with `scopes`, apply the
 /// auth (an explicit header of the same name wins), make file paths absolute against
-/// `collectionDir`.
+/// `collectionDir`. Names in `secretNames` that stay unresolved are reported in `missingSecrets`.
 PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
                                const core::Auth& effectiveAuth,
-                               const core::Options& effectiveOptions, const QString& collectionDir);
+                               const core::Options& effectiveOptions, const QString& collectionDir,
+                               const std::vector<std::string>& secretNames = {});
+
+/// Adds the jar's `Cookie` header for the request's URL (`cookies` that match it at `now`, seconds
+/// since the epoch), as Copy as curl needs it to mirror Send. The header is added even when the
+/// request has its own Cookie header: libcurl then sends both, and so does the command.
+/// Redirect targets are not known, so their cookies are not included.
+void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cookies,
+                   std::int64_t now);
 
 } // namespace mr::ui::detail

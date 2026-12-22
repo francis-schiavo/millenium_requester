@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QShortcut>
 #include <QTabBar>
+#include <string>
 
 namespace mr::ui {
 
@@ -15,8 +16,12 @@ RequestTabs::RequestTabs(QWidget* parent) : QTabWidget(parent) {
     setMovable(true);
     tabBar()->installEventFilter(this);
     connect(this, &QTabWidget::tabCloseRequested, this, &RequestTabs::closeTabAt);
-    connect(this, &QTabWidget::currentChanged, this,
-            [this] { emit currentEditorChanged(currentEditor()); });
+    connect(this, &QTabWidget::currentChanged, this, [this] {
+        if (RequestEditor* editor = currentEditor()) {
+            editor->refreshVariables();
+        }
+        emit currentEditorChanged(currentEditor());
+    });
 
     auto* next = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Tab), this);
     next->setContext(Qt::WidgetWithChildrenShortcut);
@@ -39,11 +44,27 @@ void RequestTabs::setSendContextProvider(std::function<SendContext(RequestEditor
     sendContext_ = std::move(provider);
 }
 
+void RequestTabs::setVariableDescriber(
+    std::function<std::optional<core::VariableSource>(RequestEditor*, std::string_view)>
+        describer) {
+    describer_ = std::move(describer);
+    refreshVariables();
+}
+
+void RequestTabs::refreshVariables() {
+    for (auto it = infos_.cbegin(); it != infos_.cend(); ++it) {
+        it.key()->refreshVariables();
+    }
+}
+
 RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabInfo& info) {
     auto* editor = new RequestEditor;
     editor->setItem(item);
     editor->setSendContextProvider(
         [this, editor] { return sendContext_ ? sendContext_(editor) : SendContext{}; });
+    editor->setVariableDescriber([this, editor](std::string_view name) {
+        return describer_ ? describer_(editor, name) : std::optional<core::VariableSource>();
+    });
     infos_.insert(editor, info);
     const int index = addTab(editor, QString());
     refreshTitle(editor);
@@ -67,6 +88,17 @@ RequestEditor* RequestTabs::openScratch() {
     core::RequestItem item;
     item.name = "Untitled";
     return addEditor(item, {});
+}
+
+RequestEditor* RequestTabs::openFromHistory(const core::HistoryEntry& entry) {
+    core::RequestItem item;
+    item.request = entry.request;
+    const std::string label = entry.name.empty() ? entry.request.url : entry.name;
+    item.name = label + " (history)";
+    RequestEditor* editor = openScratch();
+    editor->showHistoryEntry(item, entry.response, entry.error, entry.bodyTruncated);
+    refreshTitle(editor);
+    return editor;
 }
 
 RequestEditor* RequestTabs::openItem(const QString& collectionDir, const core::ItemPath& path,

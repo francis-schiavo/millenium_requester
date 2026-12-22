@@ -1,19 +1,25 @@
 #include "mr/ui/main_window.h"
 
 #include "collection_wiring.h"
+#include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
+#include "mr/ui/cookie_jars.h"
+#include "mr/ui/history_dock.h"
+#include "mr/ui/history_store.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
@@ -22,6 +28,8 @@
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
+#include <QWidget>
+#include <utility>
 
 namespace mr::ui {
 
@@ -40,7 +48,12 @@ QString joinPath(const core::ItemPath& path) {
 } // namespace
 
 MainWindow::MainWindow(QSettings* settings, QWidget* parent)
-    : QMainWindow(parent), settings_(settings) {
+    : MainWindow(AppPaths::standard(), settings, parent) {}
+
+MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
+    : QMainWindow(parent), settings_(settings), paths_(std::move(paths)) {
+    std::string globalsError;
+    globals_ = storage::loadGlobals(paths_.configDir / "globals.yaml", globalsError);
     setWindowTitle(kAppTitle);
     resize(900, 650);
 
@@ -77,7 +90,9 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
         }
     });
     buildMenus();
-    addToolBar("Main")->addAction(sendAction_);
+    QToolBar* toolbar = addToolBar("Main");
+    toolbar->addAction(sendAction_);
+    buildEnvironmentToolbar(toolbar);
 
     statusMessage_ = new QLabel("Ready");
     statusMessage_->setObjectName("statusMessage");
@@ -86,34 +101,81 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
     offlineLabel_ = new QLabel("Offline");
     offlineLabel_->setObjectName("offlineLabel");
     statusBar()->addWidget(statusMessage_, 1);
+    environmentStatus_ = new QLabel("Env: none");
+    environmentStatus_->setObjectName("statusEnvironment");
+    statusBar()->addPermanentWidget(environmentStatus_);
     statusBar()->addPermanentWidget(fileLabel_);
     statusBar()->addPermanentWidget(offlineLabel_);
 
+    cookieJars_ = new CookieJars(paths_.dataDir / "cookies", this);
+    connect(cookieJars_, &CookieJars::problem, this,
+            [this](const QString& message) { statusMessage_->setText(message); });
+    history_ = new HistoryStore(paths_.dataDir, {}, this);
+    connect(history_, &HistoryStore::problem, this,
+            [this](const QString& message) { statusMessage_->setText(message); });
+    historyDock_ = new HistoryDock(history_, this);
+    addDockWidget(Qt::RightDockWidgetArea, historyDock_);
+    QAction* historyToggle = historyDock_->toggleViewAction();
+    historyToggle->setText("&History");
+    historyDock_->setVisible(false); // starts hidden; the action follows
+    historyToggle->setObjectName("historyAction");
+    viewMenu_->addAction(historyToggle);
+    connect(historyDock_, &HistoryDock::statusMessage, statusMessage_, &QLabel::setText);
+    connect(historyDock_, &HistoryDock::openRequested, this,
+            [this](const core::HistoryEntry& entry) { tabs_->openFromHistory(entry); });
     wiring_ = std::make_unique<CollectionWiring>(tabs_, tree_);
+    wiring_->setCookieJars(cookieJars_);
+    wiring_->setHistoryStore(history_);
+    wiring_->setSettings(settings_);
+    wiring_->setGlobals(&globals_);
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
-    connect(wiring_.get(), &CollectionWiring::locationsChanged, this, [this] { updateLocation(); });
+    connect(wiring_.get(), &CollectionWiring::locationsChanged, this, [this] {
+        updateLocation();
+        refreshEnvironmentUi();
+    });
+    connect(wiring_.get(), &CollectionWiring::environmentsChanged, this,
+            [this] { refreshEnvironmentUi(); });
     connect(tabs_, &RequestTabs::statusMessage, statusMessage_, &QLabel::setText);
     connect(tabs_, &RequestTabs::busyChanged, this, [this] { updateSendAction(); });
     connect(tabs_, &RequestTabs::currentEditorChanged, this, [this](RequestEditor* editor) {
         updateSendAction();
         updateLocation();
+        refreshEnvironmentUi();
         statusMessage_->setText(editor != nullptr ? editor->statusText() : "Ready");
     });
-    connect(wiring_.get(), &CollectionWiring::sessionsChanged, this, [this] { saveCollections(); });
+    connect(tree_, &QTreeWidget::currentItemChanged, this, [this] { refreshEnvironmentUi(); });
+    connect(wiring_.get(), &CollectionWiring::sessionsChanged, this, [this] {
+        saveCollections();
+        refreshEnvironmentUi();
+    });
     restoreState();
+    rebuildRecentMenu(); // now that the collections that could not be reopened are known
+    refreshEnvironmentUi();
+    if (!globalsError.empty()) {
+        statusMessage_->setText(QString::fromStdString(globalsError));
+    }
 }
 
 MainWindow::~MainWindow() {
     // Sessions go first (each saves what is pending), while the tabs and the tree still exist.
     wiring_.reset();
+    // Save the jars while the status bar still exists; nothing may report into a dead label.
+    cookieJars_->flush();
+    cookieJars_->disconnect(this);
+    history_->flush();
+    history_->disconnect(this);
+    // The dock reads from the store, which was created first and so would be deleted first.
+    delete historyDock_;
+    historyDock_ = nullptr;
 }
 
 CollectionSession* MainWindow::openCollection(const QString& dir) {
     if (CollectionSession* open = wiring_->find(dir)) {
         open->flush(); // a collection whose folder came back resumes here at the latest
         tree_->selectSession(open);
+        rememberRecent(dir);
         return open;
     }
     QString error;
@@ -122,7 +184,9 @@ CollectionSession* MainWindow::openCollection(const QString& dir) {
         statusMessage_->setText(error);
         return nullptr;
     }
-    return wiring_->adopt(std::move(session));
+    CollectionSession* adopted = wiring_->adopt(std::move(session));
+    rememberRecent(dir);
+    return adopted;
 }
 
 CollectionSession* MainWindow::createCollection(const QString& dir, const QString& name) {
@@ -132,7 +196,9 @@ CollectionSession* MainWindow::createCollection(const QString& dir, const QStrin
         statusMessage_->setText(error);
         return nullptr;
     }
-    return wiring_->adopt(std::move(session));
+    CollectionSession* adopted = wiring_->adopt(std::move(session));
+    rememberRecent(dir);
+    return adopted;
 }
 
 void MainWindow::closeCollection(CollectionSession* session) { wiring_->close(session); }
@@ -177,6 +243,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     saveState();
+    cookieJars_->flush();
+    history_->flush();
     QMainWindow::closeEvent(event);
 }
 
@@ -349,17 +417,31 @@ void MainWindow::buildMenus() {
             [this] { askOpenCollection(); });
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
+    buildRecentMenu(file);
     file->addSeparator();
     QAction* exit = file->addAction("E&xit");
     connect(exit, &QAction::triggered, this, &QWidget::close);
     menuBar()->addMenu("&Edit");
-    menuBar()->addMenu("&View");
+    viewMenu_ = menuBar()->addMenu("&View");
     QMenu* request = menuBar()->addMenu("&Request");
     request->addAction(sendAction_);
     request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
-    menuBar()->addMenu("E&nvironment");
-    menuBar()->addMenu("&Tools");
+    environmentMenu_ = menuBar()->addMenu("E&nvironment");
+    manageEnvironmentsAction_ = environmentMenu_->addAction("&Manage Environments…");
+    manageEnvironmentsAction_->setObjectName("manageEnvironmentsAction");
+    manageEnvironmentsAction_->setShortcut(QKeySequence("Ctrl+E"));
+    manageEnvironmentsAction_->setEnabled(false); // until a collection is current
+    connect(manageEnvironmentsAction_, &QAction::triggered, this,
+            [this] { openEnvironmentEditor(); });
+    globalsAction_ = environmentMenu_->addAction("&Globals…");
+    globalsAction_->setObjectName("globalsAction");
+    connect(globalsAction_, &QAction::triggered, this, [this] { openGlobalsDialog(); });
+    environmentMenu_->addSeparator();
+    QMenu* tools = menuBar()->addMenu("&Tools");
+    cookiesAction_ = tools->addAction("&Cookies…");
+    cookiesAction_->setObjectName("cookiesAction");
+    connect(cookiesAction_, &QAction::triggered, this, [this] { openCookiesDialog(); });
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");
     connect(about, &QAction::triggered, this, [this] {

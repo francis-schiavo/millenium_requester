@@ -477,6 +477,31 @@ TEST_F(AuthWindow, NoOpPropertiesSaveDoesNotRewrite) {
     }
 }
 
+TEST_F(AuthWindow, ExplicitNoAuthOverInheritIsWritten) {
+    QFile file(dir + "/collection.yaml");
+    ASSERT_TRUE(file.open(QIODevice::Append));
+    file.write("auth:\n  kind: inherit\n");
+    file.close();
+    ASSERT_TRUE(waitFor([&] { return session->collection().auth.kind == core::AuthKind::Inherit; },
+                        [] { return QString("not reloaded"); }));
+    PropertiesDialog dialog(session, {});
+    FIND(kind, QComboBox, dialog, "authKind");
+    EXPECT_EQ(kind->currentText(), "No auth");
+    // The user picks "No auth" again from the list: the index does not change, the combo is
+    // touched.
+    emit kind->activated(kind->currentIndex());
+    ASSERT_TRUE(dialog.apply());
+    EXPECT_EQ(session->collection().auth.kind, core::AuthKind::None);
+    ASSERT_TRUE(session->flush());
+    const QString yaml = readText(dir + "/collection.yaml");
+    // `none` is the collection default, so the file simply stops saying "inherit".
+    EXPECT_FALSE(yaml.contains("inherit")) << yaml.toStdString();
+    QString error;
+    const auto reopened = CollectionSession::open(dir, error);
+    ASSERT_NE(reopened, nullptr) << error.toStdString();
+    EXPECT_EQ(reopened->collection().auth.kind, core::AuthKind::None);
+}
+
 TEST_F(AuthWindow, CollectionOptionsShowBuiltInDefaultsNotThemselves) {
     core::Options options;
     options.timeoutMs = 9000;

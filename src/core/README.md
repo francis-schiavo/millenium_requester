@@ -1,7 +1,8 @@
 # mr_core
 
 **Owns:** the data model (`model.h`: `Request`, `Response`, `Header`, `Body`, `Timings`),
-`{{variable}}` resolution (`variables.h`) and order-preserving JSON pretty printing
+`{{variable}}` resolution (`variables.h`), the variable and environment model with scope building
+(`environment.h`: `Variable`, `Environment`, `LocalState`, `Globals`, `buildScopes`) and order-preserving JSON pretty printing
 (`json_format.h`).
 
 **Must not:** include or link Qt, touch the network or the file system. Allowed: the standard
@@ -10,7 +11,7 @@ library and nlohmann/json.
 **Public entry points** (`include/mr/core/`, namespace `mr::core`): `resolveVariables`,
 `resolveRequest`, `VariableScopes`, `prettyPrintJson`, `kMaxPrettyPrintBytes` (2 MB), `toCurl`
 (curl_export.h), `effectiveAuth` / `effectiveOptions` / `applyAuth` (inherit.h), URL query helpers
-(url.h). `Response::truncated` marks a body cut at the client's size cap.
+(url.h), `Cookie` and `cookieHeaderFor` (cookies.h), `HistoryEntry` (history.h). `Response::truncated` marks a body cut at the client's size cap.
 
 **Test:** `ctest --preset dev -R 'Variables|Json'` or run `build/dev/tests/mr_core_tests`
 (sources in `tests/core`).

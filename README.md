@@ -21,22 +21,37 @@ The app makes no network calls except your own requests.
 - **Auth and options:** none, Basic, Bearer or API key (header or query), inherited from the
   folder or collection by default; follow redirects, timeout, TLS verification, client
   certificate, proxy (none, the `http_proxy` family of environment variables, or a URL), HTTP/2.
-  `{{variable}}` placeholders are resolved before sending; variables can only be defined from
-  Plan 4 (environments) on, so until then any `{{x}}` stops Send with "Unresolved variable".
+  `{{variable}}` placeholders are resolved before sending; one that has no value stops Send with
+  "Unresolved variable".
+- **Variables and environments:** `{{name}}` works in the URL, params, headers, body and auth fields.
+  Variables come from the active environment, the collection and the app's globals (in that order
+  of precedence). Each has a stored value (in the collection, shared through git) and an optional
+  current value (this machine only, in `*.local.yaml`); secret variables have no stored value and
+  are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E` opens the
+  editor); unresolved names are red in the URL and body, resolved ones navy, with the value in the
+  tooltip. A secret without a value on this machine uses the value of a lower scope (collection or
+  globals) if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
+  of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
+  one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
+  neither current or secret values nor cookies.
+- **Cookies:** one jar per collection and environment (scratch tabs share one), kept between runs;
+  Tools › Cookies… shows and clears it.
+- **History:** View › History lists the last 500 sent requests with their responses;
+  double-click re-opens one ([docs/history.md](docs/history.md)).
 - **Responses:** HTTP version, coloured status, time (the phases in its tooltip) and size; JSON
   pretty-printed and highlighted with a Raw toggle, hex view for binary bodies, image preview for
   `image/*`; bodies above 2 MB stay plain until you press Highlight anyway; bodies above 200 MB are
   cut with a message. Errors are shown in the response pane, and a request in flight can be cancelled.
 - **Copy as curl** (Request menu, `Ctrl+Shift+C`): the request as a `curl` command, resolved like
   Send, ready to paste into bash or zsh.
-- **Collections:** see above.
+- **Collections:** see above. File › Recent Collections lists the last 10 opened ones (folders that
+  are gone are greyed out and can be forgotten).
 
 Planned, in order:
 
-1. Environments, variables UI, cookies and history
-2. Scripting (JavaScript sandbox, tests, console)
-3. OpenAPI import/export
-4. Skins, performance hardening, packaging and releases
+1. Scripting (JavaScript sandbox, tests, console)
+2. OpenAPI import/export
+3. Skins, performance hardening, packaging and releases
 
 The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
 

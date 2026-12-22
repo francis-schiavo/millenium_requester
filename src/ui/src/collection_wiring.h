@@ -3,19 +3,26 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <memory>
 #include <vector>
 
+class QSettings;
+
 namespace mr::ui {
 
 class CollectionSession;
+class CookieJars;
 class CollectionTree;
+class HistoryStore;
+
 class RequestEditor;
 class RequestTabs;
 
@@ -38,6 +45,23 @@ class CollectionWiring : public QObject {
     CollectionWiring& operator=(const CollectionWiring&) = delete;
     CollectionWiring(CollectionWiring&&) = delete;
     CollectionWiring& operator=(CollectionWiring&&) = delete;
+
+    /// Where each collection's active environment is remembered (`AppState`); null (the default)
+    /// remembers nothing. Sessions adopted afterwards start with their remembered environment, and
+    /// every change of a session's active environment is saved. Must outlive this object.
+    void setSettings(QSettings* settings);
+
+    /// The globals sends resolve against (read when Send or Copy as curl is pressed); null means
+    /// none. Must outlive this object.
+    void setGlobals(const core::Globals* globals);
+
+    /// The cookie jars sends use and fill (per collection and active environment; scratch tabs
+    /// use the jar of no collection); null means no cookies. Must outlive this object.
+    void setCookieJars(CookieJars* jars);
+
+    /// Where sends record themselves (with the collection, item and active environment they
+    /// were sent from; scratch tabs with none); null records nothing. Must outlive this object.
+    void setHistoryStore(HistoryStore* history);
 
     /// The key of a collection directory: its canonical path (symbolic links resolved) when it
     /// exists, else `dir` made absolute and clean.
@@ -77,6 +101,8 @@ class CollectionWiring : public QObject {
     void statusMessage(QString message);
     /// A session was adopted or closed.
     void sessionsChanged();
+    /// The environments or the active environment of some session changed.
+    void environmentsChanged();
     /// A tab now points at a different item or collection (title and file label may change).
     void locationsChanged();
 
@@ -92,6 +118,10 @@ class CollectionWiring : public QObject {
 
     RequestTabs* tabs_;
     CollectionTree* tree_;
+    QSettings* settings_ = nullptr;
+    const core::Globals* globals_ = nullptr;
+    QPointer<CookieJars> cookieJars_;
+    QPointer<HistoryStore> history_;
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;

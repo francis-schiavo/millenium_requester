@@ -1,0 +1,79 @@
+#include "mr/storage/app_data.h"
+#include "mr/ui/environment_editor.h"
+#include "variable_table.h"
+
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <utility>
+
+namespace mr::ui {
+
+GlobalsDialog::GlobalsDialog(const core::Globals& globals, std::filesystem::path file,
+                             QWidget* parent)
+    : QDialog(parent), file_(std::move(file)), original_(globals), table_(new VariableTable),
+      error_(new QLabel) {
+    setObjectName("globalsDialog");
+    setWindowTitle("Globals");
+    table_->setObjectName("variableTable");
+    table_->load(globals.variables, globals.current);
+    error_->setObjectName("editorError");
+    error_->setStyleSheet("color: #c00000");
+    error_->setWordWrap(true);
+    auto* show = new QCheckBox("Show values");
+    show->setObjectName("showSecrets");
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
+                                         QDialogButtonBox::Apply);
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(new QLabel("Global variables (available in every request):"));
+    layout->addWidget(table_, 1);
+    layout->addWidget(show);
+    layout->addWidget(error_);
+    layout->addWidget(buttons);
+    resize(620, 420);
+    connect(show, &QCheckBox::toggled, table_, &VariableTable::setShowSecrets);
+    connect(buttons, &QDialogButtonBox::accepted, this, &GlobalsDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this,
+            [this] { apply(); });
+    connect(table_, &VariableTable::edited, this, [this] { error_->clear(); });
+}
+
+GlobalsDialog::~GlobalsDialog() = default;
+
+bool GlobalsDialog::apply() {
+    if (const QString p = table_->problem(); !p.isEmpty()) {
+        error_->setText(p);
+        return false;
+    }
+    core::Globals result;
+    result.variables = table_->variables();
+    // Values of names no longer on the screen stay as they were (orphans are kept, unused).
+    result.current = original_.current;
+    for (const core::Variable& v : original_.variables) {
+        result.current.erase(v.name);
+    }
+    for (auto& [name, value] : table_->currentValues()) {
+        result.current[name] = value;
+    }
+    std::string error;
+    if (!storage::saveGlobals(file_, result, error)) {
+        error_->setText(
+            QString::fromStdString(error.empty() ? "Could not save the globals" : error));
+        return false;
+    }
+    error_->clear();
+    original_ = result;
+    emit saved(result);
+    return true;
+}
+
+void GlobalsDialog::accept() {
+    if (apply()) {
+        QDialog::accept();
+    }
+}
+
+} // namespace mr::ui

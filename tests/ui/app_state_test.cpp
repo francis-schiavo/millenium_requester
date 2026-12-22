@@ -5,9 +5,11 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
+#include <QAction>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QMenu>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -278,4 +280,119 @@ TEST_F(AppStateTest, ReadsTheOldTabFormatOnce) {
     QSettings again(iniPath, QSettings::IniFormat);
     EXPECT_FALSE(again.contains("tabs/open"));
     EXPECT_EQ(AppState(again).load().tabs, (QList<OpenTab>{{"/a/b", "pets/list-pets"}}));
+}
+
+namespace {
+
+/// The "Recent Collections" submenu and its entries' texts (separators skipped).
+QMenu* recentMenu(MainWindow& window) { return window.findChild<QMenu*>("recentCollectionsMenu"); }
+
+QAction* actionNamed(QMenu* menu, const QString& name) {
+    for (QAction* action : menu->actions()) {
+        if (action->objectName() == name) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+/// The collection entries: those that are not the two fixed commands.
+QList<QAction*> recentEntries(QMenu* menu) {
+    QList<QAction*> entries;
+    for (QAction* action : menu->actions()) {
+        if (!action->isSeparator() && action->objectName() != "clearRecentAction" &&
+            action->objectName() != "forgetMissingAction") {
+            entries << action;
+        }
+    }
+    return entries;
+}
+
+} // namespace
+
+TEST_F(AppStateTest, RecentListOrderAndCap) {
+    // The settings list: newest first, deduplicated by canonical folder, at most 10.
+    {
+        QSettings ini(iniPath, QSettings::IniFormat);
+        AppState state(ini);
+        QStringList made;
+        for (int i = 0; i < 12; ++i) {
+            const QString d = tmp.path() + "/c" + QString::number(i);
+            ASSERT_TRUE(QDir().mkpath(d));
+            made << d;
+            state.addRecentCollection(d);
+        }
+        QStringList expected;
+        for (int i = 11; i >= 2; --i) {
+            expected << QFileInfo(made[i]).canonicalFilePath();
+        }
+        EXPECT_EQ(state.recentCollections(), expected);
+        // Reopening an older one, spelled differently, moves it to the front once.
+        state.addRecentCollection(tmp.path() + "/c5/../c5/");
+        ASSERT_EQ(state.recentCollections().size(), 10);
+        EXPECT_EQ(state.recentCollections().first(), QFileInfo(made[5]).canonicalFilePath());
+        EXPECT_EQ(state.recentCollections().count(QFileInfo(made[5]).canonicalFilePath()), 1);
+        state.clearRecentCollections();
+        EXPECT_TRUE(state.recentCollections().isEmpty());
+    }
+
+    // The window: opening collections fills the menu, newest first.
+    auto window = makeWindow();
+    QMenu* menu = recentMenu(*window);
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(menu->title(), "Recent &Collections");
+    EXPECT_TRUE(recentEntries(menu).isEmpty());
+    const QString a = tmp.path() + "/a";
+    const QString b = tmp.path() + "/b";
+    ASSERT_NE(window->createCollection(a, "A"), nullptr);
+    ASSERT_NE(window->createCollection(b, "B"), nullptr);
+    ASSERT_NE(window->openCollection(a), nullptr); // already open: moves to the front
+    const QList<QAction*> entries = recentEntries(menu);
+    ASSERT_EQ(entries.size(), 2);
+    EXPECT_EQ(entries[0]->text(), QFileInfo(a).canonicalFilePath());
+    EXPECT_EQ(entries[1]->text(), QFileInfo(b).canonicalFilePath());
+    EXPECT_TRUE(entries[0]->isEnabled());
+    QAction* clear = actionNamed(menu, "clearRecentAction");
+    ASSERT_NE(clear, nullptr);
+    EXPECT_EQ(clear->text(), "Clear Recent List");
+    EXPECT_EQ(menu->actions().last(), clear);
+    clear->trigger();
+    EXPECT_TRUE(recentEntries(menu).isEmpty());
+    QSettings check(iniPath, QSettings::IniFormat);
+    EXPECT_TRUE(AppState(check).recentCollections().isEmpty());
+}
+
+TEST_F(AppStateTest, MissingCollectionCanBeForgotten) {
+    {
+        auto window = makeWindow();
+        seedCollection(*window);
+        EXPECT_TRUE(window->close());
+    }
+    ASSERT_TRUE(QDir(dir).removeRecursively());
+    {
+        auto window = makeWindow();
+        QMenu* menu = recentMenu(*window);
+        ASSERT_NE(menu, nullptr);
+        const QList<QAction*> entries = recentEntries(menu);
+        ASSERT_EQ(entries.size(), 1);
+        EXPECT_TRUE(entries[0]->text().endsWith("petstore (not found)"))
+            << entries[0]->text().toStdString();
+        EXPECT_FALSE(entries[0]->isEnabled());
+        QAction* forget = actionNamed(menu, "forgetMissingAction");
+        ASSERT_NE(forget, nullptr);
+        EXPECT_EQ(forget->text(), "Forget Missing Collections");
+        EXPECT_TRUE(forget->isEnabled());
+        forget->trigger();
+        EXPECT_TRUE(recentEntries(menu).isEmpty());
+        EXPECT_FALSE(forget->isEnabled());
+        QSettings check(iniPath, QSettings::IniFormat);
+        EXPECT_TRUE(AppState(check).load().collections.isEmpty());
+        EXPECT_TRUE(AppState(check).recentCollections().isEmpty());
+        EXPECT_TRUE(window->close());
+    }
+    // Forgotten for good: the next start does not try to reopen it.
+    auto window = makeWindow();
+    FIND(message, QLabel, *window, "statusMessage");
+    EXPECT_EQ(message->text(), "Ready");
+    EXPECT_TRUE(recentEntries(recentMenu(*window)).isEmpty());
 }

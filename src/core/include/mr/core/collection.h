@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mr/core/environment.h>
 #include <mr/core/model.h>
 #include <optional>
 #include <string>
@@ -48,6 +49,10 @@ struct Collection {
     Auth auth = noAuth();
     /// Option defaults for the whole collection.
     Options defaults;
+    /// Collection variables (stored values; current values live in `LocalState`).
+    std::vector<Variable> variables;
+    /// Environments in display order.
+    std::vector<Environment> environments;
     bool operator==(const Collection&) const = default;
 };
 
