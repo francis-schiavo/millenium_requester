@@ -15,6 +15,7 @@ gtest_discover_tests(mr_storage_tests)
 
 add_executable(mr_http_tests http/client_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
+target_include_directories(mr_http_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/http/src)
 gtest_discover_tests(mr_http_tests)
 
 add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp ui/request_tabs_test.cpp

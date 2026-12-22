@@ -1,3 +1,4 @@
+#include "http_version.h"
 #include "mr/http/client.h"
 #include "test_server.h"
 
@@ -380,10 +381,32 @@ TEST(HttpClient, ExplicitHttp2WithoutSupportIsReported) {
     EXPECT_EQ(result.message, "HTTP/2 is not available in this build of libcurl");
 }
 
-TEST(HttpClient, AutoVersionWorksWithoutHttp2Support) {
+TEST(HttpClient, AutoVersionOverPlainHttpIsHttp1_1) {
     TestServer s;
     addHello(s);
     const auto result = mr::http::send(get(s.url("/hello")), {}, CancelToken{});
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->httpVersion, "HTTP/1.1");
+}
+
+TEST(HttpVersionChoice, CoversEveryCombination) {
+    using mr::http::HttpVersion;
+    using mr::http::detail::chooseHttpVersion;
+    const auto autoYes = chooseHttpVersion(HttpVersion::Auto, true);
+    EXPECT_EQ(autoYes.curlValue, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    EXPECT_TRUE(autoYes.error.empty());
+    const auto autoNo = chooseHttpVersion(HttpVersion::Auto, false);
+    EXPECT_FALSE(autoNo.curlValue.has_value());
+    EXPECT_TRUE(autoNo.error.empty());
+    for (const bool avail : {true, false}) {
+        const auto h1 = chooseHttpVersion(HttpVersion::Http1_1, avail);
+        EXPECT_EQ(h1.curlValue, static_cast<long>(CURL_HTTP_VERSION_1_1));
+        EXPECT_TRUE(h1.error.empty());
+    }
+    const auto h2Yes = chooseHttpVersion(HttpVersion::Http2, true);
+    EXPECT_EQ(h2Yes.curlValue, static_cast<long>(CURL_HTTP_VERSION_2_0));
+    EXPECT_TRUE(h2Yes.error.empty());
+    const auto h2No = chooseHttpVersion(HttpVersion::Http2, false);
+    EXPECT_FALSE(h2No.curlValue.has_value());
+    EXPECT_EQ(h2No.error, "HTTP/2 is not available in this build of libcurl");
 }
