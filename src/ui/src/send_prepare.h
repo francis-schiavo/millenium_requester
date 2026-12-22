@@ -20,12 +20,8 @@ void absolutizePaths(core::Request& request, const QString& collectionDir);
 void absolutizePaths(core::Options& options, const QString& collectionDir);
 
 /// The transport options for `options`; fields left unset get the defaults: follow redirects,
-/// 30 s timeout (0 = none), verify TLS, no client certificate, system proxy.
+/// 30 s timeout (0 = none), verify TLS, no client certificate, proxy from the environment variables
+/// (System).
 http::SendOptions toSendOptions(const core::Options& options);
-
-/// For the System proxy mode: asks the operating system's proxy settings (no network access)
-/// about `url` and, when they name an HTTP proxy, switches `options` to that manual proxy.
-/// Otherwise `options` is left on `System`, i.e. libcurl's environment variables.
-void useSystemProxy(http::SendOptions& options, const std::string& url);
 
 } // namespace mr::ui::detail

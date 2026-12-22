@@ -330,6 +330,11 @@ SendResult send(const core::Request& request, const SendOptions& options,
     const bool sendsPostFields =
         hasBody || method == "POST" || method == "PUT" || method == "PATCH";
 
+    if (options.proxy == SendOptions::Proxy::Manual && options.proxyUrl.empty()) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message = "Manual proxy needs a proxy URL"};
+    }
     // Files are opened and checked now, before anything is sent.
     detail::PreparedBody prepared;
     if (streamsBody) {
@@ -411,7 +416,7 @@ SendResult send(const core::Request& request, const SendOptions& options,
     if (options.proxy == SendOptions::Proxy::None) {
         o.set(CURLOPT_PROXY, "");
         o.set(CURLOPT_NOPROXY, "*");
-    } else if (options.proxy == SendOptions::Proxy::Manual && !options.proxyUrl.empty()) {
+    } else if (options.proxy == SendOptions::Proxy::Manual) {
         o.set(CURLOPT_PROXY, options.proxyUrl.c_str());
     }
 
@@ -424,7 +429,11 @@ SendResult send(const core::Request& request, const SendOptions& options,
         }
     };
     for (const auto& header : request.headers) {
-        if (header.enabled && !header.name.empty()) {
+        // libcurl adds `multipart/form-data; boundary=...`; a user's own type would lack the
+        // boundary.
+        const bool skipped = request.body.kind == core::BodyKind::Multipart && hasBody &&
+                             equalsIgnoreCase(trim(header.name), "Content-Type");
+        if (header.enabled && !header.name.empty() && !skipped) {
             // "Name:" with an empty value would make libcurl drop the header; ";" sends it empty.
             append(header.value.empty() ? header.name + ";" : header.name + ": " + header.value);
         }

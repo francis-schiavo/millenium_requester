@@ -35,7 +35,7 @@ reused (for example by a future CLI runner).
    `failed("Unresolved variable: ...")` and sends nothing. Otherwise it applies the auth
    (`core::applyAuth`) and makes relative file paths absolute against the collection folder.
 3. It emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`), passing a
-   shared `http::CancelToken`; the operating system's proxy settings are looked up there too.
+   shared `http::CancelToken`; the System proxy mode is libcurl's environment-variable handling.
 4. `http::send` returns a `SendResult` (a `core::Response` or an `ErrorKind` plus message).
 5. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
    `failed(QString)`; the tab's `RequestEditor` shows it. Clicking Send again while busy cancels (the button

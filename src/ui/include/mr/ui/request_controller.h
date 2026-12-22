@@ -44,7 +44,7 @@ class RequestController : public QObject {
     /// `failed("Unresolved variable: a, b")` and sends nothing. Otherwise adds the credentials
     /// of `effectiveAuth` (an explicit header of the same name wins), makes relative file paths
     /// absolute against `collectionDir`, maps `effectiveOptions` to transport options (the
-    /// system proxy is looked up on the worker thread), emits `started()` and sends in the
+    /// System proxy mode means libcurl's environment variables), emits `started()` and sends in the
     /// background. Ignored while busy.
     void send(const core::Request& request, const core::VariableScopes& scopes,
               const core::Auth& effectiveAuth, const core::Options& effectiveOptions,

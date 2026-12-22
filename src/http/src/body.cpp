@@ -1,7 +1,6 @@
 #include "body.h"
 
 #include <cerrno>
-#include <cstring>
 #include <string_view>
 #include <system_error>
 
@@ -76,7 +75,10 @@ std::string checkReadable(const std::string& path, const std::string& what) {
     errno = 0;
     std::ifstream in(p, std::ios::binary);
     if (!in) {
-        return readFailure(path, errno != 0 ? std::strerror(errno) : "cannot be opened", what);
+        return readFailure(path,
+                           errno != 0 ? std::error_code(errno, std::generic_category()).message()
+                                      : "cannot be opened",
+                           what);
     }
     return {};
 }

@@ -153,7 +153,7 @@ PR #1 "Plan 3" items plus HTTP/2.
 **Files:** Modify `src/http/src/client.cpp`; create `src/http/src/body.cpp` (+ private header); modify `src/ui/src/request_controller.cpp` (compute effective auth/options, resolve, apply auth, map `core::Options` → `SendOptions`); tests `tests/http/body_test.cpp`.
 
 **Interfaces:**
-- `SendOptions` gains `std::string clientCert, clientKey, clientKeyPassphrase; enum class Proxy : std::uint8_t { System, None, Manual } proxy = Proxy::System; std::string proxyUrl;`. System = libcurl's environment-variable handling plus, in the UI, `QNetworkProxyFactory::systemProxyForQuery` resolved to a manual URL before sending (no network access: it only reads OS settings).
+- `SendOptions` gains `std::string clientCert, clientKey, clientKeyPassphrase; enum class Proxy : std::uint8_t { System, None, Manual } proxy = Proxy::System; std::string proxyUrl;`. System = libcurl's environment-variable handling (http_proxy, https_proxy, all_proxy, no_proxy) on every platform; no Qt/OS proxy lookup (it can do PAC/WPAD network I/O).
 - `RequestController::send(const core::Request&, const core::VariableScopes&, const core::Auth& effectiveAuth, const core::Options& effectiveOptions)`; the editor gets them from its session (scratch tabs: no inheritance).
 - File reads stream through `CURLOPT_READFUNCTION` / `curl_mime_filedata`; files are opened before the transfer starts.
 

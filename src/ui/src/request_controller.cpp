@@ -66,11 +66,7 @@ void RequestController::send(const core::Request& request, const core::VariableS
     token_ = std::make_shared<http::CancelToken>();
     watcher_.setFuture(
         QtConcurrent::run([req = std::move(resolved), sendOptions = std::move(sendOptions),
-                           token = token_]() mutable {
-            // Reads the OS proxy settings only; done here because some platforms may block.
-            detail::useSystemProxy(sendOptions, req.url);
-            return http::send(req, sendOptions, *token);
-        }));
+                           token = token_]() { return http::send(req, sendOptions, *token); }));
     emit started();
 }
 

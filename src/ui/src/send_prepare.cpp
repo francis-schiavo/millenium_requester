@@ -1,8 +1,5 @@
 #include "send_prepare.h"
 
-#include <QNetworkProxy>
-#include <QNetworkProxyFactory>
-#include <QUrl>
 #include <algorithm>
 #include <filesystem>
 
@@ -68,40 +65,6 @@ http::SendOptions toSendOptions(const core::Options& options) {
         break;
     }
     return out;
-}
-
-void useSystemProxy(http::SendOptions& options, const std::string& url) {
-    if (options.proxy != http::SendOptions::Proxy::System) {
-        return;
-    }
-    const QString text = QString::fromUtf8(url.data(), static_cast<qsizetype>(url.size()));
-    QUrl target = QUrl::fromUserInput(text);
-    if (!target.isValid()) {
-        return;
-    }
-    const QList<QNetworkProxy> proxies =
-        QNetworkProxyFactory::systemProxyForQuery(QNetworkProxyQuery(target));
-    if (proxies.isEmpty()) {
-        return;
-    }
-    const QNetworkProxy& first = proxies.first();
-    const bool http =
-        first.type() == QNetworkProxy::HttpProxy || first.type() == QNetworkProxy::HttpCachingProxy;
-    if (!http || first.hostName().isEmpty()) {
-        return;
-    }
-    QUrl proxyUrl;
-    proxyUrl.setScheme("http");
-    proxyUrl.setHost(first.hostName());
-    if (first.port() != 0) {
-        proxyUrl.setPort(first.port());
-    }
-    if (!first.user().isEmpty()) {
-        proxyUrl.setUserName(first.user());
-        proxyUrl.setPassword(first.password());
-    }
-    options.proxy = http::SendOptions::Proxy::Manual;
-    options.proxyUrl = proxyUrl.toString(QUrl::FullyEncoded).toStdString();
 }
 
 } // namespace mr::ui::detail

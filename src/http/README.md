@@ -1,7 +1,7 @@
 # mr_http
 
 **Owns:** executing one HTTP request with libcurl (`client.h`): redirects, timeout, TLS
-verification, client certificates, proxies (system, none, manual), form, multipart and file bodies
+verification, client certificates, proxies (System = the `http_proxy`/`https_proxy`/`all_proxy`/`no_proxy` environment variables, never the OS settings; None; Manual URL), form, multipart and file bodies
 (files are checked before anything is sent), phase timings, cancellation, error classification.
 
 **Must not:** include or link Qt, or know about the UI. It is the only module that may touch the

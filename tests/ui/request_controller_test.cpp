@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QTemporaryDir>
 #include <atomic>
+#include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <mutex>
@@ -54,7 +55,7 @@ void addEcho(TestServer& s, Seen& seen) {
 }
 
 void write(const QString& path, const std::string& bytes) {
-    std::ofstream out(path.toStdString(), std::ios::binary);
+    std::ofstream out(std::filesystem::path(path.toStdU16String()), std::ios::binary);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
 
@@ -198,19 +199,4 @@ TEST(SendPrepare, OptionsMapToTransportOptionsWithDefaults) {
     EXPECT_EQ(mapped.clientKeyPassphrase, "pw");
     EXPECT_EQ(mapped.proxy, mr::http::SendOptions::Proxy::Manual);
     EXPECT_EQ(mapped.proxyUrl, "http://p:8080");
-}
-
-TEST(SendPrepare, SystemProxyLookupDoesNotCrashAndKeepsOtherModes) {
-    auto system = mr::ui::detail::toSendOptions({});
-    mr::ui::detail::useSystemProxy(system, "http://127.0.0.1/x");
-    // Whatever the machine's settings say, the result is a usable mode.
-    EXPECT_TRUE(system.proxy == mr::http::SendOptions::Proxy::System ||
-                (system.proxy == mr::http::SendOptions::Proxy::Manual && !system.proxyUrl.empty()));
-    core::Options none;
-    none.proxy = core::ProxyMode::None;
-    auto unchanged = mr::ui::detail::toSendOptions(none);
-    mr::ui::detail::useSystemProxy(unchanged, "http://127.0.0.1/x");
-    EXPECT_EQ(unchanged.proxy, mr::http::SendOptions::Proxy::None);
-    auto garbage = mr::ui::detail::toSendOptions({});
-    mr::ui::detail::useSystemProxy(garbage, "");
 }

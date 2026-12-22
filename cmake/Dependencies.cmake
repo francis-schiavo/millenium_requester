@@ -9,7 +9,7 @@ endif()
 option(MR_FETCH_KSYNTAXHIGHLIGHTING
        "Build extra-cmake-modules and KSyntaxHighlighting from source" ${_mr_fetch_ksh_default})
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Network Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Test)
 find_package(CURL REQUIRED)
 
 FetchContent_Declare(nlohmann_json

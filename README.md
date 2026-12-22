@@ -29,7 +29,7 @@ The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-des
 
 ## Build
 
-Requirements: a C++20 compiler, CMake 3.28+, Ninja, Qt 6.5+ (Widgets, Concurrent, Network, Test),
+Requirements: a C++20 compiler, CMake 3.28+, Ninja, Qt 6.5+ (Widgets, Concurrent, Test),
 KSyntaxHighlighting (KF6), libcurl. GoogleTest, nlohmann/json and cpp-httplib are downloaded by
 CMake at configure time, so the first configure needs network access.
 

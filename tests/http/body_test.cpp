@@ -1,19 +1,17 @@
 #include "mr/http/client.h"
 #include "test_server.h"
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#include <stdlib.h>
-#endif
 
 namespace {
 
@@ -80,10 +78,12 @@ class TempDir {
     fs::path path_;
 };
 
+std::string utf8(const fs::path& p);
+
 std::string writeFile(const fs::path& p, const std::string& bytes) {
     std::ofstream out(p, std::ios::binary);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return p.generic_string();
+    return utf8(p);
 }
 
 Request post(const TestServer& s, std::string method = "POST") {
@@ -93,21 +93,67 @@ Request post(const TestServer& s, std::string method = "POST") {
     return r;
 }
 
-void setEnv(const char* name, const char* value) {
+/// UTF-8 text of `p` with '/' separators.
+std::string utf8(const fs::path& p) {
+    const std::u8string text = p.generic_u8string();
+    return {text.begin(), text.end()};
+}
+
+std::optional<std::string> getEnv(const char* name) {
 #ifdef _WIN32
-    _putenv_s(name, value);
+    char* value = nullptr;
+    std::size_t length = 0;
+    if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
+        return std::nullopt;
+    }
+    std::string result(value);
+    free(value);
+    return result;
 #else
-    setenv(name, value, 1);
+    const char* value = std::getenv(name);
+    return value != nullptr ? std::optional<std::string>(value) : std::nullopt;
 #endif
 }
 
-void clearEnv(const char* name) {
+void setEnv(const char* name, const std::optional<std::string>& value) {
 #ifdef _WIN32
-    _putenv_s(name, "");
+    _putenv_s(name, value ? value->c_str() : "");
 #else
-    unsetenv(name);
+    if (value) {
+        setenv(name, value->c_str(), 1);
+    } else {
+        unsetenv(name);
+    }
 #endif
 }
+
+/// Clears every proxy environment variable libcurl reads for the life of the guard and restores
+/// the previous values afterwards.
+class ProxyEnvGuard {
+  public:
+    ProxyEnvGuard() {
+        for (const char* name : kNames) {
+            saved_.emplace_back(name, getEnv(name));
+            setEnv(name, std::nullopt);
+        }
+    }
+    ~ProxyEnvGuard() {
+        for (const auto& [name, value] : saved_) {
+            setEnv(name.c_str(), value);
+        }
+    }
+    ProxyEnvGuard(const ProxyEnvGuard&) = delete;
+    ProxyEnvGuard& operator=(const ProxyEnvGuard&) = delete;
+
+    /// Sets `name` until the guard ends.
+    static void set(const char* name, const std::string& value) { setEnv(name, value); }
+
+  private:
+    static constexpr std::array<const char*, 8> kNames = {
+        "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY",
+        "all_proxy",  "ALL_PROXY",  "no_proxy",    "NO_PROXY"};
+    std::vector<std::pair<std::string, std::optional<std::string>>> saved_;
+};
 
 } // namespace
 
@@ -187,7 +233,7 @@ TEST(HttpBody, MissingBodyFileFailsBeforeSending) {
     Seen seen;
     addEcho(s, seen);
     const TempDir dir;
-    const std::string missing = (dir.path() / "nope.bin").generic_string();
+    const std::string missing = utf8(dir.path() / "nope.bin");
     Request r = post(s);
     r.body.kind = BodyKind::File;
     r.body.filePath = missing;
@@ -202,7 +248,7 @@ TEST(HttpBody, MissingMultipartFileFailsBeforeSending) {
     Seen seen;
     addEcho(s, seen);
     const TempDir dir;
-    const std::string missing = (dir.path() / "nope.bin").generic_string();
+    const std::string missing = utf8(dir.path() / "nope.bin");
     Request r = post(s);
     r.body.kind = BodyKind::Multipart;
     r.body.fields = {{"t", "x", true, false, ""}, {"f", missing, true, true, ""}};
@@ -219,7 +265,7 @@ TEST(HttpBody, DirectoryAsBodyFileFailsBeforeSending) {
     const TempDir dir;
     Request r = post(s);
     r.body.kind = BodyKind::File;
-    r.body.filePath = dir.path().generic_string();
+    r.body.filePath = utf8(dir.path());
     const auto result = mr::http::send(r, {}, CancelToken{});
     EXPECT_EQ(result.error, ErrorKind::Other);
     EXPECT_EQ(result.message.rfind("Cannot read file ", 0), 0U) << result.message;
@@ -279,33 +325,74 @@ TEST(HttpProxy, ProxyNoneBypassesEnvironmentProxy) {
     s.server().Get("/hello", [](const httplib::Request&, httplib::Response& res) {
         res.set_content("direct", "text/plain");
     });
-    const char* old = std::getenv("http_proxy");
-    const bool hadPrevious = old != nullptr;
-    const std::string previous = hadPrevious ? old : "";
-    // Point the proxy at a port nothing listens on.
+    // A port nothing listens on: using it as proxy would fail the request.
     int deadPort = 0;
     {
-        TestServer temp;
+        const TestServer temp;
         deadPort = temp.port();
     }
-    setEnv("http_proxy", ("http://127.0.0.1:" + std::to_string(deadPort)).c_str());
+    const ProxyEnvGuard env;
+    ProxyEnvGuard::set("http_proxy", "http://127.0.0.1:" + std::to_string(deadPort));
     SendOptions options;
     Request r;
     r.url = "http://example.test:" + std::to_string(s.port()) + "/hello";
-    // Sanity: with the System mode the dead proxy is used and the request fails.
+    // Sanity: System mode uses the dead proxy and fails.
     options.proxy = SendOptions::Proxy::System;
     const auto viaEnv = mr::http::send(r, options, CancelToken{});
     options.proxy = SendOptions::Proxy::None;
     r.url = s.url("/hello");
     const auto direct = mr::http::send(r, options, CancelToken{});
-    if (hadPrevious) {
-        setEnv("http_proxy", previous.c_str());
-    } else {
-        clearEnv("http_proxy");
-    }
     EXPECT_NE(viaEnv.error, ErrorKind::None);
     ASSERT_EQ(direct.error, ErrorKind::None) << direct.message;
     EXPECT_EQ(direct.response->body, "direct");
+}
+
+TEST(HttpProxy, SystemModeUsesEnvironmentVariables) {
+    TestServer proxy;
+    std::mutex mutex;
+    std::string target;
+    proxy.server().Get(R"(.*)", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        target = req.target;
+        res.set_content("via env proxy", "text/plain");
+    });
+    const ProxyEnvGuard env;
+    ProxyEnvGuard::set("http_proxy", "http://127.0.0.1:" + std::to_string(proxy.port()));
+    Request r;
+    r.url = "http://example.test/env";
+    const auto result = mr::http::send(r, {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->body, "via env proxy");
+    const std::lock_guard<std::mutex> lock(mutex);
+    EXPECT_EQ(target, "http://example.test/env");
+}
+
+TEST(HttpProxy, ManualProxyWithoutUrlFailsBeforeSending) {
+    TestServer s;
+    Seen seen;
+    addEcho(s, seen);
+    SendOptions options;
+    options.proxy = SendOptions::Proxy::Manual;
+    const auto result = mr::http::send(post(s), options, CancelToken{});
+    EXPECT_EQ(result.error, ErrorKind::Other);
+    EXPECT_EQ(result.message, "Manual proxy needs a proxy URL");
+    EXPECT_EQ(seen.count.load(), 0);
+}
+
+TEST(HttpBody, MultipartIgnoresUserContentTypeHeader) {
+    TestServer s;
+    Seen seen;
+    addEcho(s, seen);
+    Request r = post(s);
+    r.headers = {{"content-type", "application/json", true}};
+    r.body.kind = BodyKind::Multipart;
+    r.body.fields = {{"t", "x", true, false, ""}};
+    const auto result = mr::http::send(r, {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    const std::lock_guard<std::mutex> lock(seen.mutex);
+    EXPECT_NE(seen.contentType.find("boundary="), std::string::npos) << seen.contentType;
+    ASSERT_TRUE(seen.files.count("t"));
+    EXPECT_EQ(seen.files.find("t")->second.content, "x");
 }
 
 TEST(HttpTls, ClientCertMissingFileIsReported) {
@@ -313,7 +400,7 @@ TEST(HttpTls, ClientCertMissingFileIsReported) {
     Seen seen;
     addEcho(s, seen);
     const TempDir dir;
-    const std::string cert = (dir.path() / "client.pem").generic_string();
+    const std::string cert = utf8(dir.path() / "client.pem");
     SendOptions options;
     options.clientCert = cert;
     const auto result = mr::http::send(post(s), options, CancelToken{});

@@ -43,7 +43,9 @@ struct SendOptions {
     std::string clientKeyPassphrase;
     /// How a proxy is chosen.
     enum class Proxy : std::uint8_t {
-        /// libcurl's default: the `http_proxy`/`https_proxy`/`no_proxy` environment variables.
+        /// libcurl's environment-variable handling on every platform: `http_proxy`, `https_proxy`,
+        /// `all_proxy` and `no_proxy` (upper-case variants too). The operating system's proxy
+        /// settings are not consulted.
         System,
         /// Never use a proxy, whatever the environment says.
         None,
