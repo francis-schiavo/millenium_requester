@@ -15,7 +15,9 @@ struct PreRequestInput {
     core::Request request;
     /// Effective values of every scope; `scopes.local` starts empty.
     core::ScopeValues scopes;
-    /// Stored values only (no current values; secrets absent): what `unset` falls back to.
+    /// What `unset` falls back to. The caller must fill it: the stored values of each scope only
+    /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. Left
+    /// empty, `unset` makes stored variables disappear for the rest of the run.
     core::ScopeValues stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
@@ -48,7 +50,9 @@ struct TestsInput {
     core::Response response;
     /// Effective values of every scope; `scopes.local` carries the pre-request `vars`.
     core::ScopeValues scopes;
-    /// Stored values only (no current values; secrets absent): what `unset` falls back to.
+    /// What `unset` falls back to. The caller must fill it: the stored values of each scope only
+    /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. Left
+    /// empty, `unset` makes stored variables disappear for the rest of the run.
     core::ScopeValues stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;

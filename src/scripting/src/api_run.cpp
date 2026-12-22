@@ -61,31 +61,34 @@ std::size_t validSequence(std::string_view s) {
 }
 
 /// Runs the glue (@p glue is a function body over `h` and `inTests`) on the fresh context.
-void runGlue(JSContext* ctx, const std::string& glue, JSValueConst host, bool inTests) {
+bool runGlue(JSContext* ctx, const std::string& glue, JSValueConst host, bool inTests) {
     const std::string source = "(function (h, inTests) {'use strict';" + glue + "})";
     JSValue fn = JS_Eval(ctx, source.data(), source.size(), "<api>", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(fn)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
-        return;
+        return false;
     }
     std::array<JSValue, 2> args = {JS_DupValue(ctx, host), JS_NewBool(ctx, inTests)};
     JSValue result = JS_Call(ctx, fn, JS_UNDEFINED, 2, args.data());
-    if (JS_IsException(result)) {
+    const bool ok = !JS_IsException(result);
+    if (!ok) {
         JS_FreeValue(ctx, JS_GetException(ctx));
     }
     JS_FreeValue(ctx, result);
     JS_FreeValue(ctx, args.at(0));
     JS_FreeValue(ctx, args.at(1));
     JS_FreeValue(ctx, fn);
+    return ok;
 }
 
-void install(JSContext* ctx, bool inTests) {
+bool install(JSContext* ctx, bool inTests) {
     JSValue host = JS_NewObject(ctx);
     addReqResHost(ctx, host);
     addVarsHost(ctx, host);
-    runGlue(ctx, kReqResGlue, host, inTests);
-    runGlue(ctx, kVarsGlue, host, inTests);
+    const bool ok =
+        runGlue(ctx, kReqResGlue, host, inTests) && runGlue(ctx, kVarsGlue, host, inTests);
     JS_FreeValue(ctx, host);
+    return ok;
 }
 
 /// Runs one script with @p state as the API state.
@@ -93,7 +96,7 @@ ScriptRun runOne(const ScriptSource& script, ApiState& state, const ScriptLimits
                  const CancelCheck& cancelled, bool inTests) {
     const ApiScope scope(state);
     return runScript(script, limits, cancelled,
-                     [inTests](JSContext* ctx) { install(ctx, inTests); });
+                     [inTests](JSContext* ctx) { return install(ctx, inTests); });
 }
 
 void prepareScopes(ApiState& state, core::ScopeValues scopes, const core::ScopeValues* stored,

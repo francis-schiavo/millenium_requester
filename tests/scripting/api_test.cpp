@@ -1,5 +1,6 @@
 #include "mr/core/variables.h"
 #include "mr/scripting/api.h"
+#include "script_detail.h"
 
 #include <gtest/gtest.h>
 #include <string>
@@ -55,14 +56,6 @@ TestsInput testsInput() {
     return in;
 }
 
-std::string consoleText(const std::vector<ConsoleLine>& lines) {
-    std::string out;
-    for (const auto& l : lines) {
-        out += l.text + "\n";
-    }
-    return out;
-}
-
 } // namespace
 
 TEST(Api, PreRequestCanEditRequest) {
@@ -89,7 +82,6 @@ TEST(Api, PreRequestCanEditRequest) {
     EXPECT_EQ(out.request.body.text, R"({"b":2})");
     EXPECT_EQ(out.run.console.at(0).text, "text/plain undefined 3");
     EXPECT_EQ(out.run.console.at(1).text, R"({"a":1})");
-    EXPECT_FALSE(out.run.console.empty());
 }
 
 TEST(Api, BodyOfOtherKinds) {
@@ -127,11 +119,12 @@ TEST(Api, TestsSeeReadOnlyReq) {
                              "Request tests")},
                         testsInput(), {}, {});
     EXPECT_TRUE(out.errors.empty());
-    const auto text = consoleText(out.console);
-    EXPECT_NE(text.find("POST {{base}}/pets"), std::string::npos);
-    EXPECT_EQ(text.find("no throw"), std::string::npos);
-    EXPECT_NE(text.find("TypeError: req is read-only in tests"), std::string::npos);
-    EXPECT_NE(text.find("object"), std::string::npos);
+    ASSERT_EQ(out.console.size(), 7U);
+    EXPECT_EQ(out.console[0].text, "POST {{base}}/pets");
+    for (std::size_t i = 1; i <= 5; ++i) {
+        EXPECT_EQ(out.console[i].text, "TypeError: req is read-only in tests");
+    }
+    EXPECT_EQ(out.console[6].text, "object");
 }
 
 TEST(Api, UrlIsAsTyped) {
@@ -253,4 +246,49 @@ TEST(Api, TestScriptErrorBecomesFailedResult) {
     EXPECT_EQ(out.results[0].origin, "Collection tests");
     ASSERT_EQ(out.errors.size(), 1U);
     EXPECT_EQ(out.console.at(0).text, "second ran");
+}
+
+TEST(Api, VarsUnsetDoesNotPickUpOtherScopes) {
+    auto in = preInput();
+    in.scopes.environment = core::VariableMap{{"g", "envval"}};
+    in.scopes.globals = {{"g", "1"}};
+    in.stored = in.scopes;
+    in.request.url = "{{g}}";
+    auto out = runPreRequest(
+        {src("vars.set('g', 'x'); vars.unset('g'); console.log(vars.get('g'));")}, in, {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "undefined");
+    EXPECT_EQ(core::toScopes(out.scopes).lookup("g").value_or(""), "envval");
+    EXPECT_TRUE(out.edits.empty());
+}
+
+TEST(Api, EnvSetOnSecretSetsCurrentValueAndUnsetWithoutStoredIsUndefined) {
+    auto in = preInput(); // `secret` is declared secret: absent from both snapshots
+    auto out = runPreRequest({src(R"(
+        console.log(env.get('secret'));
+        env.set('secret', 's3');
+        console.log(env.get('secret'));
+        env.unset('secret');
+        console.log(env.get('secret'));
+    )")},
+                             in, {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "undefined");
+    EXPECT_EQ(out.run.console.at(1).text, "s3");
+    EXPECT_EQ(out.run.console.at(2).text, "undefined");
+    ASSERT_EQ(out.edits.size(), 2U);
+    EXPECT_EQ(out.edits[0].value, "s3");
+    EXPECT_EQ(out.edits[1].value, std::nullopt);
+}
+
+TEST(Api, FailedApiSetupIsAClearError) {
+    bool ran = false;
+    auto run = detail::runScript({"o", "s.js", "console.log('x');"}, {}, {}, [&](JSContext*) {
+        ran = true;
+        return false;
+    });
+    EXPECT_TRUE(ran);
+    ASSERT_TRUE(run.error);
+    EXPECT_EQ(run.error->message, "Could not set up the script API");
+    EXPECT_TRUE(run.console.empty());
 }

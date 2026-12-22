@@ -162,8 +162,9 @@ JSValue responseValue(JSContext* ctx, ApiState& st, int fn, const std::string& n
         return arr;
     }
     case ResBody:
-        // A JS string takes 1 or 2 bytes per character; refuse what cannot fit comfortably
-        // instead of letting the allocator hit the memory limit (which would end the run).
+        // Counts bytes: a JS string takes 1 or 2 bytes per character; refuse what cannot fit
+        // comfortably instead of letting the allocator hit the memory limit (which would end the
+        // run).
         if (r.body.size() > st.memoryBytes / 2) {
             return JS_NULL;
         }

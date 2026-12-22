@@ -539,7 +539,7 @@ std::string formatSeconds(std::chrono::milliseconds ms) {
 
 ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
                     const CancelCheck& cancelled,
-                    const std::function<void(JSContext*)>& installApi) {
+                    const std::function<bool(JSContext*)>& installApi) {
     RunState state;
     state.source = &source;
     state.cancelled = &cancelled;
@@ -573,15 +573,19 @@ ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
 
     captureStackGetter(ctx, state);
     installConsole(ctx);
-    if (installApi) {
-        installApi(ctx);
-    }
-
     bool failed = false;
-    JSValue value = JS_Eval(ctx, source.code.data(), source.code.size(), source.fileName.c_str(),
-                            JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(value)) {
+    JSValue value = JS_UNDEFINED;
+    if (installApi && !installApi(ctx)) {
         failed = true;
+        state.result.error = limitError(state, limits);
+        if (!state.result.error) {
+            state.result.error = ScriptError{
+                .origin = source.origin, .message = "Could not set up the script API", .line = 0};
+        }
+    } else {
+        value = JS_Eval(ctx, source.code.data(), source.code.size(), source.fileName.c_str(),
+                        JS_EVAL_TYPE_GLOBAL);
+        failed = JS_IsException(value);
     }
     JS_FreeValue(ctx, value);
 

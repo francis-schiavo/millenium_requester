@@ -35,8 +35,10 @@ const core::VariableMap* storedMapOf(const ApiState& st, int scope) {
         return st.stored->environment ? &*st.stored->environment : nullptr;
     case 1:
         return &st.stored->collection;
-    default:
+    case 2:
         return &st.stored->globals;
+    default:
+        return nullptr; // script-local `vars` has no stored values
     }
 }
 
