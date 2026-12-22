@@ -8,6 +8,7 @@
 #include <vector>
 
 #ifdef __linux__
+#include <sys/resource.h>
 #include <unistd.h>
 #endif
 
@@ -49,6 +50,8 @@ void writeFile(const fs::path& file, const std::string& text) {
     out << text;
 }
 
+const char* const kTooLarge =
+    "The document is too large or too deeply nested (more than 2,000,000 values)";
 const char* const kHeader = "openapi: 3.0.0\ninfo: {title: T, version: \"1\"}\npaths: {}\n";
 
 /// A node `{"$ref": ref}` as written in the main file.
@@ -306,7 +309,108 @@ TEST(Spec, DeepNestingIsRefused) {
     writeFile(dir.path() / "deep.yaml", text);
     const auto result = mr::openapi::loadSpec(dir.path() / "deep.yaml");
     EXPECT_FALSE(result.spec.has_value());
-    EXPECT_FALSE(result.error.empty());
+    EXPECT_EQ(result.error, kTooLarge);
+}
+
+TEST(Spec, FourHundredLevelsAreFine) {
+    std::string text = std::string(kHeader) + "x-deep: ";
+    for (int i = 0; i < 400; ++i) {
+        text += "{a: ";
+    }
+    text += "1" + std::string(400, '}') + "\n";
+    TempDir dir;
+    writeFile(dir.path() / "deep.yaml", text);
+    EXPECT_TRUE(
+        mr::openapi::loadSpec(dir.path() / "deep.yaml").spec.has_value()); // 400 levels are fine
+}
+
+TEST(Spec, HugeFileOfTinyScalarsIsRefusedQuicklyAndCheaply) {
+    TempDir dir;
+    {
+        std::ofstream out(dir.path() / "huge.yaml", std::ios::binary);
+        out << kHeader << "x-big: [";
+        std::string line;
+        for (int i = 0; i < 1 << 16; ++i) {
+            line += "1,";
+        }
+        for (int i = 0; i < 400; ++i) { // 400 x 128 KB = 52 MB, 26M scalars
+            out << line;
+        }
+        out << "1]\n";
+    }
+    ASSERT_GT(fs::file_size(dir.path() / "huge.yaml"), 50U * 1000 * 1000);
+    ASSERT_LT(fs::file_size(dir.path() / "huge.yaml"), 64U * 1024 * 1024);
+#ifdef __linux__
+    rusage before{};
+    getrusage(RUSAGE_SELF, &before);
+#endif
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = mr::openapi::loadSpec(dir.path() / "huge.yaml");
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_FALSE(result.spec.has_value());
+    EXPECT_EQ(result.error, kTooLarge);
+#ifdef NDEBUG
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+#else
+    EXPECT_LT(elapsed, std::chrono::seconds(20));
+#endif
+#ifdef __linux__
+    rusage after{};
+    getrusage(RUSAGE_SELF, &after);
+    EXPECT_LT(after.ru_maxrss - before.ru_maxrss, 1024L * 1024); // KB: under 1 GB more
+#endif
+}
+
+TEST(Spec, LargeMappingsLoadInLinearTime) {
+    TempDir dir;
+    std::string yaml = std::string(kHeader) + "x-map:\n";
+    std::string json = "{\"openapi\": \"3.1.0\", \"x-map\": {";
+    for (int i = 0; i < 200000; ++i) {
+        yaml += "  k" + std::to_string(i) + ": " + std::to_string(i) + "\n";
+        json +=
+            std::string(i == 0 ? "" : ",") + "\"k" + std::to_string(i) + "\":" + std::to_string(i);
+    }
+    json += "}}";
+    writeFile(dir.path() / "map.yaml", yaml);
+    writeFile(dir.path() / "map.json", json);
+    for (const char* name : {"map.yaml", "map.json"}) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto result = mr::openapi::loadSpec(dir.path() / name);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        ASSERT_TRUE(result.spec.has_value()) << result.error;
+        EXPECT_LT(elapsed, std::chrono::seconds(5)) << name;
+        const Json& map = result.spec->files.at(name)["x-map"];
+        EXPECT_EQ(map.size(), 200000U);
+        EXPECT_EQ(map["k199999"], 199999);
+    }
+}
+
+TEST(Spec, DuplicateKeysLastWinsAndComplexKeysStayDistinct) {
+    TempDir dir;
+    writeFile(dir.path() / "d.yaml", std::string(kHeader) +
+                                         "x-dup: {a: 1, b: 2, a: 3}\n"
+                                         "x-complex: {? [1] : one, ? [2] : two}\n");
+    const auto result = mr::openapi::loadSpec(dir.path() / "d.yaml");
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    const Json& file = result.spec->files.at("d.yaml");
+    EXPECT_EQ(file["x-dup"].size(), 2U);
+    EXPECT_EQ(file["x-dup"]["a"], 3);
+    EXPECT_EQ(file["x-complex"].size(), 2U);
+}
+
+TEST(Spec, TotalBytesLimitStopsLoadingFiles) {
+    TempDir dir;
+    writeFile(dir.path() / "a.yaml", "a: 1\n");
+    writeFile(dir.path() / "b.yaml", "b: 1\n");
+    writeFile(dir.path() / "main.yaml",
+              std::string(kHeader) + "x-a: {$ref: \"a.yaml\"}\nx-b: {$ref: \"b.yaml\"}\n");
+    LoadLimits limits;
+    limits.maxTotalBytes = fs::file_size(dir.path() / "main.yaml") + 8;
+    const auto result = mr::openapi::loadSpec(dir.path() / "main.yaml", limits);
+    ASSERT_TRUE(result.spec.has_value());
+    EXPECT_EQ(result.spec->files.size(), 2U);
+    EXPECT_TRUE(
+        anyMessage(result.warnings, "The spec and its referenced files are larger than 256 MB"));
 }
 
 TEST(Spec, OversizedFileIsRefused) {

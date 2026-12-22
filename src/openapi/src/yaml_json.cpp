@@ -2,13 +2,23 @@
 
 #include <charconv>
 #include <cstdint>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+#include <yaml-cpp/depthguard.h>
+#include <yaml-cpp/eventhandler.h>
+#include <yaml-cpp/yaml.h>
 
 namespace mr::openapi::detail {
 namespace {
 
-constexpr int kMaxDepth = 512;
+constexpr std::size_t kMaxDepth = 1000;
+constexpr const char* kTooLarge =
+    "The document is too large or too deeply nested (more than 2,000,000 values)";
 
 bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
@@ -139,60 +149,159 @@ Json plainScalar(const std::string& s) {
     return s; // includes .inf/.nan: JSON cannot hold them
 }
 
-Json scalarValue(const YAML::Node& n) {
-    const std::string& text = n.Scalar();
-    const std::string& tag = n.Tag();
-    // "!" marks quoted and block scalars; an explicit !!str forces a string.
-    if (tag == "!" || tag == "tag:yaml.org,2002:str" || tag == "!!str") {
-        return text;
-    }
-    return plainScalar(text);
+Json scalarValue(const std::string& text, bool forceString) {
+    return forceString ? Json(text) : plainScalar(text);
 }
 
-bool convert(const YAML::Node& n, Json& out, NodeBudget& budget, int depth) {
-    if (++budget.used > budget.max || depth > kMaxDepth) {
-        return false;
+/// Thrown from the handler to abandon the parse.
+struct LimitReached {};
+
+/// Builds JSON from parser events.
+class Builder : public YAML::EventHandler {
+  public:
+    explicit Builder(NodeBudget& budget) : budget_(budget) {}
+
+    Json take() { return std::move(root_); }
+
+    void OnDocumentStart(const YAML::Mark&) override {}
+    void OnDocumentEnd() override {}
+
+    void OnNull(const YAML::Mark&, YAML::anchor_t anchor) override {
+        charge(1);
+        finish(Json(nullptr), 1, anchor, std::string());
     }
-    switch (n.Type()) {
-    case YAML::NodeType::Scalar:
-        out = scalarValue(n);
-        return true;
-    case YAML::NodeType::Sequence:
-        out = Json::array();
-        for (const auto& child : n) {
-            out.emplace_back();
-            if (!convert(child, out.back(), budget, depth + 1)) {
-                return false;
-            }
+    void OnAlias(const YAML::Mark&, YAML::anchor_t anchor) override {
+        const auto it = anchors_.find(anchor);
+        if (it == anchors_.end()) {
+            charge(1);
+            finish(Json(nullptr), 1, 0, std::nullopt);
+            return;
         }
-        return true;
-    case YAML::NodeType::Map:
-        out = Json::object();
-        for (const auto& kv : n) {
-            std::string key;
-            if (kv.first.IsScalar()) {
-                key = kv.first.Scalar();
-            } else if (!kv.first.IsNull()) {
-                // Structured keys have no JSON form; keep one entry per distinct position.
-                key = "<complex key " + std::to_string(out.size()) + ">";
-            }
-            if (!convert(kv.second, out[key], budget, depth + 1)) {
-                return false;
-            }
-        }
-        return true;
-    case YAML::NodeType::Null:
-    case YAML::NodeType::Undefined:
-    default:
-        out = nullptr;
-        return true;
+        charge(it->second.count);
+        Json copy = it->second.value;
+        finish(std::move(copy), it->second.count, 0, std::nullopt);
     }
-}
+    void OnScalar(const YAML::Mark&, const std::string& tag, YAML::anchor_t anchor,
+                  const std::string& value) override {
+        charge(1);
+        // "!" marks quoted and block scalars; an explicit !!str forces a string.
+        const bool forceString = tag == "!" || tag == "tag:yaml.org,2002:str" || tag == "!!str";
+        finish(scalarValue(value, forceString), 1, anchor, value);
+    }
+    void OnSequenceStart(const YAML::Mark&, const std::string&, YAML::anchor_t anchor,
+                         YAML::EmitterStyle::value) override {
+        open(Json::array(), anchor, false);
+    }
+    void OnSequenceEnd() override { close(); }
+    void OnMapStart(const YAML::Mark&, const std::string&, YAML::anchor_t anchor,
+                    YAML::EmitterStyle::value) override {
+        open(Json::object(), anchor, true);
+    }
+    void OnMapEnd() override { close(); }
+
+  private:
+    struct Frame {
+        Json value;
+        std::size_t count = 1; // this container plus everything in it
+        YAML::anchor_t anchor = 0;
+        bool isMap = false;
+        bool expectKey = true;
+        std::string key;
+        std::size_t complexKeys = 0;
+        std::unordered_map<std::string, std::size_t> index;
+    };
+    struct Anchored {
+        Json value;
+        std::size_t count = 0;
+    };
+
+    void charge(std::size_t n) {
+        budget_.used += n;
+        if (budget_.used > budget_.max) {
+            throw LimitReached{};
+        }
+    }
+
+    void open(Json value, YAML::anchor_t anchor, bool isMap) {
+        charge(1);
+        if (frames_.size() >= kMaxDepth) {
+            throw LimitReached{};
+        }
+        Frame f;
+        f.value = std::move(value);
+        f.anchor = anchor;
+        f.isMap = isMap;
+        frames_.push_back(std::move(f));
+    }
+
+    void close() {
+        Frame f = std::move(frames_.back());
+        frames_.pop_back();
+        finish(std::move(f.value), f.count, f.anchor, std::nullopt);
+    }
+
+    /// A value of @p count nodes is complete; @p text is the raw text of a scalar (for map keys).
+    void finish(Json value, std::size_t count, YAML::anchor_t anchor,
+                std::optional<std::string> text) {
+        if (anchor != 0) {
+            charge(count); // the copy kept for aliases
+            anchors_[anchor] = Anchored{.value = value, .count = count};
+        }
+        if (frames_.empty()) {
+            root_ = std::move(value);
+            return;
+        }
+        Frame& top = frames_.back();
+        top.count += count;
+        if (!top.isMap) {
+            top.value.get_ref<Json::array_t&>().push_back(std::move(value));
+            return;
+        }
+        if (top.expectKey) {
+            if (text) {
+                top.key = std::move(*text);
+            } else {
+                top.key = "<complex key " + std::to_string(++top.complexKeys) + ">";
+            }
+            top.expectKey = false;
+            return;
+        }
+        top.expectKey = true;
+        auto& object = top.value.get_ref<Json::object_t&>();
+        const auto [it, inserted] = top.index.try_emplace(top.key, object.size());
+        if (inserted) {
+            object.emplace_back(top.key, std::move(value));
+        } else {
+            (object.begin() + static_cast<std::ptrdiff_t>(it->second))->second = std::move(value);
+        }
+    }
+
+    NodeBudget& budget_;
+    std::vector<Frame> frames_;
+    std::unordered_map<YAML::anchor_t, Anchored> anchors_;
+    Json root_;
+};
 
 } // namespace
 
-bool yamlToJson(const YAML::Node& node, Json& out, NodeBudget& budget) {
-    return convert(node, out, budget, 0);
+bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::string& error) {
+    std::istringstream in(text);
+    YAML::Parser parser(in);
+    Builder builder(budget);
+    try {
+        parser.HandleNextDocument(builder);
+    } catch (const LimitReached&) {
+        error = kTooLarge;
+        return false;
+    } catch (const YAML::DeepRecursion&) {
+        error = kTooLarge;
+        return false;
+    } catch (const YAML::Exception& e) {
+        error = std::string("Not valid YAML or JSON: ") + e.what();
+        return false;
+    }
+    out = builder.take();
+    return true;
 }
 
 } // namespace mr::openapi::detail

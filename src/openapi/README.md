@@ -10,9 +10,10 @@ depend on `mr_storage`.
 
 **Safety rules** (the spec file is untrusted):
 - Files above `LoadLimits::maxFileBytes` (64 MB) are refused; the error text is fixed.
-- YAML aliases are expanded while counting produced values against `maxNodes` (2,000,000), so an
-  alias bomb stops early with "The document is too large or too deeply nested". Nesting deeper than
-  512 levels is refused the same way. The budget is shared by all files of one spec.
+- The file is parsed through yaml-cpp's event API straight into JSON (no yaml-cpp node tree), each
+  value charged to `maxNodes` (2,000,000) as it appears; aliases are expanded and charged, and an
+  anchored value's kept copy is charged too. A hostile file stops at the first value past the limit with "The document is too large or too
+  deeply nested"; so does nesting beyond 1,000 levels (or yaml-cpp's own 500). The budget is shared by all files; `maxTotalBytes` (256 MB) caps bytes read. Duplicate mapping keys: the last wins, at the first one's position.
 - `$ref` to a URL (`scheme:` with 2+ letters, or `//host`) is never followed. A file `$ref` must be
   relative, stay inside the folder after `lexically_normal`/`weakly_canonical`, and pass through no
   symlink; otherwise it is "not followed". At most `maxFiles` (256) files are loaded.
@@ -23,7 +24,7 @@ stay strings, so `"012"` is a string. Plain scalars follow the YAML 1.2 core sch
 `NULL`, `~` and empty are null; `true`/`false` in three cases are booleans; `[-+]?[0-9]+`, `0x…`
 and `0o…` are integers (so `012` is 12; beyond 64 bits it falls to float, or a string out of double
 range); decimal and exponent forms are floats. `.inf` and `.nan` stay strings (JSON has no
-infinity). Non-scalar mapping keys become `<complex key N>`; `<<` merge keys are not expanded.
+infinity). Non-scalar mapping keys become `<complex key N>` (N counts per mapping); `<<` merge keys are not expanded.
 
 **Public entry points** (namespace `mr::openapi`): `loadSpec`, `resolve`, `Spec`, `LoadLimits`,
 `LoadResult`, `Problem`, `Resolved`, `Json`.

@@ -2,7 +2,7 @@
 
 #include <cstddef>
 #include <mr/openapi/spec.h>
-#include <yaml-cpp/yaml.h>
+#include <string>
 
 namespace mr::openapi::detail {
 
@@ -14,8 +14,11 @@ struct NodeBudget {
     std::size_t max = 0;
 };
 
-/// Converts @p node to JSON, expanding aliases and charging every produced value to @p budget.
-/// Returns false (output unspecified) when the budget or the nesting limit is exceeded.
-bool yamlToJson(const YAML::Node& node, Json& out, NodeBudget& budget);
+/// Parses the first YAML (or JSON) document of @p text straight into @p out, charging every value
+/// (aliases and anchored copies included) to @p budget as it is produced, so a hostile file stops
+/// at the first value past the limit instead of after a full tree is built. Nesting beyond 1,000
+/// levels counts as too large. Duplicate mapping keys: the last one wins, at the first one's place.
+/// Returns false with @p error set (the user-facing text) on failure.
+bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::string& error);
 
 } // namespace mr::openapi::detail

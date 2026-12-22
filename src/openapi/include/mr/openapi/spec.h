@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mr::openapi {
@@ -34,6 +35,8 @@ struct LoadLimits {
     std::uintmax_t maxFileBytes = 64ULL * 1024 * 1024;
     /// Most JSON values produced across all files of one spec (aliases count each time expanded).
     std::size_t maxNodes = 2'000'000;
+    /// Most bytes read across all files of one spec.
+    std::uintmax_t maxTotalBytes = 256ULL * 1024 * 1024;
     /// Most files loaded (the main file included).
     std::size_t maxFiles = 256;
 };
@@ -48,6 +51,9 @@ struct Spec {
     std::map<std::string, Json, std::less<>> files;
     /// The `openapi` value (`3.0.x` or `3.1.x`).
     std::string version;
+    /// Accepted file keys of the file `$ref`s met while loading, by (referring file, ref file);
+    /// nullopt: refused. Lets `resolve` skip the file system for known refs.
+    std::map<std::pair<std::string, std::string>, std::optional<std::string>> refKeys;
 };
 
 /// Outcome of `loadSpec`.

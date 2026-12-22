@@ -10,8 +10,6 @@
 #include <set>
 #include <string_view>
 #include <system_error>
-#include <yaml-cpp/yaml.h>
-
 namespace mr::openapi {
 namespace {
 
@@ -138,22 +136,6 @@ std::optional<std::string> safeKey(const fs::path& folder, const std::string& fr
     return utf8(rel);
 }
 
-/// Parses YAML or JSON text; false with @p error set on invalid input or when too large.
-bool parseText(const std::string& text, Json& out, detail::NodeBudget& budget, std::string& error) {
-    YAML::Node root;
-    try {
-        root = YAML::Load(text);
-    } catch (const YAML::Exception& e) {
-        error = std::string("Not valid YAML or JSON: ") + e.what();
-        return false;
-    }
-    if (!detail::yamlToJson(root, out, budget)) {
-        error = "The document is too large or too deeply nested (more than 2,000,000 values)";
-        return false;
-    }
-    return true;
-}
-
 /// True for a short decimal array index without a leading zero.
 bool allDigitsNoLead(const std::string& token) {
     return !token.empty() && token.size() < 10 && (token == "0" || token[0] != '0') &&
@@ -200,7 +182,8 @@ const Json* followPointer(const Json& root, const std::string& pointer) {
     return node;
 }
 
-/// Reads a whole regular file within @p maxBytes; sets @p tooLarge when it is bigger.
+/// Reads a whole regular file of at most @p maxBytes (never reads more than one byte past it);
+/// sets @p tooLarge when it is bigger.
 bool readFile(const fs::path& file, std::uintmax_t maxBytes, std::string& out, bool& tooLarge) {
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
@@ -218,8 +201,18 @@ bool readFile(const fs::path& file, std::uintmax_t maxBytes, std::string& out, b
     if (!in) {
         return false;
     }
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
+    out.resize(static_cast<std::size_t>(size) + 1); // one spare byte detects a file that grew
+    in.read(out.data(), static_cast<std::streamsize>(out.size()));
+    if (in.bad()) {
+        return false;
+    }
+    const auto got = static_cast<std::size_t>(in.gcount());
+    if (got > size) {
+        tooLarge = true;
+        return false;
+    }
+    out.resize(got);
+    return true;
 }
 
 /// Every string value of a `$ref` member, with the pointer of the member's parent.
@@ -290,9 +283,10 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
         result.error = tooLarge ? "The file is larger than 64 MB" : "The file cannot be read";
         return result;
     }
+    std::uintmax_t totalBytes = text.size();
     detail::NodeBudget budget{.used = 0, .max = limits.maxNodes};
     Json root;
-    if (!parseText(text, root, budget, result.error)) {
+    if (!detail::parseToJson(text, root, budget, result.error)) {
         return result;
     }
     if (!root.is_object()) {
@@ -332,7 +326,10 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
             if (parts.file.empty() || isUrl(parts.file)) {
                 continue;
             }
-            const auto key = safeKey(spec.folder, current, parts.file);
+            const auto key =
+                spec.refKeys
+                    .try_emplace({current, parts.file}, safeKey(spec.folder, current, parts.file))
+                    .first->second;
             if (!key || spec.files.find(*key) != spec.files.end() || failed.count(*key) == 1) {
                 continue; // unsafe refs are reported by resolve; loaded files are not reloaded
             }
@@ -346,6 +343,13 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
             }
             std::string body;
             bool big = false;
+            if (totalBytes >= limits.maxTotalBytes) {
+                result.warnings.push_back(
+                    {cat({current, "#", at}),
+                     "The spec and its referenced files are larger than 256 MB"});
+                pending.clear();
+                break;
+            }
             if (!readFile(spec.folder / pathFromUtf8(*key), limits.maxFileBytes, body, big)) {
                 if (big) {
                     result.warnings.push_back(
@@ -355,13 +359,23 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
                 failed.insert(*key);
                 continue; // missing: resolve reports "not found"
             }
+            totalBytes += body.size();
+            if (totalBytes > limits.maxTotalBytes) {
+                result.warnings.push_back(
+                    {cat({current, "#", at}),
+                     "The spec and its referenced files are larger than 256 MB"});
+                failed.insert(*key);
+                pending.clear();
+                break;
+            }
             Json parsed;
             std::string error;
-            if (!parseText(body, parsed, budget, error)) {
+            if (!detail::parseToJson(body, parsed, budget, error)) {
                 result.warnings.push_back(
                     {cat({current, "#", at}), cat({"\"", *key, "\": ", error})});
                 failed.insert(*key);
                 if (budget.used > budget.max) {
+                    pending.clear();
                     break;
                 }
                 continue;
@@ -401,7 +415,10 @@ Resolved resolve(const Spec& spec, const Json& node, const std::string& file,
         }
         std::string targetFile = currentFile;
         if (!parts.file.empty()) {
-            const auto key = safeKey(spec.folder, currentFile, parts.file);
+            const auto known = spec.refKeys.find({currentFile, parts.file});
+            const auto key = known != spec.refKeys.end()
+                                 ? known->second
+                                 : safeKey(spec.folder, currentFile, parts.file);
             if (!key) {
                 return fail("$ref \"" + ref +
                             "\" points outside the folder of the spec; not followed");
