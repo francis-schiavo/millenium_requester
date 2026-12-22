@@ -86,7 +86,8 @@ TEST(Format, ParseRejectsWrongTypes) {
         EXPECT_FALSE(parsed.value) << y;
         EXPECT_FALSE(parsed.error.empty()) << y;
     }
-    EXPECT_EQ(storage::parseRequestYaml("headers: 5\n", "s").error, "headers: expected a list");
+    EXPECT_EQ(storage::parseRequestYaml("headers: 5\n", "s").error,
+              "headers: expected a list (line 1)");
 }
 
 TEST(Format, HeaderEnabledDefaultsToTrue) {
@@ -183,4 +184,37 @@ TEST(Format, KeywordLikeValuesRoundTrip) {
     ASSERT_TRUE(pf.value) << pf.error;
     EXPECT_EQ(pf.value->name, f.name);
     EXPECT_EQ(pf.value->order, f.order);
+}
+
+TEST(Format, NestedErrorNamesParentKeyAndLine) {
+    const auto header = storage::parseRequestYaml(
+        "name: x\nheaders:\n  - name: A\n  - name: [b]\n    value: v\n", "s");
+    EXPECT_FALSE(header.value);
+    EXPECT_EQ(header.error, "headers[1].name: expected text (line 4)");
+    const auto enabled =
+        storage::parseRequestYaml("headers:\n  - name: A\n    enabled: maybe\n", "s");
+    EXPECT_EQ(enabled.error, "headers[0].enabled: expected true or false (line 3)");
+    const auto body = storage::parseRequestYaml("url: x\nbody:\n  kind: weird\n", "s");
+    EXPECT_EQ(body.error, "body.kind: expected none, json or raw (line 3)");
+    const auto order = storage::parseFolderYaml("name: f\norder:\n  - a\n  - [b]\n", "f");
+    EXPECT_EQ(order.error, "order[1]: expected text (line 4)");
+}
+
+TEST(Format, VersionEdgeCases) {
+    const std::string notPositive = "version: expected a positive whole number";
+    for (const char* v : {"0", "-1", "-5", "1.5", "abc", "[1]", "\"\"", "0000"}) {
+        const auto parsed =
+            storage::parseCollectionYaml(std::string("version: ") + v + "\nname: x\n");
+        EXPECT_FALSE(parsed.value) << v;
+        EXPECT_EQ(parsed.error, notPositive) << v;
+    }
+    const std::string newer = "This collection was saved by a newer version of Millenium Requester";
+    for (const char* v : {"2", "999", "99999999999999999999999999", "000002"}) {
+        const auto parsed =
+            storage::parseCollectionYaml(std::string("version: ") + v + "\nname: x\n");
+        EXPECT_FALSE(parsed.value) << v;
+        EXPECT_EQ(parsed.error, newer) << v;
+    }
+    EXPECT_TRUE(storage::parseCollectionYaml("version: 1\nname: x\n").value);
+    EXPECT_TRUE(storage::parseCollectionYaml("version: 01\nname: x\n").value);
 }

@@ -50,14 +50,14 @@ struct SaveResult {
 /// content changes. Scripts are written only when non-empty; an empty script deletes its
 /// `.pre.js` / `.test.js` if the request file existed before this save (a script next to a new
 /// request is the user's). Folder directories are created as needed, but `folder.yaml` is never
-/// written into an existing non-empty directory that has none ("Not saved: <dir> is a directory
-/// that is not a folder of this collection", listed in `skipped`). Nothing else is ever
-/// deleted: files and folders the model does not know are left alone. A file that exists but
-/// fails to parse with its parse function (hand-edited and broken, or `collection.yaml` of a
-/// newer version) or cannot be read (a script) is never overwritten or deleted, and neither are
-/// the scripts of an unreadable request; everything inside a folder whose `folder.yaml` is
-/// unreadable is skipped. Every such skip is listed in `skipped` and makes the result
-/// `ok == false` ("Not saved: <path> could not be read on disk"); everything else is still
+/// written into an existing non-empty directory that has none ("<dir> is not a folder of this
+/// collection any more; restore its folder.yaml to save its requests", listed in `skipped`).
+/// Nothing else is ever deleted: files and folders the model does not know are left alone. A file
+/// that exists but fails to parse with its parse function (hand-edited and broken, or
+/// `collection.yaml` of a newer version) or cannot be read (a script) is never overwritten or
+/// deleted, and neither are the scripts of an unreadable request; everything inside a folder whose
+/// `folder.yaml` is unreadable is skipped. Every such skip is listed in `skipped` and makes the
+/// result `ok == false` ("Not saved: <path> could not be read on disk"); everything else is still
 /// written. A broken or newer `collection.yaml` fails the whole save without writing anything.
 /// Two items of one folder whose file names differ only in ASCII case refuse that folder
 /// ("Name clash in ...", the folder's own `folder.yaml` / `collection.yaml` is still written).

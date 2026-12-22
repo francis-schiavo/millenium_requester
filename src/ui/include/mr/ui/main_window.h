@@ -25,7 +25,9 @@ class MainWindow : public QMainWindow {
   public:
     /// Builds the window with menus, the toolbar, an empty tree and one scratch tab. With
     /// `settings` (may be null; must outlive the window) the open collections and tabs saved by
-    /// the previous run are restored. The open collections are saved whenever one is opened or
+    /// the previous run are restored; a saved collection that cannot be reopened (its folder is
+    /// missing) is skipped with "Could not reopen <dir>: <error>" but stays in the saved list
+    /// until it is opened again. The open collections are saved whenever one is opened or
     /// closed; the open tabs only in `close()` (a crash loses the tabs, not the collections).
     explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
 
@@ -70,11 +72,14 @@ class MainWindow : public QMainWindow {
     void askCloseCollection(CollectionSession* session);
     bool confirmLosingEdits(CollectionSession* only, const QString& proceed);
     void saveCollections();
+    QStringList collectionsToRemember();
     void saveState();
     void restoreState();
 
     QSettings* settings_;
     bool restoring_ = false;
+    /// Saved collections that could not be reopened at start; still remembered.
+    QStringList unopened_;
     RequestTabs* tabs_;
     CollectionTree* tree_;
     std::unique_ptr<CollectionWiring> wiring_;

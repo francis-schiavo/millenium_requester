@@ -6,12 +6,14 @@
 
 #include <QFileSystemWatcher>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -158,6 +160,8 @@ class CollectionSession : public QObject {
     void reload();
     void merge(const core::Collection& disk);
     void markGone();
+    void reportGone();
+    void rememberFolderNames(const core::Collection& from);
     void rearmWatcher();
     bool afterStructuralChange();
     void reportRemoveResult(bool ok, const std::string& error,
@@ -176,6 +180,12 @@ class CollectionSession : public QObject {
     bool gone_ = false;
     bool saving_ = false;
     bool watchLimitReported_ = false;
+    bool goneReported_ = false;
+    /// Save failures already shown (a folder without `folder.yaml`), until the next good save.
+    QSet<QString> reportedFolderProblems_;
+    /// The last known display name of every folder seen, so `restoreRequest` can give a
+    /// recreated folder its name back.
+    std::map<core::ItemPath, std::string> folderNames_;
     QString lastLoadError_;
     QTimer autosaveTimer_;
     QTimer reloadTimer_;

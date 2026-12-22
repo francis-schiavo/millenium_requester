@@ -191,14 +191,28 @@ const char* kindName(BodyKind kind) {
 
 // ---- reading ----------------------------------------------------------------------------
 
-/// Reads `key` as text; absent or null yields `fallback`.
-std::string readText(const YAML::Node& map, const char* key, std::string fallback) {
+/// " (line N)" for a node with a known position, else "".
+std::string lineSuffix(const YAML::Node& n) {
+    const YAML::Mark mark = n.Mark();
+    return mark.is_null() ? "" : " (line " + std::to_string(mark.line + 1) + ")";
+}
+
+/// The text "<where>: <what> (line N)" of a format error; `where` names the parent key path.
+std::string problem(const std::string& where, const char* what, const YAML::Node& at) {
+    return where + ": " + what + lineSuffix(at);
+}
+
+/// Reads `key` as text; absent or null yields `fallback`. `parent` prefixes the key in errors
+/// (for example `headers[1].`).
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): `fallback` then `parent`, both text
+std::string readText(const YAML::Node& map, const char* key, std::string fallback,
+                     const std::string& parent = "") {
     const YAML::Node n = map[key];
     if (!n.IsDefined() || n.IsNull()) {
         return fallback;
     }
     if (!n.IsScalar()) {
-        throw FormatError(std::string(key) + ": expected text");
+        throw FormatError(problem(parent + key, "expected text", n));
     }
     return n.Scalar();
 }
@@ -210,9 +224,8 @@ YAML::Node readContainer(const YAML::Node& map, const char* key, YAML::NodeType:
         return {};
     }
     if (n.Type() != type) {
-        throw FormatError(std::string(key) + (type == YAML::NodeType::Sequence
-                                                  ? ": expected a list"
-                                                  : ": expected a map"));
+        throw FormatError(problem(
+            key, type == YAML::NodeType::Sequence ? "expected a list" : "expected a map", n));
     }
     return n;
 }
@@ -221,14 +234,40 @@ std::vector<std::string> readOrder(const YAML::Node& map) {
     std::vector<std::string> order;
     const YAML::Node seq = readContainer(map, "order", YAML::NodeType::Sequence);
     if (seq.IsDefined()) {
-        for (const auto& item : seq) {
+        for (std::size_t i = 0; i < seq.size(); ++i) {
+            const YAML::Node item = seq[i];
             if (!item.IsScalar()) {
-                throw FormatError("order: expected a list of text");
+                throw FormatError(
+                    problem("order[" + std::to_string(i) + "]", "expected text", item));
             }
             order.push_back(item.Scalar());
         }
     }
     return order;
+}
+
+/// Accepts a missing version or a whole number from 1 to `kFormatVersion`; refuses larger
+/// numbers of any size as "newer" and anything else as malformed.
+void checkVersion(const YAML::Node& version) {
+    if (!version.IsDefined() || version.IsNull()) {
+        return;
+    }
+    const std::string malformed = "version: expected a positive whole number";
+    if (!version.IsScalar()) {
+        throw FormatError(malformed);
+    }
+    std::string digits = version.Scalar();
+    if (digits.empty() ||
+        !std::ranges::all_of(digits, [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        throw FormatError(malformed);
+    }
+    digits.erase(0, std::min(digits.find_first_not_of('0'), digits.size()));
+    if (digits.empty()) {
+        throw FormatError(malformed);
+    }
+    if (digits.size() > 9 || std::stoi(digits) > kFormatVersion) {
+        throw FormatError("This collection was saved by a newer version of Millenium Requester");
+    }
 }
 
 /// Parses `yaml` to a top-level map (an empty document is an empty map).
@@ -257,18 +296,19 @@ template <class T, class F> Parsed<T> guarded(F&& parse) {
     return result;
 }
 
-core::Header readHeader(const YAML::Node& n) {
+core::Header readHeader(const YAML::Node& n, std::size_t index) {
+    const std::string where = "headers[" + std::to_string(index) + "]";
     if (!n.IsMap()) {
-        throw FormatError("headers: expected a list of maps");
+        throw FormatError(problem(where, "expected a map", n));
     }
     core::Header h;
-    h.name = readText(n, "name", "");
-    h.value = readText(n, "value", "");
+    h.name = readText(n, "name", "", where + ".");
+    h.value = readText(n, "value", "", where + ".");
     const YAML::Node enabled = n["enabled"];
     if (enabled.IsDefined() && !enabled.IsNull()) {
         bool value = true;
         if (!enabled.IsScalar() || !YAML::convert<bool>::decode(enabled, value)) {
-            throw FormatError("headers: enabled: expected true or false");
+            throw FormatError(problem(where + ".enabled", "expected true or false", enabled));
         }
         h.enabled = value;
     }
@@ -277,7 +317,7 @@ core::Header readHeader(const YAML::Node& n) {
 
 core::Body readBody(const YAML::Node& n) {
     core::Body b;
-    const std::string kind = readText(n, "kind", "none");
+    const std::string kind = readText(n, "kind", "none", "body.");
     if (kind == "none") {
         b.kind = BodyKind::None;
     } else if (kind == "json") {
@@ -285,10 +325,10 @@ core::Body readBody(const YAML::Node& n) {
     } else if (kind == "raw") {
         b.kind = BodyKind::Raw;
     } else {
-        throw FormatError("body: kind: expected none, json or raw");
+        throw FormatError(problem("body.kind", "expected none, json or raw", n["kind"]));
     }
-    b.contentType = readText(n, "contentType", "");
-    b.text = readText(n, "text", "");
+    b.contentType = readText(n, "contentType", "", "body.");
+    b.text = readText(n, "text", "", "body.");
     return b;
 }
 
@@ -336,8 +376,8 @@ Parsed<core::RequestItem> parseRequestYaml(std::string_view yaml, std::string sl
         item.request.url = readText(root, "url", "");
         const YAML::Node headers = readContainer(root, "headers", YAML::NodeType::Sequence);
         if (headers.IsDefined()) {
-            for (const auto& h : headers) {
-                item.request.headers.push_back(readHeader(h));
+            for (std::size_t i = 0; i < headers.size(); ++i) {
+                item.request.headers.push_back(readHeader(headers[i], i));
             }
         }
         const YAML::Node body = readContainer(root, "body", YAML::NodeType::Map);
@@ -376,17 +416,7 @@ std::string writeCollectionYaml(const core::Collection& collection) {
 Parsed<core::Collection> parseCollectionYaml(std::string_view yaml) {
     return guarded<core::Collection>([&] {
         const YAML::Node root = loadMap(yaml);
-        const YAML::Node version = root["version"];
-        if (version.IsDefined() && !version.IsNull()) {
-            int v = 0;
-            if (!version.IsScalar() || !YAML::convert<int>::decode(version, v)) {
-                throw FormatError("version: expected a number");
-            }
-            if (v > kFormatVersion) {
-                throw FormatError(
-                    "This collection was saved by a newer version of Millenium Requester");
-            }
-        }
+        checkVersion(root["version"]);
         core::Collection c;
         c.name = readText(root, "name", "");
         c.root.order = readOrder(root);

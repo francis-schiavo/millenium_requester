@@ -135,3 +135,59 @@ TEST(Collection, RenameHandNamedItemToItsLowerCaseSlug) {
     EXPECT_EQ(*p, ItemPath{"zoo"});
     EXPECT_EQ(c.root.order, std::vector<std::string>{"zoo"});
 }
+
+TEST(Collection, SlugCutOnDashIsTrimmed) {
+    const std::string slug = slugify(std::string(59, 'a') + " b");
+    EXPECT_EQ(slug, std::string(59, 'a'));
+    EXPECT_NE(slug.back(), '-');
+}
+
+TEST(Collection, RenameCollidingWithSiblingGetsCounter) {
+    Collection c;
+    c.root.requests = {req("a", "A"), req("b", "B")};
+    c.root.order = {"a", "b"};
+    auto p = renameItem(c, {"b"}, "A");
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(*p, (ItemPath{"a-2"}));
+    EXPECT_EQ(c.root.order, (Slugs{"a", "a-2"}));
+    EXPECT_NE(findRequest(c, {"a"}), nullptr);
+    EXPECT_EQ(findRequest(c, {"a-2"})->name, "A");
+}
+
+TEST(Collection, DuplicateMissingFromOrderIsAppended) {
+    Collection c;
+    c.root.requests = {req("a", "A"), req("b", "B")};
+    c.root.order = {"b"};
+    auto p = duplicateRequest(c, {"a"});
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(c.root.order, (Slugs{"b", "a-copy"}));
+}
+
+TEST(Collection, DisplayOrderDedupesAndSortsCaseInsensitivelyFoldersFirst) {
+    Folder f;
+    f.folders = {folder("zeta", "Zeta"), folder("alpha", "alpha")};
+    f.requests = {req("beta", "Beta"), req("apple", "apple"), req("listed", "Listed")};
+    f.order = {"listed", "listed", "ghost", "listed"};
+    EXPECT_EQ(displayOrder(f), (Slugs{"listed", "alpha", "zeta", "apple", "beta"}));
+}
+
+TEST(Collection, RemoveNestedItem) {
+    Collection c;
+    Folder outer = folder("outer", "Outer");
+    Folder inner = folder("inner", "Inner");
+    inner.requests = {req("a", "A"), req("b", "B")};
+    inner.order = {"a", "b"};
+    outer.folders = {inner};
+    outer.order = {"inner"};
+    c.root.folders = {outer};
+    c.root.order = {"outer"};
+    EXPECT_TRUE(removeItem(c, {"outer", "inner", "a"}));
+    const Folder* in = findFolder(c, {"outer", "inner"});
+    ASSERT_NE(in, nullptr);
+    EXPECT_EQ(in->order, (Slugs{"b"}));
+    EXPECT_EQ(in->requests.size(), 1u);
+    EXPECT_FALSE(removeItem(c, {"outer", "inner", "a"}));
+    EXPECT_FALSE(removeItem(c, {"outer", "nope", "b"}));
+    EXPECT_TRUE(removeItem(c, {"outer", "inner"}));
+    EXPECT_TRUE(findFolder(c, {"outer"})->order.empty());
+}

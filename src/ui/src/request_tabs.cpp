@@ -155,8 +155,12 @@ void RequestTabs::closeTabAt(int index) {
     infos_.remove(editor);
     editor->disconnect(this);
     editor->deleteLater();
+}
+
+void RequestTabs::tabRemoved(int index) {
+    QTabWidget::tabRemoved(index);
     if (count() == 0) {
-        openScratch();
+        openScratch(); // also when an editor is deleted directly: never leave the tabs empty
     }
 }
 

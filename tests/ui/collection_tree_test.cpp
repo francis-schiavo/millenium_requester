@@ -16,6 +16,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -605,4 +606,75 @@ TEST_F(CollectionTree, DeleteDialogIgnoresItemChangedMeanwhile) {
     EXPECT_EQ(message->text(), "The item changed while the dialog was open");
     EXPECT_NE(core::findRequest(session->collection(), listPets), nullptr);
     EXPECT_TRUE(QFile::exists(file("pets/list-pets.request.yaml")));
+}
+
+TEST_F(CollectionTree, TreeShowsOptAbbreviation) {
+    const auto path = add("Probe", "OPTIONS", "http://127.0.0.1/probe");
+    ASSERT_TRUE(session->flush());
+    QTreeWidgetItem* item = tree->itemFor(session, path);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->text(0), "OPT Probe");
+    EXPECT_EQ(Tree::requestLabel(*core::findRequest(session->collection(), path)), "OPT Probe");
+}
+
+TEST_F(CollectionTree, CollectionActionOnVanishedTargetSaysNothingSelected) {
+    QAction* rename = nullptr;
+    QAction* del = nullptr;
+    for (QAction* action : window.menuBar()->actions()) {
+        if (action->text() == "&Collection") {
+            for (QAction* entry : action->menu()->actions()) {
+                if (entry->text() == "Re&name...\tF2") {
+                    rename = entry;
+                } else if (entry->text() == "&Delete...\tDel") {
+                    del = entry;
+                }
+            }
+        }
+    }
+    ASSERT_NE(rename, nullptr);
+    ASSERT_NE(del, nullptr);
+    tree->setCurrentItem(tree->itemFor(session, listPets));
+    ASSERT_TRUE(rename->isEnabled());
+    // The model loses the request without the tree being told: the row is stale.
+    session->blockSignals(true);
+    ASSERT_TRUE(session->removeItem(listPets));
+    session->blockSignals(false);
+    ASSERT_NE(tree->itemFor(session, listPets), nullptr);
+    QSignalSpy messages(tree, &Tree::statusMessage);
+    rename->trigger();
+    del->trigger();
+    ASSERT_EQ(messages.count(), 2);
+    EXPECT_EQ(messages.at(0).at(0).toString(), "Nothing selected");
+    EXPECT_EQ(messages.at(1).at(0).toString(), "Nothing selected");
+}
+
+TEST_F(CollectionTree, TitleFollowsCollectionRenameOnDisk) {
+    click(listPets);
+    ASSERT_EQ(window.windowTitle(), "Millenium Requester - [Petstore]");
+    QString yaml = readText(file("collection.yaml"));
+    ASSERT_TRUE(yaml.contains("name: Petstore"));
+    yaml.replace("name: Petstore", "name: Pet Emporium");
+    writeText(file("collection.yaml"), yaml);
+    ASSERT_TRUE(
+        waitFor([&] { return window.windowTitle() == "Millenium Requester - [Pet Emporium]"; },
+                [&] { return window.windowTitle(); }));
+    EXPECT_EQ(tree->topLevelItem(0)->text(0), "Pet Emporium");
+}
+
+TEST_F(CollectionTree, FailingRestoreIsNotRetriedPerKeystroke) {
+    click(createPet);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    ASSERT_TRUE(QDir(file("pets")).removeRecursively());
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Create pet was removed on disk"));
+    // A plain directory of the same name: the request cannot be put back there.
+    ASSERT_TRUE(QDir(dir).mkdir("pets"));
+    writeText(file("pets/notes.txt"), "mine\n");
+    int problems = 0;
+    QObject::connect(session, &CollectionSession::problem, [&](const QString&) { ++problems; });
+    QTest::keyClicks(urlEdit(editor), "/12345");
+    EXPECT_EQ(problems, 1);
+    EXPECT_TRUE(message->text().contains("could not be put back")) << message->text().toStdString();
+    EXPECT_TRUE(tabs->isModified(editor));
+    EXPECT_EQ(window.unsavedEditsReport(), QStringList{"Create pet"});
 }

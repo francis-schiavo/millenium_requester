@@ -77,6 +77,8 @@ class RequestTabs : public QTabWidget {
   protected:
     /// Closes a tab on middle-click on the tab bar.
     bool eventFilter(QObject* watched, QEvent* event) override;
+    /// Opens a scratch tab when the last tab went away, however it was removed.
+    void tabRemoved(int index) override;
 
   private:
     struct TabInfo {

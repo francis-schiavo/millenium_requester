@@ -129,6 +129,35 @@ TEST_F(AppStateTest, SkipsMissingCollection) {
     EXPECT_EQ(tabsOf(*window)->count(), 1); // the usual scratch tab
 }
 
+TEST_F(AppStateTest, MissingCollectionStaysRemembered) {
+    {
+        auto window = makeWindow();
+        seedCollection(*window);
+        EXPECT_TRUE(window->close());
+    }
+    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    {
+        auto window = makeWindow();
+        FIND(message, QLabel, *window, "statusMessage");
+        EXPECT_TRUE(message->text().startsWith("Could not reopen"))
+            << message->text().toStdString();
+        QSettings check(iniPath, QSettings::IniFormat);
+        EXPECT_EQ(AppState(check).load().collections.size(), 1); // not rewritten after the skip
+        EXPECT_TRUE(window->close());
+    }
+    QSettings check(iniPath, QSettings::IniFormat);
+    const SavedState afterQuit = AppState(check).load();
+    ASSERT_EQ(afterQuit.collections.size(), 1); // nor on quit
+    // The drive is back: the next start opens it.
+    ASSERT_TRUE(QDir().rename(dir + "-away", dir));
+    auto window = makeWindow();
+    FIND(treeRoot, mr::ui::CollectionTree, *window, "collectionTree");
+    ASSERT_EQ(treeRoot->topLevelItemCount(), 1);
+    EXPECT_EQ(treeRoot->topLevelItem(0)->text(0), "Petstore");
+    QSettings again(iniPath, QSettings::IniFormat);
+    EXPECT_EQ(AppState(again).load().collections.size(), 1);
+}
+
 TEST_F(AppStateTest, SkipsMissingRequestTab) {
     {
         auto window = makeWindow();
@@ -205,9 +234,17 @@ TEST_F(AppStateTest, DuplicateSavedCollectionOpensOnce) {
     auto window = makeWindow();
     FIND(treeRoot, mr::ui::CollectionTree, *window, "collectionTree");
     EXPECT_EQ(treeRoot->topLevelItemCount(), 1);
-    // The unreadable entry was dropped from the saved list.
-    QSettings check(iniPath, QSettings::IniFormat);
-    EXPECT_EQ(AppState(check).load().collections.size(), 1);
+    // Restoring does not rewrite the saved list; the next explicit save lists the collection
+    // once and keeps the missing one.
+    {
+        QSettings check(iniPath, QSettings::IniFormat);
+        EXPECT_EQ(AppState(check).load().collections.size(), 3);
+    }
+    EXPECT_TRUE(window->close());
+    QSettings after(iniPath, QSettings::IniFormat);
+    const QStringList saved = AppState(after).load().collections;
+    ASSERT_EQ(saved.size(), 2);
+    EXPECT_EQ(saved.at(1), tmp.path() + "/gone");
 }
 
 TEST_F(AppStateTest, BarsInDirectoryAndPathRoundTrip) {

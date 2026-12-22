@@ -331,6 +331,7 @@ TEST_F(Store, UnreadableScriptIsNeverDeleted) {
     EXPECT_FALSE(r.ok);
     EXPECT_TRUE(fs::exists(script));
     ASSERT_FALSE(r.skipped.empty());
+    EXPECT_EQ(r.error, "Not saved: pets/create-pet.pre.js could not be read on disk");
     fs::permissions(script, fs::perms::owner_read | fs::perms::owner_write);
     EXPECT_EQ(slurp(script), "console.log('pre');\r\nline2");
 #endif
@@ -358,8 +359,8 @@ TEST_F(Store, NewItemCollidingWithRequestWithUnreadableScriptIsNotWritten) {
     fs::permissions(script, fs::perms::owner_read | fs::perms::owner_write);
     EXPECT_FALSE(r.ok);
     EXPECT_EQ(slurp(file), original);
-    EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/create-pet.request.yaml")),
-              r.skipped.end());
+    EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/create-pet.pre.js")), r.skipped.end());
+    EXPECT_EQ(r.error, "Not saved: pets/create-pet.pre.js could not be read on disk");
 #endif
 }
 

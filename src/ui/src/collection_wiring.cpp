@@ -27,6 +27,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
         touchedOrphans_.remove(editor);
+        failedRestores_.remove(editor);
         CollectionSession* session = sessionOf(editor);
         if (session == nullptr || !session->hasPendingSave()) {
             return;
@@ -185,6 +186,13 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
         tabs_->setModified(editor, session->hasPendingSave());
         return;
     }
+    if (failedRestores_.contains(editor)) {
+        // The last attempt failed and nothing changed on disk since: do not reload and report
+        // again on every keystroke.
+        touchedOrphans_.insert(editor);
+        tabs_->setModified(editor, true);
+        return;
+    }
     // The first edit in an orphaned tab puts its request back (`itemMoved` retargets the tab if
     // the slug had to change). While restoring, the editor is not judged by structureChanged.
     RequestEditor* const outer = restoring_;
@@ -192,12 +200,14 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
     const auto restored = session->restoreRequest(tabs_->pathOf(editor), editor->item());
     restoring_ = outer;
     if (!restored) {
+        failedRestores_.insert(editor);   // until the tree changes again
         touchedOrphans_.insert(editor);   // its edits now exist only in the tab
         tabs_->setModified(editor, true); // the session reported why
         return;
     }
     orphans_.remove(editor);
     touchedOrphans_.remove(editor);
+    failedRestores_.remove(editor);
     tabs_->setModified(editor, session->hasPendingSave());
     emit statusMessage(QString::fromStdString(editor->item().name) +
                        " was recreated from your edits");
@@ -235,6 +245,7 @@ void CollectionWiring::onRemoved(CollectionSession* session, const core::ItemPat
     for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         if (editor != closing_ && startsWith(tabs_->pathOf(editor), path)) {
             orphans_.remove(editor);
+            failedRestores_.remove(editor);
             tabs_->closeEditor(editor);
         }
     }
@@ -253,6 +264,7 @@ void CollectionWiring::onChangedOnDisk(CollectionSession* session, const core::I
 }
 
 void CollectionWiring::onStructureChanged(CollectionSession* session) {
+    failedRestores_.clear(); // something changed: a new attempt may succeed
     for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         if (editor == closing_ || editor == restoring_) {
             continue;
@@ -264,6 +276,7 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
             connect(editor, &QObject::destroyed, this, [this, editor] {
                 orphans_.remove(editor);
                 touchedOrphans_.remove(editor);
+                failedRestores_.remove(editor);
             });
             tabs_->setModified(editor, true);
             emit statusMessage(QString::fromStdString(editor->item().name) +
@@ -283,6 +296,7 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
             }
         }
     }
+    emit locationsChanged(); // the collection's name may have changed on disk
 }
 
 } // namespace mr::ui

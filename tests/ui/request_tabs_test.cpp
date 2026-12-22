@@ -124,6 +124,14 @@ TEST(RequestTabs, ClosingLastTabOpensScratch) {
     EXPECT_EQ(tabs.tabText(0), "GET Untitled");
 }
 
+TEST(RequestTabs, DeletingLastEditorDirectlyOpensScratch) {
+    RequestTabs tabs;
+    delete tabs.currentEditor();
+    ASSERT_EQ(tabs.count(), 1);
+    ASSERT_NE(tabs.currentEditor(), nullptr);
+    EXPECT_EQ(tabs.tabText(0), "GET Untitled");
+}
+
 TEST(RequestTabs, ClosingTabMidRequestCancelsWithoutCrash) {
     TestServer server;
     std::atomic<bool> started{false};
