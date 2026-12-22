@@ -227,13 +227,17 @@ core::Request RequestEditor::currentRequest() const {
     return request;
 }
 
+SendContext RequestEditor::currentSendContext() const {
+    return sendContext_ ? sendContext_() : detail::ownSendContext(currentRequest());
+}
+
 void RequestEditor::sendOrCancel() {
     if (controller_->isBusy()) {
         emitStatus("Cancelling…");
         controller_->cancel();
         return;
     }
-    const SendContext context = sendContext_ ? sendContext_() : SendContext{};
+    const SendContext context = currentSendContext();
     controller_->send(currentRequest(), core::VariableScopes{}, context.auth, context.options,
                       context.collectionDir);
 }
@@ -258,11 +262,14 @@ void RequestEditor::showFailure(const QString& message) {
 void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
     // `{{name}}` in the command.
-    const SendContext context = sendContext_ ? sendContext_() : SendContext{};
+    const SendContext context = currentSendContext();
     detail::PreparedRequest prepared =
         detail::prepareRequest(currentRequest(), core::VariableScopes{}, context.auth,
                                context.options, context.collectionDir);
     prepared.request.options = prepared.options;
+    // What Send does when an option is unset, so the command behaves like the app.
+    prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
+    prepared.request.options.verifyTls = prepared.options.verifyTls.value_or(true);
     QGuiApplication::clipboard()->setText(QString::fromStdString(core::toCurl(prepared.request)));
     QString message = "Copied as curl";
     if (!prepared.unresolved.empty()) {

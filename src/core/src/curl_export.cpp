@@ -37,7 +37,9 @@ bool hasContentType(const Request& request) {
 }
 
 std::string defaultContentType(const Body& body) {
-    if (!body.contentType.empty()) {
+    const bool usesType =
+        body.kind == BodyKind::Json || body.kind == BodyKind::Raw || body.kind == BodyKind::File;
+    if (usesType && !body.contentType.empty()) {
         return body.contentType;
     }
     switch (body.kind) {
@@ -213,6 +215,25 @@ std::string toCurl(const Request& resolved) {
     }
     if (options.timeoutMs && *options.timeoutMs > 0) {
         lines.push_back("--max-time " + seconds(*options.timeoutMs));
+    }
+    // The client key's passphrase is deliberately left out (a secret; curl asks for it).
+    if (options.clientCert && !options.clientCert->empty()) {
+        lines.push_back("--cert " + quote(*options.clientCert));
+    }
+    if (options.clientKey && !options.clientKey->empty()) {
+        lines.push_back("--key " + quote(*options.clientKey));
+    }
+    switch (options.proxy.value_or(ProxyMode::System)) {
+    case ProxyMode::Manual:
+        if (options.proxyUrl && !options.proxyUrl->empty()) {
+            lines.push_back("--proxy " + quote(*options.proxyUrl));
+        }
+        break;
+    case ProxyMode::None:
+        lines.emplace_back("--noproxy '*'");
+        break;
+    case ProxyMode::System:
+        break;
     }
 
     std::string out;

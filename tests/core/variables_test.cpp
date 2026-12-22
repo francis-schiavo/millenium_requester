@@ -125,3 +125,43 @@ TEST(Variables, SpacesInsideBracesAreTrimmed) {
     EXPECT_EQ(r.text, "v");
     EXPECT_TRUE(r.unresolved.empty());
 }
+
+TEST(Variables, UnusedAuthFieldsAreNotResolved) {
+    VariableScopes s;
+    s.push({{"user", "u"}, {"pw", "p"}});
+    Auth auth;
+    auth.kind = AuthKind::Basic;
+    auth.username = "{{user}}";
+    auth.password = "{{pw}}";
+    auth.token = "{{old}}"; // left over from an earlier kind
+    auth.keyValue = "{{older}}";
+    std::vector<std::string> unresolved;
+    const Auth out = resolveAuth(auth, s, unresolved);
+    EXPECT_TRUE(unresolved.empty());
+    EXPECT_EQ(out.username, "u");
+    EXPECT_EQ(out.password, "p");
+    EXPECT_EQ(out.token, "{{old}}");
+
+    Request request;
+    request.auth = auth;
+    std::vector<std::string> fromRequest;
+    resolveRequest(request, s, fromRequest);
+    EXPECT_TRUE(fromRequest.empty());
+}
+
+TEST(Variables, ProxyUrlResolvedOnlyForManual) {
+    VariableScopes s;
+    s.push({{"p", "proxy.test"}});
+    Request request;
+    request.options.proxyUrl = "http://{{p}}:{{port}}";
+    request.options.proxy = ProxyMode::System;
+    std::vector<std::string> unresolved;
+    Request out = resolveRequest(request, s, unresolved);
+    EXPECT_TRUE(unresolved.empty());
+    EXPECT_EQ(out.options.proxyUrl, "http://{{p}}:{{port}}");
+
+    request.options.proxy = ProxyMode::Manual;
+    out = resolveRequest(request, s, unresolved);
+    EXPECT_EQ(unresolved, std::vector<std::string>{"port"});
+    EXPECT_EQ(out.options.proxyUrl, "http://proxy.test:{{port}}");
+}

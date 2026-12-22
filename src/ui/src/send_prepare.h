@@ -5,6 +5,7 @@
 #include "mr/core/model.h"
 #include "mr/core/variables.h"
 #include "mr/http/client.h"
+#include "mr/ui/request_controller.h"
 
 #include <QString>
 #include <string>
@@ -25,6 +26,10 @@ void absolutizePaths(core::Options& options, const QString& collectionDir);
 /// 30 s timeout (0 = none), verify TLS, no client certificate, proxy from the environment variables
 /// (System).
 http::SendOptions toSendOptions(const core::Options& options);
+
+/// What a request with no collection above it (a scratch tab) sends with: its own auth (Inherit
+/// counts as no auth) and its own options, no collection directory.
+SendContext ownSendContext(const core::Request& request);
 
 /// A request ready to send (or to export), with its settings.
 struct PreparedRequest {

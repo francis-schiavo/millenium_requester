@@ -287,3 +287,59 @@ TEST(ResponseView, CopyAsCurlKeepsUnresolvedVariables) {
     EXPECT_TRUE(QGuiApplication::clipboard()->text().contains("{{host}}"));
     EXPECT_EQ(status, "Copied as curl (unresolved: host, path)");
 }
+
+TEST(ResponseView, CurlFollowsRedirectsByDefault) {
+    RequestEditor editor;
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setText("http://example.test/pets");
+    editor.copyAsCurl();
+    QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--location")) << text.toStdString();
+    EXPECT_FALSE(text.contains("--insecure")) << text.toStdString();
+
+    editor.setSendContextProvider([] {
+        mr::ui::SendContext context;
+        context.options.followRedirects = false;
+        return context;
+    });
+    editor.copyAsCurl();
+    text = QGuiApplication::clipboard()->text();
+    EXPECT_FALSE(text.contains("--location")) << text.toStdString();
+}
+
+TEST(ResponseView, TimeLabelShowsOneDecimalUnderTenMilliseconds) {
+    ResponseView view;
+    FIND(time, QLabel, view, "timeLabel");
+    core::Response response = makeResponse(200, "x");
+    response.timings.total = std::chrono::microseconds(400);
+    view.showResponse(response);
+    EXPECT_EQ(time->text(), "0.4 ms");
+    response.timings.total = std::chrono::microseconds(9400);
+    view.showResponse(response);
+    EXPECT_EQ(time->text(), "9.4 ms");
+    response.timings.total = std::chrono::microseconds(10000);
+    view.showResponse(response);
+    EXPECT_EQ(time->text(), "10 ms");
+    response.timings.total = std::chrono::microseconds(25400);
+    view.showResponse(response);
+    EXPECT_EQ(time->text(), "25 ms");
+}
+
+TEST(ResponseView, HighlightAnywayShowsProgressBeforeHighlighting) {
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(force, QPushButton, view, "forceHighlightButton");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    view.showResponse(makeResponse(200, bigJson(3 * 1024 * 1024), "application/json"));
+    EXPECT_EQ(force->toolTip(), "May take a few seconds for large bodies");
+    QTest::mouseClick(force, Qt::LeftButton);
+    // Nothing has been processed yet: the label says what is about to happen and the editor is
+    // still plain.
+    EXPECT_EQ(note->text(), "Highlighting…");
+    EXPECT_FALSE(editor->isHighlighting());
+    ASSERT_TRUE(
+        waitFor([&] { return editor->isHighlighting(); }, [&] { return note->text(); }, 20000));
+    EXPECT_NE(note->text(), "Highlighting…");
+    EXPECT_FALSE(force->isVisible());
+}

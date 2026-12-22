@@ -240,7 +240,11 @@ void BodyTab::setBody(const core::Body& body) {
 core::Body BodyTab::body() const {
     core::Body result;
     result.kind = kind();
-    result.contentType = stored_.contentType;
+    // Only the kinds that show a content type keep one (Raw and File read theirs below); a Json
+    // body keeps the type it was stored with. Anything left over from another kind is dropped.
+    if (result.kind == core::BodyKind::Json && stored_.kind == core::BodyKind::Json) {
+        result.contentType = stored_.contentType;
+    }
     switch (result.kind) {
     case core::BodyKind::None:
         break;

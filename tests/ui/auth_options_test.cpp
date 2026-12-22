@@ -10,10 +10,12 @@
 #include "mr/ui/request_tabs.h"
 
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -548,4 +550,88 @@ TEST(OptionsTab, UseDefaultOnThenOffRestoresTypedValue) {
     certDefault->setChecked(false);
     EXPECT_EQ(timeout->value(), 7000);
     EXPECT_EQ(cert->text(), "mine.pem");
+}
+
+namespace {
+
+/// Records the Authorization header of the last request to /who.
+struct WhoServer {
+    WhoServer() {
+        server.server().Get("/who", [this](const httplib::Request& req, httplib::Response& res) {
+            const std::scoped_lock lock(mutex);
+            seen = req.get_header_value("Authorization");
+            ++hits;
+            res.set_content("ok", "text/plain");
+        });
+    }
+    int hitCount() {
+        const std::scoped_lock lock(mutex);
+        return hits;
+    }
+    std::string authorization() {
+        const std::scoped_lock lock(mutex);
+        return seen;
+    }
+    TestServer server;
+    std::mutex mutex;
+    std::string seen;
+    int hits = 0;
+};
+
+bool sendAndWaitFor(RequestEditor* editor, WhoServer& who) {
+    editor->sendOrCancel();
+    return waitFor([&] { return who.hitCount() > 0 && !editor->isBusy(); },
+                   [] { return QString("no request reached the server"); });
+}
+
+} // namespace
+
+TEST(ScratchTab, ScratchTabSendsItsOwnBearerAuth) {
+    WhoServer who;
+    MainWindow window;
+    window.show();
+    auto* tabs = window.findChild<mr::ui::RequestTabs*>("requestTabs");
+    ASSERT_NE(tabs, nullptr);
+    RequestEditor* editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    core::RequestItem item = makeItem(bearer("scratch-token"));
+    item.request.url = who.server.url("/who");
+    editor->setItem(item);
+    ASSERT_TRUE(sendAndWaitFor(editor, who));
+    EXPECT_EQ(who.authorization(), "Bearer scratch-token");
+
+    // An editor without any provider behaves the same.
+    WhoServer other;
+    RequestEditor bare;
+    core::RequestItem bareItem = makeItem(bearer("bare-token"));
+    bareItem.request.url = other.server.url("/who");
+    bare.setItem(bareItem);
+    ASSERT_TRUE(sendAndWaitFor(&bare, other));
+    EXPECT_EQ(other.authorization(), "Bearer bare-token");
+}
+
+TEST(ScratchTab, ScratchTabCopyAsCurlUsesOwnOptions) {
+    core::Options options;
+    options.verifyTls = false;
+    const core::RequestItem item = makeItem(bearer("scratch-token"), options);
+
+    MainWindow window;
+    window.show();
+    auto* tabs = window.findChild<mr::ui::RequestTabs*>("requestTabs");
+    ASSERT_NE(tabs, nullptr);
+    RequestEditor* editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    editor->setItem(item);
+    editor->copyAsCurl();
+    QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--insecure")) << text.toStdString();
+    EXPECT_TRUE(text.contains("Authorization: Bearer scratch-token")) << text.toStdString();
+
+    RequestEditor bare;
+    bare.setItem(item);
+    QGuiApplication::clipboard()->setText("");
+    bare.copyAsCurl();
+    text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--insecure")) << text.toStdString();
+    EXPECT_TRUE(text.contains("Authorization: Bearer scratch-token")) << text.toStdString();
 }

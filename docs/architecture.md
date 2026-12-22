@@ -38,7 +38,12 @@ reused (for example by a future CLI runner).
    file paths absolute. If any `{{variable}}` stays unresolved it emits
    `failed("Unresolved variable: ...")` and sends nothing. **Copy as curl** calls the same
    `prepareRequest`, so the command is what Send would send; it differs only in tolerating
-   unresolved variables (they stay as `{{name}}` and are named in the status message).
+   unresolved variables (they stay as `{{name}}` and are named in the status message). It applies
+   the app's defaults (redirects followed, TLS verified) and exports Manual and None proxies
+   (`--proxy`, `--noproxy '*'`) and the client certificate and key (`--cert`, `--key`); the key's
+   passphrase is not exported. Only the fields in use are resolved: the auth fields of the chosen
+   kind and the proxy URL in Manual mode. A scratch tab (no collection) sends with its own auth and
+   options.
 4. It emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`), passing a
    shared `http::CancelToken`; the System proxy mode is libcurl's environment-variable handling.
    The body is kept up to `http::kMaxResponseBytes` (200 MB); past that the transfer is aborted and

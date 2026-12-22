@@ -21,7 +21,8 @@ The app makes no network calls except your own requests.
 - **Auth and options:** none, Basic, Bearer or API key (header or query), inherited from the
   folder or collection by default; follow redirects, timeout, TLS verification, client
   certificate, proxy (none, the `http_proxy` family of environment variables, or a URL), HTTP/2.
-  `{{variable}}` placeholders are resolved before sending.
+  `{{variable}}` placeholders are resolved before sending; variables can only be defined from
+  Plan 4 (environments) on, so until then any `{{x}}` stops Send with "Unresolved variable".
 - **Responses:** HTTP version, coloured status, time (the phases in its tooltip) and size; JSON
   pretty-printed and highlighted with a Raw toggle, hex view for binary bodies, image preview for
   `image/*`; bodies above 2 MB stay plain until you press Highlight anyway; bodies above 200 MB are

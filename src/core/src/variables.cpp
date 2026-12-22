@@ -76,9 +76,24 @@ Resolved resolveVariables(std::string_view input, const VariableScopes& scopes) 
 
 Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
                  std::vector<std::string>& unresolved) {
+    // Only the fields the kind uses: a leftover from an earlier kind is not sent, so it must not
+    // stop the send either.
     Auth out = auth;
-    for (auto* text : {&out.username, &out.password, &out.token, &out.keyName, &out.keyValue}) {
-        *text = resolveInto(*text, scopes, unresolved);
+    switch (auth.kind) {
+    case AuthKind::Basic:
+        out.username = resolveInto(out.username, scopes, unresolved);
+        out.password = resolveInto(out.password, scopes, unresolved);
+        break;
+    case AuthKind::Bearer:
+        out.token = resolveInto(out.token, scopes, unresolved);
+        break;
+    case AuthKind::ApiKey:
+        out.keyName = resolveInto(out.keyName, scopes, unresolved);
+        out.keyValue = resolveInto(out.keyValue, scopes, unresolved);
+        break;
+    case AuthKind::Inherit:
+    case AuthKind::None:
+        break;
     }
     return out;
 }
@@ -106,7 +121,7 @@ Request resolveRequest(const Request& request, const VariableScopes& scopes,
         }
     }
     out.auth = resolveAuth(request.auth, scopes, unresolved);
-    if (out.options.proxyUrl) {
+    if (out.options.proxyUrl && out.options.proxy == ProxyMode::Manual) {
         out.options.proxyUrl = resolveInto(*out.options.proxyUrl, scopes, unresolved);
     }
     return out;

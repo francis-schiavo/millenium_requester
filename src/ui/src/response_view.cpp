@@ -14,6 +14,7 @@
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 #include <algorithm>
@@ -58,6 +59,7 @@ ResponseView::ResponseView(QWidget* parent) : QWidget(parent) {
     modeCombo_->setObjectName("bodyModeCombo");
     forceButton_ = new QPushButton("Highlight anyway");
     forceButton_->setObjectName("forceHighlightButton");
+    forceButton_->setToolTip("May take a few seconds for large bodies");
     forceButton_->hide();
     noteLabel_ = new QLabel;
     noteLabel_->setObjectName("noteLabel");
@@ -194,9 +196,9 @@ void ResponseView::showResponse(const core::Response& response) {
                               .arg(response.status)
                               .arg(QString::fromStdString(response.reason).toHtmlEscaped()));
     const auto& t = response.timings;
-    timeLabel_->setText(
-        QString::number(std::chrono::duration_cast<std::chrono::milliseconds>(t.total).count()) +
-        " ms");
+    const auto totalMs = std::chrono::duration<double, std::milli>(t.total).count();
+    timeLabel_->setText(totalMs < 10.0 ? QString::number(totalMs, 'f', 1) + " ms"
+                                       : QString::number(static_cast<long long>(totalMs)) + " ms");
     timeLabel_->setToolTip(
         QString("DNS: %1\nConnect: %2\nTLS: %3\nFirst byte: %4\nTotal: %5")
             .arg(detail::formatMillis(t.dns.count()), detail::formatMillis(t.connect.count()),
@@ -304,9 +306,19 @@ void ResponseView::forceHighlight() {
     if (!response_) {
         return;
     }
-    forced_ = true;
-    buildModes();
-    render();
+    forceButton_->setEnabled(false);
+    noteLabel_->setText("Highlighting…");
+    // Let the label paint before the editor spends its seconds highlighting.
+    const auto shown = response_;
+    QTimer::singleShot(0, this, [this, shown] {
+        forceButton_->setEnabled(true);
+        if (!response_ || response_ != shown) {
+            return; // cleared or replaced meanwhile
+        }
+        forced_ = true;
+        buildModes();
+        render();
+    });
 }
 
 void ResponseView::onImageDecoded() {

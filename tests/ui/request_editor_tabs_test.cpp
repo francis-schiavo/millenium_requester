@@ -323,3 +323,26 @@ TEST(RequestEditorTabs, SetItemWithEveryBodyKindNeverEmitsEdited) {
     QTest::qWait(50); // late re-highlighting must not count as an edit either
     EXPECT_EQ(edited.count(), 0);
 }
+
+TEST(RequestEditorTabs, SwitchingRawToJsonDropsRawContentType) {
+    core::RequestItem item = makeItem("http://h");
+    item.request.body.kind = core::BodyKind::Raw;
+    item.request.body.text = "<x/>";
+    item.request.body.contentType = "application/xml";
+    RequestEditor editor;
+    editor.setItem(item);
+    FIND(json, QRadioButton, editor, "bodyKindJson");
+    json->setChecked(true);
+    EXPECT_EQ(editor.item().request.body.kind, core::BodyKind::Json);
+    EXPECT_TRUE(editor.item().request.body.contentType.empty());
+    for (const char* name : {"bodyKindNone", "bodyKindForm", "bodyKindMultipart"}) {
+        FIND(button, QRadioButton, editor, name);
+        button->setChecked(true);
+        EXPECT_TRUE(editor.item().request.body.contentType.empty()) << name;
+    }
+    // A stored JSON body keeps its own type.
+    item.request.body.kind = core::BodyKind::Json;
+    item.request.body.contentType = "application/vnd.api+json";
+    editor.setItem(item);
+    EXPECT_EQ(editor.item().request.body.contentType, "application/vnd.api+json");
+}

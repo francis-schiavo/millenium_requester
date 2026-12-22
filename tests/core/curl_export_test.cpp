@@ -175,21 +175,22 @@ TEST(CurlExport, ResolveRequestCoversNewFields) {
     r.body.kind = BodyKind::Multipart;
     r.body.filePath = "{{v}}.bin";
     r.body.fields = {{"{{v}}", "{{v}}", true, false, ""}};
-    r.auth.kind = AuthKind::Basic;
+    r.auth.kind = AuthKind::ApiKey; // only the fields of the kind are resolved
     r.auth.username = "{{v}}";
     r.auth.password = "{{v}}";
     r.auth.token = "{{v}}";
     r.auth.keyName = "{{v}}";
     r.auth.keyValue = "{{v}}";
+    r.options.proxy = ProxyMode::Manual;
     r.options.proxyUrl = "http://{{v}}:8080";
     std::vector<std::string> unresolved;
     const auto out = resolveRequest(r, scopes, unresolved);
     EXPECT_EQ(out.body.filePath, "VAL.bin");
     EXPECT_EQ(out.body.fields[0].name, "VAL");
     EXPECT_EQ(out.body.fields[0].value, "VAL");
-    EXPECT_EQ(out.auth.username, "VAL");
-    EXPECT_EQ(out.auth.password, "VAL");
-    EXPECT_EQ(out.auth.token, "VAL");
+    EXPECT_EQ(out.auth.username, "{{v}}");
+    EXPECT_EQ(out.auth.password, "{{v}}");
+    EXPECT_EQ(out.auth.token, "{{v}}");
     EXPECT_EQ(out.auth.keyName, "VAL");
     EXPECT_EQ(out.auth.keyValue, "VAL");
     EXPECT_EQ(*out.options.proxyUrl, "http://VAL:8080");
@@ -263,4 +264,48 @@ TEST(CurlExport, MultipartNamesWithSyntaxCharactersArePercentEncoded) {
     r.body.kind = BodyKind::Multipart;
     r.body.fields = {{"a=b;c:\"d", "v", true, false, ""}};
     EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n--globoff \\\n--form 'a%3Db%3Bc%3A%22d=v'");
+}
+
+TEST(CurlExport, CurlIgnoresContentTypeForMultipart) {
+    for (const BodyKind kind : {BodyKind::Multipart, BodyKind::Form, BodyKind::None}) {
+        Request r;
+        r.method = "POST";
+        r.url = "http://x.test/";
+        r.body.kind = kind;
+        r.body.contentType = "text/stale";
+        r.body.fields = {{"a", "b", true, false, ""}};
+        const std::string curl = toCurl(r);
+        EXPECT_EQ(curl.find("text/stale"), std::string::npos) << curl;
+    }
+    Request raw;
+    raw.method = "POST";
+    raw.url = "http://x.test/";
+    raw.body.kind = BodyKind::Raw;
+    raw.body.text = "x";
+    raw.body.contentType = "text/special";
+    EXPECT_NE(toCurl(raw).find("Content-Type: text/special"), std::string::npos);
+}
+
+TEST(CurlExport, CurlExportsProxyAndCert) {
+    Request r;
+    r.url = "http://x.test/";
+    r.options.proxy = ProxyMode::Manual;
+    r.options.proxyUrl = "http://proxy.test:3128";
+    r.options.clientCert = "/certs/c.pem";
+    r.options.clientKey = "/certs/k.pem";
+    r.options.clientKeyPassphrase = "secret";
+    const std::string curl = toCurl(r);
+    EXPECT_NE(curl.find("--proxy 'http://proxy.test:3128'"), std::string::npos) << curl;
+    EXPECT_NE(curl.find("--cert '/certs/c.pem'"), std::string::npos) << curl;
+    EXPECT_NE(curl.find("--key '/certs/k.pem'"), std::string::npos) << curl;
+    EXPECT_EQ(curl.find("secret"), std::string::npos) << curl;
+
+    r.options.proxy = ProxyMode::None;
+    EXPECT_NE(toCurl(r).find("--noproxy '*'"), std::string::npos);
+    EXPECT_EQ(toCurl(r).find("--proxy"), std::string::npos);
+
+    r.options.proxy = ProxyMode::System;
+    const std::string system = toCurl(r);
+    EXPECT_EQ(system.find("--proxy"), std::string::npos);
+    EXPECT_EQ(system.find("--noproxy"), std::string::npos);
 }

@@ -6,6 +6,7 @@
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "send_prepare.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -26,17 +27,18 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
-        SendContext context;
         const CollectionSession* session = sessionOf(editor);
-        if (session != nullptr) {
-            const core::ItemPath path = tabs_->pathOf(editor);
-            // The editor's own settings count, saved or not, even when its request is gone from
-            // the collection (an orphaned tab); only the folders above come from the model.
-            const core::Request own = editor->item().request;
-            context.auth = core::effectiveAuth(session->collection(), path, own.auth);
-            context.options = core::effectiveOptions(session->collection(), path, own.options);
-            context.collectionDir = session->directory();
+        if (session == nullptr) {
+            return detail::ownSendContext(editor->item().request); // a scratch tab
         }
+        SendContext context;
+        const core::ItemPath path = tabs_->pathOf(editor);
+        // The editor's own settings count, saved or not, even when its request is gone from
+        // the collection (an orphaned tab); only the folders above come from the model.
+        const core::Request own = editor->item().request;
+        context.auth = core::effectiveAuth(session->collection(), path, own.auth);
+        context.options = core::effectiveOptions(session->collection(), path, own.options);
+        context.collectionDir = session->directory();
         return context;
     });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);

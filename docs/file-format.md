@@ -101,6 +101,9 @@ A file with a syntax error or a field of the wrong type (for example `headers: 5
 
 ### Body fields and files
 
+Keys of a body kind other than `kind` (for example `text:` next to `kind: form`) are ignored when
+reading and dropped the next time the file is rewritten, like auth keys of another kind.
+
 `body.fields` (for `form` and `multipart`) is a list of `{name, value, enabled, contentType}`.
 `enabled` is written always and defaults to `true`; `contentType` is only used by multipart parts
 and is omitted when empty. A multipart part that sends a file has `file: <path>` instead of
@@ -136,7 +139,8 @@ body:
 | `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
 
 Requests and folders default to `inherit`, the collection to `none`; the default is not written.
-Values may contain `{{variables}}`. Only the keys of the chosen kind are kept: keys of other kinds
+Values may contain `{{variables}}`, which can only be defined from Plan 4 (environments) on:
+until then any `{{x}}` in a request being sent stops Send with "Unresolved variable". Only the keys of the chosen kind are kept: keys of other kinds
 (for example a `token` next to `kind: basic`) are ignored when reading and **dropped the next time
 the file is rewritten**.
 
@@ -177,7 +181,8 @@ defaults:
 
 **Secrets are stored exactly as typed in this version**, in the file that is committed to git. Put
 `{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values
-out of the collection (a later version will keep them in `*.local.yaml`).
+out of the collection (a later version will keep them in `*.local.yaml`). Until environments exist
+(Plan 4) no `{{variable}}` can be resolved, so such a value cannot be sent yet.
 
 ### Options
 

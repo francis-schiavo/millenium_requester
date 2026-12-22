@@ -55,7 +55,8 @@ class RequestEditor : public QWidget {
     void setInheritedSettings(const InheritedSettings& inherited);
 
     /// Sets the function asked, at each send, for the inherited auth and options and the
-    /// collection folder; without one (scratch tabs) nothing is inherited.
+    /// collection folder; without one (scratch tabs) nothing is inherited and the request's own
+    /// auth and options are used.
     void setSendContextProvider(std::function<SendContext()> provider);
 
     /// Sends the request, or cancels it when one is in flight.
@@ -63,7 +64,9 @@ class RequestEditor : public QWidget {
 
     /// Puts the request as a `curl` command on the clipboard. It is prepared exactly as Send does
     /// it (inherited auth and options, variables, file paths); variables that cannot be resolved
-    /// stay as `{{name}}` and are named in the status message.
+    /// stay as `{{name}}` and are named in the status message. The command uses the same defaults
+    /// as Send (redirects followed, TLS verified). The client key's passphrase is not exported:
+    /// curl would ask for it (`--pass`) and it is a secret.
     void copyAsCurl();
 
     /// The last status message emitted ("Ready" initially).
@@ -83,6 +86,7 @@ class RequestEditor : public QWidget {
   private:
     QWidget* buildRequestPane();
     [[nodiscard]] core::Request currentRequest() const;
+    [[nodiscard]] SendContext currentSendContext() const;
     void setBusy(bool busy);
     void showResponse(const core::Response& response);
     void showFailure(const QString& message);

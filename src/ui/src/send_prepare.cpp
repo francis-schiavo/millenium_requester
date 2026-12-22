@@ -47,6 +47,17 @@ void absolutizePaths(core::Options& options, const QString& collectionDir) {
     }
 }
 
+SendContext ownSendContext(const core::Request& request) {
+    SendContext context;
+    context.auth = request.auth;
+    if (context.auth.kind == core::AuthKind::Inherit) {
+        context.auth = core::Auth{};
+        context.auth.kind = core::AuthKind::None;
+    }
+    context.options = request.options;
+    return context;
+}
+
 http::SendOptions toSendOptions(const core::Options& options) {
     http::SendOptions out;
     out.followRedirects = options.followRedirects.value_or(true);
@@ -78,10 +89,12 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
     out.request = core::resolveRequest(request, scopes, out.unresolved);
     const core::Auth auth = core::resolveAuth(effectiveAuth, scopes, out.unresolved);
     out.options = effectiveOptions;
+    // The proxy URL only counts (and is only resolved) in Manual mode.
+    const bool manualProxy = out.options.proxy == core::ProxyMode::Manual;
     for (std::optional<std::string>* text :
          {&out.options.proxyUrl, &out.options.clientCert, &out.options.clientKey,
           &out.options.clientKeyPassphrase}) {
-        if (text->has_value()) {
+        if (text->has_value() && (text != &out.options.proxyUrl || manualProxy)) {
             core::Resolved r = core::resolveVariables(**text, scopes);
             for (std::string& name : r.unresolved) {
                 if (std::ranges::find(out.unresolved, name) == out.unresolved.end()) {

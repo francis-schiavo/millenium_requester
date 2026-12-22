@@ -199,3 +199,21 @@ TEST(SendPrepare, OptionsMapToTransportOptionsWithDefaults) {
     EXPECT_EQ(mapped.proxy, mr::http::SendOptions::Proxy::Manual);
     EXPECT_EQ(mapped.proxyUrl, "http://p:8080");
 }
+
+TEST(SendPrepare, UnusedFieldsDoNotBlockSend) {
+    namespace detail = mr::ui::detail;
+    core::Auth auth;
+    auth.kind = core::AuthKind::Bearer;
+    auth.token = "t";
+    auth.password = "{{old}}";
+    core::Options options;
+    options.proxy = core::ProxyMode::System;
+    options.proxyUrl = "http://{{gone}}";
+    const auto prepared =
+        detail::prepareRequest(core::Request{}, core::VariableScopes{}, auth, options, QString());
+    EXPECT_TRUE(prepared.unresolved.empty());
+    options.proxy = core::ProxyMode::Manual;
+    const auto manual =
+        detail::prepareRequest(core::Request{}, core::VariableScopes{}, auth, options, QString());
+    EXPECT_EQ(manual.unresolved, std::vector<std::string>{"gone"});
+}
