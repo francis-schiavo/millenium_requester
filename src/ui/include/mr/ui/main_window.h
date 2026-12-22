@@ -24,7 +24,8 @@ class MainWindow : public QMainWindow {
   public:
     /// Builds the window with menus, the toolbar, an empty tree and one scratch tab. With
     /// `settings` (may be null; must outlive the window) the open collections and tabs saved by
-    /// the previous run are restored and are saved again as they change and on close.
+    /// the previous run are restored. The open collections are saved whenever one is opened or
+    /// closed; the open tabs only in `close()` (a crash loses the tabs, not the collections).
     explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
 
     /// Saves pending edits of every collection and destroys the tabs, cancelling any request

@@ -172,3 +172,40 @@ TEST_F(AppStateTest, OpenCollectionsAreRememberedWithoutClosing) {
     QSettings check(iniPath, QSettings::IniFormat);
     EXPECT_EQ(AppState(check).load().collections.size(), 1); // saved at open, before any close
 }
+
+TEST_F(AppStateTest, RestoresActiveTabThatIsNotTheLastOpened) {
+    {
+        auto window = makeWindow();
+        seedCollection(*window);
+        RequestTabs* tabs = tabsOf(*window);
+        CollectionSession* session = window->openCollection(dir);
+        const QString key = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
+        RequestEditor* one =
+            tabs->openItem(key, {"one"}, *core::findRequest(session->collection(), {"one"}));
+        tabs->openItem(key, {"two"}, *core::findRequest(session->collection(), {"two"}));
+        tabs->setCurrentWidget(one);
+        EXPECT_TRUE(window->close());
+    }
+    auto window = makeWindow();
+    RequestTabs* tabs = tabsOf(*window);
+    ASSERT_EQ(tabs->count(), 2);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "GET One");
+}
+
+TEST_F(AppStateTest, DuplicateSavedCollectionOpensOnce) {
+    {
+        auto window = makeWindow();
+        seedCollection(*window);
+        EXPECT_TRUE(window->close());
+    }
+    {
+        QSettings s(iniPath, QSettings::IniFormat);
+        AppState(s).saveCollections({dir, dir + "/../petstore", tmp.path() + "/gone"});
+    }
+    auto window = makeWindow();
+    FIND(treeRoot, mr::ui::CollectionTree, *window, "collectionTree");
+    EXPECT_EQ(treeRoot->topLevelItemCount(), 1);
+    // The unreadable entry was dropped from the saved list.
+    QSettings check(iniPath, QSettings::IniFormat);
+    EXPECT_EQ(AppState(check).load().collections.size(), 1);
+}

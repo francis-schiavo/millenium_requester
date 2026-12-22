@@ -174,6 +174,9 @@ void MainWindow::restoreState() {
     restoring_ = true;
     QStringList skipped;
     for (const QString& dir : state.collections) {
+        if (wiring_->find(dir) != nullptr) {
+            continue; // listed twice, or spelled differently
+        }
         QString error;
         auto session = CollectionSession::open(dir, error);
         if (session == nullptr) {
@@ -212,6 +215,9 @@ void MainWindow::restoreState() {
         }
     }
     restoring_ = false;
+    if (!skipped.isEmpty()) {
+        saveCollections(); // drop the entries that could not be reopened
+    }
     updateSendAction();
     updateLocation();
     if (!skipped.isEmpty()) {
