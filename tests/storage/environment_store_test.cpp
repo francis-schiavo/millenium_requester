@@ -350,7 +350,8 @@ TEST_F(EnvironmentStore, RemoveEnvironmentFilesKeepsUnparseableFiles) {
     spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  k: v\n");
     const auto r = storage::removeEnvironmentFiles(dir, "dev");
     EXPECT_TRUE(fs::exists(dir / "environments" / "dev.yaml"));
-    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.local.yaml"));
+    // The tracked file stays, so its current values must too.
+    EXPECT_TRUE(fs::exists(dir / "environments" / "dev.local.yaml"));
     ASSERT_EQ(r.skipped.size(), 1U);
     EXPECT_EQ(r.skipped[0].generic_string(), "environments/dev.yaml");
     EXPECT_FALSE(storage::removeEnvironmentFiles(dir, "../x").ok);
@@ -383,4 +384,37 @@ TEST_F(EnvironmentStore, RenameEnvironmentOnDiskAllowsCaseChange) {
     const auto r = storage::renameEnvironmentOnDisk(dir, "dev", "Dev");
     ASSERT_TRUE(r.ok) << r.error;
     EXPECT_TRUE(fs::exists(dir / "environments" / "Dev.yaml"));
+}
+
+TEST_F(EnvironmentStore, FailedTrackedDeleteKeepsLocalValues) {
+    // A non-empty directory named dev.yaml cannot be deleted as a file.
+    spit(dir / "environments" / "dev.yaml" / "inner.txt", "x");
+    spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  k: v\n");
+    const auto r = storage::removeEnvironmentFiles(dir, "dev");
+    EXPECT_EQ(slurp(dir / "environments" / "dev.local.yaml"), "version: 1\nvalues:\n  k: v\n");
+    EXPECT_FALSE(r.skipped.empty());
+    EXPECT_TRUE(fs::exists(dir / "environments" / "dev.yaml" / "inner.txt"));
+}
+
+TEST_F(EnvironmentStore, SaveLocalIgnoresUnchangedUnreadableFiles) {
+    spit(dir / "environments" / "dev.local.yaml", "values: [broken\n");
+    core::LocalState local;
+    local.environments["dev"] = {};
+    local.environments["prod"] = {{"k", "1"}};
+    local.collection = {{"c", "2"}};
+    const auto saved = storage::saveLocal(dir, local);
+    EXPECT_TRUE(saved.ok) << saved.error;
+    EXPECT_TRUE(saved.skipped.empty());
+    EXPECT_EQ(slurp(dir / "environments" / "dev.local.yaml"), "values: [broken\n");
+    EXPECT_TRUE(fs::exists(dir / "environments" / "prod.local.yaml"));
+    local.environments["dev"] = {{"k", "1"}};
+    EXPECT_FALSE(storage::saveLocal(dir, local).ok);
+    EXPECT_EQ(slurp(dir / "environments" / "dev.local.yaml"), "values: [broken\n");
+}
+
+TEST_F(EnvironmentStore, RenameErrorNamesTheInvalidSlug) {
+    spit(dir / "environments" / "dev.yaml", "name: Dev\n");
+    const auto r = storage::renameEnvironmentOnDisk(dir, "a/b", "ok");
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("a/b"), std::string::npos);
 }

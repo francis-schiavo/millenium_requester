@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -230,7 +231,9 @@ class CollectionSession : public QObject {
     [[nodiscard]] WatchLists watchEnvironmentFiles() const;
     [[nodiscard]] EnvSnapshot snapshotEnvironments() const;
     void restoreEnvironments(const EnvSnapshot& snapshot);
-    bool commitEnvironments(const EnvSnapshot& before);
+    /// Saves; on failure restores `before`, runs `undoDisk` (to undo what was done on disk) and
+    /// only then emits `environmentsChanged`.
+    bool commitEnvironments(const EnvSnapshot& before, const std::function<void()>& undoDisk = {});
     bool environmentsWritable();
     void sortEnvironments();
     /// Takes in the local values and the environments from a reload; emits what changed.

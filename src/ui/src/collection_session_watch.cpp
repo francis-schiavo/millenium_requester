@@ -211,7 +211,7 @@ void CollectionSession::merge(const core::Collection& disk) {
         }
     }
 
-    const bool structureDiffers = !sameCollection(merged, model_);
+    const bool structureDiffers = !sameStructure(merged, model_);
     model_ = std::move(merged);
     onDisk_ = disk;
     dirty_ = !pending_.empty();

@@ -62,7 +62,8 @@ bool CollectionSession::environmentsWritable() {
     return !gone_;
 }
 
-bool CollectionSession::commitEnvironments(const EnvSnapshot& before) {
+bool CollectionSession::commitEnvironments(const EnvSnapshot& before,
+                                           const std::function<void()>& undoDisk) {
     const bool wasDirty = dirty_;
     dirty_ = true;
     if (save(Sync::AlreadyDone)) {
@@ -72,6 +73,9 @@ bool CollectionSession::commitEnvironments(const EnvSnapshot& before) {
     // Nothing unsaved may stay in the model: it would be used for sending. `save` reported why.
     restoreEnvironments(before);
     dirty_ = wasDirty;
+    if (undoDisk) {
+        undoDisk();
+    }
     emit environmentsChanged();
     return false;
 }
@@ -139,7 +143,11 @@ bool CollectionSession::setCurrentValue(const std::optional<std::string>& envSlu
     const auto result = storage::saveLocal(root_, local_);
     saving_ = false;
     if (!result.ok) {
+        // Some files may have been written: take the state from disk, as the next reload would.
         local_ = before;
+        if (auto loaded = storage::loadCollection(root_); loaded.collection) {
+            local_ = std::move(loaded.local);
+        }
         emit problem(QString::fromStdString(result.error));
         emit environmentsChanged();
         return false;
@@ -203,14 +211,12 @@ bool CollectionSession::renameEnvironment(const std::string& slug, const std::st
     env.slug = newSlug;
     env.name = name;
     sortEnvironments();
-    if (commitEnvironments(before)) {
-        return true;
-    }
-    if (moves) {
-        std::ignore = storage::renameEnvironmentOnDisk(root_, newSlug, slug);
-        rearmWatcher();
-    }
-    return false;
+    return commitEnvironments(before, [&] {
+        if (moves) {
+            std::ignore = storage::renameEnvironmentOnDisk(root_, newSlug, slug);
+            rearmWatcher();
+        }
+    });
 }
 
 std::optional<std::string> CollectionSession::duplicateEnvironment(const std::string& slug) {

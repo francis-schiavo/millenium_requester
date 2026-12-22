@@ -121,7 +121,11 @@ void saveLocalFile(SaveCtx& ctx, const fs::path& file, const core::LocalValues& 
     }
     if (existingIsUnreadable(
             file, [](const std::string& t) { return parseLocalYaml(t).value.has_value(); })) {
-        markSkipped(ctx, file);
+        // An unreadable file loads as no values: an entry that is still empty changes nothing
+        // (it was reported at load); only a value that would have to be written is refused.
+        if (!values.empty()) {
+            markSkipped(ctx, file);
+        }
         return;
     }
     writeIfChanged(ctx, file, writeLocalYaml(values),
@@ -291,26 +295,32 @@ SaveResult removeEnvironmentFiles(const fs::path& dir, const std::string& slug) 
         markSkipped(ctx, envDir);
         return r;
     }
+    // True when the file is gone (or never was). The tracked file goes first and the local file
+    // only if that worked: a local file holds values that cannot be recovered.
     const auto remove = [&](const std::string& suffix, bool (*parses)(const std::string&)) {
         const auto file = envDir / pathFromUtf8(slug + suffix);
         if (!pathExists(file)) {
-            return;
+            return true;
         }
         std::string text;
         if (isSymlink(file) || !isRegularFile(file) || !readFile(file, text) || !parses(text)) {
             markSkipped(ctx, file);
-            return;
+            return false;
         }
         std::error_code ec;
         fs::remove(file, ec);
         if (ec) {
             fail(r, "Cannot delete " + relPath(dir, file) + ": " + ec.message());
+            return false;
         }
+        return true;
     };
-    remove(std::string(kYamlSuffix),
-           [](const std::string& t) { return parseEnvironmentYaml(t, "x").value.has_value(); });
-    remove(std::string(kLocalSuffix),
-           [](const std::string& t) { return parseLocalYaml(t).value.has_value(); });
+    if (remove(std::string(kYamlSuffix), [](const std::string& t) {
+            return parseEnvironmentYaml(t, "x").value.has_value();
+        })) {
+        remove(std::string(kLocalSuffix),
+               [](const std::string& t) { return parseLocalYaml(t).value.has_value(); });
+    }
     return r;
 }
 
@@ -318,9 +328,11 @@ SaveResult renameEnvironmentOnDisk(const fs::path& dir, const std::string& oldSl
                                    const std::string& newSlug) {
     using namespace detail;
     SaveResult r;
-    if (!slugUsableForFile(oldSlug) || !slugUsableForFile(newSlug)) {
-        fail(r, "Invalid environment name for a file: " + newSlug);
-        return r;
+    for (const auto* slug : {&oldSlug, &newSlug}) {
+        if (!slugUsableForFile(*slug)) {
+            fail(r, "Invalid environment name for a file: " + *slug);
+            return r;
+        }
     }
     const auto envDir = dir / "environments";
     if (isSymlink(envDir) || !isDirectory(envDir)) {

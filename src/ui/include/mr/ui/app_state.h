@@ -42,8 +42,8 @@ class AppState {
     void saveCollections(const QStringList& collections);
 
     /// The slug of the active environment remembered for the collection in `collectionKey` (its
-    /// canonical directory); empty for none. Kept in the settings group `environments/active`,
-    /// not in the collection.
+    /// canonical directory, as `CollectionWiring::key(dir)` gives it); empty for none. Kept in the
+    /// settings group `environments/active`, not in the collection.
     [[nodiscard]] QString activeEnvironment(const QString& collectionKey) const;
 
     /// Remembers `slug` as the active environment of `collectionKey`; an empty slug forgets it.

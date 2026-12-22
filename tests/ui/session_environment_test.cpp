@@ -1,6 +1,7 @@
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -43,9 +44,9 @@ const core::Environment* findEnv(const Session& s, const std::string& slug) {
 }
 
 /// Bytes of every file below `root` that is not a `*.local.yaml`.
-std::map<QString, QByteArray> trackedBytes(const QString& root) {
-    std::map<QString, QByteArray> out;
-    QDirIterator it(root, QDir::Files, QDirIterator::Subdirectories);
+std::map<QString, std::pair<QByteArray, QDateTime>> trackedBytes(const QString& root) {
+    std::map<QString, std::pair<QByteArray, QDateTime>> out;
+    QDirIterator it(root, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString path = it.next();
         if (path.endsWith(".local.yaml")) {
@@ -53,7 +54,7 @@ std::map<QString, QByteArray> trackedBytes(const QString& root) {
         }
         QFile f(path);
         if (f.open(QIODevice::ReadOnly)) {
-            out[path] = f.readAll();
+            out[path] = {f.readAll(), QFileInfo(path).lastModified()};
         }
     }
     return out;
@@ -180,8 +181,13 @@ TEST_F(SessionEnvironment, ActiveEnvironmentDeletedOnDisk) {
                         [&] { return QString("still active"); }));
     EXPECT_GE(changes, 1);
     ASSERT_TRUE(waitFor([&] { return !problems.isEmpty(); }, [&] { return problems.join('\n'); }));
-    EXPECT_TRUE(problems.contains("Environment \"Dev\" no longer exists; using no environment"))
-        << problems.join('\n').toStdString();
+    const QString message = "Environment \"Dev\" no longer exists; using no environment";
+    EXPECT_TRUE(problems.contains(message)) << problems.join('\n').toStdString();
+    // Another reload does not repeat it.
+    writeText(file("environments/qa.yaml"), "version: 1\nname: QA\n");
+    ASSERT_TRUE(waitFor([&] { return findEnv(*session, "qa") != nullptr; },
+                        [&] { return QString("qa missing"); }));
+    EXPECT_EQ(problems.count(message), 1) << problems.join('\n').toStdString();
     EXPECT_EQ(findEnv(*session, "dev"), nullptr);
 }
 
@@ -287,11 +293,36 @@ TEST_F(SessionEnvironment, FailedEnvironmentSaveRollsBack) {
 }
 
 TEST_F(SessionEnvironment, EnvironmentsNameTakenByAFileIsNeverOverwritten) {
-    ASSERT_TRUE(QDir().rmdir(file("environments")) || !QFileInfo::exists(file("environments")));
-    writeText(file("environments"), "not a directory");
+    QTemporaryDir other;
+    ASSERT_TRUE(other.isValid());
+    const QString where = other.path() + "/hand";
+    writeText(where + "/collection.yaml", "version: 1\nname: Hand\n");
+    writeText(where + "/environments", "not a directory");
+    QString error;
+    auto hand = Session::open(where, error);
+    ASSERT_NE(hand, nullptr) << error.toStdString();
+    QStringList seen;
+    QObject::connect(hand.get(), &Session::problem, [&](const QString& m) { seen << m; });
+    EXPECT_FALSE(hand->addEnvironment("Third").has_value());
+    EXPECT_TRUE(hand->collection().environments.empty());
+    EXPECT_FALSE(seen.isEmpty());
+    EXPECT_EQ(readText(where + "/environments"), "not a directory");
+}
+
+TEST_F(SessionEnvironment, BrokenLocalFileDoesNotBlockOtherCurrentValues) {
+    seed();
+    writeText(file("environments/dev.local.yaml"), "values: [broken\n");
+    ASSERT_TRUE(waitFor([&] { return !problems.isEmpty(); }, [&] { return problems.join('\n'); }));
     problems.clear();
-    EXPECT_FALSE(session->addEnvironment("Third").has_value());
-    EXPECT_TRUE(session->collection().environments.empty());
-    EXPECT_FALSE(problems.isEmpty());
-    EXPECT_EQ(readText(file("environments")), "not a directory");
+    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "host", "p"));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "base", "c"));
+    EXPECT_TRUE(readText(file("environments/prod.local.yaml")).contains("p"));
+    EXPECT_TRUE(readText(file("collection.local.yaml")).contains("c"));
+    EXPECT_EQ(readText(file("environments/dev.local.yaml")), "values: [broken\n");
+    EXPECT_EQ(session->localState().environments.at("prod").at("host"), "p");
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+    // Changing the unreadable file itself is refused and nothing else is lost.
+    EXPECT_FALSE(session->setCurrentValue(std::string("dev"), "host", "x"));
+    EXPECT_EQ(session->localState().environments.at("prod").at("host"), "p");
+    EXPECT_EQ(readText(file("environments/dev.local.yaml")), "values: [broken\n");
 }
