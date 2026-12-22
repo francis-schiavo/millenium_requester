@@ -125,7 +125,9 @@ void applyAuth(Request& resolved, const Auth& auth) {
             break;
         }
         if (auth.in == ApiKeyIn::Header) {
-            resolved.headers.push_back({auth.keyName, auth.keyValue, true});
+            if (!hasEnabledHeader(resolved, auth.keyName)) {
+                resolved.headers.push_back({auth.keyName, auth.keyValue, true});
+            }
         } else {
             // Append to the URL as typed instead of re-encoding the user's own parameters.
             std::string pair = percentEncode(auth.keyName) + '=' + percentEncode(auth.keyValue);

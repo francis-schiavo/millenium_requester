@@ -4,6 +4,8 @@ add_library(mr_ui STATIC
     src/skin.cpp
     src/code_editor.cpp
     src/request_controller.cpp
+    src/send_prepare.cpp
+    src/send_prepare.h
     src/request_editor.cpp
     src/request_tabs.cpp
     src/collection_session.cpp
@@ -25,7 +27,7 @@ add_library(mr_ui STATIC
     include/mr/ui/app_state.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
-target_link_libraries(mr_ui PUBLIC mr_core mr_http Qt6::Widgets Qt6::Concurrent
+target_link_libraries(mr_ui PUBLIC mr_core mr_http Qt6::Widgets Qt6::Concurrent Qt6::Network
                                    KF6::SyntaxHighlighting)
 target_link_libraries(mr_ui PRIVATE mr_storage)
 mr_target_defaults(mr_ui)

@@ -1,5 +1,6 @@
 #include "collection_wiring.h"
 
+#include "mr/core/inherit.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/request_editor.h"
@@ -23,6 +24,17 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     : QObject(parent), tabs_(tabs), tree_(tree) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
+    tabs_->setSendContextProvider([this](RequestEditor* editor) {
+        SendContext context;
+        const CollectionSession* session = sessionOf(editor);
+        if (session != nullptr) {
+            const core::ItemPath path = tabs_->pathOf(editor);
+            context.auth = core::effectiveAuth(session->collection(), path);
+            context.options = core::effectiveOptions(session->collection(), path);
+            context.collectionDir = session->directory();
+        }
+        return context;
+    });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
@@ -42,6 +54,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
 }
 
 CollectionWiring::~CollectionWiring() {
+    tabs_->setSendContextProvider({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
     for (const auto& session : sessions_) {

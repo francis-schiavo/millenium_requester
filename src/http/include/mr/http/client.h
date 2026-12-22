@@ -35,6 +35,25 @@ struct SendOptions {
     HttpVersion httpVersion = HttpVersion::Auto;
     /// Verify the server's TLS certificate and host name.
     bool verifyTls = true;
+    /// Client certificate file (PEM, or anything libcurl accepts); empty means none.
+    std::string clientCert;
+    /// Private key file of the client certificate; empty when the certificate file has it.
+    std::string clientKey;
+    /// Passphrase of the private key; empty means none.
+    std::string clientKeyPassphrase;
+    /// How a proxy is chosen.
+    enum class Proxy : std::uint8_t {
+        /// libcurl's default: the `http_proxy`/`https_proxy`/`no_proxy` environment variables.
+        System,
+        /// Never use a proxy, whatever the environment says.
+        None,
+        /// Use `proxyUrl`.
+        Manual
+    };
+    /// Proxy selection.
+    Proxy proxy = Proxy::System;
+    /// Proxy URL for `Proxy::Manual`, e.g. `http://127.0.0.1:8080`.
+    std::string proxyUrl;
 };
 
 /// Classification of a failed request.
@@ -80,7 +99,9 @@ bool http2Available();
 
 /// Sends `request` and blocks until it completes, fails or is cancelled.
 ///
-/// A URL without a scheme gets `http://` prepended. Disabled headers are not sent.
+/// A URL without a scheme gets `http://` prepended. Disabled headers are not sent. Form,
+/// multipart and file bodies are built here; a file that cannot be read fails the request with
+/// `ErrorKind::Other` and "Cannot read file <path>: <reason>" before anything is sent.
 /// Thread-safe: every call uses its own libcurl handle.
 /// @param request what to send
 /// @param options transport options

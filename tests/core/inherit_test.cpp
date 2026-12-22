@@ -142,6 +142,24 @@ TEST(Inherit, ApiKeyInHeader) {
     EXPECT_EQ(r.url, "");
 }
 
+TEST(Inherit, ApiKeyHeaderDoesNotDuplicateExplicitHeader) {
+    Request r;
+    r.headers = {{"x-api-key", "explicit", true}, {"X-Other", "1", true}};
+    Auth a;
+    a.kind = AuthKind::ApiKey;
+    a.keyName = "X-Api-Key";
+    a.keyValue = "secret";
+    applyAuth(r, a);
+    ASSERT_EQ(r.headers.size(), 2U);
+    EXPECT_EQ(headerValue(r, "x-api-key"), "explicit");
+    // A disabled header of that name does not count: the key is added.
+    Request disabled;
+    disabled.headers = {{"X-Api-Key", "off", false}};
+    applyAuth(disabled, a);
+    ASSERT_EQ(disabled.headers.size(), 2U);
+    EXPECT_EQ(disabled.headers.back().value, "secret");
+}
+
 TEST(Inherit, BasicAuthEncodesUtf8) {
     Request r;
     Auth a;

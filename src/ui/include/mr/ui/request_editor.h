@@ -3,9 +3,11 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/ui/request_controller.h"
 
 #include <QString>
 #include <QWidget>
+#include <functional>
 #include <string>
 
 class QComboBox;
@@ -42,6 +44,10 @@ class RequestEditor : public QWidget {
     /// are trimmed, header names are trimmed and headers with an empty name are dropped.
     [[nodiscard]] core::RequestItem item() const;
 
+    /// Sets the function asked, at each send, for the inherited auth and options and the
+    /// collection folder; without one (scratch tabs) nothing is inherited.
+    void setSendContextProvider(std::function<SendContext()> provider);
+
     /// Sends the request, or cancels it when one is in flight.
     void sendOrCancel();
 
@@ -77,6 +83,7 @@ class RequestEditor : public QWidget {
     QString lastBody_;
     QString status_ = "Ready";
     RequestController* controller_;
+    std::function<SendContext()> sendContext_;
     QComboBox* methodCombo_ = nullptr;
     QLineEdit* urlEdit_ = nullptr;
     QPushButton* sendButton_ = nullptr;

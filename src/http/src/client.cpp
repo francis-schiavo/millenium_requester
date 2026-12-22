@@ -1,5 +1,6 @@
 #include "mr/http/client.h"
 
+#include "body.h"
 #include "http_version.h"
 
 #include <algorithm>
@@ -320,11 +321,31 @@ SendResult send(const core::Request& request, const SendOptions& options,
     const std::string method = normalizeMethod(request.method);
     const bool isHead = method == "HEAD";
     const bool hasBody = !isHead && request.body.kind != core::BodyKind::None;
+    const bool streamsBody = hasBody && (request.body.kind == core::BodyKind::Form ||
+                                         request.body.kind == core::BodyKind::Multipart ||
+                                         request.body.kind == core::BodyKind::File);
     // Naming GET/POST/HEAD would stop libcurl changing the method on redirects, so only name
     // other methods, and GET with a body (POSTFIELDS would otherwise turn it into a POST).
     const bool isPlain = method == "GET" || method == "POST" || isHead;
     const bool sendsPostFields =
         hasBody || method == "POST" || method == "PUT" || method == "PATCH";
+
+    // Files are opened and checked now, before anything is sent.
+    detail::PreparedBody prepared;
+    if (streamsBody) {
+        if (std::string error = prepared.prepare(h, request); !error.empty()) {
+            return {.response = std::nullopt, .error = ErrorKind::Other, .message = error};
+        }
+    }
+    for (const auto& [path, what] : {std::pair{options.clientCert, "client certificate"},
+                                     std::pair{options.clientKey, "client key"}}) {
+        // libcurl would only notice at the TLS handshake, i.e. never for an http:// URL.
+        if (!path.empty() && !path.starts_with("pkcs11:")) {
+            if (std::string error = detail::checkReadable(path, what); !error.empty()) {
+                return {.response = std::nullopt, .error = ErrorKind::Other, .message = error};
+            }
+        }
+    }
 
     Options o(h);
     // A silently failing security control is worse than none: refuse to send if these fail.
@@ -367,9 +388,31 @@ SendResult send(const core::Request& request, const SendOptions& options,
     if (!method.empty() && (!isPlain || (method == "GET" && hasBody))) {
         o.set(CURLOPT_CUSTOMREQUEST, method.c_str());
     }
-    if (sendsPostFields) {
+    if (streamsBody) {
+        if (const CURLcode attached = prepared.attach(h); attached != CURLE_OK) {
+            return {.response = std::nullopt,
+                    .error = ErrorKind::Other,
+                    .message = std::string("Could not configure request: ") +
+                               curl_easy_strerror(attached)};
+        }
+    } else if (sendsPostFields) {
         o.set(CURLOPT_POSTFIELDS, request.body.text.c_str());
         o.set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body.text.size()));
+    }
+    if (!options.clientCert.empty()) {
+        o.set(CURLOPT_SSLCERT, options.clientCert.c_str());
+    }
+    if (!options.clientKey.empty()) {
+        o.set(CURLOPT_SSLKEY, options.clientKey.c_str());
+    }
+    if (!options.clientKeyPassphrase.empty()) {
+        o.set(CURLOPT_KEYPASSWD, options.clientKeyPassphrase.c_str());
+    }
+    if (options.proxy == SendOptions::Proxy::None) {
+        o.set(CURLOPT_PROXY, "");
+        o.set(CURLOPT_NOPROXY, "*");
+    } else if (options.proxy == SendOptions::Proxy::Manual && !options.proxyUrl.empty()) {
+        o.set(CURLOPT_PROXY, options.proxyUrl.c_str());
     }
 
     std::unique_ptr<curl_slist, ListDeleter> list;
@@ -386,8 +429,9 @@ SendResult send(const core::Request& request, const SendOptions& options,
             append(header.value.empty() ? header.name + ";" : header.name + ": " + header.value);
         }
     }
-    if (hasBody && !hasHeader(request, "Content-Type")) {
-        std::string type = request.body.contentType;
+    if (hasBody && !hasHeader(request, "Content-Type") &&
+        request.body.kind != core::BodyKind::Multipart) {
+        std::string type = streamsBody ? prepared.contentType() : request.body.contentType;
         if (type.empty()) {
             type = request.body.kind == core::BodyKind::Json ? "application/json" : "text/plain";
         }
@@ -407,6 +451,9 @@ SendResult send(const core::Request& request, const SendOptions& options,
 
     const CURLcode code = perform(h, cancel);
     if (code != CURLE_OK) {
+        if (const std::string readError = prepared.readError(); !readError.empty()) {
+            return {.response = std::nullopt, .error = ErrorKind::Other, .message = readError};
+        }
         const ErrorKind kind = cancel.isCancelled() ? ErrorKind::Cancelled : classify(code);
         return {.response = std::nullopt,
                 .error = kind,

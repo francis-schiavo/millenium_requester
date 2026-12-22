@@ -35,9 +35,15 @@ RequestTabs::~RequestTabs() {
     }
 }
 
+void RequestTabs::setSendContextProvider(std::function<SendContext(RequestEditor*)> provider) {
+    sendContext_ = std::move(provider);
+}
+
 RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabInfo& info) {
     auto* editor = new RequestEditor;
     editor->setItem(item);
+    editor->setSendContextProvider(
+        [this, editor] { return sendContext_ ? sendContext_(editor) : SendContext{}; });
     infos_.insert(editor, info);
     const int index = addTab(editor, QString());
     refreshTitle(editor);

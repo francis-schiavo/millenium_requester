@@ -24,8 +24,9 @@ Options effectiveOptions(const Collection& c, const ItemPath& requestPath);
 /// and `auth` were resolved (`resolveRequest`, `resolveAuth`), so `{{var}}` in a token works:
 /// Basic sets `Authorization: Basic base64(user:pass)`, Bearer `Authorization: Bearer <token>`,
 /// ApiKey adds a header `<name>: <value>` or appends `name=value` (percent-encoded) to the URL's
-/// query, keeping the rest of the URL as typed. An enabled `Authorization` header already in the
-/// request wins over Basic and Bearer: nothing is added. None and Inherit change nothing.
+/// query, keeping the rest of the URL as typed. An enabled header already in the request with the
+/// name that would be added (`Authorization`, or the API key's header name, any letter case) wins:
+/// nothing is added. None and Inherit change nothing.
 void applyAuth(Request& resolved, const Auth& auth);
 
 } // namespace mr::core

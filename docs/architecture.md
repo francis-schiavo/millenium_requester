@@ -29,10 +29,13 @@ reused (for example by a future CLI runner).
 ## Request flow
 
 1. The user clicks Send in `MainWindow`, which asks the current tab's `RequestEditor` to build a `core::Request` from its widgets.
-2. `RequestController::send` calls `core::resolveRequest` with the variable scopes. If any
-   `{{variable}}` stays unresolved it emits `failed("Unresolved variable: ...")` and sends nothing.
-3. Otherwise it emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`),
-   passing a shared `http::CancelToken`.
+2. `RequestController::send` calls `core::resolveRequest`, then resolves the effective auth and
+   options (`core::effectiveAuth` / `effectiveOptions`, computed by the session at send time) with
+   the same variable scopes. If any `{{variable}}` stays unresolved it emits
+   `failed("Unresolved variable: ...")` and sends nothing. Otherwise it applies the auth
+   (`core::applyAuth`) and makes relative file paths absolute against the collection folder.
+3. It emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`), passing a
+   shared `http::CancelToken`; the operating system's proxy settings are looked up there too.
 4. `http::send` returns a `SendResult` (a `core::Response` or an `ErrorKind` plus message).
 5. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
    `failed(QString)`; the tab's `RequestEditor` shows it. Clicking Send again while busy cancels (the button

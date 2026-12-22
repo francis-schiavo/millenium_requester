@@ -277,6 +277,10 @@ void RequestEditor::setIdentity(const std::string& slug, const std::string& name
     item_.name = name;
 }
 
+void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {
+    sendContext_ = std::move(provider);
+}
+
 core::RequestItem RequestEditor::item() const {
     core::RequestItem result = item_;
     result.request = currentRequest();
@@ -285,7 +289,10 @@ core::RequestItem RequestEditor::item() const {
 }
 
 core::Request RequestEditor::currentRequest() const {
-    core::Request request;
+    // Start from the stored request: auth, options and the body kinds this editor has no widgets
+    // for yet (form, multipart, file) must survive an edit and a save.
+    core::Request request = item_.request;
+    request.headers.clear();
     request.method = methodCombo_->currentText().trimmed().toStdString();
     request.url = urlEdit_->text().trimmed().toStdString();
     for (int r = 0; r < headersTable_->rowCount(); ++r) {
@@ -298,13 +305,19 @@ core::Request RequestEditor::currentRequest() const {
                                    value != nullptr ? value->text().toStdString() : std::string{},
                                    name->checkState() == Qt::Checked});
     }
-    if (bodyKindJson_->isChecked()) {
-        request.body.kind = core::BodyKind::Json;
-    } else if (bodyKindRaw_->isChecked()) {
-        request.body.kind = core::BodyKind::Raw;
-    }
-    if (request.body.kind != core::BodyKind::None) {
-        request.body.text = bodyEditor_->toPlainText().toStdString();
+    const core::BodyKind stored = item_.request.body.kind;
+    if (stored == core::BodyKind::None || stored == core::BodyKind::Json ||
+        stored == core::BodyKind::Raw) {
+        request.body.kind = core::BodyKind::None;
+        if (bodyKindJson_->isChecked()) {
+            request.body.kind = core::BodyKind::Json;
+        } else if (bodyKindRaw_->isChecked()) {
+            request.body.kind = core::BodyKind::Raw;
+        }
+        request.body.text.clear();
+        if (request.body.kind != core::BodyKind::None) {
+            request.body.text = bodyEditor_->toPlainText().toStdString();
+        }
     }
     return request;
 }
@@ -315,7 +328,9 @@ void RequestEditor::sendOrCancel() {
         controller_->cancel();
         return;
     }
-    controller_->send(currentRequest(), core::VariableScopes{});
+    const SendContext context = sendContext_ ? sendContext_() : SendContext{};
+    controller_->send(currentRequest(), core::VariableScopes{}, context.auth, context.options,
+                      context.collectionDir);
 }
 
 void RequestEditor::setBusy(bool busy) {
