@@ -144,6 +144,10 @@ bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proc
     if (names.isEmpty()) {
         return true;
     }
+    // Headless runs (tests, CI) have nobody to answer a modal box; never block them.
+    if (QGuiApplication::platformName() == QLatin1String("offscreen")) {
+        return true;
+    }
     QMessageBox box(QMessageBox::Warning, "Unsaved edits",
                     "These edits could not be saved: " + names.join(", "), QMessageBox::NoButton,
                     this);
