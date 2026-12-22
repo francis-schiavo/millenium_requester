@@ -33,7 +33,9 @@ add_library(mr_ui STATIC
     src/collection_wiring.cpp
     src/collection_wiring.h
     src/app_state.cpp
+    src/app_paths.cpp
     src/main_window.cpp
+    src/main_window_env.cpp
     include/mr/ui/skin.h
     include/mr/ui/code_editor.h
     include/mr/ui/request_controller.h
@@ -43,6 +45,7 @@ add_library(mr_ui STATIC
     include/mr/ui/collection_session.h
     include/mr/ui/collection_tree.h
     include/mr/ui/app_state.h
+    include/mr/ui/app_paths.h
     include/mr/ui/properties_dialog.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)

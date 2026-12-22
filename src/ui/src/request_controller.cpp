@@ -28,18 +28,15 @@ RequestController::~RequestController() {
 
 void RequestController::send(const core::Request& request, const core::VariableScopes& scopes,
                              const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
-                             const QString& collectionDir) {
+                             const QString& collectionDir,
+                             const std::vector<std::string>& secretNames) {
     if (busy_) {
         return;
     }
-    detail::PreparedRequest prepared =
-        detail::prepareRequest(request, scopes, effectiveAuth, effectiveOptions, collectionDir);
-    if (!prepared.unresolved.empty()) {
-        QString names;
-        for (const std::string& name : prepared.unresolved) {
-            names += (names.isEmpty() ? "" : ", ") + QString::fromStdString(name);
-        }
-        emit failed("Unresolved variable: " + names);
+    detail::PreparedRequest prepared = detail::prepareRequest(
+        request, scopes, effectiveAuth, effectiveOptions, collectionDir, secretNames);
+    if (const QString refusal = detail::refusalMessage(prepared); !refusal.isEmpty()) {
+        emit failed(refusal);
         return;
     }
     core::Request resolved = std::move(prepared.request);

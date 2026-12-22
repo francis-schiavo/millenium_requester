@@ -1,6 +1,7 @@
 #include "mr/ui/main_window.h"
 
 #include "collection_wiring.h"
+#include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
@@ -10,10 +11,12 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
@@ -22,6 +25,8 @@
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
+#include <QWidget>
+#include <utility>
 
 namespace mr::ui {
 
@@ -40,7 +45,12 @@ QString joinPath(const core::ItemPath& path) {
 } // namespace
 
 MainWindow::MainWindow(QSettings* settings, QWidget* parent)
-    : QMainWindow(parent), settings_(settings) {
+    : MainWindow(AppPaths::standard(), settings, parent) {}
+
+MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
+    : QMainWindow(parent), settings_(settings), paths_(std::move(paths)) {
+    std::string globalsError;
+    globals_ = storage::loadGlobals(paths_.configDir / "globals.yaml", globalsError);
     setWindowTitle(kAppTitle);
     resize(900, 650);
 
@@ -77,7 +87,9 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
         }
     });
     buildMenus();
-    addToolBar("Main")->addAction(sendAction_);
+    QToolBar* toolbar = addToolBar("Main");
+    toolbar->addAction(sendAction_);
+    buildEnvironmentToolbar(toolbar);
 
     statusMessage_ = new QLabel("Ready");
     statusMessage_->setObjectName("statusMessage");
@@ -86,23 +98,38 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
     offlineLabel_ = new QLabel("Offline");
     offlineLabel_->setObjectName("offlineLabel");
     statusBar()->addWidget(statusMessage_, 1);
+    environmentStatus_ = new QLabel("Env: none");
+    environmentStatus_->setObjectName("statusEnvironment");
+    statusBar()->addPermanentWidget(environmentStatus_);
     statusBar()->addPermanentWidget(fileLabel_);
     statusBar()->addPermanentWidget(offlineLabel_);
 
     wiring_ = std::make_unique<CollectionWiring>(tabs_, tree_);
+    wiring_->setSettings(settings_);
+    wiring_->setGlobals(&globals_);
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
     connect(wiring_.get(), &CollectionWiring::locationsChanged, this, [this] { updateLocation(); });
+    connect(wiring_.get(), &CollectionWiring::environmentsChanged, this,
+            [this] { refreshEnvironmentUi(); });
     connect(tabs_, &RequestTabs::statusMessage, statusMessage_, &QLabel::setText);
     connect(tabs_, &RequestTabs::busyChanged, this, [this] { updateSendAction(); });
     connect(tabs_, &RequestTabs::currentEditorChanged, this, [this](RequestEditor* editor) {
         updateSendAction();
         updateLocation();
+        refreshEnvironmentUi();
         statusMessage_->setText(editor != nullptr ? editor->statusText() : "Ready");
     });
-    connect(wiring_.get(), &CollectionWiring::sessionsChanged, this, [this] { saveCollections(); });
+    connect(wiring_.get(), &CollectionWiring::sessionsChanged, this, [this] {
+        saveCollections();
+        refreshEnvironmentUi();
+    });
     restoreState();
+    refreshEnvironmentUi();
+    if (!globalsError.empty()) {
+        statusMessage_->setText(QString::fromStdString(globalsError));
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -358,7 +385,16 @@ void MainWindow::buildMenus() {
     request->addAction(sendAction_);
     request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
-    menuBar()->addMenu("E&nvironment");
+    environmentMenu_ = menuBar()->addMenu("E&nvironment");
+    // Both open dialogs added by later tasks; they stay disabled until then.
+    manageEnvironmentsAction_ = environmentMenu_->addAction("&Manage Environments…");
+    manageEnvironmentsAction_->setObjectName("manageEnvironmentsAction");
+    manageEnvironmentsAction_->setShortcut(QKeySequence("Ctrl+E"));
+    manageEnvironmentsAction_->setEnabled(false);
+    globalsAction_ = environmentMenu_->addAction("&Globals…");
+    globalsAction_->setObjectName("globalsAction");
+    globalsAction_->setEnabled(false);
+    environmentMenu_->addSeparator();
     menuBar()->addMenu("&Tools");
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");

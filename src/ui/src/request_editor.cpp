@@ -238,8 +238,8 @@ void RequestEditor::sendOrCancel() {
         return;
     }
     const SendContext context = currentSendContext();
-    controller_->send(currentRequest(), core::VariableScopes{}, context.auth, context.options,
-                      context.collectionDir);
+    controller_->send(currentRequest(), context.scopes, context.auth, context.options,
+                      context.collectionDir, context.secretNames);
 }
 
 void RequestEditor::setBusy(bool busy) {
@@ -263,9 +263,8 @@ void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
     // `{{name}}` in the command.
     const SendContext context = currentSendContext();
-    detail::PreparedRequest prepared =
-        detail::prepareRequest(currentRequest(), core::VariableScopes{}, context.auth,
-                               context.options, context.collectionDir);
+    detail::PreparedRequest prepared = detail::prepareRequest(
+        currentRequest(), context.scopes, context.auth, context.options, context.collectionDir);
     prepared.request.options = prepared.options;
     // What Send does when an option is unset, so the command behaves like the app.
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);

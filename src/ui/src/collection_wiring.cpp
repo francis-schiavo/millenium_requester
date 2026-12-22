@@ -2,6 +2,7 @@
 
 #include "inherit_info.h"
 #include "mr/core/inherit.h"
+#include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/request_editor.h"
@@ -11,6 +12,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <algorithm>
+#include <optional>
 
 namespace mr::ui {
 
@@ -18,6 +20,41 @@ namespace {
 
 bool startsWith(const core::ItemPath& path, const core::ItemPath& prefix) {
     return path.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), path.begin());
+}
+
+/// Fills `context.scopes` and `context.secretNames` from the model, its local values, the active
+/// environment (when `collection` is not null) and `globals`.
+void fillScopes(SendContext& context, const core::Collection* collection,
+                const core::LocalState* local, const std::optional<std::string>& active,
+                const core::Globals* globals) {
+    static const core::Collection kNoCollection;
+    static const core::LocalState kNoLocal;
+    static const core::Globals kNoGlobals;
+    const core::Collection& c = collection != nullptr ? *collection : kNoCollection;
+    const core::LocalState& l = local != nullptr ? *local : kNoLocal;
+    const core::Globals& g = globals != nullptr ? *globals : kNoGlobals;
+    const std::string* env = active ? &*active : nullptr;
+    context.scopes = core::buildScopes(c, env, l, g);
+    // Every name declared secret in a scope that applies; `missingSecrets` keeps those without a
+    // value on this machine.
+    std::vector<std::string> declared;
+    const auto addSecrets = [&declared](const std::vector<core::Variable>& variables) {
+        for (const core::Variable& v : variables) {
+            if (v.secret) {
+                declared.push_back(v.name);
+            }
+        }
+    };
+    addSecrets(c.variables);
+    addSecrets(g.variables);
+    if (env != nullptr) {
+        for (const core::Environment& e : c.environments) {
+            if (e.slug == *env) {
+                addSecrets(e.variables);
+            }
+        }
+    }
+    context.secretNames = core::missingSecrets(c, env, l, g, declared);
 }
 
 } // namespace
@@ -29,7 +66,10 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         const CollectionSession* session = sessionOf(editor);
         if (session == nullptr) {
-            return detail::ownSendContext(editor->item().request); // a scratch tab
+            // A scratch tab: globals only.
+            SendContext scratch = detail::ownSendContext(editor->item().request);
+            fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
+            return scratch;
         }
         SendContext context;
         const core::ItemPath path = tabs_->pathOf(editor);
@@ -39,6 +79,8 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         context.auth = core::effectiveAuth(session->collection(), path, own.auth);
         context.options = core::effectiveOptions(session->collection(), path, own.options);
         context.collectionDir = session->directory();
+        fillScopes(context, &session->collection(), &session->localState(),
+                   session->activeEnvironment(), globals_);
         return context;
     });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
@@ -69,6 +111,10 @@ CollectionWiring::~CollectionWiring() {
     }
     sessions_.clear();
 }
+
+void CollectionWiring::setSettings(QSettings* settings) { settings_ = settings; }
+
+void CollectionWiring::setGlobals(const core::Globals* globals) { globals_ = globals; }
 
 QString CollectionWiring::key(const QString& dir) {
     const QFileInfo info(dir);
@@ -130,6 +176,22 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
             [this, session](const core::ItemPath& path) { onRemoved(session, path); });
     connect(session, &CollectionSession::requestChangedOnDisk, this,
             [this, session](const core::ItemPath& path) { onChangedOnDisk(session, path); });
+    if (settings_ != nullptr) {
+        const QString saved = AppState(*settings_).activeEnvironment(keys_.value(session));
+        if (!saved.isEmpty()) {
+            session->setActiveEnvironment(saved.toStdString()); // false: it is gone; stays none
+        }
+    }
+    connect(session, &CollectionSession::environmentsChanged, this, [this, session] {
+        if (settings_ != nullptr) {
+            AppState state(*settings_);
+            const QString now = QString::fromStdString(session->activeEnvironment().value_or(""));
+            if (state.activeEnvironment(keys_.value(session)) != now) {
+                state.setActiveEnvironment(keys_.value(session), now);
+            }
+        }
+        emit environmentsChanged();
+    });
     tree_->addSession(session);
     tree_->selectSession(session);
     if (!session->warnings().isEmpty()) {

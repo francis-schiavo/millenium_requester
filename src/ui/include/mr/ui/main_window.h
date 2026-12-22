@@ -2,14 +2,21 @@
 /// The application's main window: menus, toolbar, request tabs and status bar.
 #pragma once
 
+#include "mr/core/environment.h"
+#include "mr/ui/app_paths.h"
+
+#include <QList>
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
 #include <memory>
 
 class QAction;
+class QComboBox;
+class QMenu;
 class QLabel;
 class QSettings;
+class QToolBar;
 
 namespace mr::ui {
 
@@ -30,6 +37,11 @@ class MainWindow : public QMainWindow {
     /// until it is opened again. The open collections are saved whenever one is opened or
     /// closed; the open tabs only in `close()` (a crash loses the tabs, not the collections).
     explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
+
+    /// As above, with app-level files (globals) in `paths` instead of the platform directories.
+    /// The globals are read from `<paths.configDir>/globals.yaml` once, here; a file that cannot
+    /// be read is reported on the status bar and left alone.
+    MainWindow(AppPaths paths, QSettings* settings, QWidget* parent = nullptr);
 
     /// Saves pending edits of every collection and destroys the tabs, cancelling any request
     /// in flight.
@@ -64,6 +76,11 @@ class MainWindow : public QMainWindow {
 
   private:
     void buildMenus();
+    void buildEnvironmentToolbar(QToolBar* toolbar);
+    /// Brings the combo, the Environment menu and the status bar section in step with the
+    /// collection of the current tab and its active environment.
+    void refreshEnvironmentUi();
+    void chooseEnvironment(const QString& slug);
     void updateSendAction();
     void updateLocation();
     void askNewCollection();
@@ -77,6 +94,9 @@ class MainWindow : public QMainWindow {
     void restoreState();
 
     QSettings* settings_;
+    AppPaths paths_;
+    /// App-level variables, read at start (edited by the Globals dialog).
+    core::Globals globals_;
     bool restoring_ = false;
     /// Saved collections that could not be reopened at start; still remembered.
     QStringList unopened_;
@@ -88,6 +108,14 @@ class MainWindow : public QMainWindow {
     QLabel* offlineLabel_;
     QAction* sendAction_;
     QAction* copyCurlAction_;
+    QComboBox* environmentCombo_ = nullptr;
+    QLabel* environmentStatus_ = nullptr;
+    QMenu* environmentMenu_ = nullptr;
+    QAction* manageEnvironmentsAction_ = nullptr;
+    QAction* globalsAction_ = nullptr;
+    /// The per-environment items at the end of the Environment menu.
+    QList<QAction*> environmentItems_;
+    bool refreshingEnvironments_ = false;
 };
 
 } // namespace mr::ui

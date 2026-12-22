@@ -10,6 +10,8 @@
 #include <QObject>
 #include <QString>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace mr::ui {
 
@@ -22,6 +24,11 @@ struct SendContext {
     core::Options options;
     /// Collection folder for relative file paths; empty for scratch requests (paths used as given).
     QString collectionDir;
+    /// The variables in effect, captured when Send or Copy as curl was pressed (script-local,
+    /// active environment, collection, globals); later changes do not affect a request in flight.
+    core::VariableScopes scopes;
+    /// Secret variables declared in some scope that have no value on this machine.
+    std::vector<std::string> secretNames;
 };
 
 /// Resolves variables, sends one request at a time on a worker thread and delivers the outcome
@@ -45,10 +52,11 @@ class RequestController : public QObject {
     /// of `effectiveAuth` (an explicit header of the same name wins), makes relative file paths
     /// absolute against `collectionDir`, maps `effectiveOptions` to transport options (the
     /// System proxy mode means libcurl's environment variables), emits `started()` and sends in the
-    /// background. Ignored while busy.
+    /// background. Ignored while busy. If an unresolved name is one of `secretNames`, emits
+    /// `failed` with the secret message instead (see `detail::unresolvedMessage`).
     void send(const core::Request& request, const core::VariableScopes& scopes,
               const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
-              const QString& collectionDir = {});
+              const QString& collectionDir = {}, const std::vector<std::string>& secretNames = {});
 
     /// Cancels the request in flight, if any; `failed` is then emitted with "Cancelled".
     void cancel();
