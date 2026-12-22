@@ -1,57 +1,84 @@
 /// @file
-/// The application's main window: request editor above, response viewer below.
+/// The application's main window: menus, toolbar, request tabs and status bar.
 #pragma once
 
-#include "mr/core/model.h"
-
 #include <QMainWindow>
+#include <QString>
+#include <QStringList>
+#include <memory>
 
-class QComboBox;
+class QAction;
 class QLabel;
-class QLineEdit;
-class QPushButton;
-class QRadioButton;
-class QTableWidget;
-class QTabWidget;
+class QSettings;
 
 namespace mr::ui {
 
-class CodeEditor;
-class RequestController;
+class CollectionSession;
+class CollectionTree;
+class CollectionWiring;
+class RequestTabs;
 
-/// Single-request window: method, URL, headers and body on top, the response below.
+/// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
+/// the right, menus, toolbar and status bar. Owns the open collections.
 class MainWindow : public QMainWindow {
     Q_OBJECT
   public:
-    /// Builds the window with all widgets, menus and the toolbar.
-    explicit MainWindow(QWidget* parent = nullptr);
+    /// Builds the window with menus, the toolbar, an empty tree and one scratch tab. With
+    /// `settings` (may be null; must outlive the window) the open collections and tabs saved by
+    /// the previous run are restored. The open collections are saved whenever one is opened or
+    /// closed; the open tabs only in `close()` (a crash loses the tabs, not the collections).
+    explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
 
-    /// Cancels any request in flight.
+    /// Saves pending edits of every collection and destroys the tabs, cancelling any request
+    /// in flight.
     ~MainWindow() override;
+
+    MainWindow(const MainWindow&) = delete;
+    MainWindow& operator=(const MainWindow&) = delete;
+    MainWindow(MainWindow&&) = delete;
+    MainWindow& operator=(MainWindow&&) = delete;
+
+    /// Opens the collection in `dir` and shows it in the tree; if it is already open, selects
+    /// it. On failure shows the error on the status bar and returns nullptr.
+    CollectionSession* openCollection(const QString& dir);
+
+    /// Creates a collection named `name` in `dir` (missing or empty) and opens it. On failure
+    /// shows the error on the status bar and returns nullptr.
+    CollectionSession* createCollection(const QString& dir, const QString& name);
+
+    /// Saves `session`, closes its tabs, removes it from the tree and destroys it.
+    void closeCollection(CollectionSession* session);
+
+    /// Flushes `only` (or every session when null), then names the requests whose edits still
+    /// cannot be written (collection folder gone, files unreadable, a removed request whose tab
+    /// was edited but could not be put back). Close and quit show these in a warning.
+    QStringList unsavedEditsReport(CollectionSession* only = nullptr);
+
+  protected:
+    /// Saves pending edits of every collection before the window closes. Edits that cannot be
+    /// saved (see `unsavedEditsReport`) are listed in a warning offering "Quit anyway" or
+    /// "Cancel"; Cancel keeps the window open.
+    void closeEvent(QCloseEvent* event) override;
 
   private:
     void buildMenus();
-    QWidget* buildRequestPane();
-    QWidget* buildResponsePane();
-    void sendOrCancel();
-    core::Request currentRequest() const;
-    void setBusy(bool busy);
-    void showResponse(const core::Response& response);
-    void showFailure(const QString& message);
-    void showError(const QString& message);
+    void updateSendAction();
+    void updateLocation();
+    void askNewCollection();
+    void askOpenCollection();
+    void closeCurrentCollection();
+    void askCloseCollection(CollectionSession* session);
+    bool confirmLosingEdits(CollectionSession* only, const QString& proceed);
+    void saveCollections();
+    void saveState();
+    void restoreState();
 
-    RequestController* controller_;
-    QComboBox* methodCombo_;
-    QLineEdit* urlEdit_;
-    QPushButton* sendButton_;
-    QTableWidget* headersTable_;
-    QRadioButton* bodyKindNone_;
-    QRadioButton* bodyKindJson_;
-    QRadioButton* bodyKindRaw_;
-    CodeEditor* bodyEditor_;
-    CodeEditor* responseEditor_;
-    QTableWidget* responseHeadersTable_;
-    QLabel* statusLabel_;
+    QSettings* settings_;
+    bool restoring_ = false;
+    RequestTabs* tabs_;
+    CollectionTree* tree_;
+    std::unique_ptr<CollectionWiring> wiring_;
+    QLabel* fileLabel_;
     QLabel* statusMessage_;
     QLabel* offlineLabel_;
     QAction* sendAction_;

@@ -8,7 +8,12 @@ on:
 jobs:
   format:
     runs-on: ubuntu-latest
+    container: debian:trixie
     steps:
+      - name: Install clang-format
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends clang-format findutils
       - uses: actions/checkout@v4
       - name: clang-format
         run: find src tests -name '*.cpp' -o -name '*.h' | xargs clang-format --dry-run --Werror

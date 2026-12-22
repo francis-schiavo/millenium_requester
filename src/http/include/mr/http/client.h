@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -23,7 +24,16 @@ struct SendOptions {
 };
 
 /// Classification of a failed request.
-enum class ErrorKind { None, Cancelled, Timeout, Resolve, Connect, Tls, InvalidUrl, Other };
+enum class ErrorKind : std::uint8_t {
+    None,
+    Cancelled,
+    Timeout,
+    Resolve,
+    Connect,
+    Tls,
+    InvalidUrl,
+    Other
+};
 
 /// Outcome of `send`. `response` is set if and only if `error == ErrorKind::None`.
 struct SendResult {
@@ -42,7 +52,9 @@ class CancelToken {
     void cancel() noexcept { cancelled_.store(true, std::memory_order_relaxed); }
 
     /// Whether cancellation has been requested.
-    bool isCancelled() const noexcept { return cancelled_.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool isCancelled() const noexcept {
+        return cancelled_.load(std::memory_order_relaxed);
+    }
 
   private:
     std::atomic<bool> cancelled_{false};

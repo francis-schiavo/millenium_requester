@@ -1,0 +1,51 @@
+/// @file
+/// What the app remembers between runs: open collections, open tabs, the active tab.
+#pragma once
+
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+class QSettings;
+
+namespace mr::ui {
+
+/// One saved tab: the request `itemPath` (slugs joined by `/`) of the collection in
+/// `collectionDir`.
+struct OpenTab {
+    QString collectionDir; ///< Absolute, cleaned collection folder.
+    QString itemPath;      ///< Slugs joined by '/'.
+
+    /// Member-wise comparison.
+    bool operator==(const OpenTab&) const = default;
+};
+
+/// The restorable part of the app state.
+struct SavedState {
+    QStringList collections; ///< Absolute, cleaned folders of the open collections.
+    QList<OpenTab> tabs;     ///< Open tabs backed by a collection request (scratch tabs excluded).
+    int activeTab = -1;      ///< Index into `tabs`; -1 when the active tab was a scratch tab.
+};
+
+/// Reads and writes `SavedState` in `QSettings` (keys `collections/open`, `tabs/dirs` and
+/// `tabs/paths` as parallel lists, `tabs/active`). The older `tabs/open` list of `dir|path`
+/// strings is read when the parallel lists are absent and removed by the next `save`.
+class AppState {
+  public:
+    /// Uses `settings`, which must outlive this object.
+    explicit AppState(QSettings& settings);
+
+    /// Replaces the whole saved state and syncs it to storage.
+    void save(const SavedState& state);
+
+    /// Replaces only the saved list of open collections, keeping the saved tabs.
+    void saveCollections(const QStringList& collections);
+
+    /// The saved state; malformed entries are dropped, `activeTab` is -1 unless it is valid.
+    [[nodiscard]] SavedState load() const;
+
+  private:
+    QSettings& settings_;
+};
+
+} // namespace mr::ui

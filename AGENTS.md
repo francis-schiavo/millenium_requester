@@ -16,8 +16,9 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | Module | Path | Owns | Depends on |
 |---|---|---|---|
 | `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing | std, nlohmann/json |
+| `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
-| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller, main window | core, http, Qt 6, KSyntaxHighlighting |
+| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, Qt 6, KSyntaxHighlighting |
 | `millenium_requester` | `src/app` | `main()` | ui |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
@@ -25,13 +26,19 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 ## Rules that bite
 
-- No Qt (header or library) in `mr_core` or `mr_http`; `mr_core` uses only std and nlohmann/json.
+- No Qt (header or library) in `mr_core`, `mr_storage` or `mr_http`; `mr_core` uses only std and nlohmann/json.
 - No network access outside `mr_http`, and none except the user's own requests.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
-- The UI never blocks: network calls run off the UI thread.
+- Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
+  thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
 - Every public class and function has a `///` doc comment.
-- Namespaces `mr::core`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
+- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
+- The app never deletes or overwrites a file it did not write: files it cannot parse, stray scripts,
+  plain directories and unknown files are kept. New slugs avoid every name in use on disk
+  (`storage::namesInUse`); folders are renamed by renaming their directory.
+- Files are written atomically (temp file in the same directory, then rename) and only when their meaning changes.
+- UI tests use the helpers in `tests/support/qt_wait.h` (`waitFor`, `FIND`).
 - Response bodies above 2 MB are shown without highlighting or pretty printing.
 - Commit with `git commit -s` (DCO).
 
@@ -41,5 +48,5 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
 - [docs/architecture.md](docs/architecture.md): layers, request flow, threading.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
-- `docs/superpowers/plans/`: implementation plans.
+- `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).
 - `.github/`: CI workflow, issue and PR templates.

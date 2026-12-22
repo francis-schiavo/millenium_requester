@@ -1,0 +1,728 @@
+#include "mr/ui/collection_session.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QTest>
+#include <algorithm>
+#include <chrono>
+#include <gtest/gtest.h>
+#include <memory>
+#include <qt_wait.h>
+#include <thread>
+
+namespace {
+
+namespace core = mr::core;
+using Session = mr::ui::CollectionSession;
+
+QString readText(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QString::fromUtf8(f.readAll());
+}
+
+void writeText(const QString& path, const QString& text) {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate)) << path.toStdString();
+    f.write(text.toUtf8());
+}
+
+QString describePath(const core::ItemPath& path) {
+    QStringList parts;
+    for (const auto& s : path) {
+        parts << QString::fromStdString(s);
+    }
+    return parts.join('/');
+}
+
+/// A new collection "Pets" in a temp dir with one request "List pets" (GET /old).
+class CollectionSession : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(tmp.isValid());
+        dir = tmp.path() + "/pets";
+        QString error;
+        session = Session::create(dir, "Pets", error);
+        ASSERT_NE(session, nullptr) << error.toStdString();
+        connectSignals();
+        const auto path = session->addRequest({}, "List pets");
+        ASSERT_TRUE(path.has_value()) << problems.join('\n').toStdString();
+        listPets = *path;
+        core::RequestItem item = *core::findRequest(session->collection(), listPets);
+        item.request.url = "http://127.0.0.1/old";
+        session->updateRequest(listPets, item);
+        ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+        ASSERT_TRUE(readText(file("list-pets.request.yaml")).contains("/old"));
+        ASSERT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+        saves = 0;
+        structureChanges = 0;
+    }
+
+    /// Records the session's signals in the members below.
+    void connectSignals() {
+        QObject::connect(session.get(), &Session::problem,
+                         [this](const QString& m) { problems << m; });
+        QObject::connect(session.get(), &Session::saved, [this] { ++saves; });
+        QObject::connect(session.get(), &Session::structureChanged, [this] { ++structureChanges; });
+        QObject::connect(session.get(), &Session::requestChangedOnDisk,
+                         [this](const core::ItemPath& p) { changedOnDisk.push_back(p); });
+    }
+
+    [[nodiscard]] QString file(const QString& rel) const { return dir + "/" + rel; }
+
+    void editUrl(const core::ItemPath& path, const std::string& url) {
+        core::RequestItem item = *core::findRequest(session->collection(), path);
+        item.request.url = url;
+        session->updateRequest(path, item);
+    }
+
+    [[nodiscard]] std::string urlOf(const core::ItemPath& path) const {
+        const auto* r = core::findRequest(session->collection(), path);
+        return r == nullptr ? "<missing>" : r->request.url;
+    }
+
+    QTemporaryDir tmp;
+    QString dir;
+    std::unique_ptr<Session> session;
+    core::ItemPath listPets;
+    QStringList problems;
+    int saves = 0;
+    int structureChanges = 0;
+    std::vector<core::ItemPath> changedOnDisk;
+};
+
+} // namespace
+
+TEST_F(CollectionSession, CreateOpenAndWarnings) {
+    QTemporaryDir scratch;
+    ASSERT_TRUE(scratch.isValid());
+    const QString where = scratch.path() + "/créé";
+    QString err;
+    {
+        auto created = Session::create(where, "Pet store", err);
+        ASSERT_NE(created, nullptr) << err.toStdString();
+        EXPECT_EQ(created->collection().name, "Pet store");
+        EXPECT_EQ(created->directory(), where);
+        EXPECT_TRUE(created->warnings().isEmpty());
+    }
+    writeText(where + "/broken.request.yaml", "name: [unclosed\n");
+    auto opened = Session::open(where, err);
+    ASSERT_NE(opened, nullptr) << err.toStdString();
+    EXPECT_EQ(opened->collection().name, "Pet store");
+    ASSERT_FALSE(opened->warnings().isEmpty());
+    EXPECT_TRUE(opened->warnings().join('\n').contains("broken.request.yaml"));
+
+    auto missing = Session::open(scratch.path() + "/nope", err);
+    EXPECT_EQ(missing, nullptr);
+    EXPECT_FALSE(err.isEmpty());
+}
+
+TEST_F(CollectionSession, AutosaveAfterDelay) {
+    editUrl(listPets, "http://127.0.0.1/new");
+    EXPECT_TRUE(session->hasPendingSave());
+    EXPECT_FALSE(readText(file("list-pets.request.yaml")).contains("/new"));
+    EXPECT_TRUE(
+        waitForContains([this] { return readText(file("list-pets.request.yaml")); }, "/new", 2000));
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, EditsCoalesceIntoOneSave) {
+    for (int i = 0; i < 5; ++i) {
+        editUrl(listPets, "http://127.0.0.1/v" + std::to_string(i));
+        QTest::qWait(50);
+    }
+    EXPECT_TRUE(waitFor([this] { return saves > 0; }, [this] { return QString::number(saves); }));
+    QTest::qWait(700);
+    EXPECT_EQ(saves, 1);
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/v4"));
+}
+
+TEST_F(CollectionSession, FlushSavesImmediately) {
+    editUrl(listPets, "http://127.0.0.1/flushed");
+    EXPECT_TRUE(session->flush());
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/flushed"));
+    EXPECT_FALSE(session->hasPendingSave());
+    EXPECT_EQ(saves, 1);
+}
+
+TEST_F(CollectionSession, RenameMovesFilesAndEmitsItemMoved) {
+    core::ItemPath from;
+    core::ItemPath to;
+    QObject::connect(session.get(), &Session::itemMoved,
+                     [&](const core::ItemPath& f, const core::ItemPath& t) {
+                         from = f;
+                         to = t;
+                     });
+    const auto renamed = session->renameItem(listPets, "All pets");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_EQ(*renamed, core::ItemPath{"all-pets"});
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.request.yaml")));
+    EXPECT_TRUE(readText(file("all-pets.request.yaml")).contains("/old"));
+    EXPECT_EQ(from, listPets);
+    EXPECT_EQ(to, *renamed);
+    EXPECT_EQ(core::findRequest(session->collection(), *renamed)->name, "All pets");
+}
+
+TEST_F(CollectionSession, RenameFolderKeepsPendingEditsOfItsRequests) {
+    const auto folder = session->addFolder({}, "Old folder");
+    ASSERT_TRUE(folder.has_value());
+    const auto req = session->addRequest(*folder, "Inner");
+    ASSERT_TRUE(req.has_value());
+    editUrl(*req, "http://127.0.0.1/inner");
+    const auto renamed = session->renameItem(*folder, "New folder");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_FALSE(QFileInfo::exists(file("old-folder")));
+    EXPECT_TRUE(readText(file("new-folder/inner.request.yaml")).contains("/inner"));
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, RemoveDeletesFilesAndEmits) {
+    core::ItemPath removed;
+    QObject::connect(session.get(), &Session::itemRemoved,
+                     [&](const core::ItemPath& p) { removed = p; });
+    writeText(file("list-pets.test.js"), "test();\n");
+    ASSERT_TRUE(waitFor(
+        [this] {
+            return core::findRequest(session->collection(), listPets)->testScript == "test();\n";
+        },
+        [] { return QString("test script not reloaded"); }));
+    EXPECT_TRUE(session->removeItem(listPets));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.request.yaml")));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.test.js")));
+    EXPECT_EQ(removed, listPets);
+    EXPECT_EQ(core::findRequest(session->collection(), listPets), nullptr);
+    EXPECT_FALSE(readText(file("collection.yaml")).contains("list-pets"));
+    EXPECT_FALSE(session->removeItem({"nope"}));
+}
+
+TEST_F(CollectionSession, RemoveFolderReportsKeptFiles) {
+    const auto folder = session->addFolder({}, "Notes");
+    ASSERT_TRUE(folder.has_value());
+    writeText(file("notes/readme.txt"), "mine\n");
+    EXPECT_TRUE(session->removeItem(*folder));
+    EXPECT_TRUE(QFileInfo::exists(file("notes/readme.txt")));
+    EXPECT_FALSE(QFileInfo::exists(file("notes/folder.yaml")));
+    EXPECT_TRUE(problems.join('\n').contains("Kept files not made by Millenium Requester"))
+        << problems.join('\n').toStdString();
+    EXPECT_TRUE(problems.join('\n').contains("readme.txt"));
+}
+
+TEST_F(CollectionSession, DuplicateWritesCopy) {
+    const auto copy = session->duplicateRequest(listPets);
+    ASSERT_TRUE(copy.has_value());
+    EXPECT_EQ(*copy, core::ItemPath{"list-pets-copy"});
+    EXPECT_TRUE(readText(file("list-pets-copy.request.yaml")).contains("/old"));
+}
+
+TEST_F(CollectionSession, OwnSaveDoesNotTriggerReload) {
+    editUrl(listPets, "http://127.0.0.1/own");
+    ASSERT_TRUE(waitFor([this] { return saves == 1; }, [this] { return QString::number(saves); }));
+    // Keep typing right after the save: the watcher's reload must neither report a change nor
+    // take these keystrokes away.
+    editUrl(listPets, "http://127.0.0.1/own-typing");
+    QTest::qWait(150);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/own-typing");
+    QTest::qWait(1000);
+    EXPECT_EQ(structureChanges, 0);
+    EXPECT_TRUE(changedOnDisk.empty());
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/own-typing");
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/own-typing"));
+}
+
+TEST_F(CollectionSession, ExternalEditReloads) {
+    writeText(file("list-pets.request.yaml"),
+              "name: List pets\nmethod: GET\nurl: http://127.0.0.1/external\n");
+    EXPECT_TRUE(waitFor([this] { return !changedOnDisk.empty(); },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    ASSERT_FALSE(changedOnDisk.empty());
+    EXPECT_EQ(changedOnDisk.front(), listPets);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/external");
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, ExternalReplaceByRenameIsSeenTwice) {
+    // Editors save by writing a temp file and renaming it over the original.
+    for (const char* url : {"http://127.0.0.1/first", "http://127.0.0.1/second"}) {
+        const QString tmpFile = file(".list-pets.swp");
+        writeText(tmpFile, QString("name: List pets\nurl: %1\n").arg(url));
+        QFile::remove(file("list-pets.request.yaml"));
+        ASSERT_TRUE(QFile::rename(tmpFile, file("list-pets.request.yaml")));
+        EXPECT_TRUE(waitFor([&] { return urlOf(listPets) == url; },
+                            [this] { return QString::fromStdString(urlOf(listPets)); }));
+    }
+}
+
+TEST_F(CollectionSession, ExternalNewFileAppearsInTree) {
+    writeText(file("x.request.yaml"), "name: X\nmethod: POST\nurl: http://127.0.0.1/x\n");
+    EXPECT_TRUE(waitFor(
+        [this] {
+            return structureChanges > 0 &&
+                   core::findRequest(session->collection(), {"x"}) != nullptr;
+        },
+        [this] { return QString::number(structureChanges); }));
+    EXPECT_EQ(urlOf({"x"}), "http://127.0.0.1/x");
+}
+
+TEST_F(CollectionSession, LocalEditWinsOverConcurrentExternalChange) {
+    editUrl(listPets, "http://127.0.0.1/local");
+    writeText(file("list-pets.request.yaml"),
+              "name: List pets\nmethod: GET\nurl: http://127.0.0.1/external\n");
+    EXPECT_TRUE(waitForContains([this] { return problems.join('\n'); }, "your edits were kept"));
+    EXPECT_TRUE(problems.join('\n').contains("List pets changed on disk"));
+    EXPECT_TRUE(
+        waitForContains([this] { return readText(file("list-pets.request.yaml")); }, "/local"));
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/local");
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, ExternalChangeOfOtherFileKeepsLocalEdit) {
+    const auto other = session->addRequest({}, "Other");
+    ASSERT_TRUE(other.has_value());
+    editUrl(listPets, "http://127.0.0.1/local");
+    writeText(file("other.request.yaml"), "name: Other\nurl: http://127.0.0.1/ext-other\n");
+    EXPECT_TRUE(waitFor([this, &other] { return urlOf(*other) == "http://127.0.0.1/ext-other"; },
+                        [this, &other] { return QString::fromStdString(urlOf(*other)); }));
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/local");
+    EXPECT_TRUE(
+        waitForContains([this] { return readText(file("list-pets.request.yaml")); }, "/local"));
+    EXPECT_TRUE(readText(file("other.request.yaml")).contains("/ext-other"));
+    EXPECT_FALSE(problems.join('\n').contains("your edits were kept"));
+}
+
+TEST_F(CollectionSession, ExternalDeleteOfEditedRequestKeepsEdits) {
+    editUrl(listPets, "http://127.0.0.1/local");
+    ASSERT_TRUE(QFile::remove(file("list-pets.request.yaml")));
+    EXPECT_TRUE(waitForContains([this] { return problems.join('\n'); },
+                                "List pets was deleted on disk; your edits were kept"));
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/local");
+    EXPECT_TRUE(
+        waitForContains([this] { return readText(file("list-pets.request.yaml")); }, "/local"));
+}
+
+TEST_F(CollectionSession, ExternalDeleteWithoutEditsRemovesFromModel) {
+    ASSERT_TRUE(QFile::remove(file("list-pets.request.yaml")));
+    EXPECT_TRUE(
+        waitFor([this] { return core::findRequest(session->collection(), listPets) == nullptr; },
+                [this] { return QString::fromStdString(urlOf(listPets)); }));
+    EXPECT_GT(structureChanges, 0);
+}
+
+TEST_F(CollectionSession, ReportsCollectionRemovedOnDisk) {
+    ASSERT_TRUE(QDir(dir).removeRecursively());
+    EXPECT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    EXPECT_NE(core::findRequest(session->collection(), listPets), nullptr);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/old");
+    // Edits stay in memory; nothing is written and the folder is not recreated.
+    editUrl(listPets, "http://127.0.0.1/after");
+    EXPECT_TRUE(session->hasPendingSave());
+    EXPECT_FALSE(session->flush());
+    EXPECT_EQ(session->addRequest({}, "Later").has_value(), true);
+    QTest::qWait(800);
+    EXPECT_FALSE(QFileInfo::exists(dir));
+    EXPECT_TRUE(session->hasPendingSave());
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/after");
+}
+
+TEST_F(CollectionSession, NewRequestDoesNotReuseUnreadableSlug) {
+    const QString broken = "name: [unclosed\n";
+    writeText(file("new-request.request.yaml"), broken);
+    writeText(file("new-request-2.request.yaml"), broken);
+    session.reset();
+    QString error;
+    session = Session::open(dir, error);
+    ASSERT_NE(session, nullptr) << error.toStdString();
+    const auto added = session->addRequest({}, "New request");
+    ASSERT_TRUE(added.has_value());
+    EXPECT_EQ(*added, core::ItemPath{"new-request-3"});
+    const auto renamed = session->renameItem(*added, "NEW REQUEST");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_NE(renamed->back(), "new-request");
+    EXPECT_NE(renamed->back(), "new-request-2");
+    EXPECT_EQ(readText(file("new-request.request.yaml")), broken);
+    EXPECT_EQ(readText(file("new-request-2.request.yaml")), broken);
+    EXPECT_TRUE(QFileInfo::exists(file(QString::fromStdString(renamed->back()) + ".request.yaml")));
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, ExternalEditReportedForNestedPath) {
+    const auto folder = session->addFolder({}, "Sub");
+    ASSERT_TRUE(folder.has_value());
+    const auto req = session->addRequest(*folder, "Deep");
+    ASSERT_TRUE(req.has_value());
+    writeText(file("sub/deep.request.yaml"), "name: Deep\nurl: http://127.0.0.1/deep\n");
+    EXPECT_TRUE(waitFor([&] { return urlOf(*req) == "http://127.0.0.1/deep"; },
+                        [&] { return QString::fromStdString(urlOf(*req)); }));
+    ASSERT_FALSE(changedOnDisk.empty());
+    EXPECT_EQ(describePath(changedOnDisk.back()), "sub/deep");
+}
+
+TEST_F(CollectionSession, StructuralOpKeepsPendingExternalEdit) {
+    const auto other = session->addRequest({}, "Other");
+    ASSERT_TRUE(other.has_value());
+    QTest::qWait(400);
+    writeText(file("other.request.yaml"), "name: Other\nurl: http://127.0.0.1/ext-other\n");
+    QTest::qWait(50); // the watcher event arrives; the reload is still being coalesced
+    ASSERT_TRUE(session->addRequest({}, "Third").has_value());
+    EXPECT_TRUE(readText(file("other.request.yaml")).contains("/ext-other"))
+        << readText(file("other.request.yaml")).toStdString();
+    EXPECT_EQ(urlOf(*other), "http://127.0.0.1/ext-other");
+    EXPECT_EQ(std::ranges::count(changedOnDisk, *other), 1);
+    QTest::qWait(1000);
+    EXPECT_TRUE(readText(file("other.request.yaml")).contains("/ext-other"));
+    EXPECT_EQ(urlOf(*other), "http://127.0.0.1/ext-other");
+}
+
+TEST_F(CollectionSession, FlushKeepsPendingExternalEdit) {
+    const auto other = session->addRequest({}, "Other");
+    ASSERT_TRUE(other.has_value());
+    QTest::qWait(400);
+    editUrl(listPets, "http://127.0.0.1/local");
+    writeText(file("other.request.yaml"), "name: Other\nurl: http://127.0.0.1/ext-other\n");
+    QTest::qWait(50);
+    EXPECT_TRUE(session->flush()); // tab close
+    EXPECT_TRUE(readText(file("other.request.yaml")).contains("/ext-other"))
+        << readText(file("other.request.yaml")).toStdString();
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/local"));
+    EXPECT_EQ(urlOf(*other), "http://127.0.0.1/ext-other");
+    EXPECT_EQ(std::ranges::count(changedOnDisk, *other), 1);
+    QTest::qWait(1000);
+    EXPECT_TRUE(readText(file("other.request.yaml")).contains("/ext-other"));
+}
+
+TEST_F(CollectionSession, AutosaveAfterLateExternalEditOfEditedRequestReports) {
+    editUrl(listPets, "http://127.0.0.1/local");
+    writeText(file("list-pets.request.yaml"),
+              "name: List pets\nmethod: GET\nurl: http://127.0.0.1/external\n");
+    // Block the event loop past the autosave delay: the autosave may run before the watcher's
+    // event has been looked at.
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    EXPECT_TRUE(waitFor([this] { return saves > 0; }, [this] { return QString::number(saves); }));
+    EXPECT_TRUE(problems.join('\n').contains("List pets changed on disk; your edits were kept"))
+        << problems.join('\n').toStdString();
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/local"));
+}
+
+TEST_F(CollectionSession, FlushAfterLateExternalEditOfEditedRequestReports) {
+    editUrl(listPets, "http://127.0.0.1/local");
+    writeText(file("list-pets.request.yaml"),
+              "name: List pets\nmethod: GET\nurl: http://127.0.0.1/external\n");
+    EXPECT_TRUE(session->flush()); // no event processed in between: the watcher has not run
+    EXPECT_TRUE(problems.join('\n').contains("List pets changed on disk; your edits were kept"))
+        << problems.join('\n').toStdString();
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/local"));
+}
+
+TEST_F(CollectionSession, UnrelatedAutosaveKeepsHandFormatting) {
+    const QString hand = "# my notes\nurl: http://127.0.0.1/hand   # keep\nname: Hand\n";
+    writeText(file("hand.request.yaml"), hand);
+    ASSERT_TRUE(
+        waitFor([this] { return core::findRequest(session->collection(), {"hand"}) != nullptr; },
+                [] { return QString("hand.request.yaml not loaded"); }));
+    editUrl(listPets, "http://127.0.0.1/x");
+    ASSERT_TRUE(waitFor([this] { return saves >= 1; }, [this] { return QString::number(saves); }));
+    QTest::qWait(500);
+    EXPECT_EQ(readText(file("hand.request.yaml")), hand);
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/x"));
+}
+
+TEST_F(CollectionSession, EditedRequestBrokenOnDiskKeepsEdits) {
+    editUrl(listPets, "http://127.0.0.1/local");
+    const QString broken = "name: [unclosed\n";
+    writeText(file("list-pets.request.yaml"), broken);
+    EXPECT_TRUE(waitForContains([this] { return problems.join('\n'); },
+                                "List pets could not be read on disk; your edits were kept"));
+    EXPECT_FALSE(problems.join('\n').contains("deleted on disk"));
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/local");
+    QTest::qWait(800);
+    EXPECT_EQ(readText(file("list-pets.request.yaml")), broken);
+    EXPECT_TRUE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, OddContentDoesNotCauseSpuriousReload) {
+    core::RequestItem item = *core::findRequest(session->collection(), listPets);
+    item.request.body.kind = core::BodyKind::Raw;
+    item.request.body.text = "line1\r\nline2  \n\tx\n\n";
+    item.request.headers.push_back({"X-A", " spaced ", false});
+    item.preRequestScript = "a\r\nb";
+    session->updateRequest(listPets, item);
+    ASSERT_TRUE(waitFor([this] { return saves == 1; }, [this] { return QString::number(saves); }));
+    QTest::qWait(1000);
+    EXPECT_EQ(structureChanges, 0);
+    EXPECT_TRUE(changedOnDisk.empty());
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*core::findRequest(session->collection(), listPets), item);
+}
+
+TEST_F(CollectionSession, RenameWithPendingEditThenEditAgain) {
+    editUrl(listPets, "http://127.0.0.1/pending");
+    const auto renamed = session->renameItem(listPets, "All pets");
+    ASSERT_TRUE(renamed.has_value());
+    editUrl(*renamed, "http://127.0.0.1/after-rename");
+    QTest::qWait(1200);
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.request.yaml")));
+    EXPECT_TRUE(readText(file("all-pets.request.yaml")).contains("/after-rename"));
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+    EXPECT_EQ(structureChanges, 1);
+}
+
+TEST_F(CollectionSession, ExternalRenameOfEditedRequestKeepsEdits) {
+    editUrl(listPets, "http://127.0.0.1/local");
+    ASSERT_TRUE(QFile::rename(file("list-pets.request.yaml"), file("renamed.request.yaml")));
+    EXPECT_TRUE(waitForContains([this] { return problems.join('\n'); }, "deleted on disk"));
+    EXPECT_TRUE(
+        waitForContains([this] { return readText(file("list-pets.request.yaml")); }, "/local"));
+    EXPECT_NE(core::findRequest(session->collection(), {"renamed"}), nullptr);
+}
+
+TEST_F(CollectionSession, DestroyWithPendingEditSaves) {
+    editUrl(listPets, "http://127.0.0.1/destroyed");
+    session.reset();
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/destroyed"));
+}
+
+TEST_F(CollectionSession, NewSubdirectoryIsWatched) {
+    QDir(dir).mkdir("ext");
+    writeText(file("ext/folder.yaml"), "name: Ext\n");
+    ASSERT_TRUE(
+        waitFor([this] { return core::findFolder(session->collection(), {"ext"}) != nullptr; },
+                [] { return QString("folder ext not loaded"); }));
+    writeText(file("ext/a.request.yaml"), "name: A\nurl: http://127.0.0.1/a\n");
+    EXPECT_TRUE(waitFor(
+        [this] { return core::findRequest(session->collection(), {"ext", "a"}) != nullptr; },
+        [] { return QString("ext/a not loaded"); }));
+}
+
+TEST_F(CollectionSession, ReportsCollectionRenamedAway) {
+    ASSERT_TRUE(QDir().rename(dir, dir + "-moved"));
+    EXPECT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    editUrl(listPets, "http://127.0.0.1/z");
+    EXPECT_FALSE(session->flush());
+    QTest::qWait(800);
+    EXPECT_FALSE(QFileInfo::exists(dir));
+}
+
+TEST_F(CollectionSession, RestoreRequestRecreatesFolders) {
+    const auto folder = session->addFolder({}, "Dogs");
+    ASSERT_TRUE(folder.has_value());
+    const auto rex = session->addRequest(*folder, "Rex");
+    ASSERT_TRUE(rex.has_value());
+    ASSERT_TRUE(session->flush());
+    core::RequestItem item = *core::findRequest(session->collection(), *rex);
+    ASSERT_TRUE(QDir(file("dogs")).removeRecursively());
+
+    item.request.url = "http://127.0.0.1/rex";
+    const auto restored = session->restoreRequest(*rex, item);
+    ASSERT_TRUE(restored.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*restored, *rex);
+    EXPECT_TRUE(QFile::exists(file("dogs/folder.yaml")));
+    EXPECT_TRUE(readText(file("dogs/rex.request.yaml")).contains("http://127.0.0.1/rex"));
+    const auto* found = core::findRequest(session->collection(), *rex);
+    ASSERT_NE(found, nullptr);
+    EXPECT_EQ(found->name, "Rex");
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(CollectionSession, RestoreRequestPicksFreshSlugOnClash) {
+    std::vector<std::pair<core::ItemPath, core::ItemPath>> moves;
+    QObject::connect(session.get(), &Session::itemMoved,
+                     [&](const core::ItemPath& from, const core::ItemPath& to) {
+                         moves.emplace_back(from, to);
+                     });
+    core::RequestItem item = *core::findRequest(session->collection(), listPets);
+    item.request.url = "http://127.0.0.1/restored";
+    const core::ItemPath wanted{"List-Pets"}; // clashes with list-pets, ignoring ASCII case
+    const auto restored = session->restoreRequest(wanted, item);
+    ASSERT_TRUE(restored.has_value()) << problems.join('\n').toStdString();
+    EXPECT_NE(*restored, wanted);
+    EXPECT_NE(*restored, listPets);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/old");
+    EXPECT_EQ(urlOf(*restored), "http://127.0.0.1/restored");
+    EXPECT_TRUE(readText(file(describePath(*restored) + ".request.yaml")).contains("/restored"));
+    ASSERT_EQ(moves.size(), 1U);
+    EXPECT_EQ(moves[0].first, wanted);
+    EXPECT_EQ(moves[0].second, *restored);
+}
+
+TEST_F(CollectionSession, RenameFolderKeepsUnreadableAndUnknownFiles) {
+    const auto folder = session->addFolder({}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    const auto inner = session->addRequest(*folder, "List");
+    ASSERT_TRUE(inner.has_value());
+    QDir(dir).mkpath("pets/sub");
+    writeText(file("pets/bad.request.yaml"), "name: [oops\n");
+    writeText(file("pets/sub/folder.yaml"), "name: [broken\n");
+    writeText(file("pets/sub/x.request.yaml"), "name: X\n");
+    writeText(file("pets/x.local.yaml"), "secret: 1\n");
+    writeText(file("pets/notes.md"), "notes\n");
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "bad.request.yaml"));
+    editUrl(*inner, "http://127.0.0.1/pending");
+    const auto renamed = session->renameItem(*folder, "Animals");
+    ASSERT_TRUE(renamed.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*renamed, core::ItemPath{"animals"});
+    EXPECT_FALSE(QFileInfo::exists(file("pets")));
+    EXPECT_EQ(readText(file("animals/bad.request.yaml")), "name: [oops\n");
+    EXPECT_EQ(readText(file("animals/sub/folder.yaml")), "name: [broken\n");
+    EXPECT_EQ(readText(file("animals/sub/x.request.yaml")), "name: X\n");
+    EXPECT_EQ(readText(file("animals/x.local.yaml")), "secret: 1\n");
+    EXPECT_EQ(readText(file("animals/notes.md")), "notes\n");
+    EXPECT_TRUE(readText(file("animals/folder.yaml")).contains("name: Animals"));
+    EXPECT_TRUE(readText(file("animals/list.request.yaml")).contains("/pending"));
+    EXPECT_TRUE(readText(file("collection.yaml")).contains("animals"));
+    EXPECT_FALSE(session->hasPendingSave());
+    // A case-only rename of a hand-named folder keeps everything too. (Renaming the watched
+    // "animals" from here works on Windows: "sub" is not loaded, so nothing below it is watched.)
+    ASSERT_TRUE(QDir(dir).rename("animals", "Zoo"));
+    ASSERT_TRUE(
+        waitFor([this] { return core::findFolder(session->collection(), {"Zoo"}) != nullptr; },
+                [] { return QString("Zoo not loaded"); }));
+    const auto lower = session->renameItem({"Zoo"}, "zoo");
+    ASSERT_TRUE(lower.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*lower, core::ItemPath{"zoo"});
+    EXPECT_EQ(readText(file("zoo/bad.request.yaml")), "name: [oops\n");
+    EXPECT_TRUE(readText(file("zoo/list.request.yaml")).contains("/pending"));
+}
+
+TEST_F(CollectionSession, RenameRequestMovesItsScripts) {
+    core::RequestItem item = *core::findRequest(session->collection(), listPets);
+    item.preRequestScript = "pre();\n";
+    item.testScript = "test();\n";
+    session->updateRequest(listPets, item);
+    ASSERT_TRUE(session->flush());
+    const auto renamed = session->renameItem(listPets, "All pets");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_EQ(readText(file("all-pets.pre.js")), "pre();\n");
+    EXPECT_EQ(readText(file("all-pets.test.js")), "test();\n");
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.pre.js")));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.test.js")));
+}
+
+TEST_F(CollectionSession, AddRequestKeepsStrayScript) {
+    writeText(file("login.test.js"), "test('my jest test', () => {});\n");
+    const auto added = session->addRequest({}, "Login");
+    ASSERT_TRUE(added.has_value());
+    EXPECT_NE(added->back(), "login");
+    EXPECT_EQ(readText(file("login.test.js")), "test('my jest test', () => {});\n");
+    const auto* request = core::findRequest(session->collection(), *added);
+    ASSERT_NE(request, nullptr);
+    EXPECT_TRUE(request->testScript.empty());
+}
+
+TEST_F(CollectionSession, AddFolderDoesNotAdoptPlainDirectory) {
+    QDir(dir).mkpath("tests");
+    writeText(file("tests/api.test.js"), "// mine\n");
+    writeText(file("tests/helper.pre.js"), "// mine too\n");
+    const auto added = session->addFolder({}, "Tests");
+    ASSERT_TRUE(added.has_value());
+    EXPECT_NE(added->back(), "tests");
+    EXPECT_FALSE(QFileInfo::exists(file("tests/folder.yaml")));
+    EXPECT_TRUE(QFileInfo::exists(file(QString::fromStdString(added->back()) + "/folder.yaml")));
+    EXPECT_TRUE(session->removeItem(*added));
+    EXPECT_EQ(readText(file("tests/api.test.js")), "// mine\n");
+    EXPECT_EQ(readText(file("tests/helper.pre.js")), "// mine too\n");
+}
+
+TEST_F(CollectionSession, RenameAvoidsNamesOnDisk) {
+    writeText(file("other.pre.js"), "// stray\n");
+    QDir(dir).mkpath("docs");
+    writeText(file("list-pets-copy.test.js"), "// stray copy\n");
+    auto renamed = session->renameItem(listPets, "Other");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_NE(renamed->back(), "other");
+    renamed = session->renameItem(*renamed, "Docs");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_NE(renamed->back(), "docs");
+    renamed = session->renameItem(*renamed, "List pets");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_EQ(*renamed, listPets);
+    const auto copy = session->duplicateRequest(listPets);
+    ASSERT_TRUE(copy.has_value());
+    EXPECT_NE(copy->back(), "list-pets-copy");
+    EXPECT_EQ(readText(file("other.pre.js")), "// stray\n");
+    EXPECT_EQ(readText(file("list-pets-copy.test.js")), "// stray copy\n");
+    EXPECT_TRUE(QDir(file("docs")).isEmpty());
+}
+
+TEST_F(CollectionSession, RestoreRequestExactPathReappearedUpdates) {
+    const QString path = file("list-pets.request.yaml");
+    const QString original = readText(path);
+    core::RequestItem item = *core::findRequest(session->collection(), listPets);
+    ASSERT_TRUE(QFile::remove(path));
+    ASSERT_TRUE(
+        waitFor([this] { return core::findRequest(session->collection(), listPets) == nullptr; },
+                [] { return QString("list-pets still in the model"); }));
+    writeText(path, original); // back, e.g. `git checkout`; the watcher has not reported it yet
+    item.request.url = "http://127.0.0.1/mine";
+    const auto restored = session->restoreRequest(listPets, item);
+    ASSERT_TRUE(restored.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*restored, listPets);
+    ASSERT_TRUE(session->flush());
+    EXPECT_TRUE(readText(path).contains("/mine"));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets-2.request.yaml")));
+}
+
+TEST_F(CollectionSession, GoneSessionResumesWhenFolderReturns) {
+    // Renaming the watched directory works on Windows too: no sub-directory of it is watched
+    // (a handle open below a directory would make the rename fail).
+    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    editUrl(listPets, "http://127.0.0.1/while-gone");
+    EXPECT_FALSE(session->flush());
+    ASSERT_TRUE(QDir().rename(dir + "-away", dir)); // e.g. `git checkout` back
+    EXPECT_TRUE(
+        waitForContains([this] { return problems.join('\n'); }, "is back; your edits were saved"));
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/while-gone"));
+    EXPECT_FALSE(session->hasPendingSave());
+    // Watching and saving work again.
+    editUrl(listPets, "http://127.0.0.1/after");
+    EXPECT_TRUE(session->flush());
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/after"));
+    writeText(file("list-pets.request.yaml"), "name: List pets\nurl: http://127.0.0.1/ext\n");
+    EXPECT_TRUE(waitFor([this] { return urlOf(listPets) == "http://127.0.0.1/ext"; },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+}
+
+TEST_F(CollectionSession, GoneSessionResumesOnFlush) {
+    const QString yaml = readText(file("collection.yaml"));
+    ASSERT_TRUE(QFile::remove(file("collection.yaml")));
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    editUrl(listPets, "http://127.0.0.1/while-gone");
+    writeText(file("collection.yaml"), yaml);
+    EXPECT_TRUE(session->flush()); // no event processed: the flush notices by itself
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/while-gone"));
+    EXPECT_TRUE(problems.join('\n').contains("is back; your edits were saved"));
+    EXPECT_TRUE(session->unsavedRequestNames().isEmpty());
+}
+
+TEST_F(CollectionSession, UnsavedRequestNamesListsStuckEdits) {
+    // Renaming the watched directory works on Windows too: no sub-directory of it is watched
+    // (a handle open below a directory would make the rename fail).
+    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    editUrl(listPets, "http://127.0.0.1/stuck");
+    EXPECT_FALSE(session->flush());
+    EXPECT_EQ(session->unsavedRequestNames(), QStringList{"List pets"});
+}
+
+TEST_F(CollectionSession, DeleteRequestNeverRemovesSameNamedFolder) {
+    const auto folder = session->addFolder({}, "Auth");
+    ASSERT_TRUE(folder.has_value());
+    const auto login = session->addRequest(*folder, "Login");
+    ASSERT_TRUE(login.has_value());
+    writeText(file("auth.request.yaml"), "name: Auth\nurl: http://127.0.0.1/auth\n"); // a merge
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); },
+                                "Skipped auth.request.yaml: name clash with folder auth"));
+    EXPECT_EQ(core::findRequest(session->collection(), {"auth"}), nullptr);
+    ASSERT_NE(core::findFolder(session->collection(), {"auth"}), nullptr);
+    // A new request named like the folder gets another slug and leaves both alone.
+    const auto added = session->addRequest({}, "Auth");
+    ASSERT_TRUE(added.has_value());
+    EXPECT_NE(added->back(), "auth");
+    EXPECT_TRUE(session->removeItem(*added));
+    EXPECT_TRUE(QFileInfo::exists(file("auth/login.request.yaml")));
+    EXPECT_TRUE(readText(file("auth.request.yaml")).contains("/auth"));
+}

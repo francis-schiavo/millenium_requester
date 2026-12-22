@@ -1,0 +1,125 @@
+# File format
+
+A collection is a folder you can commit to git and edit by hand. All files are UTF-8 with `\n`
+line endings and are written atomically (temp file, then rename).
+Files are only rewritten when their content changes; your comments and formatting are kept until
+then.
+
+```
+my-collection/
+  collection.yaml          the collection (required)
+  .gitignore               contains *.local.yaml (created with new collections)
+  create-pet.request.yaml  one request
+  create-pet.pre.js        optional pre-request script (plain text)
+  create-pet.test.js       optional test script (plain text)
+  pets/                    a folder
+    folder.yaml            the folder (required for it to count as a folder)
+    list-pets.request.yaml
+```
+
+The part before `.request.yaml` is the request's *slug*; a folder's slug is its directory name.
+Slugs the app creates are lower-case ASCII letters, digits and single dashes, and never reuse a
+name already in use in that folder (any file or directory, compared ignoring ASCII case). Files
+and directories you name by hand keep their name as their slug.
+
+## collection.yaml
+
+| Key | Meaning | Default |
+|---|---|---|
+| `version` | Format version. Written first, always `1`. A higher number is refused: the collection is not opened and its files are never rewritten. | `1` |
+| `name` | Display name. | empty |
+| `order` | Slugs of the top-level folders and requests, in display order. Unlisted items follow, sorted by name, folders first. Omitted when empty. | none |
+
+```yaml
+version: 1
+name: Pet store
+order:
+  - pets
+  - create-pet
+```
+
+## folder.yaml
+
+| Key | Meaning | Default |
+|---|---|---|
+| `name` | Display name. | the directory name |
+| `order` | Child slugs in display order, as in `collection.yaml`. Omitted when empty. | none |
+
+```yaml
+name: Pets
+order:
+  - list-pets
+```
+
+## *.request.yaml
+
+| Key | Meaning | Default |
+|---|---|---|
+| `name` | Display name. | the slug |
+| `method` | HTTP method. | `GET` |
+| `url` | URL; may contain `{{variables}}`. | empty |
+| `headers` | List of `{name, value, enabled}`. `enabled` is written always and defaults to `true` when absent. Omitted when there are no headers. | none |
+| `body` | `{kind, contentType, text}`. `kind` is `none`, `json` or `raw` (anything else is an error). `contentType` and `text` are omitted when empty. The whole key is omitted for an empty `none` body. | no body |
+
+Keys are written in the order shown. Unknown keys are ignored when reading. Text containing a
+newline is written as a literal block scalar: `|` when it ends in exactly one newline, `|-` when it
+ends in none, `|+` for two or more, with an indentation indicator (`|2-`) when the first line starts
+with a space. Text that a block cannot hold exactly (carriage returns, other control characters, a
+byte-order mark) is written double-quoted with escapes. Single-line text is plain unless that would
+change its meaning (empty, `true`, `null`, numbers, leading `-`, `{`, `#`, `: `, edge spaces, ...),
+in which case it is double-quoted. Either way text round-trips byte for byte, and you may use any
+valid YAML form when editing by hand.
+
+```yaml
+name: Create pet
+method: POST
+url: "{{baseUrl}}/pets"
+headers:
+  - name: Accept
+    value: application/json
+    enabled: true
+  - name: X-Debug
+    value: "1"
+    enabled: false
+body:
+  kind: json
+  contentType: application/json
+  text: |-
+    {
+      "name": "Rex"
+    }
+```
+
+A file with a syntax error or a field of the wrong type (for example `headers: 5`) is reported as
+`line N: message` or `headers: expected a list`; the app skips it and never overwrites or deletes it.
+
+## Scripts and .gitignore
+
+`<slug>.pre.js` and `<slug>.test.js` hold the scripts as plain text next to the request file; they
+are not part of the YAML. `*.local.yaml` files (machine-specific values) are kept out of git by the
+`.gitignore` the app creates.
+
+## How the app treats your files
+
+- Loading skips a request file or `folder.yaml` that cannot be parsed (a bad `folder.yaml` skips the
+  whole folder), a request whose `.pre.js` / `.test.js` exists but cannot be read, and a request
+  whose slug equals a sibling folder's (ignoring ASCII case; "name clash with folder"); each is
+  named in a warning. Sub-directories without `folder.yaml` and symbolic links are ignored.
+- Saving writes only files whose content changed and never overwrites or deletes a file it could
+  not read or parse (including a `collection.yaml` of a newer version, which fails the whole save).
+  Such files are reported and the rest is still saved. It never deletes files it does not know,
+  nor request files removed from the model, and it never creates a missing collection folder.
+  It never writes `folder.yaml` into an existing, non-empty directory that has none.
+  Two names that differ only in ASCII case in one folder (`Health` and `health`) are refused.
+- Deleting is an explicit action and removes only what loading takes in. A request removes its
+  `<slug>.request.yaml`, `.pre.js`, `.test.js`. A folder (whose `folder.yaml` must parse) removes
+  its `folder.yaml`, the requests it loads with their scripts, and sub-folders under the same
+  rule, then each directory that is empty. Everything else stays and is reported: files that do
+  not parse, scripts without a readable request ("stray" scripts), notes, `*.local.yaml`, plain
+  directories, sub-folders whose `folder.yaml` does not parse.
+- Renaming a folder renames its directory, so everything in it moves along; renaming a request
+  writes it under the new slug with its scripts, then deletes the old files.
+- An empty script deletes its `.pre.js` / `.test.js`, but only for a request whose file existed
+  before the save (a script next to a new request is yours). Script files are read and written
+  byte for byte.
+- A save keeps the permissions of the file it replaces.

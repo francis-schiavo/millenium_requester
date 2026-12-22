@@ -1,0 +1,23 @@
+# mr_storage
+
+**Owns:** the on-disk format of collections: YAML text for requests, folders and collections
+(`format.h`), and reading, writing, creating and deleting collection directories (`store.h`). The format is documented in
+[docs/file-format.md](../../docs/file-format.md).
+
+**Must not:** include or link Qt, touch the network, or know about the UI. Depends only on `mr_core`
+and yaml-cpp (static, fetched by `cmake/Dependencies.cmake`).
+
+**Public entry points** (`include/mr/storage/format.h`, namespace `mr::storage`):
+`writeRequestYaml` / `parseRequestYaml`, `writeFolderYaml` / `parseFolderYaml`,
+`writeCollectionYaml` / `parseCollectionYaml`, `Parsed<T>`, `kFormatVersion`. Output is
+deterministic; parse errors come back as a one-line message, never an exception.
+
+**Directories** (`include/mr/storage/store.h`): `loadCollection`, `saveCollection`, `createCollection`,
+`removeItemFiles`, `renameItemOnDisk`, `namesInUse`, `writeFileAtomically`. Nothing deletes or
+overwrites a file the app did not write: files that fail to parse or read are skipped on load and
+never overwritten or deleted (reported in `SaveResult::skipped`); files the model does not know
+are never deleted by a save, nor by a delete; a save never writes `folder.yaml` into a non-empty
+directory that has none. New slugs must avoid `namesInUse`.
+
+**Test:** `ctest --preset dev -R 'Format|Store'` or `build/dev/tests/mr_storage_tests` (sources in
+`tests/storage`). Tests touch only temp directories.

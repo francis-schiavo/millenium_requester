@@ -20,7 +20,7 @@ class VariableScopes {
     void push(VariableMap scope);
 
     /// Returns the value of `name` from the topmost scope defining it.
-    std::optional<std::string> lookup(std::string_view name) const;
+    [[nodiscard]] std::optional<std::string> lookup(std::string_view name) const;
 
   private:
     std::vector<VariableMap> scopes_;
