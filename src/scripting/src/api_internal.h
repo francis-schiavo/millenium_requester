@@ -2,6 +2,7 @@
 
 #include "mr/core/environment.h"
 #include "mr/core/model.h"
+#include "mr/scripting/api.h"
 
 #include <cstddef>
 #include <quickjs.h>
@@ -20,6 +21,11 @@ struct ApiState {
     std::vector<core::VariableEdit> edits;
     bool hasEnvironment = false;
     std::size_t memoryBytes = 0;
+    /// Origin of the script running now (stamped on its tests).
+    std::string origin;
+    /// Results of `test()` calls, in call order; `testDone[i]` is false while test i is pending.
+    std::vector<TestResult> tests;
+    std::vector<bool> testDone;
 };
 
 /// The state of the run in progress on this thread (set by `ApiScope`).
@@ -52,6 +58,12 @@ void addReqResHost(JSContext* ctx, JSValueConst host);
 /// Adds the `env`/`collection`/`globals`/`vars` host functions to @p host.
 void addVarsHost(JSContext* ctx, JSValueConst host);
 
+/// Adds `testBegin`/`testEnd` to @p host.
+void addTestHost(JSContext* ctx, JSValueConst host);
+
+/// Adds the digest, HMAC, UUID and base64 functions to @p host.
+void addCryptoHost(JSContext* ctx, JSValueConst host);
+
 /// JavaScript that builds `req`/`res` from the host functions: the body of a function taking
 /// `(h, inTests)`.
 extern const char* const kReqResGlue;
@@ -59,5 +71,11 @@ extern const char* const kReqResGlue;
 /// JavaScript that builds `env`/`collection`/`globals`/`vars`: the body of a function taking
 /// `(h, inTests)`.
 extern const char* const kVarsGlue;
+
+/// JavaScript that builds `test` and `expect`: the body of a function taking `(h, inTests)`.
+extern const char* const kPreludeGlue;
+
+/// JavaScript that builds `crypto` and `base64`: the body of a function taking `(h, inTests)`.
+extern const char* const kCryptoGlue;
 
 } // namespace mr::scripting::detail

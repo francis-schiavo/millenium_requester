@@ -23,6 +23,18 @@ struct PreRequestInput {
     bool hasEnvironment = false;
 };
 
+/// The result of one `test(name, fn)`.
+struct TestResult {
+    /// The test name.
+    std::string name;
+    /// True when the test function returned without throwing and its promise (if any) resolved.
+    bool passed = false;
+    /// The failure message; empty when passed.
+    std::string message;
+    /// Which script defined the test.
+    std::string origin;
+};
+
 /// What pre-request scripts produced.
 struct PreRequestOutput {
     /// The request after every script that ran.
@@ -34,6 +46,8 @@ struct PreRequestOutput {
     std::vector<core::VariableEdit> edits;
     /// Console lines of all scripts and the first error, if any.
     ScriptRun run;
+    /// Results of `test()` calls in pre-request scripts, in call order.
+    std::vector<TestResult> tests;
 };
 
 /// Runs @p scripts in order on the same request and scopes (`req`, `env`, `collection`, `globals`
@@ -56,18 +70,6 @@ struct TestsInput {
     core::ScopeValues stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
-};
-
-/// The result of one `test(name, fn)`.
-struct TestResult {
-    /// The test name.
-    std::string name;
-    /// True when the test function returned without throwing.
-    bool passed = false;
-    /// The failure message; empty when passed.
-    std::string message;
-    /// Which script defined the test.
-    std::string origin;
 };
 
 /// What test scripts produced.

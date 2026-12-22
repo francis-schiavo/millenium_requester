@@ -1,0 +1,202 @@
+#include "api_internal.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <quickjs.h>
+#include <string>
+
+namespace mr::scripting::detail {
+namespace {
+
+enum Fn : std::uint8_t { Begin, End };
+
+/// More tests than this in one run are refused (the results list lives outside the script heap).
+constexpr std::size_t kMaxTests = 10000;
+constexpr std::size_t kMaxNameBytes = 1000;
+
+JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+    ApiState& st = apiState();
+    if (magic == Begin) {
+        std::string name;
+        if (argc < 1 || !argString(ctx, argv[0], name)) {
+            return JS_EXCEPTION;
+        }
+        if (st.tests.size() >= kMaxTests) {
+            return JS_ThrowRangeError(ctx, "too many tests in one script run");
+        }
+        if (name.size() > kMaxNameBytes) {
+            name.resize(kMaxNameBytes);
+        }
+        st.tests.push_back({name, false, "", st.origin});
+        st.testDone.push_back(false);
+        return JS_NewInt64(ctx, static_cast<int64_t>(st.tests.size() - 1));
+    }
+    int64_t index = 0;
+    std::string message;
+    if (argc < 3 || JS_ToInt64(ctx, &index, argv[0]) < 0 || !argString(ctx, argv[2], message)) {
+        return JS_EXCEPTION;
+    }
+    if (index < 0 || static_cast<std::size_t>(index) >= st.tests.size() ||
+        st.testDone.at(static_cast<std::size_t>(index))) {
+        return JS_UNDEFINED;
+    }
+    auto& result = st.tests.at(static_cast<std::size_t>(index));
+    result.passed = JS_ToBool(ctx, argv[1]) > 0;
+    result.message = result.passed ? "" : message.substr(0, 4000);
+    st.testDone.at(static_cast<std::size_t>(index)) = true;
+    return JS_UNDEFINED;
+}
+
+} // namespace
+
+void addTestHost(JSContext* ctx, JSValueConst host) {
+    const std::array<const char*, 2> names = {"testBegin", "testEnd"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        JS_SetPropertyStr(ctx, host, names.at(i),
+                          JS_NewCFunctionMagic(ctx, hostFn, names.at(i), 3, JS_CFUNC_generic_magic,
+                                               static_cast<int>(i)));
+    }
+}
+
+// The readable source of test() and expect(); this is the only copy.
+const char* const kPreludeGlue = R"JS(
+class AssertionError extends Error {
+  constructor(message) { super(message); this.name = 'AssertionError'; }
+}
+
+const show = (v) => {
+  let text;
+  if (v === undefined || typeof v === 'function' || typeof v === 'symbol' ||
+      typeof v === 'bigint' || typeof v === 'number') {
+    text = String(v);
+    if (typeof v === 'bigint') text += 'n';
+    if (Object.is(v, -0)) text = '-0';
+  } else {
+    try { text = JSON.stringify(v); } catch (e) { text = String(v); }
+    if (text === undefined) text = String(v);
+  }
+  return text.length > 200 ? text.slice(0, 200) + '...' : text;
+};
+
+const deepEqual = (a, b, seen) => {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  if (a instanceof Date) return Object.is(a.getTime(), b.getTime());
+  if (a instanceof RegExp) return String(a) === String(b);
+  if (seen.length > 100) return false;
+  if (seen.some(([x, y]) => x === a && y === b)) return true;
+  const next = seen.concat([[a, b]]);
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i], next)) return false;
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k], next)) return false;
+  }
+  return true;
+};
+
+const parsePath = (path) => {
+  if (Array.isArray(path)) return path.map(String);
+  const parts = [];
+  String(path).replace(/[^.[\]]+|\[(\d+)\]/g, (m, index) => { parts.push(index !== undefined ? index : m); return m; });
+  return parts;
+};
+
+const isNumeric = (v) => typeof v === 'number' || typeof v === 'bigint';
+
+// name -> [phrase, takes an expected value, test(actual, expected, argCount) -> boolean]
+const matchers = {
+  toBe: ['to be', true, (a, e) => Object.is(a, e)],
+  toEqual: ['to equal', true, (a, e) => deepEqual(a, e, [])],
+  toContain: ['to contain', true, (a, e) => {
+    if (typeof a === 'string') return typeof e === 'string' && a.includes(e);
+    if (Array.isArray(a)) return a.some((x) => Object.is(x, e));
+    return false;
+  }],
+  toMatch: ['to match', true, (a, e) => {
+    if (typeof a !== 'string') return false;
+    if (e instanceof RegExp) return new RegExp(e.source, e.flags.replace(/[gy]/g, '')).test(a);
+    return a.includes(String(e));
+  }],
+  toBeTruthy: ['to be truthy', false, (a) => !!a],
+  toBeFalsy: ['to be falsy', false, (a) => !a],
+  toBeDefined: ['to be defined', false, (a) => a !== undefined],
+  toBeUndefined: ['to be undefined', false, (a) => a === undefined],
+  toBeNull: ['to be null', false, (a) => a === null],
+  toBeGreaterThan: ['to be greater than', true, (a, e) => isNumeric(a) && isNumeric(e) && a > e],
+  toBeGreaterThanOrEqual: ['to be greater than or equal to', true,
+    (a, e) => isNumeric(a) && isNumeric(e) && a >= e],
+  toBeLessThan: ['to be less than', true, (a, e) => isNumeric(a) && isNumeric(e) && a < e],
+  toBeLessThanOrEqual: ['to be less than or equal to', true,
+    (a, e) => isNumeric(a) && isNumeric(e) && a <= e],
+  toHaveLength: ['to have length', true,
+    (a, e) => a !== null && a !== undefined && typeof a.length === 'number' && a.length === e],
+  toHaveProperty: ['to have property', true, (a, path, n, value) => {
+    if (a === null || a === undefined) return false;
+    let cur = Object(a);
+    for (const key of parsePath(path)) {
+      if (cur === null || cur === undefined || !(key in Object(cur))) return false;
+      cur = cur[key];
+    }
+    return n < 2 || deepEqual(cur, value, []);
+  }],
+};
+
+const makeMatchers = (actual, negate) => {
+  const out = {};
+  for (const name of Object.keys(matchers)) {
+    const [phrase, takes, check] = matchers[name];
+    out[name] = (...args) => {
+      const ok = check(actual, args[0], args.length, args[1]);
+      if (ok === negate) {
+        let text = 'expected ' + show(actual) + (negate ? ' not ' : ' ') + phrase;
+        if (takes) text += ' ' + show(args[0]);
+        if (name === 'toHaveProperty' && args.length > 1) text += ' with value ' + show(args[1]);
+        throw new AssertionError(text);
+      }
+    };
+  }
+  return out;
+};
+
+globalThis.expect = (actual) => {
+  const m = makeMatchers(actual, false);
+  m.not = makeMatchers(actual, true);
+  return m;
+};
+
+const messageOf = (e) => {
+  if (e !== null && typeof e === 'object') {
+    if (e instanceof AssertionError) return String(e.message);
+    const name = typeof e.name === 'string' ? e.name : 'Error';
+    return name + ': ' + String(e.message);
+  }
+  return String(e);
+};
+
+globalThis.test = (name, fn) => {
+  const index = h.testBegin(String(name));
+  let result;
+  try {
+    result = fn();
+  } catch (e) {
+    h.testEnd(index, false, messageOf(e));
+    return;
+  }
+  if (result !== null && (typeof result === 'object' || typeof result === 'function') &&
+      typeof result.then === 'function') {
+    result.then(() => h.testEnd(index, true, ''), (e) => h.testEnd(index, false, messageOf(e)));
+  } else {
+    h.testEnd(index, true, '');
+  }
+};
+)JS";
+
+} // namespace mr::scripting::detail

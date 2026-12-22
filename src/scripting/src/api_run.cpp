@@ -85,18 +85,33 @@ bool install(JSContext* ctx, bool inTests) {
     JSValue host = JS_NewObject(ctx);
     addReqResHost(ctx, host);
     addVarsHost(ctx, host);
+    addTestHost(ctx, host);
+    addCryptoHost(ctx, host);
     const bool ok =
-        runGlue(ctx, kReqResGlue, host, inTests) && runGlue(ctx, kVarsGlue, host, inTests);
+        runGlue(ctx, kReqResGlue, host, inTests) && runGlue(ctx, kVarsGlue, host, inTests) &&
+        runGlue(ctx, kPreludeGlue, host, inTests) && runGlue(ctx, kCryptoGlue, host, inTests);
     JS_FreeValue(ctx, host);
     return ok;
 }
 
-/// Runs one script with @p state as the API state.
+/// Runs one script with @p state as the API state; its `test()` results (unfinished ones failed)
+/// are appended to @p tests.
 ScriptRun runOne(const ScriptSource& script, ApiState& state, const ScriptLimits& limits,
-                 const CancelCheck& cancelled, bool inTests) {
+                 const CancelCheck& cancelled, bool inTests, std::vector<TestResult>& tests) {
     const ApiScope scope(state);
-    return runScript(script, limits, cancelled,
-                     [inTests](JSContext* ctx) { return install(ctx, inTests); });
+    state.origin = script.origin;
+    ScriptRun run = runScript(script, limits, cancelled,
+                              [inTests](JSContext* ctx) { return install(ctx, inTests); });
+    for (std::size_t i = 0; i < state.tests.size(); ++i) {
+        if (!state.testDone.at(i)) {
+            state.tests[i].passed = false;
+            state.tests[i].message = "test did not finish";
+        }
+        tests.push_back(std::move(state.tests[i]));
+    }
+    state.tests.clear();
+    state.testDone.clear();
+    return run;
 }
 
 void prepareScopes(ApiState& state, core::ScopeValues scopes, const core::ScopeValues* stored,
@@ -178,7 +193,7 @@ PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequ
     detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
     PreRequestOutput out;
     for (const auto& script : scripts) {
-        ScriptRun run = detail::runOne(script, state, limits, cancelled, false);
+        ScriptRun run = detail::runOne(script, state, limits, cancelled, false, out.tests);
         for (auto& line : run.console) {
             out.run.console.push_back(std::move(line));
         }
@@ -202,7 +217,7 @@ TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
     detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
     TestsOutput out;
     for (const auto& script : scripts) {
-        ScriptRun run = detail::runOne(script, state, limits, cancelled, true);
+        ScriptRun run = detail::runOne(script, state, limits, cancelled, true, out.results);
         for (auto& line : run.console) {
             out.console.push_back(std::move(line));
         }
