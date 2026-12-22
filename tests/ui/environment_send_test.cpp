@@ -10,6 +10,7 @@
 #include <QAction>
 #include <QClipboard>
 #include <QComboBox>
+#include <QFile>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
@@ -347,4 +348,47 @@ TEST_F(EnvironmentSend, CopyAsCurlUsesEnvironmentValues) {
     const QString text = QGuiApplication::clipboard()->text();
     EXPECT_TRUE(text.contains("http://dev.example/x")) << text.toStdString();
     EXPECT_TRUE(text.contains("{{missing}}")) << text.toStdString(); // placeholders stay
+}
+
+TEST_F(EnvironmentSend, EnvironmentDeletedOnDiskFallsBackToNone) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session = openCollectionWith("pets", "http://127.0.0.1:1/", &editor);
+    ASSERT_NE(session, nullptr);
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    chooseInCombo("Dev");
+    FIND(combo, QComboBox, *window, "environmentCombo");
+    FIND(envStatus, QLabel, *window, "statusEnvironment");
+    ASSERT_EQ(envStatus->text(), "Env: Dev");
+    ASSERT_TRUE(QFile::remove(tmp.path() + "/pets/environments/dev.yaml"));
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return combo->currentText() == "No environment" && envStatus->text() == "Env: none";
+        },
+        [&] { return combo->currentText() + " / " + envStatus->text(); }));
+    EXPECT_EQ(combo->count(), 1);
+    EXPECT_FALSE(session->activeEnvironment().has_value());
+}
+
+TEST_F(EnvironmentSend, RememberedEnvironmentThatNoLongerExistsIsIgnored) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    ASSERT_NE(openCollectionWith("pets", "http://127.0.0.1:1/", &editor), nullptr);
+    window.reset();
+    {
+        QSettings seeded(iniPath, QSettings::IniFormat);
+        mr::ui::AppState(seeded).setActiveEnvironment(CollectionWiring::key(tmp.path() + "/pets"),
+                                                      "gone");
+    }
+    makeWindow();
+    CollectionSession* reopened = window->openCollection(tmp.path() + "/pets");
+    ASSERT_NE(reopened, nullptr);
+    EXPECT_FALSE(reopened->activeEnvironment().has_value());
+}
+
+TEST(TestIsolation, DefaultPathsAreTheQtTestModeOnes) {
+    // The test main enables QStandardPaths test mode, so a default-constructed MainWindow never
+    // reads the real app's globals.yaml.
+    const std::string dir = mr::ui::AppPaths::standard().configDir.generic_string();
+    EXPECT_NE(dir.find(".qttest"), std::string::npos) << dir;
 }

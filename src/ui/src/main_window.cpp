@@ -110,7 +110,10 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
-    connect(wiring_.get(), &CollectionWiring::locationsChanged, this, [this] { updateLocation(); });
+    connect(wiring_.get(), &CollectionWiring::locationsChanged, this, [this] {
+        updateLocation();
+        refreshEnvironmentUi();
+    });
     connect(wiring_.get(), &CollectionWiring::environmentsChanged, this,
             [this] { refreshEnvironmentUi(); });
     connect(tabs_, &RequestTabs::statusMessage, statusMessage_, &QLabel::setText);
