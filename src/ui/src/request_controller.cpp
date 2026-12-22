@@ -5,8 +5,6 @@
 #include <utility>
 #include <vector>
 
-Q_DECLARE_METATYPE(mr::core::Response)
-
 namespace mr::ui {
 
 RequestController::RequestController(QObject* parent) : QObject(parent) {

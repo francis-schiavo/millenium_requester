@@ -34,7 +34,7 @@ class MainWindow : public QMainWindow {
     QWidget* buildRequestPane();
     QWidget* buildResponsePane();
     void sendOrCancel();
-    core::Request currentRequest() const;
+    [[nodiscard]] core::Request currentRequest() const;
     void setBusy(bool busy);
     void showResponse(const core::Response& response);
     void showFailure(const QString& message);

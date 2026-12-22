@@ -21,6 +21,8 @@ include(cmake/Dependencies.cmake)
 function(mr_target_defaults target)
     if(NOT MSVC)
         target_compile_options(${target} PRIVATE -Wall -Wextra)
+    else()
+        target_compile_options(${target} PRIVATE /W4)
     endif()
     if(WIN32)
         # windows.h (pulled in by curl/winsock) defines min/max macros that break std::min/max.

@@ -9,7 +9,7 @@ highlighting. Built with C++20, Qt 6 Widgets and libcurl.
 
 ## Status
 
-Early development (Plan 1, the walking skeleton). Today you can send one HTTP request (method,
+Early development. Today you can send one HTTP request (method,
 URL, headers, raw or JSON body, `{{variable}}` placeholders resolved in the core) and see the
 status, time, size, headers and the pretty-printed, syntax-highlighted body of the response.
 Errors (connection refused, timeout, unresolved variable) are shown in the response pane, and a

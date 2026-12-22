@@ -41,5 +41,5 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
 - [docs/architecture.md](docs/architecture.md): layers, request flow, threading.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
-- `docs/superpowers/plans/`: implementation plans.
+- `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).
 - `.github/`: CI workflow, issue and PR templates.

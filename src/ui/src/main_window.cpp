@@ -273,6 +273,7 @@ void MainWindow::sendOrCancel() {
 
 void MainWindow::setBusy(bool busy) {
     sendButton_->setText(busy ? "Cancel" : "Send");
+    sendAction_->setText(busy ? "&Cancel" : "&Send");
     statusMessage_->setText(busy ? "Sending…" : "Ready");
 }
 

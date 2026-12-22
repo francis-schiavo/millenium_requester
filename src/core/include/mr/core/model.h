@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -14,7 +15,7 @@ struct Header {
 };
 
 /// Kind of request body.
-enum class BodyKind { None, Json, Raw };
+enum class BodyKind : std::uint8_t { None, Json, Raw };
 
 /// Request body. An empty `contentType` means `application/json` for Json
 /// and `text/plain` for Raw.

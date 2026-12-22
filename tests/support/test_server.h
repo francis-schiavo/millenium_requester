@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <httplib.h>
 #include <string>
 #include <string_view>
@@ -14,6 +16,10 @@ class TestServer {
     /// Binds a free port and starts serving; returns once the server is listening.
     TestServer() {
         port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ < 0) {
+            std::fprintf(stderr, "TestServer: cannot bind a port on 127.0.0.1\n");
+            std::abort();
+        }
         thread_ = std::thread([this] { server_.listen_after_bind(); });
         server_.wait_until_ready();
     }

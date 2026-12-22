@@ -1,6 +1,7 @@
 #include "mr/ui/code_editor.h"
 #include "mr/ui/main_window.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -10,43 +11,13 @@
 #include <atomic>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <qt_wait.h>
 #include <test_server.h>
 
 namespace {
 
 using mr::ui::CodeEditor;
 using mr::ui::MainWindow;
-
-/// The child of `window` named `name`, or null.
-template <typename T> T* childOrNull(MainWindow& window, const char* name) {
-    return window.findChild<T*>(name);
-}
-
-/// Declares `auto* var` for the child of `window` named `name`; a missing widget fails only the
-/// calling test (ASSERT semantics, so it must be used directly in a void test body).
-// NOLINTBEGIN(bugprone-macro-parentheses): `var` is a declarator name
-#define FIND(var, Type, window, name)                                                              \
-    auto* var = childOrNull<Type>((window), (name));                                               \
-    ASSERT_NE(var, nullptr) << "missing widget " << (name)
-// NOLINTEND(bugprone-macro-parentheses)
-
-/// Spins the event loop until `pred` holds, at most `timeoutMs`. On timeout the failure carries
-/// `describe()` (the observed state). Unlike QTRY_*, a timeout fails the GoogleTest test.
-template <typename Pred, typename Describe>
-::testing::AssertionResult waitFor(Pred pred, Describe describe, int timeoutMs = 5000) {
-    if (QTest::qWaitFor(pred, timeoutMs)) {
-        return ::testing::AssertionSuccess();
-    }
-    return ::testing::AssertionFailure()
-           << "timed out after " << timeoutMs << " ms; observed: " << describe().toStdString();
-}
-
-/// Waits until `label` text contains `needle`.
-::testing::AssertionResult waitForContains(const QLabel* label, const QString& needle,
-                                           int timeoutMs = 5000) {
-    return waitFor([&] { return label->text().contains(needle); }, [&] { return label->text(); },
-                   timeoutMs);
-}
 
 void clickSend(QPushButton* button) { QTest::mouseClick(button, Qt::LeftButton); }
 
@@ -66,7 +37,7 @@ TEST(MainWindow, SendsGetAndShowsPrettyJson) {
     url->setText(QString::fromStdString(server.url("/pets")));
     clickSend(send);
 
-    ASSERT_TRUE(waitForContains(status, "200 OK"));
+    ASSERT_TRUE(waitForContains([&] { return status->text(); }, "200 OK"));
     EXPECT_EQ(editor->toPlainText(), QString("{\n  \"id\": 1\n}"));
 }
 
@@ -86,11 +57,11 @@ TEST(MainWindow, ShowsErrorWhenServerUnreachable) {
     // A prior successful response must not linger after a failure.
     url->setText(QString::fromStdString(server.url("/pets")));
     clickSend(send);
-    ASSERT_TRUE(waitForContains(status, "200 OK"));
+    ASSERT_TRUE(waitForContains([&] { return status->text(); }, "200 OK"));
 
     url->setText("http://127.0.0.1:1/");
     clickSend(send);
-    ASSERT_TRUE(waitForContains(message, "127.0.0.1"));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "127.0.0.1"));
     ASSERT_TRUE(waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }));
     EXPECT_TRUE(editor->toPlainText().contains("127.0.0.1")) << editor->toPlainText().toStdString();
     EXPECT_FALSE(status->text().contains("200 OK")) << status->text().toStdString();
@@ -135,7 +106,7 @@ TEST(MainWindow, SendButtonTogglesToCancel) {
     clickSend(send);
     ASSERT_TRUE(
         waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }, 1000));
-    ASSERT_TRUE(waitForContains(message, "Cancelled", 1000));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Cancelled", 1000));
 }
 
 TEST(MainWindow, ShowsBinaryBodySummary) {
@@ -182,8 +153,35 @@ TEST(MainWindow, PostsJsonBody) {
     bodyEditor->setPlainText(R"({"a":1})");
     clickSend(send);
 
-    ASSERT_TRUE(waitForContains(status, "200 OK"));
+    ASSERT_TRUE(waitForContains([&] { return status->text(); }, "200 OK"));
     std::scoped_lock lock(mutex);
     EXPECT_EQ(body, R"({"a":1})");
     EXPECT_EQ(contentType, "application/json");
+}
+
+TEST(MainWindow, SendActionTextFollowsBusyState) {
+    TestServer server;
+    server.server().Get("/slow", [&server](const httplib::Request&, httplib::Response& res) {
+        server.sleepInterruptibly(std::chrono::seconds(2));
+        res.set_content("late", "text/plain");
+    });
+    MainWindow window;
+    window.show();
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(send, QPushButton, window, "sendButton");
+    QAction* sendAction = nullptr;
+    for (QAction* action : window.findChildren<QAction*>()) {
+        if (action->shortcut() == QKeySequence("Ctrl+Return")) {
+            sendAction = action;
+        }
+    }
+    ASSERT_NE(sendAction, nullptr);
+    EXPECT_EQ(sendAction->text(), "&Send");
+    url->setText(QString::fromStdString(server.url("/slow")));
+    clickSend(send);
+    ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Cancel"; },
+                        [&] { return sendAction->text(); }));
+    clickSend(send);
+    ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Send"; },
+                        [&] { return sendAction->text(); }, 1000));
 }
