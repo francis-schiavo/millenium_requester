@@ -37,6 +37,11 @@ struct Resolved {
 /// `unresolved`; an unterminated `{{` is literal text.
 Resolved resolveVariables(std::string_view input, const VariableScopes& scopes);
 
+/// Resolves the `{{variables}}` in every text field of `auth`, appending unresolved names to
+/// `unresolved` without duplicates.
+Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
+                 std::vector<std::string>& unresolved);
+
 /// Resolves url, header names/values and body text of `request`, appending
 /// unresolved variable names to `unresolved` without duplicates.
 Request resolveRequest(const Request& request, const VariableScopes& scopes,

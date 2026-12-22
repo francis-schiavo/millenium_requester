@@ -74,6 +74,15 @@ Resolved resolveVariables(std::string_view input, const VariableScopes& scopes) 
     return result;
 }
 
+Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
+                 std::vector<std::string>& unresolved) {
+    Auth out = auth;
+    for (auto* text : {&out.username, &out.password, &out.token, &out.keyName, &out.keyValue}) {
+        *text = resolveInto(*text, scopes, unresolved);
+    }
+    return out;
+}
+
 Request resolveRequest(const Request& request, const VariableScopes& scopes,
                        std::vector<std::string>& unresolved) {
     Request out = request;
@@ -96,10 +105,7 @@ Request resolveRequest(const Request& request, const VariableScopes& scopes,
             field.value = resolveInto(field.value, scopes, unresolved);
         }
     }
-    for (auto* text : {&out.auth.username, &out.auth.password, &out.auth.token, &out.auth.keyName,
-                       &out.auth.keyValue}) {
-        *text = resolveInto(*text, scopes, unresolved);
-    }
+    out.auth = resolveAuth(request.auth, scopes, unresolved);
     if (out.options.proxyUrl) {
         out.options.proxyUrl = resolveInto(*out.options.proxyUrl, scopes, unresolved);
     }
