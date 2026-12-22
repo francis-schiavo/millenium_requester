@@ -42,7 +42,11 @@ set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
 set(_mr_saved_shared "${BUILD_SHARED_LIBS}")
 set(BUILD_SHARED_LIBS OFF)
+# yaml-cpp 0.8.0 declares cmake_minimum_required(3.4), which CMake 4.x rejects; scoped to this call.
+set(_mr_saved_policy_min "${CMAKE_POLICY_VERSION_MINIMUM}")
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_MakeAvailable(yaml_cpp)
+set(CMAKE_POLICY_VERSION_MINIMUM "${_mr_saved_policy_min}")
 set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 
 if(MR_FETCH_KSYNTAXHIGHLIGHTING)
