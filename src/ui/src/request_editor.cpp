@@ -120,6 +120,7 @@ RequestEditor::RequestEditor(QWidget* parent)
 
     connect(sendButton_, &QPushButton::clicked, this, &RequestEditor::sendOrCancel);
     connect(controller_, &RequestController::started, this, [this] {
+        sentForHistory_ = true;
         setBusy(true);
         responseView_->clear();
     });
@@ -131,7 +132,11 @@ RequestEditor::RequestEditor(QWidget* parent)
                 }
             });
     connect(controller_, &RequestController::finished, this, &RequestEditor::showResponse);
+    connect(controller_, &RequestController::finished, this,
+            [this](const core::Response& response) { recordEnd(response, {}); });
     connect(controller_, &RequestController::failed, this, &RequestEditor::showFailure);
+    connect(controller_, &RequestController::failed, this,
+            [this](const QString& message) { recordEnd(std::nullopt, message.toStdString()); });
 }
 
 RequestEditor::~RequestEditor() = default;
@@ -265,8 +270,44 @@ void RequestEditor::sendOrCancel() {
     }
     const SendContext context = currentSendContext();
     storeCookies_ = context.storeCookies; // the jar is fixed now, whatever happens meanwhile
+    recordHistory_ = context.recordHistory;
+    pending_ = {};
+    pending_.sentAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    pending_.request = currentRequest(); // as typed: variables stay unresolved
     controller_->send(currentRequest(), context.scopes, context.auth, context.options,
                       context.collectionDir, context.secretNames, context.cookies);
+}
+
+void RequestEditor::recordEnd(std::optional<core::Response> response, const std::string& error) {
+    // A send refused before it started (unresolved variable, missing secret) is not history.
+    if (!sentForHistory_) {
+        return;
+    }
+    sentForHistory_ = false;
+    if (!recordHistory_) {
+        return;
+    }
+    core::HistoryEntry entry = std::move(pending_);
+    pending_ = {};
+    entry.response = std::move(response);
+    entry.error = error;
+    recordHistory_(std::move(entry));
+}
+
+void RequestEditor::showHistoryEntry(const core::RequestItem& item,
+                                     const std::optional<core::Response>& response,
+                                     const std::string& error, bool bodyTruncated) {
+    setItem(item);
+    if (response) {
+        responseView_->showResponse(*response);
+        emitStatus(bodyTruncated ? "From history; the body was cut to 1 MB" : "From history");
+    } else {
+        const QString message = QString::fromStdString(error.empty() ? "No response" : error);
+        responseView_->showError(message);
+        emitStatus("From history: " + message);
+    }
 }
 
 void RequestEditor::setBusy(bool busy) {

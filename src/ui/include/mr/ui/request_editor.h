@@ -83,6 +83,13 @@ class RequestEditor : public QWidget {
     /// curl would ask for it (`--pass`) and it is a secret.
     void copyAsCurl();
 
+    /// Shows a request and what came back for it, as stored in the history: the request replaces
+    /// the edited one (no `edited`), the response (or the error message when there is none) fills
+    /// the response view. A body cut for the history says so on the status line. Does not send.
+    void showHistoryEntry(const core::RequestItem& item,
+                          const std::optional<core::Response>& response, const std::string& error,
+                          bool bodyTruncated);
+
     /// The last status message emitted ("Ready" initially).
     [[nodiscard]] QString statusText() const { return status_; }
 
@@ -104,6 +111,7 @@ class RequestEditor : public QWidget {
     void setBusy(bool busy);
     void showResponse(const core::Response& response);
     void showFailure(const QString& message);
+    void recordEnd(std::optional<core::Response> response, const std::string& error);
     void markEdited();
     void onUrlEdited();
     void onParamsEdited();
@@ -118,6 +126,11 @@ class RequestEditor : public QWidget {
     std::function<SendContext()> sendContext_;
     /// Where the cookies of the request in flight go (see `SendContext::storeCookies`).
     std::function<void(const std::vector<core::Cookie>&)> storeCookies_;
+    /// Where the history entry of the request in flight goes, and what it was sent as.
+    std::function<void(core::HistoryEntry)> recordHistory_;
+    core::HistoryEntry pending_;
+    /// True from `started` until the request ends: only requests that were really sent count.
+    bool sentForHistory_ = false;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
     UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;

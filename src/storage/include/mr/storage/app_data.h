@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <mr/core/cookies.h>
 #include <mr/core/environment.h>
+#include <mr/core/history.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,5 +42,39 @@ std::vector<core::Cookie> loadCookieJar(const std::filesystem::path& file, std::
 bool saveCookieJar(const std::filesystem::path& file, std::string_view collection,
                    std::string_view environment, const std::vector<core::Cookie>& cookies,
                    std::string& error);
+
+/// The limits of the history file.
+struct HistoryLimits {
+    /// Entries kept (the newest).
+    std::size_t maxEntries = 500;
+    /// Bytes of a response body kept per entry.
+    std::size_t maxBodyBytes = 1'000'000;
+    /// Bytes of the whole file; the newest entries that fit are kept (at least the newest one).
+    std::size_t maxFileBytes = 50'000'000;
+};
+
+/// The history file under the app's data directory: `<dataDir>/history/history.jsonl`.
+std::filesystem::path historyFile(const std::filesystem::path& dataDir);
+
+/// Cuts `entry.response->body` to `maxBodyBytes` and sets `bodyTruncated` when it was longer.
+void limitHistoryBody(core::HistoryEntry& entry, const HistoryLimits& limits);
+
+/// Appends `entry` (its body cut as `limitHistoryBody` does) as one JSON line to the history file
+/// under `dataDir` (directories are created). When the file then holds more than `maxEntries`
+/// lines or `maxFileBytes` bytes, it is rewritten atomically with the newest lines that fit; lines
+/// that cannot be parsed are kept like any other (only age trims them). False with `error` when
+/// the file cannot be written.
+bool appendHistory(const std::filesystem::path& dataDir, const core::HistoryEntry& entry,
+                   const HistoryLimits& limits, std::string& error);
+
+/// Reads the history, oldest first. A missing file gives no entries and no error. Lines that
+/// cannot be read are skipped; `error` then says how many ("2 unreadable history lines were
+/// skipped"). A file that cannot be opened gives no entries and an error.
+std::vector<core::HistoryEntry> loadHistory(const std::filesystem::path& dataDir,
+                                            std::string& error);
+
+/// Empties the history file (atomically). A missing file stays missing. False with `error` when
+/// it cannot be written.
+bool clearHistory(const std::filesystem::path& dataDir, std::string& error);
 
 } // namespace mr::storage

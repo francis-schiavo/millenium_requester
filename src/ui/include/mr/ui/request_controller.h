@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mr/core/cookies.h"
+#include "mr/core/history.h"
 #include "mr/core/model.h"
 #include "mr/core/variables.h"
 #include "mr/http/client.h"
@@ -38,6 +39,11 @@ struct SendContext {
     /// merge it into the jar the request started from (the jar is fixed when Send is pressed, so
     /// switching the environment mid-flight does not misfile cookies). Empty: nothing is kept.
     std::function<void(const std::vector<core::Cookie>&)> storeCookies;
+    /// Called on the UI thread once a request that was sent has ended (with a response, an
+    /// error or a cancel), with the entry for the history: the editor fills the time, the request
+    /// as typed, the response and the error; the provider's function adds where it came from
+    /// (collection, item, environment) and records it. Empty: nothing is recorded.
+    std::function<void(core::HistoryEntry)> recordHistory;
 };
 
 /// Resolves variables, sends one request at a time on a worker thread and delivers the outcome

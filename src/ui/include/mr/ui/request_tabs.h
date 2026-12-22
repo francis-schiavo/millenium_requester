@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
+#include "mr/core/history.h"
 #include "mr/ui/request_controller.h"
 
 #include <QHash>
@@ -43,6 +44,11 @@ class RequestTabs : public QTabWidget {
 
     /// Opens a new unsaved "Untitled" GET request tab and focuses it.
     RequestEditor* openScratch();
+
+    /// Opens a new scratch tab for a history entry, titled `<METHOD> <name or URL> (history)`
+    /// (the name is the entry's request slug), showing the request as it was typed and the stored
+    /// response (or error). Never sends; always a new tab.
+    RequestEditor* openFromHistory(const core::HistoryEntry& entry);
 
     /// Opens `item` for `collectionDir` + `path`, or focuses and returns the existing tab.
     RequestEditor* openItem(const QString& collectionDir, const core::ItemPath& path,

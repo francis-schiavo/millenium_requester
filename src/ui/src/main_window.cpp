@@ -6,6 +6,8 @@
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
+#include "mr/ui/history_dock.h"
+#include "mr/ui/history_store.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
@@ -108,8 +110,22 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     cookieJars_ = new CookieJars(paths_.dataDir / "cookies", this);
     connect(cookieJars_, &CookieJars::problem, this,
             [this](const QString& message) { statusMessage_->setText(message); });
+    history_ = new HistoryStore(paths_.dataDir, {}, this);
+    connect(history_, &HistoryStore::problem, this,
+            [this](const QString& message) { statusMessage_->setText(message); });
+    historyDock_ = new HistoryDock(history_, this);
+    addDockWidget(Qt::RightDockWidgetArea, historyDock_);
+    QAction* historyToggle = historyDock_->toggleViewAction();
+    historyToggle->setText("&History");
+    historyDock_->setVisible(false); // starts hidden; the action follows
+    historyToggle->setObjectName("historyAction");
+    viewMenu_->addAction(historyToggle);
+    connect(historyDock_, &HistoryDock::statusMessage, statusMessage_, &QLabel::setText);
+    connect(historyDock_, &HistoryDock::openRequested, this,
+            [this](const core::HistoryEntry& entry) { tabs_->openFromHistory(entry); });
     wiring_ = std::make_unique<CollectionWiring>(tabs_, tree_);
     wiring_->setCookieJars(cookieJars_);
+    wiring_->setHistoryStore(history_);
     wiring_->setSettings(settings_);
     wiring_->setGlobals(&globals_);
     connect(tree_, &CollectionTree::closeRequested, this,
@@ -146,6 +162,8 @@ MainWindow::~MainWindow() {
     // Save the jars while the status bar still exists; nothing may report into a dead label.
     cookieJars_->flush();
     cookieJars_->disconnect(this);
+    history_->flush();
+    history_->disconnect(this);
 }
 
 CollectionSession* MainWindow::openCollection(const QString& dir) {
@@ -216,6 +234,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     saveState();
     cookieJars_->flush();
+    history_->flush();
     QMainWindow::closeEvent(event);
 }
 
@@ -392,7 +411,7 @@ void MainWindow::buildMenus() {
     QAction* exit = file->addAction("E&xit");
     connect(exit, &QAction::triggered, this, &QWidget::close);
     menuBar()->addMenu("&Edit");
-    menuBar()->addMenu("&View");
+    viewMenu_ = menuBar()->addMenu("&View");
     QMenu* request = menuBar()->addMenu("&Request");
     request->addAction(sendAction_);
     request->addAction(copyCurlAction_);

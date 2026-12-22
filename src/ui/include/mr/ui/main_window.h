@@ -24,6 +24,8 @@ class CollectionSession;
 class CollectionTree;
 class CollectionWiring;
 class CookieJars;
+class HistoryDock;
+class HistoryStore;
 class RequestTabs;
 
 /// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
@@ -109,6 +111,10 @@ class MainWindow : public QMainWindow {
     /// Cookie jars under `<paths.dataDir>/cookies`; a child of the window, destroyed (and saved)
     /// after the collections.
     CookieJars* cookieJars_ = nullptr;
+    /// The request history under `<paths.dataDir>/history`; a child of the window, flushed on
+    /// close and destroyed after the collections.
+    HistoryStore* history_ = nullptr;
+    HistoryDock* historyDock_ = nullptr;
     std::unique_ptr<CollectionWiring> wiring_;
     QLabel* fileLabel_;
     QLabel* statusMessage_;
@@ -118,6 +124,7 @@ class MainWindow : public QMainWindow {
     QComboBox* environmentCombo_ = nullptr;
     QLabel* environmentStatus_ = nullptr;
     QMenu* environmentMenu_ = nullptr;
+    QMenu* viewMenu_ = nullptr;
     QAction* manageEnvironmentsAction_ = nullptr;
     QAction* globalsAction_ = nullptr;
     QAction* cookiesAction_ = nullptr;

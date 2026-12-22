@@ -6,6 +6,7 @@
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
+#include "mr/ui/history_store.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "send_prepare.h"
@@ -14,6 +15,7 @@
 #include <QFileInfo>
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 namespace mr::ui {
 
@@ -74,6 +76,23 @@ void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
     };
 }
 
+/// Makes the editor hand its finished send to `history` with the origin filled in.
+void fillHistory(SendContext& context, const QPointer<HistoryStore>& history,
+                 const QString& collectionKey, const core::ItemPath& path, const QString& envSlug) {
+    if (history == nullptr) {
+        return;
+    }
+    context.recordHistory = [history, collectionKey, path, envSlug](core::HistoryEntry entry) {
+        if (history == nullptr) {
+            return;
+        }
+        entry.collectionDir = collectionKey.toStdString();
+        entry.itemPath = path;
+        entry.environment = envSlug.toStdString();
+        history->add(std::move(entry));
+    };
+}
+
 } // namespace
 
 CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
@@ -87,6 +106,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             SendContext scratch = detail::ownSendContext(editor->item().request);
             fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
             fillCookies(scratch, cookieJars_, QString(), QString());
+            fillHistory(scratch, history_, QString(), {}, QString());
             return scratch;
         }
         SendContext context;
@@ -100,6 +120,8 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         fillScopes(context, &session->collection(), &session->localState(),
                    session->activeEnvironment(), globals_);
         fillCookies(context, cookieJars_, keyOf(session),
+                    QString::fromStdString(session->activeEnvironment().value_or("")));
+        fillHistory(context, history_, keyOf(session), path,
                     QString::fromStdString(session->activeEnvironment().value_or("")));
         return context;
     });
@@ -161,6 +183,8 @@ void CollectionWiring::setSettings(QSettings* settings) { settings_ = settings; 
 void CollectionWiring::setGlobals(const core::Globals* globals) { globals_ = globals; }
 
 void CollectionWiring::setCookieJars(CookieJars* jars) { cookieJars_ = jars; }
+
+void CollectionWiring::setHistoryStore(HistoryStore* history) { history_ = history; }
 
 QString CollectionWiring::key(const QString& dir) {
     const QFileInfo info(dir);

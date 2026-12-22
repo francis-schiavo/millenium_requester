@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QShortcut>
 #include <QTabBar>
+#include <string>
 
 namespace mr::ui {
 
@@ -87,6 +88,17 @@ RequestEditor* RequestTabs::openScratch() {
     core::RequestItem item;
     item.name = "Untitled";
     return addEditor(item, {});
+}
+
+RequestEditor* RequestTabs::openFromHistory(const core::HistoryEntry& entry) {
+    core::RequestItem item;
+    item.request = entry.request;
+    const std::string label = entry.itemPath.empty() ? entry.request.url : entry.itemPath.back();
+    item.name = label + " (history)";
+    RequestEditor* editor = openScratch();
+    editor->showHistoryEntry(item, entry.response, entry.error, entry.bodyTruncated);
+    refreshTitle(editor);
+    return editor;
 }
 
 RequestEditor* RequestTabs::openItem(const QString& collectionDir, const core::ItemPath& path,

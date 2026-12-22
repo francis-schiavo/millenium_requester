@@ -21,6 +21,7 @@ namespace mr::ui {
 class CollectionSession;
 class CookieJars;
 class CollectionTree;
+class HistoryStore;
 
 class RequestEditor;
 class RequestTabs;
@@ -57,6 +58,10 @@ class CollectionWiring : public QObject {
     /// The cookie jars sends use and fill (per collection and active environment; scratch tabs
     /// use the jar of no collection); null means no cookies. Must outlive this object.
     void setCookieJars(CookieJars* jars);
+
+    /// Where sends record themselves (with the collection, item and active environment they
+    /// were sent from; scratch tabs with none); null records nothing. Must outlive this object.
+    void setHistoryStore(HistoryStore* history);
 
     /// The key of a collection directory: its canonical path (symbolic links resolved) when it
     /// exists, else `dir` made absolute and clean.
@@ -116,6 +121,7 @@ class CollectionWiring : public QObject {
     QSettings* settings_ = nullptr;
     const core::Globals* globals_ = nullptr;
     QPointer<CookieJars> cookieJars_;
+    QPointer<HistoryStore> history_;
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;

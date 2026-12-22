@@ -45,6 +45,8 @@ add_library(mr_ui STATIC
     src/main_window_cookies.cpp
     src/cookie_jars.cpp
     src/cookies_dialog.cpp
+    src/history_store.cpp
+    src/history_dock.cpp
     include/mr/ui/skin.h
     include/mr/ui/code_editor.h
     include/mr/ui/request_controller.h
@@ -59,6 +61,8 @@ add_library(mr_ui STATIC
     include/mr/ui/environment_editor.h
     include/mr/ui/cookie_jars.h
     include/mr/ui/cookies_dialog.h
+    include/mr/ui/history_store.h
+    include/mr/ui/history_dock.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
 target_link_libraries(mr_ui PUBLIC mr_core mr_http Qt6::Widgets Qt6::Concurrent
