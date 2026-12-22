@@ -51,6 +51,8 @@ On releases that do not package `libkf6syntaxhighlighting-dev`, add
 
 1. Install Qt 6.5 or newer (MSVC 64-bit kit) with the [Qt online installer](https://www.qt.io/download-qt-installer)
    or [aqtinstall](https://github.com/miurahr/aqtinstall), and add it to `CMAKE_PREFIX_PATH`.
+   Also add `<Qt>\bin` (for example `C:\Qt\6.8.0\msvc2022_64\bin`) to `PATH`, otherwise `ctest` and
+   the app fail with a missing Qt DLL (0xC0000135); `windeployqt` works for the app alone.
 2. Install Visual Studio with the C++ workload, CMake and Ninja.
 3. Install libcurl with [vcpkg](https://vcpkg.io): `vcpkg install curl[ssl]:x64-windows`.
 4. In a Visual Studio developer prompt (x64):
