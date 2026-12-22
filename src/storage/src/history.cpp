@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <mr/storage/app_data.h>
 #include <mr/storage/store.h>
@@ -85,6 +87,7 @@ json requestToJson(const core::Request& r) {
 std::string line(const core::HistoryEntry& e) {
     json doc = {{"sentAtMs", e.sentAtMs},
                 {"collectionDir", e.collectionDir},
+                {"name", e.name},
                 {"itemPath", e.itemPath},
                 {"environment", e.environment},
                 {"request", requestToJson(e.request)},
@@ -211,6 +214,7 @@ bool parseLine(std::string_view raw, core::HistoryEntry& out) {
     core::HistoryEntry e;
     e.sentAtMs = integer(doc, "sentAtMs");
     e.collectionDir = text(doc, "collectionDir");
+    e.name = text(doc, "name");
     if (const auto p = doc.find("itemPath"); p != doc.end() && p->is_array()) {
         for (const json& s : *p) {
             if (s.is_string()) {
@@ -277,18 +281,30 @@ std::vector<std::string_view> splitLines(std::string_view contents) {
 /// Rewrites the file with the newest lines within the limits (age is the only reason a line goes,
 /// readable or not).
 bool trim(const fs::path& file, const HistoryLimits& limits, std::string& error) {
+    // Over a limit: go down to 90% of it, so the next sends do not rewrite the file again.
+    const auto headroom = [](std::size_t limit) {
+        return std::max<std::size_t>(1, limit * 9 / 10);
+    };
     std::string contents;
     if (!readAll(file, contents)) {
         error = "Cannot read " + pathText(file);
         return false;
     }
     const std::vector<std::string_view> lines = splitLines(contents);
-    std::size_t first = lines.size() > limits.maxEntries ? lines.size() - limits.maxEntries : 0;
+    std::size_t total = 0;
+    for (const std::string_view one : lines) {
+        total += one.size() + 1;
+    }
+    const std::size_t keepEntries =
+        lines.size() > limits.maxEntries ? headroom(limits.maxEntries) : limits.maxEntries;
+    const std::size_t keepBytes =
+        total > limits.maxFileBytes ? headroom(limits.maxFileBytes) : limits.maxFileBytes;
+    std::size_t first = lines.size() > keepEntries ? lines.size() - keepEntries : 0;
     std::size_t bytes = 0;
     for (std::size_t i = first; i < lines.size(); ++i) {
         bytes += lines[i].size() + 1;
     }
-    while (bytes > limits.maxFileBytes && first + 1 < lines.size()) {
+    while (bytes > keepBytes && first + 1 < lines.size()) {
         bytes -= lines[first].size() + 1;
         ++first;
     }
@@ -307,14 +323,84 @@ fs::path historyFile(const fs::path& dataDir) { return dataDir / "history" / "hi
 
 void limitHistoryBody(core::HistoryEntry& entry, const HistoryLimits& limits) {
     if (entry.response && entry.response->body.size() > limits.maxBodyBytes) {
-        entry.response->body.resize(limits.maxBodyBytes);
+        std::size_t cut = limits.maxBodyBytes;
+        // Never end in the middle of a UTF-8 character: back up over continuation bytes.
+        while (cut > 0 &&
+               (static_cast<unsigned char>(entry.response->body[cut]) & 0xC0U) == 0x80U) {
+            --cut;
+        }
+        entry.response->body.resize(cut);
         entry.bodyTruncated = true;
     }
 }
 
+namespace {
+
+/// True for a credential that may stay in history: empty, or made of `{{placeholders}}` only.
+/// With `allowScheme`, a word such as `Bearer` may stand before them (`Bearer {{token}}`).
+bool onlyPlaceholders(std::string_view value, bool allowScheme) {
+    std::size_t pos = 0;
+    while (pos < value.size()) {
+        while (pos < value.size() && (value[pos] == ' ' || value[pos] == '\t')) {
+            ++pos;
+        }
+        const std::size_t end = std::min(value.find_first_of(" \t", pos), value.size());
+        const std::string_view word = value.substr(pos, end - pos);
+        pos = end;
+        if (word.empty() || word.find("{{") != std::string_view::npos) {
+            continue; // a word with a placeholder in it (`sid={{id}}`)
+        }
+        std::string lower(word);
+        std::ranges::transform(lower, lower.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (!allowScheme ||
+            (lower != "bearer" && lower != "basic" && lower != "digest" && lower != "token")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool namedLike(std::string name, std::initializer_list<std::string_view> wanted) {
+    std::ranges::transform(name, name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return std::ranges::find(wanted, name) != wanted.end();
+}
+
+void redact(std::string& value, bool allowScheme = false) {
+    if (!onlyPlaceholders(value, allowScheme)) {
+        value.clear();
+    }
+}
+
+} // namespace
+
+void redactHistoryEntry(core::HistoryEntry& entry) {
+    core::Request& r = entry.request;
+    redact(r.auth.password);
+    redact(r.auth.token);
+    redact(r.auth.keyValue);
+    if (r.options.clientKeyPassphrase) {
+        redact(*r.options.clientKeyPassphrase);
+    }
+    for (core::Header& h : r.headers) {
+        if (namedLike(h.name, {"authorization", "proxy-authorization", "cookie"})) {
+            redact(h.value, true);
+        }
+    }
+    if (entry.response) {
+        std::erase_if(entry.response->headers, [](const core::Header& h) {
+            return namedLike(h.name, {"set-cookie", "set-cookie2"});
+        });
+    }
+}
+
 bool appendHistory(const fs::path& dataDir, const core::HistoryEntry& entry,
-                   const HistoryLimits& limits, std::string& error) {
+                   const HistoryLimits& limits, std::string& error, bool* trimmed) {
     error.clear();
+    if (trimmed != nullptr) {
+        *trimmed = false;
+    }
     const fs::path file = historyFile(dataDir);
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -323,6 +409,7 @@ bool appendHistory(const fs::path& dataDir, const core::HistoryEntry& entry,
         return false;
     }
     core::HistoryEntry limited = entry;
+    redactHistoryEntry(limited);
     limitHistoryBody(limited, limits);
     std::string record = line(limited);
     record.push_back('\n');
@@ -363,6 +450,9 @@ bool appendHistory(const fs::path& dataDir, const core::HistoryEntry& entry,
     }
     const std::uintmax_t size = fs::file_size(file, ec);
     if (count > limits.maxEntries || (!ec && size > limits.maxFileBytes)) {
+        if (trimmed != nullptr) {
+            *trimmed = true;
+        }
         return trim(file, limits, error);
     }
     return true;

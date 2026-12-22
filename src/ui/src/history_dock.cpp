@@ -39,16 +39,14 @@ HistoryDock::HistoryDock(HistoryStore* store, QWidget* parent)
         store_->clear();
         emit statusMessage("History cleared");
     });
-    connect(store_, &HistoryStore::entryAdded, this, [this] {
+    const auto refreshIfShown = [this] {
         if (filled_) {
             refresh();
         }
-    });
-    connect(store_, &HistoryStore::cleared, this, [this] {
-        if (filled_) {
-            refresh();
-        }
-    });
+    };
+    connect(store_, &HistoryStore::entryAdded, this, refreshIfShown);
+    connect(store_, &HistoryStore::cleared, this, refreshIfShown);
+    connect(store_, &HistoryStore::loaded, this, refreshIfShown);
 }
 
 QString HistoryDock::rowText(const core::HistoryEntry& entry) {
@@ -67,12 +65,19 @@ void HistoryDock::showEvent(QShowEvent* event) {
     QDockWidget::showEvent(event);
     if (!filled_) {
         filled_ = true;
+        store_->requestLoad(); // on the writer thread; `loaded` refreshes the list
         refresh();
     }
 }
 
 void HistoryDock::refresh() {
     list_->clear();
+    if (!store_->isLoaded()) {
+        auto* note = new QListWidgetItem("Loading\u2026");
+        note->setFlags(Qt::NoItemFlags);
+        list_->addItem(note);
+        return;
+    }
     const auto& entries = store_->entries();
     for (std::size_t i = entries.size(); i-- > 0;) { // newest first
         auto* item = new QListWidgetItem(rowText(entries[i]));
@@ -91,6 +96,9 @@ void HistoryDock::applyFilter() {
 }
 
 void HistoryDock::onActivated(QListWidgetItem* item) {
+    if (!item->data(Qt::UserRole).isValid()) {
+        return; // the "Loading…" note
+    }
     const auto& entries = store_->entries();
     const auto index = static_cast<std::size_t>(item->data(Qt::UserRole).toULongLong());
     if (index < entries.size()) {

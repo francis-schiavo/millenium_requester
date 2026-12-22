@@ -78,15 +78,18 @@ void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
 
 /// Makes the editor hand its finished send to `history` with the origin filled in.
 void fillHistory(SendContext& context, const QPointer<HistoryStore>& history,
-                 const QString& collectionKey, const core::ItemPath& path, const QString& envSlug) {
+                 const QString& collectionKey, const core::ItemPath& path, const QString& envSlug,
+                 std::string name) {
     if (history == nullptr) {
         return;
     }
-    context.recordHistory = [history, collectionKey, path, envSlug](core::HistoryEntry entry) {
+    context.recordHistory = [history, collectionKey, path, envSlug,
+                             name = std::move(name)](core::HistoryEntry entry) {
         if (history == nullptr) {
             return;
         }
         entry.collectionDir = collectionKey.toStdString();
+        entry.name = name;
         entry.itemPath = path;
         entry.environment = envSlug.toStdString();
         history->add(std::move(entry));
@@ -106,7 +109,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             SendContext scratch = detail::ownSendContext(editor->item().request);
             fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
             fillCookies(scratch, cookieJars_, QString(), QString());
-            fillHistory(scratch, history_, QString(), {}, QString());
+            fillHistory(scratch, history_, QString(), {}, QString(), {});
             return scratch;
         }
         SendContext context;
@@ -122,7 +125,8 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         fillCookies(context, cookieJars_, keyOf(session),
                     QString::fromStdString(session->activeEnvironment().value_or("")));
         fillHistory(context, history_, keyOf(session), path,
-                    QString::fromStdString(session->activeEnvironment().value_or("")));
+                    QString::fromStdString(session->activeEnvironment().value_or("")),
+                    editor->item().name);
         return context;
     });
     tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {

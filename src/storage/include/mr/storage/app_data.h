@@ -56,16 +56,27 @@ struct HistoryLimits {
 /// The history file under the app's data directory: `<dataDir>/history/history.jsonl`.
 std::filesystem::path historyFile(const std::filesystem::path& dataDir);
 
-/// Cuts `entry.response->body` to `maxBodyBytes` and sets `bodyTruncated` when it was longer.
+/// Cuts `entry.response->body` to at most `maxBodyBytes` (backing up to a UTF-8 character
+/// boundary) and sets `bodyTruncated` when it was longer.
 void limitHistoryBody(core::HistoryEntry& entry, const HistoryLimits& limits);
 
-/// Appends `entry` (its body cut as `limitHistoryBody` does) as one JSON line to the history file
-/// under `dataDir` (directories are created). When the file then holds more than `maxEntries`
-/// lines or `maxFileBytes` bytes, it is rewritten atomically with the newest lines that fit; lines
-/// that cannot be parsed are kept like any other (only age trims them). False with `error` when
-/// the file cannot be written.
+/// Removes what must not be kept in history from `entry`: typed credentials (the auth password,
+/// token, API key value and client key passphrase, and the value of an `Authorization`,
+/// `Proxy-Authorization` or `Cookie` request header) become empty unless they consist only of
+/// `{{placeholders}}` (a header may also start with a scheme word: `Bearer {{token}}`); and the
+/// response's `Set-Cookie` / `Set-Cookie2` headers are dropped. Response bodies are not touched.
+void redactHistoryEntry(core::HistoryEntry& entry);
+
+/// Appends `entry` (redacted by `redactHistoryEntry`, its body cut as `limitHistoryBody` does) as
+/// one JSON line to the history file under `dataDir` (directories are created). When the file then
+/// holds more than `maxEntries` lines or `maxFileBytes` bytes, it is rewritten atomically with the
+/// newest lines that fit in 90% of the exceeded limit (headroom, so a full history is not rewritten
+/// on every send); lines that cannot be parsed are kept like any other (only age trims them).
+/// `trimmed`, when given, tells whether the file was rewritten. False with `error` when the file
+/// cannot be written. Two app instances share the file best-effort: a trim can lose the other's
+/// concurrent append.
 bool appendHistory(const std::filesystem::path& dataDir, const core::HistoryEntry& entry,
-                   const HistoryLimits& limits, std::string& error);
+                   const HistoryLimits& limits, std::string& error, bool* trimmed = nullptr);
 
 /// Reads the history, oldest first. A missing file gives no entries and no error. Lines that
 /// cannot be read are skipped; `error` then says how many ("2 unreadable history lines were

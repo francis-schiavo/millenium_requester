@@ -1,6 +1,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <mr/storage/app_data.h>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -138,4 +139,95 @@ TEST_F(History, ClearEmptiesHistory) {
     EXPECT_EQ(error, "");
     ASSERT_TRUE(storage::appendHistory(dir, entry(1), limits, error));
     EXPECT_EQ(storage::loadHistory(dir, error).size(), 1U);
+}
+
+TEST_F(History, TrimLeavesHeadroom) {
+    storage::HistoryLimits limits;
+    limits.maxEntries = 10;
+    bool trimmed = false;
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(storage::appendHistory(dir, entry(i), limits, error, &trimmed));
+        EXPECT_FALSE(trimmed);
+    }
+    ASSERT_TRUE(storage::appendHistory(dir, entry(10), limits, error, &trimmed));
+    EXPECT_TRUE(trimmed);
+    EXPECT_EQ(storage::loadHistory(dir, error).size(), 9U); // 90% of 10
+    ASSERT_TRUE(storage::appendHistory(dir, entry(11), limits, error, &trimmed));
+    EXPECT_FALSE(trimmed); // room again: no rewrite
+    EXPECT_EQ(storage::loadHistory(dir, error).size(), 10U);
+}
+
+TEST_F(History, LargeBodyIsCutAtCharacter) {
+    storage::HistoryLimits limits;
+    limits.maxBodyBytes = 4;
+    // "ab" + two 3-byte characters: 4 bytes would end inside the first character.
+    ASSERT_TRUE(storage::appendHistory(dir, entry(0, "ab\xE2\x82\xAC\xE2\x82\xAC"), limits, error));
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    EXPECT_EQ(loaded[0].response->body, "ab");
+    EXPECT_TRUE(loaded[0].bodyTruncated);
+}
+
+TEST_F(History, TypedCredentialsAreNotStored) {
+    core::HistoryEntry e = entry(0);
+    e.request.auth.kind = core::AuthKind::Basic;
+    e.request.auth.username = "alice";
+    e.request.auth.password = "hunter2";
+    e.request.auth.token = "tok-123";
+    e.request.auth.keyValue = "key-456";
+    e.request.options.clientKeyPassphrase = "pass-789";
+    e.request.headers = {{"Authorization", "Bearer abc.def", true},
+                         {"proxy-authorization", "Basic Zm9v", true},
+                         {"Cookie", "a=b; sid={{sid}}", true},
+                         {"X-Other", "keep-me", true}};
+    ASSERT_TRUE(storage::appendHistory(dir, e, {}, error));
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    const core::Request& r = loaded[0].request;
+    EXPECT_EQ(r.auth.username, "alice"); // not a secret
+    EXPECT_EQ(r.auth.password, "");
+    EXPECT_EQ(r.auth.token, "");
+    EXPECT_EQ(r.auth.keyValue, "");
+    EXPECT_EQ(r.options.clientKeyPassphrase, std::optional<std::string>(""));
+    EXPECT_EQ(r.headers[0].value, "");
+    EXPECT_EQ(r.headers[1].value, "");
+    EXPECT_EQ(r.headers[2].value, ""); // `a=b` is typed text
+    EXPECT_EQ(r.headers[3].value, "keep-me");
+    const std::string text = slurp(storage::historyFile(dir));
+    for (const char* secret : {"hunter2", "tok-123", "key-456", "pass-789", "abc.def", "Zm9v"}) {
+        EXPECT_EQ(text.find(secret), std::string::npos) << secret;
+    }
+}
+
+TEST_F(History, PlaceholderCredentialsAreKept) {
+    core::HistoryEntry e = entry(0);
+    e.request.auth.password = "{{pw}}";
+    e.request.auth.token = "{{a}}{{b}}";
+    e.request.auth.keyValue = "{{key}}";
+    e.request.options.clientKeyPassphrase = "{{pass}}";
+    e.request.headers = {{"Authorization", "Bearer {{token}}", true},
+                         {"Cookie", "sid={{sid}}", true}};
+    ASSERT_TRUE(storage::appendHistory(dir, e, {}, error));
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    const core::Request& r = loaded[0].request;
+    EXPECT_EQ(r.auth.password, "{{pw}}");
+    EXPECT_EQ(r.auth.token, "{{a}}{{b}}");
+    EXPECT_EQ(r.auth.keyValue, "{{key}}");
+    EXPECT_EQ(r.options.clientKeyPassphrase, std::optional<std::string>("{{pass}}"));
+    EXPECT_EQ(r.headers[0].value, "Bearer {{token}}");
+    EXPECT_EQ(r.headers[1].value, "sid={{sid}}");
+}
+
+TEST_F(History, SetCookieIsNotStored) {
+    core::HistoryEntry e = entry(0);
+    e.response->headers = {{"Set-Cookie", "sid=SECRETSID; Path=/", true},
+                           {"set-cookie2", "x=y", true},
+                           {"Content-Type", "text/plain", true}};
+    ASSERT_TRUE(storage::appendHistory(dir, e, {}, error));
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    ASSERT_EQ(loaded[0].response->headers.size(), 1U);
+    EXPECT_EQ(loaded[0].response->headers[0].name, "Content-Type");
+    EXPECT_EQ(slurp(storage::historyFile(dir)).find("SECRETSID"), std::string::npos);
 }

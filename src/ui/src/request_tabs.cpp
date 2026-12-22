@@ -93,7 +93,7 @@ RequestEditor* RequestTabs::openScratch() {
 RequestEditor* RequestTabs::openFromHistory(const core::HistoryEntry& entry) {
     core::RequestItem item;
     item.request = entry.request;
-    const std::string label = entry.itemPath.empty() ? entry.request.url : entry.itemPath.back();
+    const std::string label = entry.name.empty() ? entry.request.url : entry.name;
     item.name = label + " (history)";
     RequestEditor* editor = openScratch();
     editor->showHistoryEntry(item, entry.response, entry.error, entry.bodyTruncated);

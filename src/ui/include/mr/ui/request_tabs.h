@@ -46,8 +46,8 @@ class RequestTabs : public QTabWidget {
     RequestEditor* openScratch();
 
     /// Opens a new scratch tab for a history entry, titled `<METHOD> <name or URL> (history)`
-    /// (the name is the entry's request slug), showing the request as it was typed and the stored
-    /// response (or error). Never sends; always a new tab.
+    /// (the name is the request's display name when it had one), showing the request as it was
+    /// typed and the stored response (or error). Never sends; always a new tab.
     RequestEditor* openFromHistory(const core::HistoryEntry& entry);
 
     /// Opens `item` for `collectionDir` + `path`, or focuses and returns the existing tab.

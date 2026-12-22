@@ -18,6 +18,8 @@ struct HistoryEntry {
     std::int64_t sentAtMs = 0;
     /// The canonical folder of the collection the request came from; empty for scratch tabs.
     std::string collectionDir;
+    /// Display name of the request in its collection; empty for scratch tabs.
+    std::string name;
     /// Slugs from the collection root to the request; empty for scratch tabs.
     std::vector<std::string> itemPath;
     /// Slug of the active environment when it was sent; empty for none.
