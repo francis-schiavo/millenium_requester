@@ -6,6 +6,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <mr/core/variables.h>
 #include <mr/storage/app_data.h>
 #include <mr/storage/store.h>
 #include <nlohmann/json.hpp>
@@ -324,10 +325,20 @@ fs::path historyFile(const fs::path& dataDir) { return dataDir / "history" / "hi
 void limitHistoryBody(core::HistoryEntry& entry, const HistoryLimits& limits) {
     if (entry.response && entry.response->body.size() > limits.maxBodyBytes) {
         std::size_t cut = limits.maxBodyBytes;
-        // Never end in the middle of a UTF-8 character: back up over continuation bytes.
-        while (cut > 0 &&
-               (static_cast<unsigned char>(entry.response->body[cut]) & 0xC0U) == 0x80U) {
-            --cut;
+        // Never end in the middle of a UTF-8 character: if the first dropped byte continues one,
+        // cut before its lead byte, looked for within 3 bytes (otherwise it is not UTF-8: cut as
+        // is).
+        const std::string& body = entry.response->body;
+        const auto continues = [&body](std::size_t i) {
+            return (static_cast<unsigned char>(body[i]) & 0xC0U) == 0x80U;
+        };
+        if (continues(cut)) {
+            for (std::size_t back = 1; back <= 3 && back <= cut; ++back) {
+                if (!continues(cut - back)) {
+                    cut -= back;
+                    break;
+                }
+            }
         }
         entry.response->body.resize(cut);
         entry.bodyTruncated = true;
@@ -336,29 +347,87 @@ void limitHistoryBody(core::HistoryEntry& entry, const HistoryLimits& limits) {
 
 namespace {
 
-/// True for a credential that may stay in history: empty, or made of `{{placeholders}}` only.
-/// With `allowScheme`, a word such as `Bearer` may stand before them (`Bearer {{token}}`).
-bool onlyPlaceholders(std::string_view value, bool allowScheme) {
+constexpr char kMark = '\x01'; // stands for one well-formed placeholder
+
+/// `value` with every well-formed placeholder (the grammar of variable resolution) replaced by
+/// `kMark`; empty (and `false`) when `value` already holds `kMark`.
+bool maskPlaceholders(std::string_view value, std::string& masked) {
+    masked.clear();
+    if (value.find(kMark) != std::string_view::npos) {
+        return false;
+    }
+    std::size_t at = 0;
+    for (const core::Placeholder& p : core::findPlaceholders(value)) {
+        masked.append(value.substr(at, p.begin - at));
+        masked.push_back(kMark);
+        at = p.end;
+    }
+    masked.append(value.substr(at));
+    return true;
+}
+
+bool blank(std::string_view text) {
+    return std::ranges::all_of(text, [](char c) { return c == ' ' || c == '\t' || c == kMark; });
+}
+
+std::string lowered(std::string text) {
+    std::ranges::transform(text, text.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+/// A `Cookie` header value that is `name={{placeholder}}` pairs and bare placeholders only.
+bool cookieOfPlaceholders(std::string_view masked) {
     std::size_t pos = 0;
-    while (pos < value.size()) {
-        while (pos < value.size() && (value[pos] == ' ' || value[pos] == '\t')) {
-            ++pos;
+    while (pos <= masked.size()) {
+        std::size_t end = masked.find(';', pos);
+        if (end == std::string_view::npos) {
+            end = masked.size();
         }
-        const std::size_t end = std::min(value.find_first_of(" \t", pos), value.size());
-        const std::string_view word = value.substr(pos, end - pos);
-        pos = end;
-        if (word.empty() || word.find("{{") != std::string_view::npos) {
-            continue; // a word with a placeholder in it (`sid={{id}}`)
-        }
-        std::string lower(word);
-        std::ranges::transform(lower, lower.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (!allowScheme ||
-            (lower != "bearer" && lower != "basic" && lower != "digest" && lower != "token")) {
+        std::string_view part = masked.substr(pos, end - pos);
+        pos = end + 1;
+        if (const auto eq = part.find('='); eq != std::string_view::npos) {
+            const std::string_view name = part.substr(0, eq);
+            const bool nameOk = std::ranges::all_of(name, [](char c) {
+                return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '-' ||
+                       c == '.' || c == ' ' || c == kMark;
+            });
+            if (!nameOk || !blank(part.substr(eq + 1))) {
+                return false;
+            }
+        } else if (!blank(part)) {
             return false;
         }
     }
     return true;
+}
+
+enum class Shape : std::uint8_t { Plain, Authorization, Cookie };
+
+/// True for a credential that may stay in history: empty, or made of `{{placeholders}}` and
+/// nothing typed around them. An `Authorization` value may also start with a scheme word
+/// (`Bearer {{token}}`); a `Cookie` value may hold `name=` before each placeholder.
+bool onlyPlaceholders(std::string_view value, Shape shape) {
+    std::string masked;
+    if (!maskPlaceholders(value, masked)) {
+        return false;
+    }
+    switch (shape) {
+    case Shape::Plain:
+        return blank(masked);
+    case Shape::Cookie:
+        return cookieOfPlaceholders(masked);
+    case Shape::Authorization:
+        break;
+    }
+    if (blank(masked)) {
+        return true;
+    }
+    const std::size_t start = masked.find_first_not_of(" \t");
+    const std::size_t end = std::min(masked.find_first_of(" \t", start), masked.size());
+    const std::string scheme = lowered(masked.substr(start, end - start));
+    return (scheme == "bearer" || scheme == "basic" || scheme == "digest" || scheme == "token") &&
+           blank(std::string_view(masked).substr(end));
 }
 
 bool namedLike(std::string name, std::initializer_list<std::string_view> wanted) {
@@ -367,8 +436,8 @@ bool namedLike(std::string name, std::initializer_list<std::string_view> wanted)
     return std::ranges::find(wanted, name) != wanted.end();
 }
 
-void redact(std::string& value, bool allowScheme = false) {
-    if (!onlyPlaceholders(value, allowScheme)) {
+void redact(std::string& value, Shape shape = Shape::Plain) {
+    if (!onlyPlaceholders(value, shape)) {
         value.clear();
     }
 }
@@ -384,8 +453,10 @@ void redactHistoryEntry(core::HistoryEntry& entry) {
         redact(*r.options.clientKeyPassphrase);
     }
     for (core::Header& h : r.headers) {
-        if (namedLike(h.name, {"authorization", "proxy-authorization", "cookie"})) {
-            redact(h.value, true);
+        if (namedLike(h.name, {"authorization", "proxy-authorization"})) {
+            redact(h.value, Shape::Authorization);
+        } else if (namedLike(h.name, {"cookie"})) {
+            redact(h.value, Shape::Cookie);
         }
     }
     if (entry.response) {

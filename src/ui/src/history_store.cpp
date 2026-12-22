@@ -11,7 +11,15 @@ HistoryStore::HistoryStore(std::filesystem::path dataDir, storage::HistoryLimits
                            QObject* parent)
     : QObject(parent), dataDir_(std::move(dataDir)), limits_(limits) {
     connect(this, &HistoryStore::writeFailed, this, &HistoryStore::problem, Qt::QueuedConnection);
-    connect(this, &HistoryStore::fileTrimmed, this, &HistoryStore::startLoad, Qt::QueuedConnection);
+    connect(
+        this, &HistoryStore::fileTrimmed, this,
+        [this] {
+            if (loaded_ ||
+                loading_) { // nobody has asked to see the history yet: nothing to refresh
+                startLoad();
+            }
+        },
+        Qt::QueuedConnection);
     connect(this, &HistoryStore::readFinished, this, &HistoryStore::takeResult,
             Qt::QueuedConnection);
     pool_.setMaxThreadCount(1); // one writer: entries reach the file in the order they were added
@@ -100,7 +108,8 @@ void HistoryStore::takeResult() {
                            static_cast<std::ptrdiff_t>(entries_.size() - limits_.maxEntries));
     }
     loaded_ = true;
-    if (!error.isEmpty()) {
+    if (!error.isEmpty() && !reported_) {
+        reported_ = true; // unreadable lines stay in the file: say so once, not on every re-read
         emit problem(error);
     }
     emit loaded();

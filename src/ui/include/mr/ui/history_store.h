@@ -87,6 +87,8 @@ class HistoryStore : public QObject {
     std::vector<core::HistoryEntry> entries_;
     bool loaded_ = false;
     bool loading_ = false;
+    /// The unreadable-lines message was shown already.
+    bool reported_ = false;
     /// The file was trimmed while a read was under way: read once more.
     bool reloadAgain_ = false;
     /// Entries added while a read is under way: the read does not see them.

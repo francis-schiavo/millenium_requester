@@ -231,3 +231,62 @@ TEST_F(History, SetCookieIsNotStored) {
     EXPECT_EQ(loaded[0].response->headers[0].name, "Content-Type");
     EXPECT_EQ(slurp(storage::historyFile(dir)).find("SECRETSID"), std::string::npos);
 }
+
+TEST_F(History, PlaceholderGrammarDecidesWhatIsKept) {
+    struct Case {
+        const char* header; // "" tests the auth token field instead
+        const char* value;
+        bool kept;
+    };
+    const Case cases[] = {
+        {"", "{{a}}secret", false},
+        {"", "secret{{a}}", false},
+        {"", "{{hunter2", false},
+        {"", "{{x}}", true},
+        {"", "{{a}}{{b}}", true},
+        {"", "{{ a }} {{b}}", true},
+        {"Authorization", "Bearer secret{{a}}", false},
+        {"Authorization", "Basic {{u}}:hunter2", false},
+        {"Authorization", "{{hunter2", false},
+        {"Authorization", "Bearer {{hunter2", false},
+        {"Authorization", "Bearer abc {{t}}", false},
+        {"Authorization", "{{x}}", true},
+        {"Authorization", "Bearer {{t}}", true},
+        {"Authorization", "bearer  {{ t }}", true},
+        {"Cookie", "sid=abc{{x}}", false},
+        {"Cookie", "a=b; sid={{x}}", false},
+        {"Cookie", "{{unterminated", false},
+        {"Cookie", "sid={{sid}}; a={{a}}", true},
+        {"Cookie", "{{all}}", true},
+    };
+    for (const Case& c : cases) {
+        core::HistoryEntry e = entry(0);
+        e.request.headers.clear();
+        e.request.auth.token.clear();
+        if (std::string(c.header).empty()) {
+            e.request.auth.token = c.value;
+        } else {
+            e.request.headers = {{c.header, c.value, true}};
+        }
+        ASSERT_TRUE(storage::clearHistory(dir, error));
+        ASSERT_TRUE(storage::appendHistory(dir, e, {}, error));
+        const auto loaded = storage::loadHistory(dir, error);
+        ASSERT_EQ(loaded.size(), 1U);
+        const std::string stored = std::string(c.header).empty()
+                                       ? loaded[0].request.auth.token
+                                       : loaded[0].request.headers.at(0).value;
+        EXPECT_EQ(stored, c.kept ? std::string(c.value) : std::string())
+            << c.header << ": " << c.value;
+    }
+}
+
+TEST_F(History, NonUtf8BodyIsCutExactly) {
+    storage::HistoryLimits limits;
+    limits.maxBodyBytes = 10;
+    ASSERT_TRUE(storage::appendHistory(dir, entry(0, std::string(30, '\x80')), limits, error));
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    // 0x80 bytes are replaced by U+FFFD when written, but there are 10 of them, not 0 or 7.
+    EXPECT_TRUE(loaded[0].bodyTruncated);
+    EXPECT_EQ(loaded[0].response->body.size(), 10U * 3U);
+}
