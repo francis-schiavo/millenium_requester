@@ -290,3 +290,43 @@ TEST_F(History, NonUtf8BodyIsCutExactly) {
     EXPECT_TRUE(loaded[0].bodyTruncated);
     EXPECT_EQ(loaded[0].response->body.size(), 10U * 3U);
 }
+
+TEST_F(History, KindsAreStoredByTheNamesOfTheYamlFormat) {
+    auto e = entry(0);
+    e.request.auth.kind = core::AuthKind::ApiKey;
+    e.request.auth.in = core::ApiKeyIn::Query;
+    e.request.body.kind = core::BodyKind::Multipart;
+    e.request.options.proxy = core::ProxyMode::Manual;
+    ASSERT_TRUE(storage::appendHistory(dir, e, {}, error)) << error;
+    const auto text = slurp(storage::historyFile(dir));
+    EXPECT_NE(text.find("\"kind\":\"multipart\""), std::string::npos) << text;
+    EXPECT_NE(text.find("\"kind\":\"apikey\""), std::string::npos) << text;
+    EXPECT_NE(text.find("\"in\":\"query\""), std::string::npos) << text;
+    EXPECT_NE(text.find("\"proxy\":\"manual\""), std::string::npos) << text;
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    EXPECT_EQ(loaded[0].request, e.request);
+}
+
+TEST_F(History, OldIntegerKindsStillLoad) {
+    const std::string old =
+        R"({"sentAtMs":5,"request":{"method":"GET","url":"u","body":{"kind":4},)"
+        R"("auth":{"kind":4,"in":1},"options":{"proxy":2}}})"
+        "\n"
+        R"({"sentAtMs":6,"request":{"method":"GET","url":"v","body":{"kind":99},)"
+        R"("auth":{"kind":"nonsense"},"options":{"proxy":-1}}})"
+        "\n";
+    fs::create_directories(storage::historyFile(dir).parent_path());
+    {
+        std::ofstream out(storage::historyFile(dir), std::ios::binary);
+        out << old;
+    }
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 2U);
+    EXPECT_EQ(loaded[0].request.body.kind, core::BodyKind::Multipart);
+    EXPECT_EQ(loaded[0].request.auth.kind, core::AuthKind::ApiKey);
+    EXPECT_EQ(loaded[0].request.auth.in, core::ApiKeyIn::Query);
+    EXPECT_EQ(loaded[0].request.options.proxy, core::ProxyMode::Manual);
+    EXPECT_EQ(loaded[1].request.body.kind, core::BodyKind::None);
+    EXPECT_EQ(loaded[1].request.auth.kind, core::AuthKind::Inherit);
+}

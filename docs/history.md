@@ -12,7 +12,9 @@ passed, the oldest entries go until the file is at 90% of it. The file is read a
 UI thread. Two running instances share it best-effort (a trim can lose the other's newest entry).
 
 Requests are stored as typed: `{{variables}}` stay unresolved, so current and secret values are not
-written.
+written. Body kind, auth kind and proxy mode are stored by the names the YAML request format uses
+(`json`, `bearer`, `manual`, ...); older files that hold numbers are still read. Bodies are text:
+a binary response body is stored lossily, with every invalid UTF-8 sequence replaced by U+FFFD.
 
 ## What is kept out
 

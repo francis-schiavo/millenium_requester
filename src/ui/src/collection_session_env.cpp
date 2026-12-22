@@ -152,6 +152,10 @@ bool CollectionSession::setCurrentValue(const std::optional<std::string>& envSlu
         emit environmentsChanged();
         return false;
     }
+    if (!result.warning.empty() && !gitignoreReported_) {
+        gitignoreReported_ = true;
+        emit problem(QString::fromStdString(result.warning));
+    }
     emit environmentsChanged();
     return true;
 }
@@ -211,12 +215,16 @@ bool CollectionSession::renameEnvironment(const std::string& slug, const std::st
     env.slug = newSlug;
     env.name = name;
     sortEnvironments();
-    return commitEnvironments(before, [&] {
+    const bool committed = commitEnvironments(before, [&] {
         if (moves) {
             std::ignore = storage::renameEnvironmentOnDisk(root_, newSlug, slug);
             rearmWatcher();
         }
     });
+    if (committed && moves) {
+        emit environmentRenamed(QString::fromStdString(slug), QString::fromStdString(newSlug));
+    }
+    return committed;
 }
 
 std::optional<std::string> CollectionSession::duplicateEnvironment(const std::string& slug) {

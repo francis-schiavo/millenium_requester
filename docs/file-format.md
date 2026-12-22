@@ -8,7 +8,8 @@ then.
 ```
 my-collection/
   collection.yaml          the collection (required)
-  .gitignore               contains *.local.yaml (created with new collections)
+  .gitignore               contains *.local.yaml (created with new collections, or before the
+                           first local file is written if the collection has none)
   collection.local.yaml    optional, local only: current values of the collection variables
   environments/            optional: one file per environment
     dev.yaml               environment "dev" (tracked)
@@ -237,7 +238,9 @@ The name `environments` is reserved: new folders never take it.
 
 Names are looked up in this order, first match wins: script-local (empty until scripting exists),
 the active environment, the collection, the globals. Within a variable the current value wins over
-the stored one, and an empty current value (`""`) still wins.
+the stored one, and an empty current value (`""`) still wins. A secret that has no current value on
+this machine does not stop the lookup: the next scope down that has a usable (non-secret) value
+provides it, and Send is refused only when no scope does.
 
 Current values live only in local files, which `.gitignore` keeps out of git:
 `collection.local.yaml` (for the collection variables) and `environments/<slug>.local.yaml`:
@@ -251,7 +254,8 @@ values:
 
 `values` is a map from variable name to current value, written sorted by name; `""` is a value. A
 current value wins over the stored one. Values of variables that no longer exist, and local files of
-environments that no longer exist, are kept as they are. Typing a current value, switching environments or sending never changes a tracked file. Global variables are not in a collection:
+environments that no longer exist, are kept as they are. Typing a current value, switching
+environments or sending never changes a tracked file. Global variables are not in a collection:
 they live in the app's configuration directory (`globals.yaml`: `version`, `variables`, `values`).
 Files that cannot be parsed are reported, never overwritten, and the other environments keep working.
 
@@ -259,7 +263,10 @@ Files that cannot be parsed are reported, never overwritten, and the other envir
 
 `<slug>.pre.js` and `<slug>.test.js` hold the scripts as plain text next to the request file; they
 are not part of the YAML. `*.local.yaml` files (machine-specific values) are kept out of git by the
-`.gitignore` the app creates.
+`.gitignore` the app creates with a new collection. A collection without a `.gitignore` gets one
+(`*.local.yaml`) just before the app writes its first local file. An existing `.gitignore` is never
+edited: if none of its lines covers `*.local.yaml` (the pattern, `**/*.local.yaml`, or the exact
+path of the file), the app warns once per session that current and secret values may be committed.
 
 ## How the app treats your files
 

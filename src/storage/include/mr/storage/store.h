@@ -52,6 +52,10 @@ struct SaveResult {
     /// `removeItemFiles` on a folder, files kept because they are not ours to delete. Relative
     /// to the directory, `/` separators.
     std::vector<std::filesystem::path> skipped;
+    /// Set (and `ok` stays true) when `saveLocal` created a local file in a collection whose
+    /// `.gitignore` does not exclude `*.local.yaml`: "<path>: .gitignore does not exclude
+    /// *.local.yaml; current and secret values may be committed". Empty otherwise.
+    std::string warning;
 };
 
 /// Writes every file of `c` (including `environments/<slug>.yaml`, never `*.local.yaml`; an
@@ -79,8 +83,11 @@ SaveResult saveCollection(const std::filesystem::path& dir, const core::Collecti
 
 /// Writes the local (untracked) files of `local` below `dir`: `collection.local.yaml` and
 /// `environments/<slug>.local.yaml` for every entry, only when their meaning changed and never
-/// as a new empty file. A local file that cannot be parsed is not touched (listed in `skipped`,
-/// `ok == false`). `saveCollection` never writes local files, and nothing is ever deleted.
+/// as a new empty file. Before it creates a local file it makes sure git will not see it: a
+/// missing `<dir>/.gitignore` is created with `*.local.yaml`; an existing one is never edited and,
+/// if no line covers the file (`*.local.yaml`, `**/*.local.yaml` or its exact path), `warning` is
+/// set. A local file that cannot be parsed is not touched (listed in `skipped`, `ok == false`).
+/// `saveCollection` never writes local files, and nothing is ever deleted.
 SaveResult saveLocal(const std::filesystem::path& dir, const core::LocalState& local);
 
 /// Every name in use in `<dir>/environments`, ASCII lower-cased: the stem of each `*.yaml`,

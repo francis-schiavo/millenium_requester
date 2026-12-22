@@ -68,7 +68,7 @@ class RequestController : public QObject {
     /// absolute against `collectionDir`, maps `effectiveOptions` to transport options (the
     /// System proxy mode means libcurl's environment variables), emits `started()` and sends in the
     /// background. Ignored while busy. If an unresolved name is one of `secretNames`, emits
-    /// `failed` with the secret message instead (see `detail::unresolvedMessage`). `cookies` start
+    /// `failed` with the secret message instead (see `detail::refusalMessage`). `cookies` start
     /// the transfer's cookie jar.
     void send(const core::Request& request, const core::VariableScopes& scopes,
               const core::Auth& effectiveAuth, const core::Options& effectiveOptions,

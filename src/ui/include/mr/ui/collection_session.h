@@ -187,6 +187,9 @@ class CollectionSession : public QObject {
     /// The environments, the active one, their variables or any current value changed (our own
     /// change or a reload from disk).
     void environmentsChanged();
+    /// `renameEnvironment` moved an environment to another slug (after the save succeeded, and
+    /// after `environmentsChanged`): `oldSlug` is gone, `newSlug` is its name now.
+    void environmentRenamed(QString oldSlug, QString newSlug);
     /// Everything pending was written.
     void saved();
     /// Something went wrong or needs the user's attention (one line, for the status bar).
@@ -261,6 +264,7 @@ class CollectionSession : public QObject {
     bool saving_ = false;
     bool watchLimitReported_ = false;
     bool goneReported_ = false;
+    bool gitignoreReported_ = false;
     /// Save failures already shown (a folder without `folder.yaml`), until the next good save.
     QSet<QString> reportedFolderProblems_;
     /// The last known display name of every folder seen, so `restoreRequest` can give a

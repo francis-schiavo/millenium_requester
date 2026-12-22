@@ -106,8 +106,10 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   A request in flight keeps the scopes captured when it was sent.
 - **Stored vs current vs secret.** Stored values live in tracked YAML (`collection.yaml`,
   `environments/<slug>.yaml`). Current values and the values of secret variables live only in
-  `collection.local.yaml` and `environments/<slug>.local.yaml`, which `.gitignore` excludes; a
-  secret has no stored value at all. `CollectionSession` saves them on their own and never through
+  `collection.local.yaml` and `environments/<slug>.local.yaml`. `saveLocal` creates a missing
+  `.gitignore` (`*.local.yaml`) before it creates the first local file; an existing one is never
+  edited, and the session warns once if it does not exclude them. A secret has no stored value at
+  all, and one without a current value falls back to a lower scope's non-secret value. `CollectionSession` saves them on their own and never through
   `saveCollection`, so sending and switching environments never touch a tracked file.
 - **Active environment.** Each open collection remembers its own, in `QSettings` through
   `AppState` (not in the collection). If it disappears on disk the combo falls back to "No
@@ -118,7 +120,8 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
 - **Cookie jars.** `CookieJars` keeps one jar per collection folder and environment (scratch tabs
   share one), named by `storage::cookieJarKey`. `http::send` is given the jar's cookies and returns
   the updated ones through libcurl's in-memory cookie engine.
-  Session cookies are never written.
+  Session cookies are never written. Renaming an environment moves its jar to the new key
+  (`CookieJars::rename`) unless a jar of the new name exists; duplicating copies no cookies.
 - **History.** `HistoryStore` records each sent request as typed (placeholders unresolved, typed
   credentials emptied) with its response on one background thread; see [history.md](history.md).
 

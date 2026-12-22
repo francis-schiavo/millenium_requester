@@ -89,6 +89,9 @@ class MainWindow : public QMainWindow {
     /// collection of the current tab and its active environment.
     void refreshEnvironmentUi();
     void chooseEnvironment(const QString& slug);
+    /// The collection Manage Environments edits: that of the current tab, else the one selected in
+    /// the tree, else the only open one; nullptr when there is none to pick.
+    [[nodiscard]] CollectionSession* managedSession() const;
     void openEnvironmentEditor();
     void openGlobalsDialog();
     void openCookiesDialog();
@@ -117,7 +120,8 @@ class MainWindow : public QMainWindow {
     /// after the collections.
     CookieJars* cookieJars_ = nullptr;
     /// The request history under `<paths.dataDir>/history`; a child of the window, flushed on
-    /// close and destroyed after the collections.
+    /// close and destroyed after the collections and after `historyDock_` (deleted first in the
+    /// destructor, as the dock reads from the store).
     HistoryStore* history_ = nullptr;
     HistoryDock* historyDock_ = nullptr;
     std::unique_ptr<CollectionWiring> wiring_;

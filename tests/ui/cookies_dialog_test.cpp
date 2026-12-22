@@ -21,7 +21,10 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <qt_wait.h>
@@ -374,4 +377,46 @@ TEST_F(Cookies, CookieDeletedDuringASendStaysDeleted) {
     jars->merge("", "", sent, sent); // the response echoes the jar it was sent
     ASSERT_EQ(jars->jarFor("", "").size(), 1U);
     EXPECT_EQ(jars->jarFor("", "")[0].name, "b");
+}
+
+TEST_F(Cookies, RenamingAnEnvironmentMovesItsJar) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session = openPets(&editor);
+    ASSERT_NE(session, nullptr);
+    chooseInCombo("Dev");
+    sendTo(editor, "/login");
+    ASSERT_EQ(jars->jarFor(petsKey(), "dev").size(), 2U);
+    jars->flush();
+    const auto oldFile = jars->fileFor(petsKey(), "dev");
+    ASSERT_TRUE(std::filesystem::exists(oldFile));
+
+    ASSERT_TRUE(session->renameEnvironment("dev", "Staging"));
+    EXPECT_FALSE(std::filesystem::exists(oldFile));
+    EXPECT_TRUE(std::filesystem::exists(jars->fileFor(petsKey(), "staging")));
+    EXPECT_EQ(jars->jarFor(petsKey(), "staging").size(), 2U);
+    EXPECT_TRUE(jars->jarFor(petsKey(), "dev").empty());
+    sendTo(editor, "/echo");
+    EXPECT_EQ(seenCookie(), "sid=abc; tmp=1");
+}
+
+TEST_F(Cookies, RenameLeavesAnExistingJarOfTheNewNameAlone) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session = openPets(&editor);
+    ASSERT_NE(session, nullptr);
+    chooseInCombo("Dev");
+    sendTo(editor, "/login");
+    jars->flush();
+    const auto target = jars->fileFor(petsKey(), "staging");
+    {
+        std::ofstream out(target, std::ios::binary);
+        ASSERT_TRUE(out.good());
+        out << "stray";
+    }
+    ASSERT_TRUE(session->renameEnvironment("dev", "Staging"));
+    EXPECT_TRUE(std::filesystem::exists(jars->fileFor(petsKey(), "dev")));
+    std::ifstream in(target, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(text, "stray");
 }

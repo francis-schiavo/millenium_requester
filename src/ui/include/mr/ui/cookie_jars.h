@@ -52,6 +52,11 @@ class CookieJars : public QObject {
     /// Empties the jar and saves at once (the file stays, with no cookies).
     void clear(const QString& collectionKey, const QString& envSlug);
 
+    /// An environment was renamed: moves the jar of `oldSlug` to `newSlug` (its file is written
+    /// under the new key and the old file removed) when the old jar exists and was read, and the
+    /// new one has no file. Otherwise both stay as they are.
+    void rename(const QString& collectionKey, const QString& oldSlug, const QString& newSlug);
+
     /// Saves every jar with unsaved changes now.
     void flush();
 

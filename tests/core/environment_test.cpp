@@ -157,6 +157,21 @@ TEST(Environment, MixedSecretFlagsAcrossScopes) {
     EXPECT_EQ(source->value, "c");
 }
 
+TEST(Environment, SecretWithoutValueFallsBackToLowerScopeAndIsNotMissing) {
+    Collection c;
+    c.variables = {{"t", "c", false}};
+    c.environments = {{"dev", "Dev", {{"t", "", true}}}};
+    const std::string dev = "dev";
+    const auto resolved = resolveVariables("{{t}}", buildScopes(c, &dev, {}, {}));
+    EXPECT_EQ(resolved.text, "c");
+    EXPECT_TRUE(resolved.unresolved.empty());
+    EXPECT_TRUE(missingSecrets(c, &dev, {}, {}, resolved.unresolved).empty());
+    // A current value on this machine still wins over the lower scope.
+    LocalState local;
+    local.environments["dev"]["t"] = "mine";
+    EXPECT_EQ(buildScopes(c, &dev, local, {}).lookup("t"), "mine");
+}
+
 TEST(Environment, DuplicateNamesFirstWins) {
     Collection c;
     c.variables = {{"x", "first", false}, {"x", "second", false}};

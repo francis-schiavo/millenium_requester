@@ -4,6 +4,9 @@
 #include <map>
 #include <mr/storage/format.h>
 #include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
 #include <system_error>
 
 namespace mr::storage {
@@ -114,10 +117,50 @@ bool prepareEnvironmentsDir(SaveCtx& ctx, fs::path& dir) {
     return true;
 }
 
+/// True when a `.gitignore` line excludes the local file `rel` (`/` separators).
+bool gitignoreCovers(const std::string& text, std::string_view rel) {
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        if (line == "*.local.yaml" || line == "**/*.local.yaml" || line == rel ||
+            (!line.empty() && line.front() == '/' && std::string_view(line).substr(1) == rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Before a local file is created: writes `.gitignore` when there is none, otherwise leaves it
+/// alone and sets the result's warning when it does not cover `file`.
+/// False when the `.gitignore` could not be written (the result is then failed).
+bool ensureLocalIgnored(SaveCtx& ctx, const fs::path& file) {
+    const auto ignore = ctx.root / ".gitignore";
+    if (!pathExists(ignore)) {
+        writeIfChanged(ctx, ignore, "*.local.yaml\n");
+        return pathExists(ignore);
+    }
+    std::string text;
+    const auto rel = relPath(ctx.root, file);
+    if (!isRegularFile(ignore) || !readFile(ignore, text) || !gitignoreCovers(text, rel)) {
+        ctx.result.warning = utf8(ignore) +
+                             ": .gitignore does not exclude *.local.yaml; current and secret "
+                             "values may be committed";
+    }
+    return true;
+}
+
 /// Writes one local file unless it would be created empty; an unparseable file is left alone.
 void saveLocalFile(SaveCtx& ctx, const fs::path& file, const core::LocalValues& values) {
     if (values.empty() && !pathExists(file)) {
         return;
+    }
+    if (!pathExists(file)) {
+        if (!ensureLocalIgnored(ctx, file)) {
+            return;
+        }
     }
     if (existingIsUnreadable(
             file, [](const std::string& t) { return parseLocalYaml(t).value.has_value(); })) {

@@ -1,5 +1,6 @@
 #include "collection_wiring.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
 #include "mr/ui/environment_editor.h"
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
@@ -47,9 +48,24 @@ void MainWindow::chooseEnvironment(const QString& slug) {
     refreshEnvironmentUi();
 }
 
+CollectionSession* MainWindow::managedSession() const {
+    if (!wiring_) {
+        return nullptr;
+    }
+    if (RequestEditor* editor = tabs_->currentEditor()) {
+        if (CollectionSession* session = wiring_->sessionOf(editor)) {
+            return session;
+        }
+    }
+    if (CollectionSession* selected = tree_->currentSession()) {
+        return selected;
+    }
+    const auto open = wiring_->sessions();
+    return open.size() == 1 ? open.front() : nullptr;
+}
+
 void MainWindow::openEnvironmentEditor() {
-    RequestEditor* editor = tabs_->currentEditor();
-    CollectionSession* session = editor != nullptr ? wiring_->sessionOf(editor) : nullptr;
+    CollectionSession* session = managedSession();
     if (session == nullptr) {
         return;
     }
@@ -70,7 +86,7 @@ void MainWindow::openGlobalsDialog() {
 }
 
 void MainWindow::refreshEnvironmentUi() {
-    if (environmentCombo_ == nullptr || refreshingEnvironments_) {
+    if (environmentCombo_ == nullptr || refreshingEnvironments_ || !wiring_) { // gone while closing
         return;
     }
     refreshingEnvironments_ = true;
@@ -104,7 +120,7 @@ void MainWindow::refreshEnvironmentUi() {
         }
     }
     environmentCombo_->setEnabled(session != nullptr);
-    manageEnvironmentsAction_->setEnabled(session != nullptr);
+    manageEnvironmentsAction_->setEnabled(managedSession() != nullptr);
     environmentStatus_->setText("Env: " + (activeName.isEmpty() ? QString("none") : activeName));
     refreshingEnvironments_ = false;
 }

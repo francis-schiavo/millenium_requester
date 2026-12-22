@@ -10,6 +10,8 @@
 #include "mr/ui/request_tabs.h"
 
 #include <QAction>
+#include <QDir>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -329,4 +331,42 @@ TEST_F(HistoryUi, DockMatchesFileAfterSizeTrim) {
             return QString::number(small.entries().size()) + " vs " + QString::number(file.size());
         }));
     EXPECT_EQ(small.entries().back().sentAtMs, 1029);
+}
+
+TEST_F(HistoryUi, FailedWriteIsReportedOnceUntilAWriteSucceeds) {
+    const auto dir = pathOf(tmp.path() + "/fail-data");
+    QDir().mkpath(tmp.path() + "/fail-data");
+    const QString blocker = tmp.path() + "/fail-data/history";
+    {
+        QFile f(blocker);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly)); // a file where the folder should be
+    }
+    HistoryStore broken(dir);
+    int problems = 0;
+    QObject::connect(&broken, &HistoryStore::problem, [&problems] { ++problems; });
+    const auto addOne = [&broken](int i) {
+        core::HistoryEntry e;
+        e.sentAtMs = 1000 + i;
+        e.request.url = "http://x/" + std::to_string(i);
+        broken.add(e);
+    };
+    for (int i = 0; i < 3; ++i) {
+        addOne(i);
+    }
+    broken.flush();
+    ASSERT_TRUE(waitFor([&] { return problems >= 1; }, [] { return QString("no problem"); }));
+    QTest::qWait(100);
+    EXPECT_EQ(problems, 1);
+    // A write that works re-arms the report.
+    ASSERT_TRUE(QFile::remove(blocker));
+    addOne(10);
+    broken.flush();
+    EXPECT_EQ(problems, 1);
+    ASSERT_TRUE(QDir(blocker).removeRecursively());
+    QFile f(blocker);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.close();
+    addOne(11);
+    broken.flush();
+    ASSERT_TRUE(waitFor([&] { return problems == 2; }, [&] { return QString::number(problems); }));
 }

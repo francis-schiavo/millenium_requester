@@ -65,18 +65,29 @@ QString describe(const core::Placeholder& placeholder, const VariableLookup& loo
         return name + " = \u2022\u2022\u2022\u2022\u2022\u2022 (" + scope + ", secret)";
     }
     QString value = QString::fromStdString(source->value);
-    const qsizetype newline = value.indexOf(QLatin1Char('\n'));
+    // The first line only; `\r` alone is a line break too.
+    qsizetype lineEnd = 0;
+    while (lineEnd < value.size() && value.at(lineEnd) != QLatin1Char('\n') &&
+           value.at(lineEnd) != QLatin1Char('\r')) {
+        ++lineEnd;
+    }
     bool cut = false;
-    if (newline >= 0) {
-        value.truncate(newline);
+    if (lineEnd < value.size()) {
+        value.truncate(lineEnd);
         cut = true;
     }
-    if (value.size() > kMaxTooltipValue) {
-        value.truncate(kMaxTooltipValue);
-        cut = true;
-    }
-    if (value.endsWith(QLatin1Char('\r'))) {
-        value.chop(1);
+    // At most kMaxTooltipValue characters; a surrogate pair is never split.
+    qsizetype end = 0;
+    for (int shown = 0; end < value.size(); ++shown) {
+        if (shown == kMaxTooltipValue) {
+            value.truncate(end);
+            cut = true;
+            break;
+        }
+        end += QChar::isHighSurrogate(value.at(end).unicode()) && end + 1 < value.size() &&
+                       QChar::isLowSurrogate(value.at(end + 1).unicode())
+                   ? 2
+                   : 1;
     }
     return name + " = " + value + (cut ? QString::fromUtf8("\u2026") : QString()) + " (" + scope +
            ")";

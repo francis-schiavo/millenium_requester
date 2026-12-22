@@ -418,3 +418,46 @@ TEST_F(EnvironmentStore, RenameErrorNamesTheInvalidSlug) {
     EXPECT_FALSE(r.ok);
     EXPECT_NE(r.error.find("a/b"), std::string::npos);
 }
+
+TEST_F(EnvironmentStore, CreatesGitignoreWhenMissing) {
+    std::error_code ec;
+    fs::remove(dir / ".gitignore", ec);
+    core::LocalState local;
+    local.collection = {{"k", "v"}};
+    const auto saved = storage::saveLocal(dir, local);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_EQ(slurp(dir / ".gitignore"), "*.local.yaml\n");
+    EXPECT_TRUE(saved.warning.empty());
+    EXPECT_TRUE(fs::exists(dir / "collection.local.yaml"));
+}
+
+TEST_F(EnvironmentStore, ExistingGitignoreIsNotEditedAndIsReported) {
+    spit(dir / ".gitignore", "build/\n");
+    core::LocalState local;
+    local.environments["prod"] = {{"token", "s3cret"}};
+    const auto saved = storage::saveLocal(dir, local);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_EQ(slurp(dir / ".gitignore"), "build/\n");
+    EXPECT_NE(saved.warning.find(".gitignore does not exclude *.local.yaml; current and secret "
+                                 "values may be committed"),
+              std::string::npos)
+        << saved.warning;
+    EXPECT_TRUE(fs::exists(dir / "environments" / "prod.local.yaml"));
+}
+
+TEST_F(EnvironmentStore, GitignoreWithPatternIsQuiet) {
+    for (const std::string text : {"*.local.yaml\n", "build/\n**/*.local.yaml\n",
+                                   "/collection.local.yaml\nenvironments/prod.local.yaml\n"}) {
+        spit(dir / ".gitignore", text);
+        std::error_code ec;
+        fs::remove(dir / "collection.local.yaml", ec);
+        fs::remove(dir / "environments" / "prod.local.yaml", ec);
+        core::LocalState local;
+        local.collection = {{"k", "v"}};
+        local.environments["prod"] = {{"token", "s3cret"}};
+        const auto saved = storage::saveLocal(dir, local);
+        ASSERT_TRUE(saved.ok) << saved.error;
+        EXPECT_TRUE(saved.warning.empty()) << text << saved.warning;
+        EXPECT_EQ(slurp(dir / ".gitignore"), text);
+    }
+}

@@ -5,7 +5,9 @@
 #include "mr/core/environment.h"
 
 #include <QDialog>
+#include <QHash>
 #include <QPointer>
+#include <QString>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -84,6 +86,12 @@ class EnvironmentEditor : public QDialog {
     std::string shown_;
     bool refreshing_ = false;
     bool applying_ = false;
+    /// A rename or delete started here is under way: the environment that goes away is not an
+    /// outside deletion.
+    bool ownChange_ = false;
+    /// Display name of each environment slug as the list showed it last (for a message about one
+    /// that is gone).
+    QHash<QString, QString> shownNames_;
 };
 
 /// Edits the app-level global variables and saves them to `globals.yaml`.

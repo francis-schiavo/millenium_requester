@@ -326,3 +326,28 @@ TEST_F(SessionEnvironment, BrokenLocalFileDoesNotBlockOtherCurrentValues) {
     EXPECT_EQ(session->localState().environments.at("prod").at("host"), "p");
     EXPECT_EQ(readText(file("environments/dev.local.yaml")), "values: [broken\n");
 }
+
+TEST_F(SessionEnvironment, MissingGitignoreIsCreatedBeforeLocalFile) {
+    seed();
+    ASSERT_TRUE(QFile::remove(file(".gitignore")));
+    ASSERT_TRUE(session->setCurrentValue(std::string("dev"), "host", "local.example"));
+    EXPECT_EQ(readText(file(".gitignore")), "*.local.yaml\n");
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+TEST_F(SessionEnvironment, UncoveringGitignoreIsReportedOnce) {
+    seed();
+    writeText(file(".gitignore"), "build/\n");
+    ASSERT_TRUE(session->setCurrentValue(std::string("dev"), "host", "a"));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "base", "b"));
+    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "host", "c"));
+    EXPECT_EQ(readText(file(".gitignore")), "build/\n");
+    int hits = 0;
+    for (const auto& m : problems) {
+        hits += m.contains(".gitignore does not exclude *.local.yaml; current and secret values "
+                           "may be committed")
+                    ? 1
+                    : 0;
+    }
+    EXPECT_EQ(hits, 1) << problems.join('\n').toStdString();
+}

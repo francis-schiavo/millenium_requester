@@ -267,6 +267,12 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
         tabs_->refreshVariables();
         emit environmentsChanged();
     });
+    connect(session, &CollectionSession::environmentRenamed, this,
+            [this, session](const QString& oldSlug, const QString& newSlug) {
+                if (cookieJars_ != nullptr) {
+                    cookieJars_->rename(keys_.value(session), oldSlug, newSlug);
+                }
+            });
     tree_->addSession(session);
     tree_->selectSession(session);
     if (!session->warnings().isEmpty()) {

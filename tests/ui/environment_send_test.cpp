@@ -218,6 +218,26 @@ TEST_F(EnvironmentSend, SecretWithoutValueStopsSend) {
     EXPECT_EQ(hits.lastValue(), "s3");
 }
 
+TEST_F(EnvironmentSend, SecretWithoutValueUsesLowerScopeValueAndSends) {
+    TestServer server;
+    Hits hits;
+    hits.attach(server);
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session =
+        openCollectionWith("pets", QString::fromStdString(server.url("/x?e={{token}}")), &editor);
+    ASSERT_NE(session, nullptr);
+    ASSERT_TRUE(session->updateCollectionVariables({var("token", "lower")}));
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("token", "", true)}));
+    chooseInCombo("Dev");
+    FIND(message, QLabel, *window, "statusMessage");
+    sendAndSettle(editor);
+    ASSERT_TRUE(waitFor([&] { return hits.count.load() == 1; }, [&] { return message->text(); }));
+    EXPECT_EQ(hits.lastValue(), "lower");
+    EXPECT_FALSE(message->text().contains("Secret variable"));
+}
+
 TEST_F(EnvironmentSend, SeveralSecretsWithoutValueUsePluralWording) {
     makeWindow();
     RequestEditor* editor = nullptr;

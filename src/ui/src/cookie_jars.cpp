@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace mr::ui {
@@ -122,6 +124,43 @@ void CookieJars::clear(const QString& collectionKey, const QString& envSlug) {
     emit changed(collectionKey, envSlug);
 }
 
+void CookieJars::rename(const QString& collectionKey, const QString& oldSlug,
+                        const QString& newSlug) {
+    const auto oldFile = fileFor(collectionKey, oldSlug);
+    const auto newFile = fileFor(collectionKey, newSlug);
+    std::error_code ec;
+    if (oldFile == newFile || std::filesystem::exists(newFile, ec)) {
+        return; // never overwrite a jar
+    }
+    flush(); // the old jar's pending changes go to its file first
+    if (!std::filesystem::exists(oldFile, ec)) {
+        return; // nothing saved under the old name
+    }
+    Jar& old = load(collectionKey, oldSlug);
+    if (old.blocked) {
+        return;
+    }
+    const QByteArray dir = collectionKey.toUtf8();
+    const QByteArray env = newSlug.toUtf8();
+    std::string error;
+    if (!storage::saveCookieJar(newFile,
+                                std::string_view(dir.constData(), static_cast<size_t>(dir.size())),
+                                std::string_view(env.constData(), static_cast<size_t>(env.size())),
+                                old.cookies, error)) {
+        emit problem(QString::fromStdString(error));
+        return;
+    }
+    std::filesystem::remove(oldFile, ec); // the file the app wrote itself
+    // The jar moves as it is in memory, so cookies that are not saved to disk (session cookies)
+    // stay too.
+    Jar moved = std::move(old);
+    moved.envSlug = newSlug;
+    jars_.erase(keyOf(collectionKey, oldSlug));
+    jars_.insert_or_assign(keyOf(collectionKey, newSlug), std::move(moved));
+    emit changed(collectionKey, oldSlug);
+    emit changed(collectionKey, newSlug);
+}
+
 void CookieJars::flush() {
     timer_.stop();
     for (auto& entry : jars_) {
@@ -135,9 +174,10 @@ void CookieJars::save(Jar& jar, bool byUser) {
     jar.dirty = false;
     if (jar.blocked) {
         if (byUser) {
-            emit problem("The cookie file " +
-                         QString::fromStdString(fileFor(jar.collectionKey, jar.envSlug).string()) +
-                         " cannot be read and was left alone; this change is not saved");
+            emit problem(
+                "The cookie file " +
+                QString::fromStdU16String(fileFor(jar.collectionKey, jar.envSlug).u16string()) +
+                " cannot be read and was left alone; this change is not saved");
         }
         return; // the file on disk is not ours to overwrite; the jar lives in memory
     }

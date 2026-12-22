@@ -50,9 +50,14 @@ void HistoryStore::add(core::HistoryEntry entry) {
         bool trimmed = false;
         if (!storage::appendHistory(dataDir, e, limits, error, &trimmed)) {
             // The store outlives its pool (the destructor waits), so `this` is valid here.
-            emit writeFailed(QString::fromStdString(error)); // queued: emitted off-thread
-        } else if (trimmed) {
-            emit fileTrimmed(); // the file lost its oldest entries: read it again
+            if (!writeFailing_.exchange(true)) {
+                emit writeFailed(QString::fromStdString(error)); // queued: emitted off-thread
+            }
+        } else {
+            writeFailing_ = false;
+            if (trimmed) {
+                emit fileTrimmed(); // the file lost its oldest entries: read it again
+            }
         }
     });
     emit entryAdded();

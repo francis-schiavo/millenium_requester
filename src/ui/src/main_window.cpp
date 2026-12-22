@@ -145,6 +145,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
         refreshEnvironmentUi();
         statusMessage_->setText(editor != nullptr ? editor->statusText() : "Ready");
     });
+    connect(tree_, &QTreeWidget::currentItemChanged, this, [this] { refreshEnvironmentUi(); });
     connect(wiring_.get(), &CollectionWiring::sessionsChanged, this, [this] {
         saveCollections();
         refreshEnvironmentUi();
@@ -165,6 +166,9 @@ MainWindow::~MainWindow() {
     cookieJars_->disconnect(this);
     history_->flush();
     history_->disconnect(this);
+    // The dock reads from the store, which was created first and so would be deleted first.
+    delete historyDock_;
+    historyDock_ = nullptr;
 }
 
 CollectionSession* MainWindow::openCollection(const QString& dir) {

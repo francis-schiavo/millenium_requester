@@ -287,3 +287,41 @@ TEST_F(VariableHighlight, TooltipIsPlainTextAndShortened) {
     EXPECT_TRUE(shown.contains("&lt;b&gt;x&lt;/b&gt;")) << shown.toStdString();
     EXPECT_FALSE(shown.contains("<b>"));
 }
+
+TEST_F(VariableHighlight, TooltipCutsAtCharactersAndBareCarriageReturns) {
+    std::string emoji;
+    for (int i = 0; i < 250; ++i) {
+        emoji += "\xF0\x9F\x98\x80"; // U+1F600, a surrogate pair in UTF-16
+    }
+    ASSERT_TRUE(session->updateCollectionVariables(
+        {var("e", emoji), var("cr", "first\rsecond"), var("crlf", "a\r\nb")}));
+    const mr::ui::VariableLookup lookup = [this](std::string_view name) {
+        return core::describeVariable(name, session->collection(), nullptr, session->localState(),
+                                      {});
+    };
+    QString expected;
+    for (int i = 0; i < 200; ++i) {
+        expected += QString::fromUcs4(U"\U0001F600");
+    }
+    EXPECT_EQ(mr::ui::variableTooltip("{{e}}", 0, lookup),
+              "e = " + expected + QString::fromUtf8("\u2026") + " (Collection)");
+    EXPECT_EQ(mr::ui::variableTooltip("{{cr}}", 0, lookup),
+              QString::fromUtf8("cr = first\u2026 (Collection)"));
+    EXPECT_EQ(mr::ui::variableTooltip("{{crlf}}", 0, lookup),
+              QString::fromUtf8("crlf = a\u2026 (Collection)"));
+}
+
+TEST_F(VariableHighlight, SecretWithoutValueFallsBackToLowerScopeInTooltip) {
+    ASSERT_TRUE(session->updateCollectionVariables({var("token", "from-collection")}));
+    const auto slug = session->addEnvironment("Dev");
+    ASSERT_TRUE(slug.has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables(*slug, {var("token", "", true)}));
+    ASSERT_TRUE(session->setActiveEnvironment(*slug));
+    urlEdit->setText("{{token}}");
+    ASSERT_EQ(urlHighlighter->spans().size(), 1U);
+    EXPECT_TRUE(urlHighlighter->spans()[0].resolved);
+    urlEdit->setCursorPosition(2);
+    const QString tip = hoverTip(urlEdit, cursorRectOf(urlEdit).center());
+    EXPECT_TRUE(tip.contains("token = from-collection (Collection)")) << tip.toStdString();
+    EXPECT_FALSE(tip.contains("no value"));
+}

@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QString>
 #include <QThreadPool>
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <vector>
@@ -87,6 +88,9 @@ class HistoryStore : public QObject {
     std::vector<core::HistoryEntry> entries_;
     bool loaded_ = false;
     bool loading_ = false;
+    /// The last write failed and was reported; cleared by the next write that succeeds, so a
+    /// disk that stays full is reported once, not at every request. Touched by the writer thread.
+    std::atomic<bool> writeFailing_{false};
     /// The unreadable-lines message was shown already.
     bool reported_ = false;
     /// The file was trimmed while a read was under way: read once more.

@@ -477,3 +477,53 @@ TEST(GlobalsDialogTest, ManageEnvironmentsOpensTheEditor) {
     manage->trigger();
     EXPECT_NE(window.findChild<EnvironmentEditor*>("environmentEditor"), nullptr);
 }
+
+TEST(GlobalsDialogTest, ManageEnvironmentsWorksWithoutACollectionTab) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                           .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/s.ini", QSettings::IniFormat);
+    mr::ui::MainWindow window(paths, &settings);
+    window.show();
+    auto* manage = window.findChild<QAction*>("manageEnvironmentsAction");
+    ASSERT_NE(manage, nullptr);
+    EXPECT_FALSE(manage->isEnabled());
+    CollectionSession* session = window.createCollection(tmp.path() + "/c", "C");
+    ASSERT_NE(session, nullptr);
+    // No request of the collection is open: the only open collection is the target.
+    ASSERT_TRUE(waitFor([&] { return manage->isEnabled(); }, [] { return QString("disabled"); }));
+    manage->trigger();
+    auto* editor = window.findChild<EnvironmentEditor*>("environmentEditor");
+    ASSERT_NE(editor, nullptr);
+    ASSERT_TRUE(editor->addEnvironment("Staging"));
+    ASSERT_EQ(session->collection().environments.size(), 1U);
+    EXPECT_EQ(session->collection().environments[0].slug, "staging");
+}
+
+TEST_F(EnvironmentEditorTest, DeletedOnDiskWithEditedDraftReportsDiscard) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->addEnvironment("Prod").has_value());
+    openEditor("dev");
+    setCell(0, VariableTable::Name, "host");
+    setCell(0, VariableTable::Stored, "edited");
+    // Deleted from outside the editor (the session does it as a reload from disk would).
+    ASSERT_TRUE(session->removeEnvironment("dev"));
+    auto* error = editor->findChild<QLabel*>("editorError");
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->text(), "Dev was deleted on disk; your unsaved edits to it were discarded");
+}
+
+TEST_F(EnvironmentEditorTest, DeletedOnDiskWithoutEditsIsSilentAndOwnDeleteToo) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->addEnvironment("Prod").has_value());
+    openEditor("dev");
+    ASSERT_TRUE(session->removeEnvironment("dev"));
+    auto* error = editor->findChild<QLabel*>("editorError");
+    ASSERT_NE(error, nullptr);
+    EXPECT_TRUE(error->text().isEmpty());
+    select("prod");
+    setCell(0, VariableTable::Name, "x");
+    ASSERT_TRUE(editor->deleteSelected()); // the editor's own delete drops its edits quietly
+    EXPECT_TRUE(error->text().isEmpty()) << error->text().toStdString();
+}

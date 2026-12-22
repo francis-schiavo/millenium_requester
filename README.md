@@ -29,7 +29,11 @@ The app makes no network calls except your own requests.
   current value (this machine only, in `*.local.yaml`); secret variables have no stored value and
   are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E` opens the
   editor); unresolved names are red in the URL and body, resolved ones navy, with the value in the
-  tooltip. Sending never changes a tracked file.
+  tooltip. A secret without a value on this machine uses the value of a lower scope (collection or
+  globals) if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
+  of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
+  one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
+  neither current or secret values nor cookies.
 - **Cookies:** one jar per collection and environment (scratch tabs share one), kept between runs;
   Tools › Cookies… shows and clears it.
 - **History:** View › History lists the last 500 sent requests with their responses;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
@@ -28,9 +29,18 @@ std::string pathText(const fs::path& p) {
     return {u8.begin(), u8.end()};
 }
 
-constexpr int kLastBodyKind = static_cast<int>(core::BodyKind::File);
-constexpr int kLastAuthKind = static_cast<int>(core::AuthKind::ApiKey);
-constexpr int kLastProxyMode = static_cast<int>(core::ProxyMode::Manual);
+// The names are those of the YAML request format; the enumerators are in declaration order, so
+// the position in each list is also the integer older versions wrote.
+constexpr std::array<const char*, 6> kBodyKinds = {"none", "json",      "raw",
+                                                   "form", "multipart", "file"};
+constexpr std::array<const char*, 5> kAuthKinds = {"inherit", "none", "basic", "bearer", "apikey"};
+constexpr std::array<const char*, 3> kProxyModes = {"system", "none", "manual"};
+constexpr std::array<const char*, 2> kApiKeyIn = {"header", "query"};
+
+template <std::size_t N>
+const char* nameOf(const std::array<const char*, N>& names, std::uint8_t value) {
+    return value < N ? names[value] : names[0];
+}
 
 json headersToJson(const std::vector<core::Header>& headers) {
     json list = json::array();
@@ -62,26 +72,26 @@ json requestToJson(const core::Request& r) {
     put("clientKey", r.options.clientKey);
     put("clientKeyPassphrase", r.options.clientKeyPassphrase);
     if (r.options.proxy) {
-        options["proxy"] = static_cast<int>(*r.options.proxy);
+        options["proxy"] = nameOf(kProxyModes, static_cast<std::uint8_t>(*r.options.proxy));
     }
     put("proxyUrl", r.options.proxyUrl);
     return {{"method", r.method},
             {"url", r.url},
             {"headers", headersToJson(r.headers)},
             {"body",
-             {{"kind", static_cast<int>(r.body.kind)},
+             {{"kind", nameOf(kBodyKinds, static_cast<std::uint8_t>(r.body.kind))},
               {"text", r.body.text},
               {"contentType", r.body.contentType},
               {"fields", fields},
               {"filePath", r.body.filePath}}},
             {"auth",
-             {{"kind", static_cast<int>(r.auth.kind)},
+             {{"kind", nameOf(kAuthKinds, static_cast<std::uint8_t>(r.auth.kind))},
               {"username", r.auth.username},
               {"password", r.auth.password},
               {"token", r.auth.token},
               {"keyName", r.auth.keyName},
               {"keyValue", r.auth.keyValue},
-              {"in", static_cast<int>(r.auth.in)}}},
+              {"in", nameOf(kApiKeyIn, static_cast<std::uint8_t>(r.auth.in))}}},
             {"options", options}};
 }
 
@@ -126,9 +136,28 @@ std::int64_t integer(const json& o, const char* key) {
     return it != o.end() && it->is_number_integer() ? it->get<std::int64_t>() : 0;
 }
 
-int boundedInt(const json& o, const char* key, int last) {
-    const std::int64_t v = integer(o, key);
-    return v < 0 || v > last ? 0 : static_cast<int>(v);
+/// The position of `key`'s value in `names`: read from its name, or from the integer older
+/// versions wrote; 0 (the first name) when it is missing, unknown or out of range.
+template <std::size_t N>
+std::uint8_t choice(const json& o, const char* key, const std::array<const char*, N>& names) {
+    const auto it = o.find(key);
+    if (it == o.end()) {
+        return 0;
+    }
+    if (it->is_string()) {
+        const auto name = it->get<std::string>();
+        for (std::size_t i = 0; i < N; ++i) {
+            if (name == names[i]) {
+                return static_cast<std::uint8_t>(i);
+            }
+        }
+    } else if (it->is_number_integer()) {
+        const auto v = it->get<std::int64_t>();
+        if (v >= 0 && v < static_cast<std::int64_t>(N)) {
+            return static_cast<std::uint8_t>(v);
+        }
+    }
+    return 0;
 }
 
 std::vector<core::Header> headersFromJson(const json& o, const char* key) {
@@ -151,7 +180,7 @@ core::Request requestFromJson(const json& o) {
     r.url = text(o, "url");
     r.headers = headersFromJson(o, "headers");
     if (const auto b = o.find("body"); b != o.end() && b->is_object()) {
-        r.body.kind = static_cast<core::BodyKind>(boundedInt(*b, "kind", kLastBodyKind));
+        r.body.kind = static_cast<core::BodyKind>(choice(*b, "kind", kBodyKinds));
         r.body.text = text(*b, "text");
         r.body.contentType = text(*b, "contentType");
         r.body.filePath = text(*b, "filePath");
@@ -166,13 +195,14 @@ core::Request requestFromJson(const json& o) {
         }
     }
     if (const auto a = o.find("auth"); a != o.end() && a->is_object()) {
-        r.auth.kind = static_cast<core::AuthKind>(boundedInt(*a, "kind", kLastAuthKind));
+        r.auth.kind = static_cast<core::AuthKind>(choice(*a, "kind", kAuthKinds));
         r.auth.username = text(*a, "username");
         r.auth.password = text(*a, "password");
         r.auth.token = text(*a, "token");
         r.auth.keyName = text(*a, "keyName");
         r.auth.keyValue = text(*a, "keyValue");
-        r.auth.in = boundedInt(*a, "in", 1) == 1 ? core::ApiKeyIn::Query : core::ApiKeyIn::Header;
+        r.auth.in =
+            choice(*a, "in", kApiKeyIn) == 1 ? core::ApiKeyIn::Query : core::ApiKeyIn::Header;
     }
     if (const auto p = o.find("options"); p != o.end() && p->is_object()) {
         const auto str = [&p](const char* key) -> std::optional<std::string> {
@@ -192,7 +222,7 @@ core::Request requestFromJson(const json& o) {
             r.options.timeoutMs = it->get<int>();
         }
         if (p->contains("proxy")) {
-            r.options.proxy = static_cast<core::ProxyMode>(boundedInt(*p, "proxy", kLastProxyMode));
+            r.options.proxy = static_cast<core::ProxyMode>(choice(*p, "proxy", kProxyModes));
         }
         r.options.clientCert = str("clientCert");
         r.options.clientKey = str("clientKey");

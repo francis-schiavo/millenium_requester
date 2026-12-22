@@ -171,6 +171,13 @@ void EnvironmentEditor::refresh() {
     // draft.
     std::map<std::string, Draft> next;
     QStringList discarded;
+    QStringList deleted;
+    for (const auto& [key, draft] : drafts_) {
+        if (!ownChange_ && std::ranges::find(all, key) == all.end() &&
+            (draft.variables != draft.baseVariables || draft.current != draft.baseCurrent)) {
+            deleted << shownNames_.value(QString::fromStdString(key), QString::fromStdString(key));
+        }
+    }
     for (const std::string& key : all) {
         Draft fresh = sessionDraft(key);
         const auto old = drafts_.find(key);
@@ -194,6 +201,7 @@ void EnvironmentEditor::refresh() {
     {
         const QSignalBlocker blocker(list_);
         list_->clear();
+        shownNames_.clear();
         auto* collectionItem = new QListWidgetItem("Collection variables");
         collectionItem->setData(Qt::UserRole, QString());
         list_->addItem(collectionItem);
@@ -201,6 +209,7 @@ void EnvironmentEditor::refresh() {
             auto* item = new QListWidgetItem(QString::fromStdString(env.name));
             item->setData(Qt::UserRole, QString::fromStdString(env.slug));
             list_->addItem(item);
+            shownNames_.insert(QString::fromStdString(env.slug), QString::fromStdString(env.name));
         }
         const int row = static_cast<int>(std::ranges::find(all, shown_) - all.begin());
         list_->setCurrentRow(row);
@@ -208,9 +217,17 @@ void EnvironmentEditor::refresh() {
     showDraft();
     refreshing_ = false;
     updateButtons();
+    QStringList messages;
+    if (!deleted.isEmpty()) {
+        messages << deleted.join(", ") +
+                        " was deleted on disk; your unsaved edits to it were discarded";
+    }
     if (!discarded.isEmpty()) {
-        setError(discarded.join(", ") +
-                 " changed on disk; your unsaved edits to it were discarded");
+        messages << discarded.join(", ") +
+                        " changed on disk; your unsaved edits to it were discarded";
+    }
+    if (!messages.isEmpty()) {
+        setError(messages.join("\n"));
     }
 }
 
@@ -283,17 +300,18 @@ bool EnvironmentEditor::applyList(const std::string& key, const Draft& draft) {
             return false;
         }
     }
-    for (const auto& entry : draft.baseCurrent) {
-        const core::LocalValues* now = have();
-        if (!draft.current.contains(entry.first) && now != nullptr && now->contains(entry.first) &&
-            !session_->setCurrentValue(env, entry.first, std::nullopt)) {
-            return false;
-        }
-    }
+    // Values are set first and cleared last: a failure in between loses no value.
     if (draft.variables != draft.baseVariables) {
         const bool ok = key.empty() ? session_->updateCollectionVariables(draft.variables)
                                     : session_->updateEnvironmentVariables(key, draft.variables);
         if (!ok) {
+            return false;
+        }
+    }
+    for (const auto& entry : draft.baseCurrent) {
+        const core::LocalValues* now = have();
+        if (!draft.current.contains(entry.first) && now != nullptr && now->contains(entry.first) &&
+            !session_->setCurrentValue(env, entry.first, std::nullopt)) {
             return false;
         }
     }
@@ -373,7 +391,10 @@ bool EnvironmentEditor::renameSelected(const QString& name) {
     commitShown();
     const std::string oldSlug = shown_;
     const Draft kept = drafts_[oldSlug];
-    if (!session_->renameEnvironment(oldSlug, name.toStdString())) {
+    ownChange_ = true;
+    const bool renamed = session_->renameEnvironment(oldSlug, name.toStdString());
+    ownChange_ = false;
+    if (!renamed) {
         setError("Could not rename the environment");
         return false;
     }
@@ -412,7 +433,11 @@ bool EnvironmentEditor::deleteSelected() {
     }
     commitShown();
     // A copy: the session's signal makes `shown_` change while it is still working.
-    if (const std::string slug = shown_; !session_->removeEnvironment(slug)) {
+    const std::string slug = shown_;
+    ownChange_ = true;
+    const bool removed = session_->removeEnvironment(slug);
+    ownChange_ = false;
+    if (!removed) {
         setError("Could not delete the environment");
         return false;
     }
