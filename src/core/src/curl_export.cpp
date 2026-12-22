@@ -69,13 +69,10 @@ std::string seconds(int milliseconds) {
     return out;
 }
 
-/// curl's --form value syntax wraps a path in double quotes when it holds `;`, `,` or `"`.
-std::string formPath(const std::string& path) {
-    if (path.find_first_of(";,\"") == std::string::npos) {
-        return path;
-    }
+/// Wraps text in double quotes, escaping `\` and `"` (curl --form quoting).
+std::string doubleQuoted(const std::string& text) {
     std::string out = "\"";
-    for (const char c : path) {
+    for (const char c : text) {
         if (c == '"' || c == '\\') {
             out += '\\';
         }
@@ -84,40 +81,94 @@ std::string formPath(const std::string& path) {
     return out + '"';
 }
 
-void addMultipart(const FormField& field, std::vector<std::string>& lines) {
-    if (field.isFile) {
-        std::string spec = field.name + "=@" + formPath(field.value);
-        if (!field.contentType.empty()) {
-            spec += ";type=" + field.contentType;
+/// curl's --form value syntax wraps a path in double quotes when it holds `;`, `,` or `"`.
+std::string formPath(const std::string& path) {
+    return path.find_first_of(";,\"") == std::string::npos ? path : doubleQuoted(path);
+}
+
+/// `;type=...` suffix; a type holding `;` or `,` must be double-quoted for curl.
+std::string formType(const std::string& type) {
+    if (type.empty()) {
+        return {};
+    }
+    return ";type=" + (type.find_first_of(";,") == std::string::npos ? type : doubleQuoted(type));
+}
+
+/// curl splits `--form` at the first `=` and has no name quoting, so the characters it
+/// cannot carry in a name are percent-encoded (curl itself sends `"` as `%22`).
+std::string formName(const std::string& name) {
+    std::string out;
+    for (const char c : name) {
+        if (c == '=' || c == '"' || c == ';' || c == ':') {
+            constexpr std::string_view kHex = "0123456789ABCDEF";
+            out += '%';
+            out += kHex[static_cast<unsigned char>(c) >> 4U];
+            out += kHex[static_cast<unsigned char>(c) & 0xFU];
+        } else {
+            out += c;
         }
-        lines.push_back("--form " + quote(spec));
+    }
+    return out;
+}
+
+void addMultipart(const FormField& field, std::vector<std::string>& lines) {
+    const auto name = formName(field.name);
+    if (field.isFile) {
+        lines.push_back("--form " +
+                        quote(name + "=@" + formPath(field.value) + formType(field.contentType)));
         return;
     }
     const bool special = field.value.starts_with('@') || field.value.starts_with('<') ||
                          field.value.find_first_of(";\"") != std::string::npos;
-    std::string spec = field.name + '=' + field.value;
-    if (!field.contentType.empty()) {
-        spec += ";type=" + field.contentType;
+    if (!special) {
+        lines.push_back("--form " + quote(name + '=' + field.value + formType(field.contentType)));
+    } else if (field.contentType.empty()) {
+        lines.push_back("--form-string " + quote(name + '=' + field.value));
+    } else {
+        // A double-quoted value is always text for curl, never a file (`@`) or a file's content
+        // (`<`).
+        lines.push_back("--form " + quote(name + '=' + doubleQuoted(field.value) +
+                                          formType(field.contentType)));
     }
-    lines.push_back((special && field.contentType.empty() ? "--form-string " : "--form ") +
-                    quote(spec));
+}
+
+bool sendsBody(const Body& body) {
+    switch (body.kind) {
+    case BodyKind::Json:
+    case BodyKind::Raw:
+    case BodyKind::File:
+        return true;
+    case BodyKind::Form:
+    case BodyKind::Multipart:
+        return std::ranges::any_of(body.fields, [](const FormField& f) { return f.enabled; });
+    case BodyKind::None:
+        break;
+    }
+    return false;
 }
 
 } // namespace
 
 std::string toCurl(const Request& resolved) {
     const auto& body = resolved.body;
-    const bool hasBody = body.kind != BodyKind::None;
-    std::vector<std::string> lines{"curl " + quote(resolved.url)};
+    const bool hasBody = sendsBody(body);
+    std::vector<std::string> lines{(resolved.url.starts_with('-') ? "curl --url " : "curl ") +
+                                   quote(resolved.url)};
+    lines.emplace_back("--globoff");
 
     const bool implied =
         (resolved.method == "GET" && !hasBody) || (resolved.method == "POST" && hasBody);
-    if (!implied) {
+    if (resolved.method == "HEAD" && !hasBody) {
+        lines.emplace_back("--head");
+    } else if (!implied) {
         lines.push_back("--request " + quote(resolved.method));
     }
     for (const auto& header : resolved.headers) {
         if (header.enabled) {
-            lines.push_back("--header " + quote(header.name + ": " + header.value));
+            // curl sends a header with an empty value only as `Name;`.
+            lines.push_back("--header " + quote(header.value.empty()
+                                                    ? header.name + ';'
+                                                    : header.name + ": " + header.value));
         }
     }
     if (const auto type = defaultContentType(body); !type.empty() && !hasContentType(resolved)) {

@@ -24,6 +24,36 @@ std::vector<std::string> splitNul(const std::string& text) {
     return parts;
 }
 
+/// Runs `command` through /bin/sh with `curl` replaced by `printf '%s\0'` and returns the
+/// arguments curl would receive. False when not on Linux.
+bool shArguments(const std::string& command, std::vector<std::string>& args) {
+#ifndef __linux__
+    (void)command;
+    (void)args;
+    return false;
+#else
+    const std::string script = "printf '%s\\0'" + command.substr(4);
+    std::string escaped;
+    for (const char c : script) {
+        escaped += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    }
+    const std::string full = "/bin/sh -c '" + escaped + "'";
+    std::string output;
+    FILE* pipe = popen(full.c_str(), "r");
+    if (pipe == nullptr) {
+        return false;
+    }
+    std::array<char, 256> buffer{};
+    std::size_t n = 0;
+    while ((n = fread(buffer.data(), 1, buffer.size(), pipe)) > 0) {
+        output.append(buffer.data(), n);
+    }
+    pclose(pipe);
+    args = splitNul(output);
+    return true;
+#endif
+}
+
 Request quotingRequest() {
     Request r;
     r.method = "POST";
@@ -40,37 +70,22 @@ Request quotingRequest() {
 TEST(CurlExport, CurlCommandQuotesForPosixShells) {
     const auto command = toCurl(quotingRequest());
     EXPECT_EQ(command, "curl 'http://h/a'\\''b?x=$HOME' \\\n"
+                       "--globoff \\\n"
                        "--header 'X: it'\\''s \"q\"\nnext' \\\n"
                        "--header 'Content-Type: text/plain' \\\n"
                        "--data-raw 'line1\nline2 \\ é'");
     EXPECT_NE(command.back(), '\n');
 
-#ifndef __linux__
-    GTEST_SKIP() << "needs /bin/sh";
-#else
-    const std::string script = "printf '%s\\0'" + command.substr(4);
-    const std::string full = "/bin/sh -c '" + [&] {
-        std::string escaped;
-        for (const char c : script) {
-            escaped += c == '\'' ? std::string("'\\''") : std::string(1, c);
-        }
-        return escaped;
-    }() + "'";
-    std::string output;
-    FILE* pipe = popen(full.c_str(), "r");
-    ASSERT_NE(pipe, nullptr);
-    std::array<char, 256> buffer{};
-    std::size_t n = 0;
-    while ((n = fread(buffer.data(), 1, buffer.size(), pipe)) > 0) {
-        output.append(buffer.data(), n);
+    std::vector<std::string> args;
+    if (!shArguments(command, args)) {
+        GTEST_SKIP() << "needs /bin/sh";
     }
-    ASSERT_EQ(pclose(pipe), 0);
     const std::vector<std::string> expected{
-        "http://h/a'b?x=$HOME",     "--header",   "X: it's \"q\"\nnext", "--header",
-        "Content-Type: text/plain", "--data-raw", "line1\nline2 \\ é"};
+        "http://h/a'b?x=$HOME", "--globoff",        "--header",
+        "X: it's \"q\"\nnext",  "--header",         "Content-Type: text/plain",
+        "--data-raw",           "line1\nline2 \\ é"};
     // "--request" is implied for POST with a body, so the arguments are exactly these.
-    EXPECT_EQ(splitNul(output), expected);
-#endif
+    EXPECT_EQ(args, expected);
 }
 
 TEST(CurlExport, CurlCommandPerBodyKind) {
@@ -80,6 +95,7 @@ TEST(CurlExport, CurlCommandPerBodyKind) {
     json.body.kind = BodyKind::Json;
     json.body.text = R"({"a":1})";
     EXPECT_EQ(toCurl(json), "curl 'http://h/j' \\\n"
+                            "--globoff \\\n"
                             "--request 'PUT' \\\n"
                             "--header 'Content-Type: application/json' \\\n"
                             "--data-raw '{\"a\":1}'");
@@ -90,6 +106,7 @@ TEST(CurlExport, CurlCommandPerBodyKind) {
     form.body.kind = BodyKind::Form;
     form.body.fields = {{"a b", "x&y", true, false, ""}, {"off", "1", false, false, ""}};
     EXPECT_EQ(toCurl(form), "curl 'http://h/f' \\\n"
+                            "--globoff \\\n"
                             "--data-urlencode 'a%20b=x&y'");
 
     Request multi;
@@ -100,6 +117,7 @@ TEST(CurlExport, CurlCommandPerBodyKind) {
                          {"up", "/tmp/a b.png", true, true, "image/png"},
                          {"raw", "@literal", true, false, ""}};
     EXPECT_EQ(toCurl(multi), "curl 'http://h/m' \\\n"
+                             "--globoff \\\n"
                              "--form 'note=hi' \\\n"
                              "--form 'up=@/tmp/a b.png;type=image/png' \\\n"
                              "--form-string 'raw=@literal'");
@@ -110,6 +128,7 @@ TEST(CurlExport, CurlCommandPerBodyKind) {
     file.body.kind = BodyKind::File;
     file.body.filePath = "/tmp/data.bin";
     EXPECT_EQ(toCurl(file), "curl 'http://h/b' \\\n"
+                            "--globoff \\\n"
                             "--header 'Content-Type: application/octet-stream' \\\n"
                             "--data-binary '@/tmp/data.bin'");
 }
@@ -117,12 +136,13 @@ TEST(CurlExport, CurlCommandPerBodyKind) {
 TEST(CurlExport, MethodAndOptions) {
     Request r;
     r.url = "http://h/";
-    EXPECT_EQ(toCurl(r), "curl 'http://h/'");
+    EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n--globoff");
     r.method = "DELETE";
     r.options.followRedirects = true;
     r.options.verifyTls = false;
     r.options.timeoutMs = 1500;
     EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n"
+                         "--globoff \\\n"
                          "--request 'DELETE' \\\n"
                          "--location \\\n"
                          "--insecure \\\n"
@@ -141,6 +161,7 @@ TEST(CurlExport, UserContentTypeHeaderIsNotDuplicated) {
     r.body.kind = BodyKind::Json;
     r.body.text = "{}";
     EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n"
+                         "--globoff \\\n"
                          "--header 'content-type: application/vnd.x+json' \\\n"
                          "--data-raw '{}'");
 }
@@ -171,4 +192,66 @@ TEST(CurlExport, ResolveRequestCoversNewFields) {
     EXPECT_EQ(out.auth.keyValue, "VAL");
     EXPECT_EQ(*out.options.proxyUrl, "http://VAL:8080");
     EXPECT_TRUE(unresolved.empty());
+}
+
+TEST(CurlExport, SpecialMultipartTextWithTypeIsQuotedAsText) {
+    Request r;
+    r.method = "POST";
+    r.url = "http://h/m";
+    r.body.kind = BodyKind::Multipart;
+    r.body.fields = {{"a", "@secret;x\"y", true, false, "text/plain"},
+                     {"b", "plain", true, false, "text/plain; charset=utf-8"},
+                     {"f", "/tmp/x.txt", true, true, "text/a,b"}};
+    const auto command = toCurl(r);
+    EXPECT_EQ(command, "curl 'http://h/m' \\\n"
+                       "--globoff \\\n"
+                       "--form 'a=\"@secret;x\\\"y\";type=text/plain' \\\n"
+                       "--form 'b=plain;type=\"text/plain; charset=utf-8\"' \\\n"
+                       "--form 'f=@/tmp/x.txt;type=\"text/a,b\"'");
+    std::vector<std::string> args;
+    if (shArguments(command, args)) {
+        ASSERT_EQ(args.size(), 8U);
+        EXPECT_EQ(args[3], "a=\"@secret;x\\\"y\";type=text/plain");
+    }
+}
+
+TEST(CurlExport, GlobbingIsOffAndUnusualUrlsAreSafe) {
+    Request r;
+    r.url = "http://h/{a,b}/[1-2]";
+    auto command = toCurl(r);
+    EXPECT_EQ(command, "curl 'http://h/{a,b}/[1-2]' \\\n--globoff");
+    std::vector<std::string> args;
+    if (shArguments(command, args)) {
+        EXPECT_EQ(args, (std::vector<std::string>{"http://h/{a,b}/[1-2]", "--globoff"}));
+    }
+    r.url = "-evil";
+    EXPECT_EQ(toCurl(r), "curl --url '-evil' \\\n--globoff");
+}
+
+TEST(CurlExport, MethodEdgeCases) {
+    Request r;
+    r.url = "http://h/";
+    r.method = "POST";
+    r.body.kind = BodyKind::Form;
+    r.body.fields = {{"a", "1", false, false, ""}};
+    EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n--globoff \\\n--request 'POST'");
+    r.body = {};
+    r.method = "HEAD";
+    EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n--globoff \\\n--head");
+}
+
+TEST(CurlExport, EmptyHeaderValueUsesSemicolonSyntax) {
+    Request r;
+    r.url = "http://h/";
+    r.headers = {{"X-Empty", "", true}};
+    EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n--globoff \\\n--header 'X-Empty;'");
+}
+
+TEST(CurlExport, MultipartNamesWithSyntaxCharactersArePercentEncoded) {
+    Request r;
+    r.method = "POST";
+    r.url = "http://h/";
+    r.body.kind = BodyKind::Multipart;
+    r.body.fields = {{"a=b;c:\"d", "v", true, false, ""}};
+    EXPECT_EQ(toCurl(r), "curl 'http://h/' \\\n--globoff \\\n--form 'a%3Db%3Bc%3A%22d=v'");
 }
