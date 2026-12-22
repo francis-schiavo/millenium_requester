@@ -96,9 +96,9 @@ class CollectionSession : public QObject {
 
     /// Sets the auth and the option defaults of the folder at `path` (not the root: see
     /// `updateCollectionSettings`). Takes in changes on disk first, then saves at once and emits
-    /// `structureChanged` so inherited values shown elsewhere refresh. False if there is no such
-    /// folder or the save failed (the settings then stay in the model and are retried like any
-    /// edit).
+    /// `structureChanged` so inherited values shown elsewhere refresh. Unchanged settings write
+    /// nothing. False if there is no such folder or the save failed (after `problem`): the model
+    /// then keeps the old settings, so nothing unsaved is ever used for sending.
     bool updateFolderSettings(const core::ItemPath& path, const core::Auth& auth,
                               const core::Options& defaults);
     /// The same for the collection itself (`collection.yaml`).

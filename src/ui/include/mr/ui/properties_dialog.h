@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/model.h"
 
 #include <QDialog>
 #include <QPointer>
@@ -35,6 +36,8 @@ class PropertiesDialog : public QDialog {
   private:
     QPointer<CollectionSession> session_;
     core::ItemPath path_;
+    core::Auth storedAuth_;
+    core::Auth shownAuth_;
     AuthEditor* auth_;
     OptionsEditor* options_;
 };

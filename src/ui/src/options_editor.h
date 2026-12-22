@@ -9,6 +9,7 @@
 #include <QWidget>
 #include <array>
 #include <functional>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -58,6 +59,10 @@ class OptionsEditor : public QWidget {
     enum Index : std::uint8_t { kRedirects, kTimeout, kTls, kCert, kProxy, kGroupCount };
 
     void showValues(const core::Options& values);
+    void applyOptions(const core::Options& value);
+    [[nodiscard]] core::Options groupOptions(Index group) const;
+    static bool groupIsSet(const core::Options& options, Index group);
+    static void copyGroup(core::Options& to, const core::Options& from, Index group);
     void refreshEnabled();
     void refreshSources();
     void browse(QLineEdit* target, const QString& title);
@@ -74,6 +79,11 @@ class OptionsEditor : public QWidget {
     QLineEdit* proxyUrl_;
     InheritedSettings inherited_;
     bool loading_ = false;
+    bool proxyModeTouched_ = false;
+    /// The own options as last shown: which fields were set (even empty) decides what is written.
+    core::Options own_;
+    /// What the user had typed in a group while its "Use default" box is ticked.
+    std::array<std::optional<core::Options>, kGroupCount> held_;
 };
 
 } // namespace mr::ui

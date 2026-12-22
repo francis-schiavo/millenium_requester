@@ -1,6 +1,7 @@
 #include "body_tab.h"
 #include "field_table.h"
 #include "inherit_info.h"
+#include "mr/core/inherit.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/main_window.h"
@@ -10,7 +11,9 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -20,6 +23,7 @@
 #include <QTest>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <limits>
 #include <mutex>
 #include <qt_wait.h>
 #include <test_server.h>
@@ -401,4 +405,147 @@ TEST_F(AuthWindow, SendAfterRenamingTheFolderStillUsesInheritedAuth) {
     ASSERT_TRUE(session->updateFolderSettings(*renamed, bearer("folder"), {}));
     ASSERT_TRUE(sendAndWait(editor));
     EXPECT_EQ(seenAuth(), "Bearer folder");
+}
+
+TEST_F(AuthWindow, FailedSettingsSaveLeavesModelUnchanged) {
+    ASSERT_TRUE(session->updateFolderSettings({"pets"}, bearer("old"), {}));
+    QSignalSpy problems(session, &CollectionSession::problem);
+    // Without collection.yaml the session refuses to write anything.
+    std::filesystem::remove(std::filesystem::path((dir + "/collection.yaml").toStdU16String()));
+    core::Options timeout;
+    timeout.timeoutMs = 9;
+    EXPECT_FALSE(session->updateFolderSettings({"pets"}, bearer("new"), timeout));
+    EXPECT_EQ(core::findFolder(session->collection(), {"pets"})->auth, bearer("old"));
+    EXPECT_EQ(core::findFolder(session->collection(), {"pets"})->defaults, core::Options{});
+    EXPECT_FALSE(session->updateCollectionSettings(bearer("new"), timeout));
+    EXPECT_EQ(session->collection().auth, core::noAuth());
+    EXPECT_EQ(session->collection().defaults, core::Options{});
+    EXPECT_FALSE(session->hasPendingSave());
+    EXPECT_GE(problems.count(), 1);
+    // Nothing unsaved is used for sending.
+    EXPECT_EQ(core::effectiveAuth(session->collection(), request), bearer("old"));
+}
+
+TEST_F(AuthWindow, ExternalCollectionAuthEditIsMerged) {
+    RequestEditor* editor = open();
+    ASSERT_NE(editor, nullptr);
+    FIND(line, QLabel, *editor, "authInheritLine");
+    QSignalSpy edited(editor, &RequestEditor::edited);
+    const QString path = dir + "/collection.yaml";
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::Append));
+    file.write("auth:\n  kind: bearer\n  token: external\n");
+    file.close();
+    ASSERT_TRUE(waitFor([&] { return line->text() == "Using Bearer token from Petstore"; },
+                        [&] { return line->text(); }));
+    EXPECT_EQ(session->collection().auth, bearer("external"));
+    EXPECT_EQ(edited.count(), 0);
+}
+
+TEST_F(AuthWindow, NoOpPropertiesSaveDoesNotRewrite) {
+    // A hand-edited collection with auth "inherit" shows as "No auth" and stays as it is.
+    QFile file(dir + "/collection.yaml");
+    ASSERT_TRUE(file.open(QIODevice::Append));
+    file.write("auth:\n  kind: inherit\n");
+    file.close();
+    ASSERT_TRUE(waitFor([&] { return session->collection().auth.kind == core::AuthKind::Inherit; },
+                        [] { return QString("not reloaded"); }));
+    const QStringList files = {dir + "/collection.yaml", dir + "/pets/folder.yaml"};
+    QList<QByteArray> bytes;
+    QList<QDateTime> times;
+    for (const QString& path : files) {
+        QFile f(path);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        bytes << f.readAll();
+        times << QFileInfo(path).lastModified();
+    }
+    QTest::qWait(30);
+    QSignalSpy saved(session, &CollectionSession::saved);
+    for (const core::ItemPath& path : {core::ItemPath{}, core::ItemPath{"pets"}}) {
+        PropertiesDialog dialog(session, path);
+        EXPECT_TRUE(dialog.apply());
+    }
+    EXPECT_EQ(saved.count(), 0);
+    EXPECT_EQ(session->collection().auth.kind, core::AuthKind::Inherit);
+    for (int i = 0; i < files.size(); ++i) {
+        QFile f(files[i]);
+        ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+        EXPECT_EQ(f.readAll(), bytes[i]) << files[i].toStdString();
+        EXPECT_EQ(QFileInfo(files[i]).lastModified(), times[i]) << files[i].toStdString();
+    }
+}
+
+TEST_F(AuthWindow, CollectionOptionsShowBuiltInDefaultsNotThemselves) {
+    core::Options options;
+    options.timeoutMs = 9000;
+    ASSERT_TRUE(session->updateCollectionSettings(core::noAuth(), options));
+    PropertiesDialog dialog(session, {});
+    FIND(useDefault, QCheckBox, dialog, "optTimeoutDefault");
+    FIND(timeout, QSpinBox, dialog, "optTimeout");
+    FIND(source, QLabel, dialog, "optTimeoutSource");
+    EXPECT_FALSE(useDefault->isChecked());
+    EXPECT_EQ(timeout->value(), 9000);
+    EXPECT_EQ(source->text(), "(built-in default)");
+    useDefault->setChecked(true);
+    EXPECT_EQ(timeout->value(), 30000);
+    useDefault->setChecked(false);
+    EXPECT_EQ(timeout->value(), 9000); // what was typed comes back
+}
+
+TEST(AuthTab, SwitchingAuthKindAndBackKeepsTypedValues) {
+    RequestEditor editor;
+    editor.setItem(makeItem());
+    FIND(kind, QComboBox, editor, "authKind");
+    FIND(token, QLineEdit, editor, "authToken");
+    kind->setCurrentIndex(kind->findText("Bearer token"));
+    QTest::keyClicks(token, "abc");
+    kind->setCurrentIndex(kind->findText("Basic"));
+    EXPECT_TRUE(editor.item().request.auth.token.empty());
+    kind->setCurrentIndex(kind->findText("Bearer token"));
+    EXPECT_EQ(token->text(), "abc");
+    EXPECT_EQ(editor.item().request.auth, bearer("abc"));
+}
+
+TEST(OptionsTab, PartialOptionsRoundTrip) {
+    std::vector<core::Options> cases(7);
+    cases[0].clientKey = "k.pem";
+    cases[1].clientKeyPassphrase = "pw";
+    cases[2].clientCert = "";
+    cases[3].proxyUrl = "http://p:1";
+    cases[4].proxy = core::ProxyMode::System;
+    cases[4].proxyUrl = "http://p:1";
+    cases[5].timeoutMs = std::numeric_limits<int>::max();
+    cases[6].clientCert = "c.pem";
+    cases[6].clientKey = "";
+    for (const core::Options& options : cases) {
+        RequestEditor editor;
+        editor.setItem(makeItem({}, options));
+        EXPECT_EQ(editor.item().request.options, options);
+    }
+}
+
+TEST(OptionsTab, UseDefaultOnThenOffRestoresTypedValue) {
+    RequestEditor editor;
+    editor.setItem(makeItem());
+    InheritedSettings inherited;
+    inherited.options.timeoutMs = 5000;
+    inherited.options.clientCert = "inherited.pem";
+    editor.setInheritedSettings(inherited);
+    FIND(useDefault, QCheckBox, editor, "optTimeoutDefault");
+    FIND(timeout, QSpinBox, editor, "optTimeout");
+    FIND(certDefault, QCheckBox, editor, "optClientCertDefault");
+    FIND(cert, QLineEdit, editor, "optClientCert");
+    useDefault->setChecked(false);
+    timeout->setValue(7000);
+    certDefault->setChecked(false);
+    EXPECT_EQ(cert->text(), "inherited.pem");
+    cert->setText("mine.pem");
+    useDefault->setChecked(true);
+    certDefault->setChecked(true);
+    EXPECT_EQ(timeout->value(), 5000);
+    EXPECT_EQ(cert->text(), "inherited.pem");
+    useDefault->setChecked(false);
+    certDefault->setChecked(false);
+    EXPECT_EQ(timeout->value(), 7000);
+    EXPECT_EQ(cert->text(), "mine.pem");
 }

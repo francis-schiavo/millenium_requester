@@ -100,17 +100,47 @@ bool CollectionSession::updateFolderSettings(const core::ItemPath& path, const c
     if (folder == nullptr) {
         return false;
     }
+    if (folder->auth == auth && folder->defaults == defaults) {
+        return true; // nothing to write
+    }
+    const core::Auth oldAuth = folder->auth;
+    const core::Options oldDefaults = folder->defaults;
+    const bool wasDirty = dirty_;
     folder->auth = auth;
     folder->defaults = defaults;
-    return afterStructuralChange();
+    if (afterStructuralChange()) {
+        return true;
+    }
+    // Nothing unsaved may stay in the model: it would be used for sending and dropped by the
+    // next merge. The failure was reported by `problem`.
+    if (core::Folder* again = core::findFolder(model_, path); again != nullptr) {
+        again->auth = oldAuth;
+        again->defaults = oldDefaults;
+    }
+    dirty_ = wasDirty;
+    emit structureChanged();
+    return false;
 }
 
 bool CollectionSession::updateCollectionSettings(const core::Auth& auth,
                                                  const core::Options& defaults) {
     syncWithDisk();
+    if (model_.auth == auth && model_.defaults == defaults) {
+        return true; // nothing to write
+    }
+    const core::Auth oldAuth = model_.auth;
+    const core::Options oldDefaults = model_.defaults;
+    const bool wasDirty = dirty_;
     model_.auth = auth;
     model_.defaults = defaults;
-    return afterStructuralChange();
+    if (afterStructuralChange()) {
+        return true;
+    }
+    model_.auth = oldAuth;
+    model_.defaults = oldDefaults;
+    dirty_ = wasDirty;
+    emit structureChanged();
+    return false;
 }
 
 fs::path CollectionSession::dirOf(const core::ItemPath& folder) const {

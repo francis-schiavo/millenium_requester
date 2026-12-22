@@ -10,13 +10,14 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <limits>
 
 namespace mr::ui {
 
 namespace {
 
 constexpr int kDefaultTimeoutMs = 30000;
-constexpr int kMaxTimeoutMs = 3600000;
+constexpr int kMaxTimeoutMs = std::numeric_limits<int>::max();
 
 QString sourceText(const QString& source) {
     return source.isEmpty() ? "(built-in default)" : "(from " + source + ")";
@@ -61,11 +62,18 @@ OptionsEditor::OptionsEditor(std::function<QString()> collectionDir, QWidget* pa
         group.controls = std::move(controls);
         grid->addWidget(group.useDefault, row, 2, rowSpan, 1, Qt::AlignTop);
         grid->addWidget(group.source, row, 3, rowSpan, 1, Qt::AlignTop);
-        connect(group.useDefault, &QCheckBox::toggled, this, [this] {
+        connect(group.useDefault, &QCheckBox::toggled, this, [this, index] {
             if (loading_) {
                 return;
             }
-            setOptions(options()); // greys the controls and shows what the default is
+            core::Options current = options();
+            if (groups_.at(index).useDefault->isChecked()) {
+                held_.at(index) = groupOptions(index); // keep what was typed, out of sight
+            } else if (held_.at(index)) {
+                copyGroup(current, *held_.at(index), index);
+                held_.at(index).reset();
+            }
+            applyOptions(current); // greys the controls and shows what applies
             emit changed();
         });
     };
@@ -113,6 +121,7 @@ OptionsEditor::OptionsEditor(std::function<QString()> collectionDir, QWidget* pa
         connect(edit, &QLineEdit::textEdited, this, &OptionsEditor::changed);
     }
     connect(proxyMode_, &QComboBox::currentIndexChanged, this, [this] {
+        proxyModeTouched_ = proxyModeTouched_ || !loading_;
         refreshEnabled();
         emit changed();
     });
@@ -131,32 +140,67 @@ void OptionsEditor::showValues(const core::Options& values) {
     proxyUrl_->setText(QString::fromStdString(values.proxyUrl.value_or("")));
 }
 
+bool OptionsEditor::groupIsSet(const core::Options& o, Index group) {
+    switch (group) {
+    case kRedirects:
+        return o.followRedirects.has_value();
+    case kTimeout:
+        return o.timeoutMs.has_value();
+    case kTls:
+        return o.verifyTls.has_value();
+    case kCert:
+        return o.clientCert || o.clientKey || o.clientKeyPassphrase;
+    case kProxy:
+        return o.proxy || o.proxyUrl;
+    case kGroupCount:
+        break;
+    }
+    return false;
+}
+
+void OptionsEditor::copyGroup(core::Options& to, const core::Options& from, Index group) {
+    switch (group) {
+    case kRedirects:
+        to.followRedirects = from.followRedirects;
+        break;
+    case kTimeout:
+        to.timeoutMs = from.timeoutMs;
+        break;
+    case kTls:
+        to.verifyTls = from.verifyTls;
+        break;
+    case kCert:
+        to.clientCert = from.clientCert;
+        to.clientKey = from.clientKey;
+        to.clientKeyPassphrase = from.clientKeyPassphrase;
+        break;
+    case kProxy:
+        to.proxy = from.proxy;
+        to.proxyUrl = from.proxyUrl;
+        break;
+    case kGroupCount:
+        break;
+    }
+}
+
 void OptionsEditor::setOptions(const core::Options& value) {
+    held_ = {};
+    applyOptions(value);
+}
+
+void OptionsEditor::applyOptions(const core::Options& value) {
     const QSignalBlocker blocker(this);
     loading_ = true;
-    groups_.at(kRedirects).useDefault->setChecked(!value.followRedirects);
-    groups_.at(kTimeout).useDefault->setChecked(!value.timeoutMs);
-    groups_.at(kTls).useDefault->setChecked(!value.verifyTls);
-    groups_.at(kCert).useDefault->setChecked(!value.clientCert);
-    groups_.at(kProxy).useDefault->setChecked(!value.proxy);
-    // Each group shows what it sets, else what it would use; keep the values of unticked groups.
+    own_ = value;
+    proxyModeTouched_ = false;
     core::Options shown = inherited_.options;
-    const auto take = [](auto& target, const auto& own) {
-        if (own) {
-            target = own;
+    for (int i = 0; i < kGroupCount; ++i) {
+        const auto group = static_cast<Index>(i);
+        const bool set = groupIsSet(value, group);
+        groups_.at(group).useDefault->setChecked(!set);
+        if (set) {
+            copyGroup(shown, value, group);
         }
-    };
-    take(shown.followRedirects, value.followRedirects);
-    take(shown.timeoutMs, value.timeoutMs);
-    take(shown.verifyTls, value.verifyTls);
-    if (value.clientCert) {
-        shown.clientCert = value.clientCert;
-        shown.clientKey = value.clientKey;
-        shown.clientKeyPassphrase = value.clientKeyPassphrase;
-    }
-    if (value.proxy) {
-        shown.proxy = value.proxy;
-        shown.proxyUrl = value.proxyUrl;
     }
     showValues(shown);
     refreshEnabled();
@@ -164,30 +208,52 @@ void OptionsEditor::setOptions(const core::Options& value) {
     loading_ = false;
 }
 
-core::Options OptionsEditor::options() const {
+core::Options OptionsEditor::groupOptions(Index group) const {
     core::Options out;
-    if (!groups_.at(kRedirects).useDefault->isChecked()) {
+    switch (group) {
+    case kRedirects:
         out.followRedirects = followRedirects_->isChecked();
-    }
-    if (!groups_.at(kTimeout).useDefault->isChecked()) {
+        break;
+    case kTimeout:
         out.timeoutMs = timeout_->value();
-    }
-    if (!groups_.at(kTls).useDefault->isChecked()) {
+        break;
+    case kTls:
         out.verifyTls = verifyTls_->isChecked();
-    }
-    if (!groups_.at(kCert).useDefault->isChecked()) {
-        out.clientCert = cert_->text().toStdString();
-        if (!key_->text().isEmpty()) {
+        break;
+    case kCert:
+        // Fields the item already had (even empty) stay; others appear once they have text. A new
+        // group sets at least the certificate, which overrides an inherited one.
+        if (!cert_->text().isEmpty() || own_.clientCert ||
+            (!own_.clientKey && !own_.clientKeyPassphrase)) {
+            out.clientCert = cert_->text().toStdString();
+        }
+        if (!key_->text().isEmpty() || own_.clientKey) {
             out.clientKey = key_->text().toStdString();
         }
-        if (!passphrase_->text().isEmpty()) {
+        if (!passphrase_->text().isEmpty() || own_.clientKeyPassphrase) {
             out.clientKeyPassphrase = passphrase_->text().toStdString();
         }
-    }
-    if (!groups_.at(kProxy).useDefault->isChecked()) {
-        out.proxy = static_cast<core::ProxyMode>(proxyMode_->currentData().toInt());
-        if (*out.proxy == core::ProxyMode::Manual) {
+        break;
+    case kProxy:
+        if (own_.proxy || !own_.proxyUrl || proxyModeTouched_) {
+            out.proxy = static_cast<core::ProxyMode>(proxyMode_->currentData().toInt());
+        }
+        if (!proxyUrl_->text().trimmed().isEmpty() || own_.proxyUrl) {
             out.proxyUrl = proxyUrl_->text().trimmed().toStdString();
+        }
+        break;
+    case kGroupCount:
+        break;
+    }
+    return out;
+}
+
+core::Options OptionsEditor::options() const {
+    core::Options out;
+    for (int i = 0; i < kGroupCount; ++i) {
+        const auto group = static_cast<Index>(i);
+        if (!groups_.at(group).useDefault->isChecked()) {
+            copyGroup(out, groupOptions(group), group);
         }
     }
     return out;
@@ -197,7 +263,7 @@ void OptionsEditor::setInherited(const InheritedSettings& inherited) {
     const QSignalBlocker blocker(this);
     const core::Options current = options();
     inherited_ = inherited;
-    setOptions(current);
+    applyOptions(current);
 }
 
 void OptionsEditor::refreshEnabled() {

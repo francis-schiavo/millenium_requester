@@ -30,8 +30,12 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     auth_->setObjectName("propertiesAuth");
     options_->setObjectName("propertiesOptions");
 
-    const InheritedSettings inherited = inheritedAbove(collection, path_);
-    auth_->setAuth(folder != nullptr ? folder->auth : collection.auth);
+    // The collection has nothing above it: its greyed defaults are the built-in ones.
+    const InheritedSettings inherited =
+        path_.empty() ? InheritedSettings{} : inheritedAbove(collection, path_);
+    storedAuth_ = folder != nullptr ? folder->auth : collection.auth;
+    auth_->setAuth(storedAuth_);
+    shownAuth_ = auth_->auth();
     auth_->setInherited(inherited);
     options_->setInherited(inherited);
     options_->setOptions(folder != nullptr ? folder->defaults : collection.defaults);
@@ -57,9 +61,11 @@ bool PropertiesDialog::apply() {
     if (session_.isNull()) {
         return false;
     }
-    return path_.empty()
-               ? session_->updateCollectionSettings(auth_->auth(), options_->options())
-               : session_->updateFolderSettings(path_, auth_->auth(), options_->options());
+    // An untouched auth keeps what is stored (a hand-edited "inherit" on the collection shows as
+    // "No auth" but is not rewritten).
+    const core::Auth auth = auth_->auth() == shownAuth_ ? storedAuth_ : auth_->auth();
+    return path_.empty() ? session_->updateCollectionSettings(auth, options_->options())
+                         : session_->updateFolderSettings(path_, auth, options_->options());
 }
 
 void PropertiesDialog::accept() {
