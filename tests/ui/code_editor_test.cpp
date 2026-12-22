@@ -51,3 +51,14 @@ TEST(CodeEditor, ReenablesHighlightingForSmallContent) {
     e.setContent("{}");
     EXPECT_TRUE(e.isHighlighting());
 }
+
+TEST(CodeEditor, GutterWidthFollowsLineCountAfterShow) {
+    CodeEditor e;
+    e.resize(400, 300);
+    e.show();
+    e.setContent("1\n2");
+    const int narrow = e.gutterWidth();
+    e.setContent(QString("x\n").repeated(99) + "x");
+    EXPECT_GT(e.lineNumberAreaWidth(), narrow);
+    EXPECT_EQ(e.gutterWidth(), e.lineNumberAreaWidth());
+}

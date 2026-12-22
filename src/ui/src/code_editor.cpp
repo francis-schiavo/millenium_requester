@@ -50,8 +50,6 @@ CodeEditor::CodeEditor(QWidget* parent)
     updateGutterWidth();
 }
 
-CodeEditor::~CodeEditor() = default;
-
 void CodeEditor::setLanguage(const QString& definitionName) {
     const auto definition = repository().definitionForName(definitionName);
     hasDefinition_ = definition.isValid();
@@ -86,7 +84,17 @@ int CodeEditor::lineNumberAreaWidth() const {
     return 6 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
 }
 
-void CodeEditor::updateGutterWidth() { setViewportMargins(lineNumberAreaWidth(), 0, 0, 0); }
+void CodeEditor::updateGutterWidth() {
+    setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
+    layoutGutter();
+}
+
+int CodeEditor::gutterWidth() const { return gutter_->width(); }
+
+void CodeEditor::layoutGutter() {
+    const QRect cr = contentsRect();
+    gutter_->setGeometry(QRect(cr.left(), cr.top(), lineNumberAreaWidth(), cr.height()));
+}
 
 void CodeEditor::updateGutter(const QRect& rect, int dy) {
     if (dy != 0) {
@@ -101,8 +109,7 @@ void CodeEditor::updateGutter(const QRect& rect, int dy) {
 
 void CodeEditor::resizeEvent(QResizeEvent* event) {
     QPlainTextEdit::resizeEvent(event);
-    const QRect cr = contentsRect();
-    gutter_->setGeometry(QRect(cr.left(), cr.top(), lineNumberAreaWidth(), cr.height()));
+    layoutGutter();
 }
 
 void CodeEditor::paintGutter(QPaintEvent* event) {

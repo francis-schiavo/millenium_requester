@@ -19,7 +19,6 @@ class CodeEditor : public QPlainTextEdit {
   public:
     /// Creates an empty editor with no language selected.
     explicit CodeEditor(QWidget* parent = nullptr);
-    ~CodeEditor() override;
 
     /// Selects the syntax definition by name (for example "JSON"). An unknown name leaves the
     /// editor without highlighting.
@@ -35,6 +34,10 @@ class CodeEditor : public QPlainTextEdit {
     /// Width in pixels the line-number gutter needs for the current line count.
     [[nodiscard]] int lineNumberAreaWidth() const;
 
+    /// Current width in pixels of the gutter widget itself (equals `lineNumberAreaWidth()` once
+    /// laid out).
+    [[nodiscard]] int gutterWidth() const;
+
   protected:
     /// Keeps the gutter aligned with the viewport.
     void resizeEvent(QResizeEvent* event) override;
@@ -42,6 +45,7 @@ class CodeEditor : public QPlainTextEdit {
   private:
     class LineNumberArea;
     void updateGutterWidth();
+    void layoutGutter();
     void updateGutter(const QRect& rect, int dy);
     void paintGutter(QPaintEvent* event);
     void applyHighlighting(bool allowed);
