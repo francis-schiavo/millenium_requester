@@ -10,6 +10,7 @@
 #include <QAction>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QLabel>
@@ -17,6 +18,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <atomic>
 #include <gtest/gtest.h>
@@ -389,6 +391,11 @@ TEST_F(EnvironmentSend, RememberedEnvironmentThatNoLongerExistsIsIgnored) {
 TEST(TestIsolation, DefaultPathsAreTheQtTestModeOnes) {
     // The test main enables QStandardPaths test mode, so a default-constructed MainWindow never
     // reads the real app's globals.yaml.
-    const std::string dir = mr::ui::AppPaths::standard().configDir.generic_string();
-    EXPECT_NE(dir.find(".qttest"), std::string::npos) << dir;
+    // Qt names the test-mode location ".qttest" on Unix and "qttest" on Windows.
+    ASSERT_TRUE(QStandardPaths::isTestModeEnabled());
+    const QString dir =
+        QString::fromStdU16String(mr::ui::AppPaths::standard().configDir.u16string());
+    EXPECT_EQ(dir,
+              QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)));
+    EXPECT_TRUE(dir.contains("qttest", Qt::CaseInsensitive)) << dir.toStdString();
 }
