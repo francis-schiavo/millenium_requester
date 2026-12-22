@@ -196,7 +196,7 @@ void MainWindow::buildMenus() {
     menuBar()->addMenu("&Edit");
     menuBar()->addMenu("&View");
     menuBar()->addMenu("&Request")->addAction(sendAction_);
-    menuBar()->addMenu("&Collection");
+    tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
     menuBar()->addMenu("E&nvironment");
     menuBar()->addMenu("&Tools");
     QMenu* help = menuBar()->addMenu("&Help");

@@ -9,6 +9,9 @@
 #include <cstdint>
 #include <optional>
 
+class QAction;
+class QMenu;
+
 namespace mr::ui {
 
 class CollectionSession;
@@ -61,6 +64,11 @@ class CollectionTree : public QTreeWidget {
     /// Deletes the folder or request at `path` and its files; reports failure on the status bar.
     bool deleteItem(CollectionSession* session, const core::ItemPath& path);
 
+    /// Adds New Request…, New Folder…, Rename…, Duplicate, Delete…, a separator and Close
+    /// Collection to `menu`. They act on the current item and are enabled only where they apply
+    /// (all disabled without a current item); the context menu uses the same actions.
+    void addCollectionActions(QMenu* menu) const;
+
     /// Updates the text of the request item at `path` from the session's model.
     void refreshRequest(CollectionSession* session, const core::ItemPath& path);
 
@@ -84,6 +92,8 @@ class CollectionTree : public QTreeWidget {
     void fill(QTreeWidgetItem* parent, CollectionSession* session, const core::Folder& folder,
               const core::ItemPath& prefix);
     void refreshLabels(CollectionSession* session);
+    void createActions();
+    void updateActions();
     void showMenu(const QPoint& pos);
     void askRename(CollectionSession* session, const core::ItemPath& path);
     void askDelete(CollectionSession* session, const core::ItemPath& path);
@@ -91,6 +101,13 @@ class CollectionTree : public QTreeWidget {
     static CollectionSession* sessionOf(const QTreeWidgetItem* item);
     static core::ItemPath pathOf(const QTreeWidgetItem* item);
     static Kind kindOf(const QTreeWidgetItem* item);
+
+    QAction* newRequestAction_ = nullptr;
+    QAction* newFolderAction_ = nullptr;
+    QAction* renameAction_ = nullptr;
+    QAction* duplicateAction_ = nullptr;
+    QAction* deleteAction_ = nullptr;
+    QAction* closeAction_ = nullptr;
 };
 
 } // namespace mr::ui

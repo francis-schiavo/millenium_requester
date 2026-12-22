@@ -53,6 +53,8 @@ CollectionTree::CollectionTree(QWidget* parent) : QTreeWidget(parent) {
     setUniformRowHeights(true);
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QWidget::customContextMenuRequested, this, &CollectionTree::showMenu);
+    createActions();
+    connect(this, &QTreeWidget::currentItemChanged, this, [this] { updateActions(); });
     connect(this, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item) {
         if (kindOf(item) == Kind::Request) {
             emit requestActivated(sessionOf(item), pathOf(item));
@@ -146,6 +148,7 @@ void CollectionTree::removeSession(CollectionSession* session) {
     }
     session->disconnect(this);
     delete rootFor(session);
+    updateActions();
 }
 
 void CollectionTree::fill(QTreeWidgetItem* parent, CollectionSession* session,
@@ -211,6 +214,7 @@ void CollectionTree::rebuild(CollectionSession* session) {
         }
     });
     setUpdatesEnabled(true);
+    updateActions();
 }
 
 void CollectionTree::refreshRequest(CollectionSession* session, const core::ItemPath& path) {

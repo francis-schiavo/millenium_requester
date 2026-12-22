@@ -3,6 +3,7 @@
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 
+#include <QAction>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
@@ -64,52 +65,84 @@ void CollectionTree::askDelete(CollectionSession* session, const core::ItemPath&
     }
 }
 
+void CollectionTree::createActions() {
+    newRequestAction_ = new QAction("New &Request...", this);
+    newFolderAction_ = new QAction("New &Folder...", this);
+    renameAction_ = new QAction("Re&name...", this);
+    duplicateAction_ = new QAction("D&uplicate", this);
+    deleteAction_ = new QAction("&Delete...", this);
+    closeAction_ = new QAction("&Close Collection", this);
+
+    // Each handler copies what the current item says before any dialog: a reload may rebuild
+    // the tree while the dialog is open.
+    const auto onCurrent = [this](QAction* action, auto handler) {
+        connect(action, &QAction::triggered, this, [this, handler] {
+            const QTreeWidgetItem* item = currentItem();
+            CollectionSession* session = sessionOf(item);
+            if (session == nullptr) {
+                return;
+            }
+            const core::ItemPath path = pathOf(item);
+            const Kind kind = kindOf(item);
+            const core::ItemPath folder =
+                kind == Kind::Request ? core::ItemPath(path.begin(), path.end() - 1) : path;
+            handler(session, path, folder);
+        });
+    };
+    using Path = const core::ItemPath&;
+    onCurrent(newRequestAction_,
+              [this](CollectionSession* s, Path, Path folder) { askNew(s, folder, false); });
+    onCurrent(newFolderAction_,
+              [this](CollectionSession* s, Path, Path folder) { askNew(s, folder, true); });
+    onCurrent(renameAction_, [this](CollectionSession* s, Path path, Path) { askRename(s, path); });
+    onCurrent(duplicateAction_,
+              [this](CollectionSession* s, Path path, Path) { duplicateItem(s, path); });
+    onCurrent(deleteAction_, [this](CollectionSession* s, Path path, Path) { askDelete(s, path); });
+    onCurrent(closeAction_, [this](CollectionSession* s, Path, Path) { emit closeRequested(s); });
+    updateActions();
+}
+
+void CollectionTree::updateActions() {
+    const QTreeWidgetItem* item = currentItem();
+    const bool any = sessionOf(item) != nullptr;
+    const Kind kind = kindOf(item);
+    newRequestAction_->setEnabled(any);
+    newFolderAction_->setEnabled(any);
+    renameAction_->setEnabled(any && kind != Kind::Root);
+    duplicateAction_->setEnabled(any && kind == Kind::Request);
+    deleteAction_->setEnabled(any && kind != Kind::Root);
+    closeAction_->setEnabled(any);
+}
+
+void CollectionTree::addCollectionActions(QMenu* menu) const {
+    menu->addAction(newRequestAction_);
+    menu->addAction(newFolderAction_);
+    menu->addSeparator();
+    menu->addAction(renameAction_);
+    menu->addAction(duplicateAction_);
+    menu->addAction(deleteAction_);
+    menu->addSeparator();
+    menu->addAction(closeAction_);
+}
+
 void CollectionTree::showMenu(const QPoint& pos) {
-    const QTreeWidgetItem* item = itemAt(pos);
+    QTreeWidgetItem* item = itemAt(pos);
     if (item == nullptr) {
         return;
     }
-    // Copy what the item says now: a reload may rebuild the tree while the menu is open.
-    CollectionSession* session = sessionOf(item);
-    const core::ItemPath path = pathOf(item);
-    const Kind kind = kindOf(item);
-    const core::ItemPath folder =
-        kind == Kind::Request ? core::ItemPath(path.begin(), path.end() - 1) : path;
-
+    setCurrentItem(item);
     QMenu menu(this);
-    QAction* newRequestAction = menu.addAction("New &Request...");
-    QAction* newFolderAction = menu.addAction("New &Folder...");
+    menu.addAction(newRequestAction_);
+    menu.addAction(newFolderAction_);
     menu.addSeparator();
-    QAction* renameAction = menu.addAction("Re&name...");
-    QAction* duplicateAction = menu.addAction("D&uplicate");
-    QAction* deleteAction = menu.addAction("&Delete...");
-    renameAction->setEnabled(kind != Kind::Root);
-    duplicateAction->setEnabled(kind == Kind::Request);
-    deleteAction->setEnabled(kind != Kind::Root);
-    QAction* closeAction = nullptr;
-    if (kind == Kind::Root) {
+    menu.addAction(renameAction_);
+    menu.addAction(duplicateAction_);
+    menu.addAction(deleteAction_);
+    if (kindOf(item) == Kind::Root) {
         menu.addSeparator();
-        closeAction = menu.addAction("&Close Collection");
+        menu.addAction(closeAction_);
     }
-
-    QPointer<CollectionSession> guard(session);
-    QAction* chosen = menu.exec(viewport()->mapToGlobal(pos));
-    if (chosen == nullptr || guard.isNull() || rootFor(session) == nullptr) {
-        return;
-    }
-    if (chosen == newRequestAction) {
-        askNew(session, folder, false);
-    } else if (chosen == newFolderAction) {
-        askNew(session, folder, true);
-    } else if (chosen == renameAction) {
-        askRename(session, path);
-    } else if (chosen == duplicateAction) {
-        duplicateItem(session, path);
-    } else if (chosen == deleteAction) {
-        askDelete(session, path);
-    } else if (chosen == closeAction) {
-        emit closeRequested(session);
-    }
+    menu.exec(viewport()->mapToGlobal(pos));
 }
 
 void CollectionTree::keyPressEvent(QKeyEvent* event) {

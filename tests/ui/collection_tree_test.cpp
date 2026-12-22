@@ -6,8 +6,11 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTreeWidget>
@@ -301,8 +304,113 @@ TEST_F(CollectionTree, RequestRemovedOnDiskKeepsTabOpen) {
     EXPECT_EQ(tabs->indexOf(editor), tabs->currentIndex());
     EXPECT_TRUE(tabs->isModified(editor));
     EXPECT_EQ(tree->itemFor(session, createPet), nullptr);
-    QTest::keyClicks(urlEdit(editor), "/still"); // must not crash or recreate the file
+    // The model no longer knows the request, so its edits stay in the tab only: the session
+    // never writes back a request it does not have (and nothing crashes).
+    QTest::keyClicks(urlEdit(editor), "/still");
     EXPECT_EQ(urlEdit(editor)->text(), "http://127.0.0.1/create/still");
+    QTest::qWait(static_cast<int>(mr::ui::kAutosaveDelay.count()) + 400);
+    EXPECT_FALSE(QFile::exists(file("pets/create-pet.request.yaml")));
+    EXPECT_TRUE(tabs->isModified(editor));
+}
+
+TEST_F(CollectionTree, OrphanReappearingOnDiskKeepsTabEdits) {
+    click(createPet);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    const QString path = file("pets/create-pet.request.yaml");
+    const QString original = readText(path);
+    ASSERT_TRUE(QFile::remove(path));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Create pet was removed on disk"));
+    QTest::keyClicks(urlEdit(editor), "/mine");
+    writeText(path, original); // the file comes back, e.g. `git checkout`
+    ASSERT_TRUE(waitForContains([&] { return readText(path); }, "/create/mine"));
+    ASSERT_TRUE(waitFor([&] { return !tabs->isModified(editor); },
+                        [&] { return tabs->tabText(tabs->indexOf(editor)); }));
+}
+
+TEST_F(CollectionTree, ClosingTabDuringReloadDoesNotOrphanIt) {
+    click(createPet);
+    RequestEditor* dirty = tabs->currentEditor();
+    QTest::keyClicks(urlEdit(dirty), "/dirty"); // the session has pending edits
+    click(listPets);
+    RequestEditor* closing = tabs->currentEditor();
+    // Closing a tab after the current one leaves the current tab (and the status bar) alone.
+    tabs->setCurrentWidget(dirty);
+    FIND(message, QLabel, window, "statusMessage");
+    message->clear();
+    ASSERT_TRUE(QFile::remove(file("pets/list-pets.request.yaml")));
+    tabs->closeEditor(closing); // flushes, and the flush reloads first: before the watcher fires
+    QTest::qWait(static_cast<int>((mr::ui::kReloadDelay + mr::ui::kAutosaveDelay).count()) + 400);
+    EXPECT_FALSE(message->text().contains("List pets was removed on disk"))
+        << message->text().toStdString();
+
+    click(deletePet);
+    RequestEditor* fresh = tabs->currentEditor();
+    QTest::keyClicks(urlEdit(fresh), "/new");
+    ASSERT_TRUE(waitForContains([&] { return readText(file("pets/delete-pet.request.yaml")); },
+                                "/delete/new"));
+    ASSERT_TRUE(waitFor([&] { return !tabs->isModified(fresh); },
+                        [&] { return tabs->tabText(tabs->indexOf(fresh)); }));
+}
+
+TEST_F(CollectionTree, RebuildKeepsExpansion) {
+    ASSERT_TRUE(session->addFolder({}, "owners").has_value());
+    ASSERT_TRUE(session->addRequest({"owners"}, "List owners").has_value());
+    tree->expandAll();
+    tree->itemFor(session, {"owners"})->setExpanded(false);
+    ASSERT_TRUE(tree->renameItem(session, deletePet, "Remove pet").has_value());
+    QTreeWidgetItem* pets = tree->itemFor(session, {"pets"});
+    QTreeWidgetItem* owners = tree->itemFor(session, {"owners"});
+    ASSERT_NE(pets, nullptr);
+    ASSERT_NE(owners, nullptr);
+    EXPECT_TRUE(tree->itemFor(session, {})->isExpanded());
+    EXPECT_TRUE(pets->isExpanded());
+    EXPECT_FALSE(owners->isExpanded());
+}
+
+TEST_F(CollectionTree, CollectionMenuActsOnCurrentItem) {
+    QMenu* menu = nullptr;
+    for (QAction* action : window.menuBar()->actions()) {
+        if (action->text() == "&Collection") {
+            menu = action->menu();
+        }
+    }
+    ASSERT_NE(menu, nullptr);
+    QHash<QString, QAction*> actions;
+    for (QAction* action : menu->actions()) {
+        if (!action->isSeparator()) {
+            actions.insert(action->text(), action);
+        }
+    }
+    const QStringList expected{"New &Request...", "New &Folder...", "Re&name...",
+                               "D&uplicate",      "&Delete...",     "&Close Collection"};
+    for (const auto& text : expected) {
+        ASSERT_TRUE(actions.contains(text)) << text.toStdString();
+    }
+
+    tree->setCurrentItem(nullptr);
+    for (const auto& text : expected) {
+        EXPECT_FALSE(actions[text]->isEnabled()) << text.toStdString();
+    }
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    EXPECT_TRUE(actions["New &Request..."]->isEnabled());
+    EXPECT_FALSE(actions["Re&name..."]->isEnabled());
+    EXPECT_FALSE(actions["D&uplicate"]->isEnabled());
+    EXPECT_FALSE(actions["&Delete..."]->isEnabled());
+    EXPECT_TRUE(actions["&Close Collection"]->isEnabled());
+    tree->setCurrentItem(tree->itemFor(session, {"pets"}));
+    EXPECT_TRUE(actions["Re&name..."]->isEnabled());
+    EXPECT_FALSE(actions["D&uplicate"]->isEnabled());
+    tree->setCurrentItem(tree->itemFor(session, listPets));
+    EXPECT_TRUE(actions["D&uplicate"]->isEnabled());
+    EXPECT_TRUE(actions["&Delete..."]->isEnabled());
+
+    actions["D&uplicate"]->trigger();
+    EXPECT_TRUE(childTexts(tree->itemFor(session, {"pets"})).contains("GET List pets copy"));
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    actions["&Close Collection"]->trigger();
+    session = nullptr;
+    EXPECT_EQ(tree->topLevelItemCount(), 0);
 }
 
 TEST_F(CollectionTree, EnterOnRequestOpensTab) {

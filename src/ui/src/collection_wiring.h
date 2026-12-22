@@ -77,6 +77,8 @@ class CollectionWiring : public QObject {
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;
+    /// The editor whose tab is being closed (flushing on close may reload from disk).
+    RequestEditor* closing_ = nullptr;
 };
 
 } // namespace mr::ui
