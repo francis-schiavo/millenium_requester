@@ -16,4 +16,11 @@ on a thread with at least 4 MiB of stack.
 
 **API** (`include/mr/scripting/api.h`): `runPreRequest` and `runTests` install `req`, `res` (tests only), `env`, `collection`, `globals` and `vars` over `detail::runScript`; the JS side is a small glue function over hidden host functions (`src/api_*.cpp`). Inputs carry a `stored` snapshot so `unset` can fall back to stored values.
 
+**QuickJS-ng** v0.18.0 is fetched by `cmake/Dependencies.cmake` (library only) and patched at
+configure time by `cmake/patch_quickjs.cmake`: the interrupt counter goes from 10,000 to 1,000
+operations so the wall-time limit and Cancel hold at that granularity (the patch fails loudly when
+a QuickJS upgrade moves the line). The user-facing reference is
+[docs/scripting-api.md](../../docs/scripting-api.md); keep it in step with `src/api_*.cpp` and
+`src/prelude.cpp`.
+
 **Test:** `build/dev/tests/mr_scripting_tests` (sources in `tests/scripting`).

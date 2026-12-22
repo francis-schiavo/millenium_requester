@@ -168,6 +168,11 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
+    // of this window: those handlers use the wiring.
+    tree_->disconnect(this);
+    tabs_->disconnect(this);
+    wiring_->disconnect(this);
     // Sessions go first (each saves what is pending), while the tabs and the tree still exist.
     wiring_.reset();
     // Save the jars while the status bar still exists; nothing may report into a dead label.

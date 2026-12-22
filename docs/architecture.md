@@ -10,9 +10,9 @@ Rows marked *planned* do not exist yet.
 | `core` | Data model (Request, Response, Header, Body, Auth, Options, Timings, Variable, Environment, Cookie, HistoryEntry), variable scopes and resolution, auth/option inheritance, URL query helpers, curl export, JSON pretty printing | std, nlohmann/json |
 | `storage` | Collections as YAML + JS files on disk: format, environments and local files, atomic writes, directory load/save; app-level globals, cookie jars and history | core, yaml-cpp |
 | `http` | Execute requests with libcurl; timings, timeouts, cancel, cookies | core, libcurl |
-| `scripting` | QuickJS-ng sandbox and the `req`/`res`/`env` API | core |
+| `scripting` | QuickJS-ng sandbox, the `req`/`res`/`env`/`test`/`expect` API and the time and memory limits ([scripting-api.md](scripting-api.md)) | core, QuickJS-ng |
 | `openapi` *(planned)* | Import/export | core, yaml-cpp |
-| `ui` | Qt Widgets: main window, collection tree, tabs, editors, sessions, skin, request controller | core, storage, http, Qt 6, KSyntaxHighlighting |
+| `ui` | Qt Widgets: main window, collection tree, tabs, editors, sessions, skin, request controller, send pipeline, runner | core, storage, http, scripting, Qt 6, KSyntaxHighlighting |
 | `app` | `main()` | ui |
 
 ## Dependency direction
@@ -20,11 +20,12 @@ Rows marked *planned* do not exist yet.
 ```
 app -> ui -> http -> core
         |  \-> storage -> core
+        |  \-> scripting -> core
         \---------> core
 ```
 
-Only `ui` and `app` may use Qt. `core`, `storage` and `http` stay Qt-free so they can be tested alone and
-reused (for example by a future CLI runner).
+Only `ui` and `app` may use Qt. `core`, `storage`, `http` and `scripting` stay Qt-free so they can
+be tested alone and reused (for example by a future CLI runner).
 
 ## Request flow
 
@@ -59,8 +60,8 @@ reused (for example by a future CLI runner).
    edits go to `SendContext::applyEdits` (bound at press time to that collection and environment;
    environment and collection values to the local files through
    `CollectionSession::applyVariableEdits`, globals to `globals.yaml`), then `testsFinished`,
-   `consoleOutput`, and `finished(Response)` or `failed(QString)`; the tab's `RequestEditor` hands it to its `ResponseView`. Clicking Send again
-   while busy cancels (the button reads "Cancel").
+   `consoleOutput`, and `finished(Response)` or `failed(QString)`; the tab's `RequestEditor` hands
+   it to its `ResponseView`. Clicking Send again while busy cancels (the button reads "Cancel").
 
 ## Response view
 
@@ -91,7 +92,7 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   flow tab -> session -> autosave, and renames, moves and removals flow back to retarget or close
   tabs.
 - **Recent collections.** File › Recent Collections lists the last 10 opened folders (`AppState`,
-  newest first, deduplicated by canonical path). A folder that is gone is shown disabled with
+  newest first, shown as the user opened them, deduplicated by canonical path). A folder that is gone is shown disabled with
   "(not found)"; so are collections remembered as open that could not be reopened at start, and
   **Forget Missing Collections** drops both kinds.
 - **Restart.** `AppState` keeps the open collections and tabs in `QSettings`; `MainWindow` saves
@@ -110,22 +111,27 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
 
 - **Scopes.** `core::buildScopes` turns the collection, the active environment, the globals and
   their current values into `VariableScopes`, searched script-local, environment, collection, then
-  global; a current value (even `""`) beats the stored one. `detail::prepareRequest` is the only
-  place that resolves them for Send and Copy as curl; the editors' highlighting asks the same scopes.
+  global; a current value (even `""`) beats the stored one. Current values of names that no scope
+  declares (*local-only* values, e.g. set by a script) resolve too, and the environment editor shows
+  them as italic rows with **Declare**. `detail::prepareRequest` is the only place that resolves
+  them for Send and Copy as curl; the editors' highlighting asks the same scopes.
   A request in flight keeps the scopes captured when it was sent.
 - **Stored vs current vs secret.** Stored values live in tracked YAML (`collection.yaml`,
   `environments/<slug>.yaml`). Current values and the values of secret variables live only in
   `collection.local.yaml` and `environments/<slug>.local.yaml`. `saveLocal` creates a missing
   `.gitignore` (`*.local.yaml`) before it creates the first local file; an existing one is never
-  edited, and the session warns once if it does not exclude them. A secret has no stored value at
-  all, and one without a current value falls back to a lower scope's non-secret value. `CollectionSession` saves them on their own and never through
-  `saveCollection`, so sending and switching environments never touch a tracked file.
+  edited, and the session warns once if it does not exclude them (a later `!` line that undoes the
+  pattern counts as not excluding). A secret has no stored value at all, and one without a current
+  value falls back to a lower scope's non-secret value. `CollectionSession` saves them on their own
+  and never through `saveCollection`, so sending and switching environments never touch a tracked
+  file.
 - **Active environment.** Each open collection remembers its own, in `QSettings` through
   `AppState` (not in the collection). If it disappears on disk the combo falls back to "No
   environment" with a status message.
 - **App-level data directories.** `ui::AppPaths` gives the platform config directory
   (`globals.yaml`) and data directory (`history/history.jsonl`, `cookies/<key>.json`); the
-  recent-collections list lives in `QSettings`. Nothing app-level is ever written inside a collection.
+  recent-collections list lives in `QSettings`. Nothing app-level is ever written inside a
+  collection.
 - **Cookie jars.** `CookieJars` keeps one jar per collection folder and environment (scratch tabs
   share one), named by `storage::cookieJarKey`. `http::send` is given the jar's cookies and returns
   the updated ones through libcurl's in-memory cookie engine.
@@ -133,6 +139,25 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   (`CookieJars::rename`) unless a jar of the new name exists; duplicating copies no cookies.
 - **History.** `HistoryStore` records each sent request as typed (placeholders unresolved, typed
   credentials emptied) with its response on one background thread; see [history.md](history.md).
+
+## Scripting
+
+`mr_scripting` embeds QuickJS-ng v0.18.0 (library only: no `quickjs-libc`, so no file system,
+process or timer API). `cmake/patch_quickjs.cmake` patches it at configure time so the interrupt
+handler runs every 1,000 operations instead of 10,000; the wall-time limit and Cancel hold at that
+granularity. Every script run gets a fresh runtime and context with a heap limit enforced by the
+allocator (QuickJS's own limit is off). `scripting::runPreRequest` and `runTests` install `req`,
+`res`, `env`, `collection`, `globals` and `vars` as host functions plus a small JavaScript glue
+and prelude (`test`, `expect`), and work on copies: a `core::ScopeValues` snapshot goes in, the
+changed request and a list of `core::VariableEdit`s come out. The module never sees Qt or a file.
+
+In `ui`, `detail::runPipeline` runs pre-request scripts, `prepareRequest`, `http::send` and tests on
+a pool thread (8 MiB stacks; scripts need at least 4 MiB). The runner (`RunnerWindow`, order from
+`detail::runOrder`) calls the same `RequestController::send` once per request, the next one when
+the previous finished; it fixes the active environment when Run is pressed. Scripts run only from
+Send and the runner: opening, importing, editing and Copy as curl never run them. Variable edits
+come back to the UI thread and are saved as current values only (`*.local.yaml`, `globals.yaml`).
+The API and its limits are in [scripting-api.md](scripting-api.md).
 
 ## Threading rule
 

@@ -52,9 +52,6 @@ void MainWindow::chooseEnvironment(const QString& slug) {
 }
 
 CollectionSession* MainWindow::managedSession() const {
-    if (!wiring_) {
-        return nullptr;
-    }
     if (RequestEditor* editor = tabs_->currentEditor()) {
         if (CollectionSession* session = wiring_->sessionOf(editor)) {
             return session;
@@ -118,7 +115,7 @@ std::string MainWindow::applyGlobalEdits(const std::vector<core::VariableEdit>& 
 }
 
 void MainWindow::refreshEnvironmentUi() {
-    if (environmentCombo_ == nullptr || refreshingEnvironments_ || !wiring_) { // gone while closing
+    if (environmentCombo_ == nullptr || refreshingEnvironments_) { // gone while closing
         return;
     }
     refreshingEnvironments_ = true;

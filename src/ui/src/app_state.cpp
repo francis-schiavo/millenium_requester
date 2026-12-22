@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace mr::ui {
@@ -79,7 +80,8 @@ void AppState::addRecentCollection(const QString& dir) {
             recent.removeAt(i);
         }
     }
-    recent.prepend(key);
+    // The list shows the path the user opened; the canonical key only decides what is the same.
+    recent.prepend(QDir::cleanPath(QFileInfo(dir).absoluteFilePath()));
     while (recent.size() > kMaxRecentCollections) {
         recent.removeLast();
     }

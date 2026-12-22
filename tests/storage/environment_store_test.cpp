@@ -451,6 +451,29 @@ TEST_F(EnvironmentStore, ExistingGitignoreIsNotEditedAndIsReported) {
     EXPECT_TRUE(fs::exists(dir / "environments" / "prod.local.yaml"));
 }
 
+TEST_F(EnvironmentStore, NegationAfterCoveringLineWarns) {
+    for (const std::string text :
+         {"*.local.yaml\n!*.local.yaml\n", "**/*.local.yaml\n!environments/prod.local.yaml\n"}) {
+        spit(dir / ".gitignore", text);
+        core::LocalState local;
+        local.environments["prod"] = {{"token", "s3cret"}};
+        const auto saved = storage::saveLocal(dir, local);
+        ASSERT_TRUE(saved.ok) << saved.error;
+        EXPECT_NE(saved.warning.find(".gitignore does not exclude *.local.yaml"), std::string::npos)
+            << text;
+        EXPECT_EQ(saved.warning.rfind(".gitignore: ", 0), 0U) << saved.warning;
+        std::error_code ec;
+        fs::remove(dir / "environments" / "prod.local.yaml", ec);
+    }
+    // A negation that comes first, or for another file, changes nothing.
+    spit(dir / ".gitignore", "!*.local.yaml\n*.local.yaml\n!environments/dev.local.yaml\n");
+    core::LocalState local;
+    local.environments["prod"] = {{"token", "s3cret"}};
+    const auto saved = storage::saveLocal(dir, local);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_TRUE(saved.warning.empty()) << saved.warning;
+}
+
 TEST_F(EnvironmentStore, GitignoreWithPatternIsQuiet) {
     for (const std::string text : {"*.local.yaml\n", "build/\n**/*.local.yaml\n",
                                    "/collection.local.yaml\nenvironments/prod.local.yaml\n"}) {

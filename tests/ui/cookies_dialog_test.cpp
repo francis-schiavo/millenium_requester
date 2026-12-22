@@ -420,3 +420,28 @@ TEST_F(Cookies, RenameLeavesAnExistingJarOfTheNewNameAlone) {
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     EXPECT_EQ(text, "stray");
 }
+
+TEST_F(Cookies, RenameChecksTheNewJarAfterFlushingPendingChanges) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session = openPets(&editor);
+    ASSERT_NE(session, nullptr);
+    chooseInCombo("Dev");
+    sendTo(editor, "/login");
+    jars->flush();
+    const auto oldFile = jars->fileFor(petsKey(), "dev");
+    ASSERT_TRUE(std::filesystem::exists(oldFile));
+    // A jar of the new name that exists only in memory (its save is pending).
+    jars->merge(petsKey(), "staging", {}, {cookie("mine", "1")});
+    const auto target = jars->fileFor(petsKey(), "staging");
+    ASSERT_FALSE(std::filesystem::exists(target));
+
+    jars->rename(petsKey(), "dev", "staging");
+
+    EXPECT_TRUE(std::filesystem::exists(oldFile));
+    ASSERT_EQ(jars->jarFor(petsKey(), "staging").size(), 1U);
+    EXPECT_EQ(jars->jarFor(petsKey(), "staging").front().name, "mine");
+    jars->flush();
+    EXPECT_TRUE(std::filesystem::exists(target));
+    EXPECT_EQ(jars->jarFor(petsKey(), "dev").size(), 2U);
+}

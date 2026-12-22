@@ -2,6 +2,7 @@
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_paths.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
 #include "mr/ui/environment_editor.h"
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
@@ -121,6 +122,41 @@ TEST_F(EnvironmentEditorTest, EditingStoredAndCurrentWritesTheRightFiles) {
     EXPECT_EQ(localOf("dev")->at("base"), "http://current.example");
 }
 
+TEST_F(EnvironmentEditorTest, ApplySetsDeclaresAndClearsInOneGo) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("a", "stored-a")}));
+    ASSERT_TRUE(session->setCurrentValue("dev", "a", "old-a"));
+    ASSERT_TRUE(session->setCurrentValue("dev", "orphan", "keep"));
+    openEditor("dev");
+    ASSERT_GE(table->rowCount(), 2);
+    int rowA = -1;
+    for (int r = 0; r < table->rowCount(); ++r) {
+        if (table->item(r, VariableTable::Name)->text() == "a") {
+            rowA = r;
+        }
+    }
+    ASSERT_GE(rowA, 0);
+    table->resetCurrent(rowA); // clear a's current value
+    const int blank = table->rowCount() - 1;
+    setCell(blank, VariableTable::Name, "b"); // declare b and give it a current value
+    setCell(blank, VariableTable::Stored, "stored-b");
+    setCell(blank, VariableTable::Current, "current-b");
+    ASSERT_TRUE(editor->apply());
+
+    ASSERT_NE(localOf("dev"), nullptr);
+    const core::LocalValues& local = *localOf("dev");
+    EXPECT_EQ(local.count("a"), 0U);
+    EXPECT_EQ(local.at("b"), "current-b");
+    EXPECT_EQ(local.at("orphan"), "keep"); // untouched by the apply
+    const auto& vars = session->collection().environments.at(0).variables;
+    ASSERT_EQ(vars.size(), 2U);
+    EXPECT_EQ(vars[0].name, "a");
+    EXPECT_EQ(vars[0].value, "stored-a");
+    EXPECT_EQ(vars[1].name, "b");
+    EXPECT_EQ(vars[1].value, "stored-b");
+    EXPECT_FALSE(readText(dir + "/environments/dev.yaml").contains("current-b"));
+}
+
 TEST_F(EnvironmentEditorTest, MarkingSecretMovesValueToLocal) {
     ASSERT_TRUE(session->addEnvironment("Dev").has_value());
     ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("token", "s3cr3t-value-42")}));
@@ -145,6 +181,21 @@ TEST_F(EnvironmentEditorTest, MarkingSecretMovesValueToLocal) {
     ASSERT_TRUE(editor->apply());
     EXPECT_FALSE(session->collection().environments.at(0).variables[0].secret);
     EXPECT_FALSE(readText(dir + "/environments/dev.yaml").contains("s3cr3t-value-42"));
+}
+
+TEST_F(EnvironmentEditorTest, MaskedRowsCannotBeDraggedAndEditWithTheRealValue) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("token", "", true)}));
+    ASSERT_TRUE(session->setCurrentValue("dev", "token", "abc123"));
+    openEditor("dev");
+    ASSERT_EQ(table->shownCurrent(0), kMask);
+    // Display shows the mask; the edit role (what the editor starts from) carries the value.
+    const QTableWidgetItem* cell = table->item(0, VariableTable::Current);
+    EXPECT_EQ(cell->data(Qt::DisplayRole).toString(), kMask);
+    EXPECT_EQ(cell->data(Qt::EditRole).toString(), "abc123");
+    // Nothing can be dragged out of the table, so the value never becomes mime data.
+    EXPECT_FALSE(table->dragEnabled());
+    EXPECT_EQ(table->dragDropMode(), QAbstractItemView::NoDragDrop);
 }
 
 TEST_F(EnvironmentEditorTest, SecretValuesAreMaskedUntilShown) {
@@ -499,6 +550,33 @@ TEST(GlobalsDialogTest, ManageEnvironmentsWorksWithoutACollectionTab) {
     ASSERT_TRUE(editor->addEnvironment("Staging"));
     ASSERT_EQ(session->collection().environments.size(), 1U);
     EXPECT_EQ(session->collection().environments[0].slug, "staging");
+}
+
+TEST(GlobalsDialogTest, ManageEnvironmentsFallsBackToTheTreeSelectionWithTwoCollections) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                           .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/s.ini", QSettings::IniFormat);
+    mr::ui::MainWindow window(paths, &settings);
+    window.show();
+    auto* manage = window.findChild<QAction*>("manageEnvironmentsAction");
+    ASSERT_NE(manage, nullptr);
+    CollectionSession* first = window.createCollection(tmp.path() + "/a", "A");
+    CollectionSession* second = window.createCollection(tmp.path() + "/b", "B");
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    auto* tree = window.findChild<mr::ui::CollectionTree*>();
+    ASSERT_NE(tree, nullptr);
+    // No tab is open: the tree's current collection is the target.
+    tree->selectSession(second);
+    ASSERT_TRUE(waitFor([&] { return manage->isEnabled(); }, [] { return QString("disabled"); }));
+    manage->trigger();
+    auto* editor = window.findChild<EnvironmentEditor*>("environmentEditor");
+    ASSERT_NE(editor, nullptr);
+    ASSERT_TRUE(editor->addEnvironment("Staging"));
+    EXPECT_EQ(second->collection().environments.size(), 1U);
+    EXPECT_TRUE(first->collection().environments.empty());
 }
 
 TEST_F(EnvironmentEditorTest, DeletedOnDiskWithEditedDraftReportsDiscard) {

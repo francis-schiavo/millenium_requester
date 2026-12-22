@@ -362,6 +362,19 @@ TEST_F(AuthWindow, SendUsesFolderAuthBeforeCollectionAuth) {
     EXPECT_EQ(seenAuth(), "Bearer folder");
 }
 
+TEST_F(AuthWindow, ExplicitNoneOnAFolderStopsCollectionAuth) {
+    ASSERT_TRUE(session->updateCollectionSettings(bearer("collection"), {}));
+    ASSERT_TRUE(session->updateFolderSettings({"pets"}, core::noAuth(), {}));
+    EXPECT_EQ(core::findFolder(session->collection(), {"pets"})->auth.kind, core::AuthKind::None);
+    RequestEditor* editor = open();
+    ASSERT_NE(editor, nullptr);
+    ASSERT_TRUE(sendAndWait(editor));
+    EXPECT_EQ(seenAuth(), "");
+    // The folder's `none` is saved as such, not dropped as if it were "inherit".
+    EXPECT_TRUE(readText(dir + "/pets/folder.yaml").contains("kind: none"))
+        << readText(dir + "/pets/folder.yaml").toStdString();
+}
+
 TEST_F(AuthWindow, SendUsesUnsavedEditsOfTheEditor) {
     ASSERT_TRUE(session->updateCollectionSettings(bearer("collection"), {}));
     RequestEditor* editor = open();

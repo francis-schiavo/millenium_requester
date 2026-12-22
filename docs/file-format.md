@@ -238,7 +238,7 @@ the slug is the file name without `.yaml`. They are listed sorted by name, ignor
 directory `environments` that contains a `folder.yaml` is an ordinary folder of requests, as before.
 The name `environments` is reserved: new folders never take it.
 
-Names are looked up in this order, first match wins: script-local (empty until scripting exists),
+Names are looked up in this order, first match wins: script-local (`vars` in scripts; never stored),
 the active environment, the collection, the globals. Within a variable the current value wins over
 the stored one, and an empty current value (`""`) still wins. A secret that has no current value on
 this machine does not stop the lookup: the next scope down that has a usable (non-secret) value
@@ -255,8 +255,11 @@ values:
 ```
 
 `values` is a map from variable name to current value, written sorted by name; `""` is a value. A
-current value wins over the stored one. Values of variables that no longer exist, and local files of
-environments that no longer exist, are kept as they are. Typing a current value, switching
+current value wins over the stored one. A value whose name no variable declares (a *local-only*
+value, for example one a script set) is kept and resolves like any other; the environment editor
+shows it as an italic row with Declare. Local files of environments that no longer exist are kept
+as they are. Scripts (`env.set`, `collection.set`, `globals.set`) write current values here, never to
+a tracked file. Typing a current value, switching
 environments or sending never changes a tracked file. Global variables are not in a collection:
 they live in the app's configuration directory (`globals.yaml`: `version`, `variables`, `values`).
 Files that cannot be parsed are reported, never overwritten, and the other environments keep working.
@@ -273,7 +276,7 @@ collection's, not the request's. `*.local.yaml` files (machine-specific values) 
 `.gitignore` the app creates with a new collection. A collection without a `.gitignore` gets one
 (`*.local.yaml`) just before the app writes its first local file. An existing `.gitignore` is never
 edited: if none of its lines covers `*.local.yaml` (the pattern, `**/*.local.yaml`, or the exact
-path of the file), the app warns once per session that current and secret values may be committed.
+path of the file), or a later `!` line undoes the cover, the app warns once per session that current and secret values may be committed.
 
 ## How the app treats your files
 
