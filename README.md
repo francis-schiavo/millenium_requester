@@ -1,0 +1,80 @@
+# Millenium Requester
+
+A free, open-source, fully offline desktop HTTP client: a local alternative to Postman and
+Insomnia with no accounts, no cloud sync and no paywalls. It looks like a Windows 2000 desktop
+(grey bevels, square buttons) and adds modern touches where they matter, above all syntax
+highlighting. Built with C++20, Qt 6 Widgets and libcurl.
+
+![Main window](docs/images/main-window.png)
+
+## Status
+
+Early development (Plan 1, the walking skeleton). Today you can send one HTTP request (method,
+URL, headers, raw or JSON body, `{{variable}}` placeholders resolved in the core) and see the
+status, time, size, headers and the pretty-printed, syntax-highlighted body of the response.
+Errors (connection refused, timeout, unresolved variable) are shown in the response pane, and a
+request in flight can be cancelled. The app makes no network calls except your own requests.
+
+Planned, in order:
+
+1. Collections and storage (YAML on disk, tree, tabs, autosave, file watching)
+2. Complete request editing (params, forms, auth, environments, cookies, history, copy as curl)
+3. Scripting (JavaScript sandbox, tests, console)
+4. OpenAPI import/export
+5. Skins, performance hardening, packaging and releases
+
+The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
+
+## Build
+
+Requirements: a C++20 compiler, CMake 3.28+, Ninja, Qt 6.5+ (Widgets, Concurrent, Test),
+KSyntaxHighlighting (KF6), libcurl. GoogleTest, nlohmann/json and cpp-httplib are downloaded by
+CMake at configure time, so the first configure needs network access.
+
+### Debian / Ubuntu
+
+Tested on Debian 13 (trixie). The package list is the one CI uses:
+
+```sh
+sudo apt-get install g++ cmake git ninja-build qt6-base-dev libkf6syntaxhighlighting-dev \
+    libcurl4-openssl-dev libgl1-mesa-dev
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+./build/dev/src/app/millenium_requester
+```
+
+On releases that do not package `libkf6syntaxhighlighting-dev`, add
+`-DMR_FETCH_KSYNTAXHIGHLIGHTING=ON` to the configure step to build it from source.
+
+### Windows
+
+1. Install Qt 6.5 or newer (MSVC 64-bit kit) with the [Qt online installer](https://www.qt.io/download-qt-installer)
+   or [aqtinstall](https://github.com/miurahr/aqtinstall), and add it to `CMAKE_PREFIX_PATH`.
+2. Install Visual Studio with the C++ workload, CMake and Ninja.
+3. Install libcurl with [vcpkg](https://vcpkg.io): `vcpkg install curl[ssl]:x64-windows`.
+4. In a Visual Studio developer prompt (x64):
+
+```bat
+cmake --preset dev -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake ^
+    -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+cmake --build --preset dev
+ctest --preset dev
+```
+
+`MR_FETCH_KSYNTAXHIGHLIGHTING` is ON by default on Windows and macOS (there is no system
+package) and OFF on Linux.
+
+### macOS
+
+Best effort (the CI job may fail): `brew install qt curl ninja`, then configure with
+`-DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix curl)"`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/architecture.md](docs/architecture.md).
+AI coding agents are welcome too; start from [AGENTS.md](AGENTS.md).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Qt is linked dynamically under the LGPLv3.

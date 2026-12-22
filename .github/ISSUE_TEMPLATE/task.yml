@@ -1,0 +1,32 @@
+name: Task
+description: A scoped piece of work a person or an agent can pick up cold
+labels: [task]
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What should change, and what is out of scope?
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: Module
+      options: [core, http, ui, storage, scripting, openapi, docs]
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Observable acceptance criteria (tests, behaviour).
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      options: [small, medium, large]
+    validations:
+      required: true
