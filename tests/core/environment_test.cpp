@@ -135,3 +135,44 @@ TEST(Environment, DescribeVariableNamesScope) {
     EXPECT_EQ(source->scope, "Globals");
     EXPECT_FALSE(describeVariable("nope", c, nullptr, {}, g));
 }
+
+TEST(Environment, SecretStoredValueIsNeverUsed) {
+    Collection c;
+    c.environments = {{"dev", "Dev", {{"token", "leak", true}}}};
+    const std::string dev = "dev";
+    EXPECT_FALSE(buildScopes(c, &dev, {}, {}).lookup("token"));
+    EXPECT_EQ(missingSecrets(c, &dev, {}, {}, {"token"}), std::vector<std::string>{"token"});
+    EXPECT_FALSE(describeVariable("token", c, &dev, {}, {}));
+}
+
+TEST(Environment, MixedSecretFlagsAcrossScopes) {
+    Collection c;
+    c.variables = {{"t", "c", false}};
+    c.environments = {{"dev", "Dev", {{"t", "", true}}}};
+    const std::string dev = "dev";
+    EXPECT_EQ(buildScopes(c, &dev, {}, {}).lookup("t"), "c");
+    const auto source = describeVariable("t", c, &dev, {}, {});
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->scope, "Collection");
+    EXPECT_EQ(source->value, "c");
+}
+
+TEST(Environment, DuplicateNamesFirstWins) {
+    Collection c;
+    c.variables = {{"x", "first", false}, {"x", "second", false}};
+    EXPECT_EQ(buildScopes(c, nullptr, {}, {}).lookup("x"), "first");
+    const auto source = describeVariable("x", c, nullptr, {}, {});
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->value, "first");
+}
+
+TEST(Environment, DescribeVariableMarksSecret) {
+    Collection c;
+    c.variables = {{"s", "", true}};
+    LocalState local;
+    local.collection["s"] = "shh";
+    const auto source = describeVariable("s", c, nullptr, local, {});
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(source->secret);
+    EXPECT_EQ(source->value, "shh");
+}

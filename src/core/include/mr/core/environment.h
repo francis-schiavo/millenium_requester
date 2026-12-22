@@ -46,6 +46,7 @@ struct LocalState {
 struct Globals {
     std::vector<Variable> variables;
     LocalValues current;
+    bool operator==(const Globals&) const = default;
 };
 
 /// Builds the scope stack for a send. Precedence, highest first: `scriptLocal`, the active
