@@ -44,7 +44,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     connect(tabs_, &RequestTabs::statusMessage, statusMessage_, &QLabel::setText);
     connect(tabs_, &RequestTabs::busyChanged, this, [this] { updateSendAction(); });
-    connect(tabs_, &RequestTabs::currentEditorChanged, this, [this] { updateSendAction(); });
+    connect(tabs_, &RequestTabs::currentEditorChanged, this, [this](RequestEditor* editor) {
+        updateSendAction();
+        statusMessage_->setText(editor != nullptr ? editor->statusText() : "Ready");
+    });
 }
 
 MainWindow::~MainWindow() = default;

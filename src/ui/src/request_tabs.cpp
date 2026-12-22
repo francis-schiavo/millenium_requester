@@ -28,12 +28,20 @@ RequestTabs::RequestTabs(QWidget* parent) : QTabWidget(parent) {
     openScratch();
 }
 
+RequestTabs::~RequestTabs() {
+    // Children are deleted after our members; stop their `destroyed` from touching `infos_`.
+    for (auto it = infos_.cbegin(); it != infos_.cend(); ++it) {
+        it.key()->disconnect(this);
+    }
+}
+
 RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabInfo& info) {
     auto* editor = new RequestEditor;
     editor->setItem(item);
     infos_.insert(editor, info);
     const int index = addTab(editor, QString());
     refreshTitle(editor);
+    connect(editor, &QObject::destroyed, this, [this, editor] { infos_.remove(editor); });
     connect(editor, &RequestEditor::edited, this, [this, editor] { refreshTitle(editor); });
     connect(editor, &RequestEditor::statusMessage, this, [this, editor](const QString& message) {
         if (editor == currentEditor()) {

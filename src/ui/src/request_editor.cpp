@@ -12,7 +12,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStringDecoder>
 #include <QTabWidget>
@@ -156,7 +155,7 @@ QWidget* RequestEditor::buildRequestPane() {
     for (QRadioButton* button : {bodyKindNone_, bodyKindJson_, bodyKindRaw_}) {
         connect(button, &QRadioButton::toggled, this, [this] { markEdited(); });
     }
-    connect(bodyEditor_, &QPlainTextEdit::textChanged, this, [this] { markEdited(); });
+    connect(bodyEditor_, &QPlainTextEdit::textChanged, this, [this] { markBodyEdited(); });
     connect(bodyKindJson_, &QRadioButton::toggled, this, [this](bool on) {
         bodyEditor_->setLanguage(on ? "JSON" : "");
         bodyEditor_->setContent(bodyEditor_->toPlainText());
@@ -212,6 +211,20 @@ RequestEditor::~RequestEditor() = default;
 
 bool RequestEditor::isBusy() const { return controller_->isBusy(); }
 
+void RequestEditor::emitStatus(const QString& message) {
+    status_ = message;
+    emit statusMessage(message);
+}
+
+void RequestEditor::markBodyEdited() {
+    // Re-highlighting also fires textChanged (format-only); only a text change is an edit.
+    const QString text = bodyEditor_->toPlainText();
+    if (text != lastBody_) {
+        lastBody_ = text;
+        markEdited();
+    }
+}
+
 void RequestEditor::markEdited() {
     if (!loading_) {
         emit edited();
@@ -251,6 +264,7 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     }
     kind->setChecked(true);
     bodyEditor_->setContent(QString::fromStdString(request.body.text));
+    lastBody_ = bodyEditor_->toPlainText();
     statusLabel_->clear();
     responseEditor_->setLanguage("");
     responseEditor_->setContent({});
@@ -292,6 +306,7 @@ core::Request RequestEditor::currentRequest() const {
 
 void RequestEditor::sendOrCancel() {
     if (controller_->isBusy()) {
+        emitStatus("Cancelling…");
         controller_->cancel();
         return;
     }
@@ -300,7 +315,7 @@ void RequestEditor::sendOrCancel() {
 
 void RequestEditor::setBusy(bool busy) {
     sendButton_->setText(busy ? "Cancel" : "Send");
-    emit statusMessage(busy ? "Sending…" : "Ready");
+    emitStatus(busy ? "Sending…" : "Ready");
     emit busyChanged(busy);
 }
 
@@ -328,7 +343,7 @@ void RequestEditor::showResponse(const core::Response& response) {
 
 void RequestEditor::showFailure(const QString& message) {
     setBusy(false);
-    emit statusMessage(message);
+    emitStatus(message);
     showError(message);
 }
 

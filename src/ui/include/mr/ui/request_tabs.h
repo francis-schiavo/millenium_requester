@@ -19,6 +19,9 @@ class RequestTabs : public QTabWidget {
     /// Creates the widget with one scratch tab.
     explicit RequestTabs(QWidget* parent = nullptr);
 
+    /// Destroys all tabs.
+    ~RequestTabs() override;
+
     /// Opens a new unsaved "Untitled" GET request tab and focuses it.
     RequestEditor* openScratch();
 

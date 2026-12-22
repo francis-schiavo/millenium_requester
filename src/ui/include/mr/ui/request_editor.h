@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 
+#include <QString>
 #include <QWidget>
 
 class QComboBox;
@@ -25,18 +26,22 @@ class RequestEditor : public QWidget {
     /// Builds an editor holding an empty "Untitled" GET request.
     explicit RequestEditor(QWidget* parent = nullptr);
 
-    /// Cancels a request in flight (via the controller) and waits for its worker.
+    /// Cancels a request in flight (the controller's destructor) and waits for its worker.
     ~RequestEditor() override;
 
     /// Replaces the edited request and clears the response. Does not emit `edited`.
     void setItem(const core::RequestItem& item);
 
-    /// The stored item with its request fields read back from the widgets; name, slug and
-    /// scripts are carried through unchanged.
+    /// The stored item with its request fields read back from the widgets; name, slug, scripts
+    /// and the body content type are carried through unchanged. Normalisations: method and URL
+    /// are trimmed, header names are trimmed and headers with an empty name are dropped.
     [[nodiscard]] core::RequestItem item() const;
 
     /// Sends the request, or cancels it when one is in flight.
     void sendOrCancel();
+
+    /// The last status message emitted ("Ready" initially).
+    [[nodiscard]] QString statusText() const { return status_; }
 
     /// True while a request is in flight.
     [[nodiscard]] bool isBusy() const;
@@ -58,10 +63,14 @@ class RequestEditor : public QWidget {
     void showFailure(const QString& message);
     void showError(const QString& message);
     void markEdited();
+    void markBodyEdited();
+    void emitStatus(const QString& message);
     void fillHeaders(const std::vector<core::Header>& headers);
 
     core::RequestItem item_;
     bool loading_ = false;
+    QString lastBody_;
+    QString status_ = "Ready";
     RequestController* controller_;
     QComboBox* methodCombo_ = nullptr;
     QLineEdit* urlEdit_ = nullptr;
