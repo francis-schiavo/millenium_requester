@@ -124,10 +124,10 @@ void skip(LoadCtx& ctx, const fs::path& file, const std::string& why) {
 
 /// Reads a script next to a request. Returns false when it exists but cannot be read.
 bool readScript(const fs::path& file, std::string& out) {
-    if (!pathExists(file) || !isRegularFile(file)) {
+    if (!pathExists(file)) {
         return true;
     }
-    return readFile(file, out);
+    return isRegularFile(file) && readFile(file, out);
 }
 
 /// Fills `folder` (name/order already set) from the directory `dir`.
@@ -297,6 +297,11 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
             continue;
         }
         const auto file = withSuffix(dir, item.slug, kRequestSuffix);
+        if (existsButUnreadable(withSuffix(dir, item.slug, kPreSuffix)) ||
+            existsButUnreadable(withSuffix(dir, item.slug, kTestSuffix))) {
+            markSkipped(ctx, file);
+            continue;
+        }
         if (existingIsUnreadable(file, [&](const std::string& t) {
                 return parseRequestYaml(t, item.slug).value.has_value();
             })) {
@@ -493,12 +498,16 @@ SaveResult removeItemFiles(const fs::path& dir, const core::ItemPath& path, bool
         return r;
     }
     fs::path target = dir;
-    for (const auto& part : path) {
-        if (!safeSlug(part)) {
-            fail(r, "Invalid path: " + part);
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (!safeSlug(path[i])) {
+            fail(r, "Invalid path: " + path[i]);
             return r;
         }
-        target /= pathFromUtf8(part);
+        target /= pathFromUtf8(path[i]);
+        if (i + 1 < path.size() && isSymlink(target)) {
+            fail(r, "Refusing to delete through a symbolic link: " + relPath(dir, target));
+            return r;
+        }
     }
     SaveCtx ctx{.result = r, .root = dir};
     if (isFolder) {

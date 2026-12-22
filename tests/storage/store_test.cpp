@@ -309,6 +309,60 @@ TEST_F(Store, UnreadableScriptIsNeverDeleted) {
 #endif
 }
 
+TEST_F(Store, NewItemCollidingWithRequestWithUnreadableScriptIsNotWritten) {
+#ifdef _WIN32
+    GTEST_SKIP() << "permissions";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root ignores file permissions";
+    }
+    auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const auto script = dir / "pets" / "create-pet.pre.js";
+    const auto file = dir / "pets" / "create-pet.request.yaml";
+    const auto original = slurp(file);
+    fs::permissions(script, fs::perms::none);
+    auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    auto added = makeRequest("create-pet", "Create pet");
+    added.request.url = "http://NEW";
+    loaded.collection->root.folders[0].requests.push_back(added);
+    const auto r = storage::saveCollection(dir, *loaded.collection);
+    fs::permissions(script, fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(slurp(file), original);
+    EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/create-pet.request.yaml")),
+              r.skipped.end());
+#endif
+}
+
+TEST_F(Store, RemoveRefusesPathThroughSymlink) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "outside" / "inner" / "folder.yaml", "name: In\n");
+    std::error_code ec;
+    fs::create_directory_symlink(dir / "outside", dir / "g", ec);
+    ASSERT_FALSE(ec);
+    const auto r = storage::removeItemFiles(dir, {"g", "inner"}, true);
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(fs::exists(dir / "outside" / "inner" / "folder.yaml"));
+    EXPECT_FALSE(storage::removeItemFiles(dir, {"g", "x"}, false).ok);
+#endif
+}
+
+TEST_F(Store, ScriptPathThatIsADirectorySkipsRequest) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    fs::create_directory(dir / "pets" / "list-pets.pre.js");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    EXPECT_EQ(core::findRequest(*loaded.collection, {"pets", "list-pets"}), nullptr);
+    ASSERT_EQ(loaded.warnings.size(), 1u);
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/list-pets.request.yaml: could not read "
+                                  "pets/list-pets.pre.js");
+}
+
 TEST_F(Store, NonAsciiNamesAreHandled) {
     const auto root = dir / fs::path(u8"colección-日本");
     const auto made = storage::createCollection(root, "Çollection");

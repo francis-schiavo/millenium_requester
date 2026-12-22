@@ -53,7 +53,8 @@ struct SaveResult {
 /// `ok == false` ("Not saved: <path> could not be read on disk"); everything else is still
 /// written. A broken or newer `collection.yaml` fails the whole save without writing anything.
 /// Two items of one folder whose file names differ only in ASCII case refuse that folder
-/// ("Name clash in ..."). The directory and its `collection.yaml` must already exist (else
+/// ("Name clash in ...", the folder's own `folder.yaml` / `collection.yaml` is still written).
+/// The directory and its `collection.yaml` must already exist (else
 /// "Collection folder <dir> is no longer available"); this never creates a collection.
 SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c);
 
