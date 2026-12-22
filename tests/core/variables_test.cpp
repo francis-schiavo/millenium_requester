@@ -85,3 +85,27 @@ TEST(Variables, ResolveRequestIgnoresDisabledHeadersAndUnusedBody) {
     EXPECT_EQ(out.headers[0].value, "Bearer {{token}}");
     EXPECT_EQ(out.body.text, "{{ghost}}");
 }
+
+TEST(Variables, EmptyNameIsUnresolved) {
+    VariableScopes s;
+    s.push({{"x", "1"}});
+    auto r = resolveVariables("a{{}}b", s);
+    EXPECT_EQ(r.text, "a{{}}b");
+    EXPECT_EQ(r.unresolved, std::vector<std::string>{""});
+}
+
+TEST(Variables, TripleBracesKeepOuterBraces) {
+    VariableScopes s;
+    s.push({{"x", "v"}});
+    auto r = resolveVariables("{{{x}}}", s);
+    EXPECT_EQ(r.text, "{v}");
+    EXPECT_TRUE(r.unresolved.empty());
+}
+
+TEST(Variables, SpacesInsideBracesAreTrimmed) {
+    VariableScopes s;
+    s.push({{"x", "v"}});
+    auto r = resolveVariables("{{ x }}", s);
+    EXPECT_EQ(r.text, "v");
+    EXPECT_TRUE(r.unresolved.empty());
+}

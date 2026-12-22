@@ -40,9 +40,13 @@ std::string resolveInto(std::string_view input, const VariableScopes& scopes,
     out.reserve(input.size());
     std::size_t pos = 0;
     while (pos < input.size()) {
-        const auto open = input.find("{{", pos);
+        auto open = input.find("{{", pos);
         if (open == std::string_view::npos) {
             break;
+        }
+        // "{{{x}}}": the innermost "{{" opens the variable; extra braces stay literal.
+        while (open + 2 < input.size() && input[open + 2] == '{') {
+            ++open;
         }
         const auto close = input.find("}}", open + 2);
         if (close == std::string_view::npos) {

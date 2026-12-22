@@ -13,12 +13,26 @@
 
 namespace mr::http {
 
+/// Which HTTP protocol version to ask for.
+enum class HttpVersion : std::uint8_t {
+    /// HTTP/2 over TLS (negotiated through ALPN), HTTP/1.1 for plain http.
+    Auto,
+    /// Always HTTP/1.1.
+    Http1_1,
+    /// HTTP/2, also over plain http (prior knowledge).
+    Http2
+};
+
 /// Per-request transport options.
 struct SendOptions {
     /// Follow 3xx redirects.
     bool followRedirects = true;
-    /// Overall timeout for the whole transfer.
+    /// Most redirects to follow; `-1` means unlimited.
+    int maxRedirects = 10;
+    /// Overall timeout for the whole transfer; `0` means no timeout.
     std::chrono::milliseconds timeout{30000};
+    /// Protocol version to request.
+    HttpVersion httpVersion = HttpVersion::Auto;
     /// Verify the server's TLS certificate and host name.
     bool verifyTls = true;
 };

@@ -49,6 +49,9 @@ struct Timings {
 struct Response {
     int status = 0;
     std::string reason;
+    /// Protocol version the server answered with: "HTTP/1.0", "HTTP/1.1", "HTTP/2" or "HTTP/3";
+    /// empty when unknown.
+    std::string httpVersion;
     std::vector<Header> headers;
     std::string body;
     Timings timings;
