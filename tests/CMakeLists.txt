@@ -4,7 +4,7 @@ add_library(mr_test_support INTERFACE)
 target_include_directories(mr_test_support INTERFACE support)
 target_link_libraries(mr_test_support INTERFACE httplib::httplib)
 
-add_executable(mr_core_tests core/smoke_test.cpp)
+add_executable(mr_core_tests core/variables_test.cpp)
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests)
 

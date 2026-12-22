@@ -1,0 +1,85 @@
+#include <algorithm>
+#include <mr/core/variables.h>
+#include <ranges>
+#include <utility>
+
+namespace mr::core {
+
+void VariableScopes::push(VariableMap scope) { scopes_.push_back(std::move(scope)); }
+
+std::optional<std::string> VariableScopes::lookup(std::string_view name) const {
+    for (const auto& scope : std::views::reverse(scopes_)) {
+        if (auto found = scope.find(name); found != scope.end()) {
+            return found->second;
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+std::string_view trim(std::string_view s) {
+    constexpr std::string_view kSpaces = " \t";
+    const auto first = s.find_first_not_of(kSpaces);
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    const auto last = s.find_last_not_of(kSpaces);
+    return s.substr(first, last - first + 1);
+}
+
+void addUnique(std::vector<std::string>& list, const std::string& name) {
+    if (std::ranges::find(list, name) == list.end()) {
+        list.push_back(name);
+    }
+}
+
+std::string resolveInto(std::string_view input, const VariableScopes& scopes,
+                        std::vector<std::string>& unresolved) {
+    std::string out;
+    out.reserve(input.size());
+    std::size_t pos = 0;
+    while (pos < input.size()) {
+        const auto open = input.find("{{", pos);
+        if (open == std::string_view::npos) {
+            break;
+        }
+        const auto close = input.find("}}", open + 2);
+        if (close == std::string_view::npos) {
+            break;
+        }
+        out.append(input.substr(pos, open - pos));
+        const auto name = trim(input.substr(open + 2, close - open - 2));
+        if (auto value = scopes.lookup(name)) {
+            out.append(*value);
+        } else {
+            out.append(input.substr(open, close + 2 - open));
+            addUnique(unresolved, std::string(name));
+        }
+        pos = close + 2;
+    }
+    out.append(input.substr(pos));
+    return out;
+}
+
+} // namespace
+
+Resolved resolveVariables(std::string_view input, const VariableScopes& scopes) {
+    Resolved result;
+    result.text = resolveInto(input, scopes, result.unresolved);
+    return result;
+}
+
+Request resolveRequest(const Request& request, const VariableScopes& scopes,
+                       std::vector<std::string>& unresolved) {
+    Request out = request;
+    out.url = resolveInto(request.url, scopes, unresolved);
+    for (auto& header : out.headers) {
+        header.name = resolveInto(header.name, scopes, unresolved);
+        header.value = resolveInto(header.value, scopes, unresolved);
+    }
+    out.body.text = resolveInto(request.body.text, scopes, unresolved);
+    return out;
+}
+
+} // namespace mr::core

@@ -1,0 +1,53 @@
+#pragma once
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+namespace mr::core {
+
+/// A single HTTP header; disabled headers are kept but not sent.
+struct Header {
+    std::string name;
+    std::string value;
+    bool enabled = true;
+};
+
+/// Kind of request body.
+enum class BodyKind { None, Json, Raw };
+
+/// Request body. An empty `contentType` means `application/json` for Json
+/// and `text/plain` for Raw.
+struct Body {
+    BodyKind kind = BodyKind::None;
+    std::string text;
+    std::string contentType;
+};
+
+/// An HTTP request as authored by the user (variables not yet resolved).
+struct Request {
+    std::string method = "GET";
+    std::string url;
+    std::vector<Header> headers;
+    Body body;
+};
+
+/// Phase timings of a completed request.
+struct Timings {
+    std::chrono::microseconds dns{};
+    std::chrono::microseconds connect{};
+    std::chrono::microseconds tls{};
+    std::chrono::microseconds firstByte{};
+    std::chrono::microseconds total{};
+};
+
+/// An HTTP response.
+struct Response {
+    int status = 0;
+    std::string reason;
+    std::vector<Header> headers;
+    std::string body;
+    Timings timings;
+};
+
+} // namespace mr::core

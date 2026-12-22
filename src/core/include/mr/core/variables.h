@@ -1,0 +1,45 @@
+#pragma once
+
+#include <functional>
+#include <map>
+#include <mr/core/model.h>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mr::core {
+
+/// Variable name to value mapping.
+using VariableMap = std::map<std::string, std::string, std::less<>>;
+
+/// Stack of variable scopes; scopes pushed later win on lookup.
+class VariableScopes {
+  public:
+    /// Pushes a scope on top of the existing ones.
+    void push(VariableMap scope);
+
+    /// Returns the value of `name` from the topmost scope defining it.
+    std::optional<std::string> lookup(std::string_view name) const;
+
+  private:
+    std::vector<VariableMap> scopes_;
+};
+
+/// Result of variable resolution.
+struct Resolved {
+    std::string text;
+    std::vector<std::string> unresolved;
+};
+
+/// Replaces `{{ name }}` placeholders in a single pass. Unresolved
+/// placeholders stay verbatim and are listed (without duplicates) in
+/// `unresolved`; an unterminated `{{` is literal text.
+Resolved resolveVariables(std::string_view input, const VariableScopes& scopes);
+
+/// Resolves url, header names/values and body text of `request`, appending
+/// unresolved variable names to `unresolved` without duplicates.
+Request resolveRequest(const Request& request, const VariableScopes& scopes,
+                       std::vector<std::string>& unresolved);
+
+} // namespace mr::core
