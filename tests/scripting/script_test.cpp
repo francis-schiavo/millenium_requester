@@ -1,7 +1,9 @@
 #include "mr/scripting/script.h"
+#include "script_detail.h"
 
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <functional>
 #include <gtest/gtest.h>
 #include <string>
@@ -115,7 +117,7 @@ TEST(Script, FreshContextEachRun) {
 
 TEST(Script, WallTimeLimitStops) {
     const auto start = std::chrono::steady_clock::now();
-    const auto r = run("while(true){}", {200ms, 64U * 1024U * 1024U});
+    const auto r = run("while(true){}", {200ms, std::size_t{64} * 1024 * 1024});
     EXPECT_LT(std::chrono::steady_clock::now() - start, 1s);
     ASSERT_TRUE(r.error);
     EXPECT_EQ(r.error->message,
@@ -123,21 +125,22 @@ TEST(Script, WallTimeLimitStops) {
 }
 
 TEST(Script, WallTimeMessageUsesSeconds) {
-    const auto r = run("while(true){}", {1500ms, 64U * 1024U * 1024U});
+    const auto r = run("while(true){}", {1500ms, std::size_t{64} * 1024 * 1024});
     ASSERT_TRUE(r.error);
     EXPECT_EQ(r.error->message,
               "Script stopped after 1.5 s (limit in Tools \xE2\x80\xBA Preferences)");
 }
 
 TEST(Script, EndlessPromiseChainStops) {
-    const auto r =
-        run("function f(){ Promise.resolve().then(f); } f();", {200ms, 64U * 1024U * 1024U});
+    const auto r = run("function f(){ Promise.resolve().then(f); } f();",
+                       {200ms, std::size_t{64} * 1024 * 1024});
     ASSERT_TRUE(r.error);
     EXPECT_EQ(r.error->message.rfind("Script stopped after 0.2 s", 0), 0U);
 }
 
 TEST(Script, MemoryLimitStops) {
-    const auto r = run("let a = []; for (;;) a.push('x'.repeat(1e6));", {5s, 8U * 1024U * 1024U});
+    const auto r =
+        run("let a = []; for (;;) a.push('x'.repeat(1e6));", {5s, std::size_t{8} * 1024 * 1024});
     ASSERT_TRUE(r.error);
     EXPECT_EQ(r.error->message, "Script ran out of memory (8 MB limit)");
 }
@@ -207,4 +210,122 @@ TEST(Script, HandledRejectionIsNotAnError) {
     const auto r =
         run("const p = Promise.reject(new Error('x')); p.catch(() => console.log('caught'));");
     EXPECT_FALSE(r.error);
+}
+
+TEST(Script, ThrownObjectCannotRunCodeWithoutLimits) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = run("throw {toJSON(){ let a=[]; for(;;) a.push('x'.repeat(1e7)); }};",
+                       {300ms, std::size_t{8} * 1024 * 1024});
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 1s);
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Uncaught exception (non-Error object)");
+    const auto g = run("const e = new Error('x'); Object.defineProperty(e, 'message', {get(){ let "
+                       "a=[]; for(;;) a.push('x'.repeat(1e7)); }}); throw e;",
+                       {300ms, std::size_t{8} * 1024 * 1024});
+    ASSERT_TRUE(g.error);
+    EXPECT_EQ(g.error->message, "Error");
+}
+
+TEST(Script, SmallAllocationsReportOutOfMemory) {
+    const ScriptLimits limits{5s, std::size_t{8} * 1024 * 1024};
+    for (const char* code :
+         {"let a=[]; for(;;) a.push({});", "let a=[]; for(;;) a.push([1]);",
+          "let a={}; for(let i=0;;i++) a['k'+i]=i;", "let s=''; for(;;) s+='ab'+s.length;"}) {
+        const auto r = run(code, limits);
+        ASSERT_TRUE(r.error) << code;
+        EXPECT_EQ(r.error->message, "Script ran out of memory (8 MB limit)") << code;
+    }
+}
+
+TEST(Script, CaughtOutOfMemoryStillStops) {
+    const auto r = run("try { let a=[]; for(;;) a.push({}); } catch (e) {} console.log('after');",
+                       {5s, std::size_t{8} * 1024 * 1024});
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Script ran out of memory (8 MB limit)");
+}
+
+TEST(Script, UserErrorsAreNotRelabelled) {
+    auto r = run("throw new Error('out of memory');");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Error: out of memory");
+    r = run("throw new TypeError('Maximum call stack size exceeded');");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "TypeError: Maximum call stack size exceeded");
+}
+
+TEST(Script, NativeCallLoopHonoursTimeAndCancel) {
+    const char* code = "for(;;) JSON.stringify(new Array(1e6).fill(1));";
+    auto start = std::chrono::steady_clock::now();
+    auto r = run(code, {200ms, std::size_t{64} * 1024 * 1024});
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 1500ms);
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message,
+              "Script stopped after 0.2 s (limit in Tools \xE2\x80\xBA Preferences)");
+
+    std::atomic<bool> cancel{false};
+    std::thread canceller([&cancel] {
+        std::this_thread::sleep_for(50ms);
+        cancel = true;
+    });
+    start = std::chrono::steady_clock::now();
+    r = run(code, {}, [&cancel] { return cancel.load(); });
+    canceller.join();
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 1500ms);
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Cancelled");
+}
+
+TEST(Script, TimeoutAndCancelCannotBeCaught) {
+    auto r = run("try { while(true){} } catch (e) {} console.log('after');",
+                 {200ms, std::size_t{64} * 1024 * 1024});
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message.rfind("Script stopped after 0.2 s", 0), 0U);
+    EXPECT_TRUE(r.console.empty());
+    std::atomic<bool> cancel{false};
+    std::thread canceller([&cancel] {
+        std::this_thread::sleep_for(50ms);
+        cancel = true;
+    });
+    r = run("try { while(true){} } catch (e) {} console.log('after');", {},
+            [&cancel] { return cancel.load(); });
+    canceller.join();
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Cancelled");
+    EXPECT_TRUE(r.console.empty());
+}
+
+TEST(Script, FormatSeconds) {
+    using mr::scripting::detail::formatSeconds;
+    EXPECT_EQ(formatSeconds(5000ms), "5");
+    EXPECT_EQ(formatSeconds(200ms), "0.2");
+    EXPECT_EQ(formatSeconds(1500ms), "1.5");
+    EXPECT_EQ(formatSeconds(0ms), "0");
+    EXPECT_EQ(formatSeconds(60000ms), "60");
+    EXPECT_EQ(formatSeconds(249ms), "0.2");
+}
+
+TEST(Script, TimeoutMessageIgnoresLocale) {
+    const std::string saved = std::setlocale(LC_NUMERIC, nullptr);
+    bool set = false;
+    for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "pt_BR.UTF-8"}) {
+        if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+            set = true;
+            break;
+        }
+    }
+    if (!set) {
+        GTEST_SKIP() << "no non-C locale installed";
+    }
+    const auto r = run("while(true){}", {200ms, std::size_t{64} * 1024 * 1024});
+    std::setlocale(LC_NUMERIC, saved.c_str());
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message,
+              "Script stopped after 0.2 s (limit in Tools \xE2\x80\xBA Preferences)");
+}
+
+TEST(Script, SyntaxErrorReportsItsLine) {
+    const auto r = run("let a = 1;\nlet b = 2;\nlet = = 3;\n");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message.rfind("SyntaxError", 0), 0U);
+    EXPECT_EQ(r.error->line, 3);
 }

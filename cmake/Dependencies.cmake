@@ -54,6 +54,7 @@ FetchContent_Declare(quickjs_ng
     GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
     GIT_TAG v0.18.0
     GIT_SHALLOW ON
+    PATCH_COMMAND ${CMAKE_COMMAND} -DQJS_SOURCE=<SOURCE_DIR> -P ${CMAKE_CURRENT_LIST_DIR}/patch_quickjs.cmake
     # EXCLUDE_FROM_ALL: only the `qjs` library is built (as a dependency); the qjs/qjsc executables,
     # api-test and friends are not. SYSTEM: its headers never trip our warning flags.
     EXCLUDE_FROM_ALL

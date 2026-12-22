@@ -2,7 +2,9 @@
 
 #include "mr/scripting/script.h"
 
+#include <chrono>
 #include <functional>
+#include <string>
 
 struct JSContext;
 
@@ -14,5 +16,9 @@ namespace mr::scripting::detail {
 ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
                     const CancelCheck& cancelled,
                     const std::function<void(JSContext*)>& installApi);
+
+/// Seconds for the timeout message, locale independent: 5000 ms is "5", 200 ms "0.2", 1500 ms
+/// "1.5".
+std::string formatSeconds(std::chrono::milliseconds ms);
 
 } // namespace mr::scripting::detail

@@ -65,6 +65,10 @@ using CancelCheck = std::function<bool()>;
 /// Runs @p source in a fresh sandbox (new JavaScript runtime and context: no file system, no
 /// network, no process access, no modules, no timers) as a global script, then runs pending
 /// promise jobs. Stops at the wall-time or memory limit or when @p cancelled returns true.
+/// The limits are enforced at QuickJS's interrupt checks (every 1,000 operations or calls) and at
+/// every 64th allocation. Residual limit: one single built-in call that neither allocates nor
+/// returns for a long time (e.g. a huge regular expression match or sort) can overrun the wall
+/// time and Cancel until it returns.
 /// Must be called on a thread with at least 4 MiB of stack. Thread-safe: runs are independent.
 ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
                     const CancelCheck& cancelled);
