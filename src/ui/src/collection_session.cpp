@@ -115,7 +115,8 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, QStrin
 
 CollectionSession::~CollectionSession() {
     if (dirty_ && !gone_) {
-        (void)storage::saveCollection(root_, model_);
+        blockSignals(true);
+        save();
     }
 }
 
@@ -211,6 +212,7 @@ template <class Op> auto CollectionSession::withReservedSlugs(const core::ItemPa
 
 std::optional<core::ItemPath> CollectionSession::addRequest(const core::ItemPath& folder,
                                                             const QString& name) {
+    syncWithDisk();
     auto path = withReservedSlugs(
         folder, [&] { return core::addRequest(model_, folder, name.toStdString(), {}); });
     if (!path) {
@@ -223,6 +225,7 @@ std::optional<core::ItemPath> CollectionSession::addRequest(const core::ItemPath
 
 std::optional<core::ItemPath> CollectionSession::addFolder(const core::ItemPath& parent,
                                                            const QString& name) {
+    syncWithDisk();
     auto path = withReservedSlugs(
         parent, [&] { return core::addFolder(model_, parent, name.toStdString()); });
     if (!path) {
@@ -237,6 +240,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     if (path.empty()) {
         return std::nullopt;
     }
+    syncWithDisk();
     const bool isFolder = core::findFolder(model_, path) != nullptr;
     const core::ItemPath parent(path.begin(), path.end() - 1);
     auto newPath = withReservedSlugs(
@@ -260,7 +264,8 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     }
     dirty_ = true;
     // The new files first; the old ones only once the new ones are safely on disk.
-    if (save() && *newPath != path) {
+    if (save(Sync::AlreadyDone) && *newPath != path) {
+        unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         rearmWatcher();
@@ -276,6 +281,7 @@ std::optional<core::ItemPath> CollectionSession::duplicateRequest(const core::It
     if (path.empty()) {
         return std::nullopt;
     }
+    syncWithDisk();
     const core::ItemPath parent(path.begin(), path.end() - 1);
     auto copy = withReservedSlugs(parent, [&] { return core::duplicateRequest(model_, path); });
     if (!copy) {
@@ -290,6 +296,7 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
     if (path.empty()) {
         return false;
     }
+    syncWithDisk();
     const bool isFolder = core::findFolder(model_, path) != nullptr;
     if (!core::removeItem(model_, path)) {
         return false;
@@ -297,9 +304,10 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
     std::erase_if(pending_, [&](const core::ItemPath& p) { return startsWith(p, path); });
     dirty_ = true;
     if (!gone_) {
+        unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
-        save();
+        save(Sync::AlreadyDone);
     }
     emit itemRemoved(path);
     emit structureChanged();
@@ -317,7 +325,7 @@ bool CollectionSession::flush() {
 
 bool CollectionSession::afterStructuralChange() {
     dirty_ = true;
-    const bool ok = save();
+    const bool ok = save(Sync::AlreadyDone);
     emit structureChanged();
     return ok;
 }
@@ -336,7 +344,19 @@ void CollectionSession::reportRemoveResult(bool ok, const std::string& error,
     }
 }
 
-bool CollectionSession::save() {
+void CollectionSession::syncWithDisk() {
+    if (gone_) {
+        return;
+    }
+    reloadTimer_.stop();
+    reload();
+}
+
+bool CollectionSession::save(Sync sync) {
+    if (sync == Sync::First) {
+        // Never write a stale model over changes another program made: take them in first.
+        syncWithDisk();
+    }
     if (gone_) {
         return false;
     }
@@ -366,11 +386,6 @@ bool CollectionSession::save() {
 }
 
 void CollectionSession::autosave() {
-    // A change on disk waiting to be looked at comes first, so a conflicting edit is noticed.
-    if (reloadTimer_.isActive()) {
-        reloadTimer_.stop();
-        reload();
-    }
     if (dirty_) {
         save();
     }
@@ -477,7 +492,9 @@ void CollectionSession::merge(const core::Collection& disk) {
             }
             *core::findRequest(merged, *it) = mine;
         } else {
-            if (base != baseRequests.end()) {
+            if (isUnreadable(*it)) {
+                messages << name + " could not be read on disk; your edits were kept";
+            } else if (base != baseRequests.end()) {
                 messages << name + " was deleted on disk; your edits were kept";
             }
             reinsert(merged, model_, *it, mine);
@@ -510,6 +527,52 @@ void CollectionSession::merge(const core::Collection& disk) {
     for (const auto& path : changed) {
         emit requestChangedOnDisk(path);
     }
+}
+
+void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
+    // An open watch handle can keep Windows from deleting a directory: drop the item's watches.
+    fs::path target = root_;
+    for (const auto& slug : path) {
+        target /= fromUtf8(slug);
+    }
+    QStringList drop;
+    if (isFolder) {
+        const QString prefix = toQString(target);
+        const auto under = [&](const QString& p) {
+            return p == prefix || p.startsWith(prefix + '/') || p.startsWith(prefix + '\\');
+        };
+        for (const auto& p : watcher_.files() + watcher_.directories()) {
+            if (under(p)) {
+                drop << p;
+            }
+        }
+    } else {
+        const QStringList files = watcher_.files();
+        for (const char* suffix : {".request.yaml", ".pre.js", ".test.js"}) {
+            fs::path f = target;
+            f += fromUtf8(suffix);
+            if (const QString q = toQString(f); files.contains(q)) {
+                drop << q;
+            }
+        }
+    }
+    if (!drop.isEmpty()) {
+        watcher_.removePaths(drop);
+    }
+}
+
+bool CollectionSession::isUnreadable(const core::ItemPath& requestPath) const {
+    if (requestPath.empty()) {
+        return false;
+    }
+    fs::path rel;
+    for (std::size_t i = 0; i + 1 < requestPath.size(); ++i) {
+        rel /= fromUtf8(requestPath[i]);
+    }
+    rel /= fromUtf8(requestPath.back() + std::string(kRequestSuffix));
+    return std::ranges::any_of(unreadable_, [&](const fs::path& u) {
+        return u.lexically_normal() == rel.lexically_normal();
+    });
 }
 
 void CollectionSession::rearmWatcher() {
@@ -546,8 +609,9 @@ void CollectionSession::rearmWatcher() {
     if (const auto old = watcher_.files(); !old.isEmpty()) {
         watcher_.removePaths(old);
     }
+    QStringList failed;
     if (!files.isEmpty()) {
-        watcher_.addPaths(files);
+        failed += watcher_.addPaths(files);
     }
     const QSet<QString> wanted(dirs.begin(), dirs.end());
     const QStringList watchedList = watcher_.directories();
@@ -568,7 +632,14 @@ void CollectionSession::rearmWatcher() {
         }
     }
     if (!newDirs.isEmpty()) {
-        watcher_.addPaths(newDirs);
+        failed += watcher_.addPaths(newDirs);
+    }
+    // A path that vanished meanwhile is not a watch limit; one that still exists is.
+    const bool limitHit =
+        std::ranges::any_of(failed, [](const QString& p) { return QFileInfo::exists(p); });
+    if (limitHit && !watchLimitReported_) {
+        watchLimitReported_ = true;
+        emit problem("Too many files to watch; changes made outside the app may be missed");
     }
 }
 

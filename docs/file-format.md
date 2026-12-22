@@ -2,6 +2,8 @@
 
 A collection is a folder you can commit to git and edit by hand. All files are UTF-8 with `\n`
 line endings and are written atomically (temp file, then rename).
+Files are only rewritten when their content changes; your comments and formatting are kept until
+then.
 
 ```
 my-collection/

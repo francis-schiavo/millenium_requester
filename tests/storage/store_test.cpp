@@ -126,6 +126,33 @@ TEST_F(Store, SaveWritesOnlyChangedFiles) {
     EXPECT_EQ(third.written[0], fs::path("pets/list-pets.request.yaml"));
 }
 
+TEST_F(Store, SaveKeepsHandFormattingOfUnchangedFiles) {
+    const auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const std::string collectionText = "# my collection\nname: Petstore   # display\n"
+                                       "order: [pets, health]\nversion: 1\n";
+    const std::string folderText = "order:\n- list-pets   # first\n- create-pet\nname: 'Pets'\n";
+    const std::string requestText = "# notes\nurl: 'https://example.com/health'\n"
+                                    "name: Health\nmethod: GET\nextra: ignored\n";
+    spit(dir / "collection.yaml", collectionText);
+    spit(dir / "pets" / "folder.yaml", folderText);
+    spit(dir / "health.request.yaml", requestText);
+    const auto again = save(model);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(slurp(dir / "collection.yaml"), collectionText);
+    EXPECT_EQ(slurp(dir / "pets" / "folder.yaml"), folderText);
+    EXPECT_EQ(slurp(dir / "health.request.yaml"), requestText);
+
+    auto changed = model;
+    changed.root.requests[0].request.url = "https://changed";
+    const auto third = save(changed);
+    ASSERT_EQ(third.written.size(), 1u);
+    EXPECT_EQ(third.written[0], fs::path("health.request.yaml"));
+    EXPECT_EQ(slurp(dir / "health.request.yaml"),
+              storage::writeRequestYaml(changed.root.requests[0]));
+}
+
 TEST_F(Store, EmptyScriptRemovesScriptFile) {
     auto model = sampleCollection();
     ASSERT_TRUE(save(model).ok);

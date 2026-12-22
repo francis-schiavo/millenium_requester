@@ -1,12 +1,16 @@
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <mr/storage/format.h>
 #include <mr/storage/store.h>
+#include <optional>
 #include <random>
 #include <system_error>
+#include <thread>
 
 namespace mr::storage {
 namespace fs = std::filesystem;
@@ -210,7 +214,12 @@ bool existsButUnreadable(const fs::path& file) {
 }
 
 /// Writes `contents` to `file` unless it already holds exactly that. Records it in `written`.
-void writeIfChanged(SaveCtx& ctx, const fs::path& file, const std::string& contents) {
+/// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
+/// existing text and write it back in our form; nullopt when it does not parse), a file whose
+/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
+void writeIfChanged(
+    SaveCtx& ctx, const fs::path& file, const std::string& contents,
+    const std::function<std::optional<std::string>(const std::string&)>& canonical = {}) {
     std::string existing;
     if (pathExists(file)) {
         if (!isRegularFile(file) || !readFile(file, existing)) {
@@ -218,6 +227,9 @@ void writeIfChanged(SaveCtx& ctx, const fs::path& file, const std::string& conte
             return;
         }
         if (existing == contents) {
+            return;
+        }
+        if (canonical && canonical(existing) == contents) {
             return;
         }
     }
@@ -308,7 +320,14 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
             markSkipped(ctx, file);
             continue;
         }
-        writeIfChanged(ctx, file, writeRequestYaml(item));
+        writeIfChanged(ctx, file, writeRequestYaml(item),
+                       [&](const std::string& t) -> std::optional<std::string> {
+                           auto parsed = parseRequestYaml(t, item.slug);
+                           if (!parsed.value) {
+                               return std::nullopt;
+                           }
+                           return writeRequestYaml(*parsed.value);
+                       });
         syncScript(ctx, withSuffix(dir, item.slug, kPreSuffix), item.preRequestScript);
         syncScript(ctx, withSuffix(dir, item.slug, kTestSuffix), item.testScript);
     }
@@ -331,7 +350,14 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
             fail(ctx.result, "Cannot create " + relPath(ctx.root, childDir) + ": " + ec.message());
             continue;
         }
-        writeIfChanged(ctx, yamlPath, writeFolderYaml(child));
+        writeIfChanged(ctx, yamlPath, writeFolderYaml(child),
+                       [&](const std::string& t) -> std::optional<std::string> {
+                           auto parsed = parseFolderYaml(t, child.slug);
+                           if (!parsed.value) {
+                               return std::nullopt;
+                           }
+                           return writeFolderYaml(*parsed.value);
+                       });
         saveFolder(ctx, childDir, child);
     }
 }
@@ -410,6 +436,18 @@ bool writeFileAtomically(const fs::path& file, std::string_view contents, std::s
         fs::permissions(temp, status.permissions(), permEc); // best effort
     }
     fs::rename(temp, file, ec);
+#ifdef _WIN32
+    // On Windows, replacing a file fails with "access denied" while another process (a virus
+    // scanner, the search indexer, a file watcher) briefly has it open without sharing delete.
+    // That is transient, so retry a few times with a short backoff before giving up.
+    constexpr int kRenameRetries = 5;
+    constexpr std::chrono::milliseconds kRenameBackoff{20};
+    for (int attempt = 1; ec && attempt <= kRenameRetries; ++attempt) {
+        std::this_thread::sleep_for(kRenameBackoff * attempt);
+        ec.clear();
+        fs::rename(temp, file, ec);
+    }
+#endif
     if (ec) {
         std::error_code ignored;
         fs::remove(temp, ignored);
@@ -457,7 +495,14 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
         return r;
     }
     SaveCtx ctx{.result = r, .root = dir};
-    writeIfChanged(ctx, yamlPath, writeCollectionYaml(c));
+    writeIfChanged(ctx, yamlPath, writeCollectionYaml(c),
+                   [](const std::string& t) -> std::optional<std::string> {
+                       auto parsed = parseCollectionYaml(t);
+                       if (!parsed.value) {
+                           return std::nullopt;
+                       }
+                       return writeCollectionYaml(*parsed.value);
+                   });
     saveFolder(ctx, dir, c.root);
     if (!r.skipped.empty()) {
         fail(r, "Not saved: " + utf8(r.skipped.front()) + " could not be read on disk");

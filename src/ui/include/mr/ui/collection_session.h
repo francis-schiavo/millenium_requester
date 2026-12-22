@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -31,19 +32,23 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// File watching: the collection directory, every folder directory and every file of the model
 /// are watched (re-armed after every save and reload, as editors replace files by renaming).
 /// Events are coalesced for `kReloadDelay`, then the collection is reloaded and compared with
-/// the model as last known on disk, so our own writes cause nothing. A request changed on disk
+/// the model as last known on disk, so our own writes cause nothing. Every save (autosave,
+/// `flush`, structural changes, the destructor) first reloads synchronously, so a change on disk
+/// the watcher has not reported yet is never overwritten by a stale model. If the watcher cannot
+/// watch every file, `problem("Too many files to watch; changes made outside the app may be
+/// missed")` is emitted once. A request changed on disk
 /// is taken from disk (`requestChangedOnDisk`) unless it has unsaved local edits, which win
 /// (`problem("<name> changed on disk; your edits were kept")`) and are written on the next
-/// save; the same holds for an edited request deleted on disk. Folders and requests added or
+/// save; the same holds for an edited request deleted on disk ("was deleted on disk") or made
+/// unreadable ("could not be read on disk"; it then stays unsaved, as the broken file is never
+/// overwritten). Folders and requests added or
 /// removed on disk are taken from disk (`structureChanged`). If `collection.yaml` disappears,
 /// `problem("Collection folder <dir> is no longer available")` is emitted once and nothing is
 /// written any more (the model is kept; reopen the collection to resume).
 ///
 /// New slugs never reuse (ASCII case-insensitively) the slug of a file that could not be read.
 ///
-/// Known limits: saving runs on the UI thread (a 2 MB body takes about 0.7 s in a Debug build);
-/// a conflicting external edit that the watcher reports only after our autosave has run is
-/// overwritten by the local text.
+/// Known limit: saving runs on the UI thread (a 2 MB body takes about 0.7 s in a Debug build).
 class CollectionSession : public QObject {
     Q_OBJECT
   public:
@@ -55,7 +60,7 @@ class CollectionSession : public QObject {
     static std::unique_ptr<CollectionSession> create(const QString& dir, const QString& name,
                                                      QString& error);
 
-    /// Saves pending edits (best effort, without signals).
+    /// Saves pending edits (best effort, after taking in changes on disk, without signals).
     ~CollectionSession() override;
 
     CollectionSession(const CollectionSession&) = delete;
@@ -76,6 +81,7 @@ class CollectionSession : public QObject {
     /// name of `item` are ignored) and restarts the autosave timer.
     void updateRequest(const core::ItemPath& path, const core::RequestItem& item);
 
+    /// Structural changes first take in changes made on disk, then apply and save at once.
     /// Adds an empty GET request named `name` to `folder` and saves; nullopt if no such folder.
     std::optional<core::ItemPath> addRequest(const core::ItemPath& folder, const QString& name);
     /// Adds an empty folder named `name` below `parent` and saves; nullopt if no such parent.
@@ -110,7 +116,13 @@ class CollectionSession : public QObject {
     CollectionSession(QString dir, core::Collection model, QStringList warnings,
                       std::vector<std::filesystem::path> unreadable);
 
-    bool save();
+    /// Whether `save` first takes in changes made on disk.
+    enum class Sync : std::uint8_t { First, AlreadyDone };
+
+    bool save(Sync sync = Sync::First);
+    void syncWithDisk();
+    void unwatch(const core::ItemPath& path, bool isFolder);
+    [[nodiscard]] bool isUnreadable(const core::ItemPath& requestPath) const;
     void autosave();
     void scheduleReload();
     void reload();
@@ -133,6 +145,7 @@ class CollectionSession : public QObject {
     bool dirty_ = false;
     bool gone_ = false;
     bool saving_ = false;
+    bool watchLimitReported_ = false;
     QString lastLoadError_;
     QTimer autosaveTimer_;
     QTimer reloadTimer_;

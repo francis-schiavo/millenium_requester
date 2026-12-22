@@ -43,7 +43,9 @@ struct SaveResult {
 };
 
 /// Writes every file of `c` below `dir` whose content differs from what is on disk (unchanged
-/// files keep their mtime). Scripts are written only when non-empty; an empty script deletes its
+/// files keep their mtime). A YAML file that parses to exactly what would be written is left
+/// untouched even if its text differs, so hand-written comments and layout survive until its
+/// content changes. Scripts are written only when non-empty; an empty script deletes its
 /// `.pre.js` / `.test.js`. Folder directories are created as needed. Nothing else is ever
 /// deleted: files and folders the model does not know are left alone. A file that exists but
 /// fails to parse with its parse function (hand-edited and broken, or `collection.yaml` of a
@@ -73,7 +75,9 @@ SaveResult removeItemFiles(const std::filesystem::path& dir, const core::ItemPat
 
 /// Writes `contents` to `.<name>.tmp-<random>` next to `file` and renames it over `file`.
 /// The permissions of an existing `file` are copied to the temp file first. The temp file is
-/// removed on failure; `error` is set and false returned.
+/// removed on failure; `error` is set and false returned. On Windows a failed rename is retried
+/// up to 5 times (20, 40, ... ms apart): another process briefly holding the target open makes
+/// replacing it fail with "access denied".
 bool writeFileAtomically(const std::filesystem::path& file, std::string_view contents,
                          std::string& error);
 
