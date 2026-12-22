@@ -19,11 +19,15 @@
 #include <QSettings>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <algorithm>
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <memory>
 #include <mutex>
 #include <qt_wait.h>
+#include <string>
 #include <test_server.h>
+#include <vector>
 
 namespace {
 
@@ -76,9 +80,26 @@ class Cookies : public ::testing::Test {
         });
     }
 
+    /// The Cookie header(s) the server saw, as a sorted "; "-joined set: libcurl's order of
+    /// cookies with equal paths differs between platforms.
     std::string seenCookie() {
-        const std::scoped_lock lock(mutex);
-        return seen;
+        std::string text;
+        {
+            const std::scoped_lock lock(mutex);
+            text = seen;
+        }
+        std::vector<std::string> parts;
+        for (std::size_t start = 0; start <= text.size() && !text.empty();) {
+            const std::size_t end = text.find("; ", start);
+            parts.push_back(text.substr(start, end == std::string::npos ? end : end - start));
+            start = end == std::string::npos ? text.size() + 1 : end + 2;
+        }
+        std::ranges::sort(parts);
+        std::string joined;
+        for (const std::string& part : parts) {
+            joined += (joined.empty() ? "" : "; ") + part;
+        }
+        return joined;
     }
 
     void makeWindow() {
