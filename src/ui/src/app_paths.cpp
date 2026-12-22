@@ -7,9 +7,7 @@ namespace mr::ui {
 
 namespace {
 
-std::filesystem::path toPath(const QString& text) {
-    return std::filesystem::path(text.toStdU16String());
-}
+std::filesystem::path toPath(const QString& text) { return {text.toStdU16String()}; }
 
 } // namespace
 
