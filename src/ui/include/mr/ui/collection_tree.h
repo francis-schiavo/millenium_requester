@@ -64,9 +64,10 @@ class CollectionTree : public QTreeWidget {
     /// Deletes the folder or request at `path` and its files; reports failure on the status bar.
     bool deleteItem(CollectionSession* session, const core::ItemPath& path);
 
-    /// Adds New Request…, New Folder…, Rename…, Duplicate, Delete…, a separator and Close
-    /// Collection to `menu`. They act on the current item and are enabled only where they apply
-    /// (all disabled without a current item); the context menu uses the same actions.
+    /// Adds New Request…, New Folder…, Rename…, Duplicate, Delete…, Properties…, Run Folder…, Run
+    /// Collection… and Close Collection to `menu`. They act on the current item and are enabled
+    /// only where they apply (all disabled without a current item); the context menu uses the same
+    /// actions.
     void addCollectionActions(QMenu* menu) const;
 
     /// Updates the text of the request item at `path` from the session's model.
@@ -77,6 +78,9 @@ class CollectionTree : public QTreeWidget {
     void requestActivated(mr::ui::CollectionSession* session, mr::core::ItemPath path);
     /// "Close Collection" was chosen on the root item of `session`.
     void closeRequested(mr::ui::CollectionSession* session);
+    /// "Run Folder" or "Run Collection" was chosen: run the requests below `folder` (empty for the
+    /// whole collection) of `session`.
+    void runRequested(mr::ui::CollectionSession* session, mr::core::ItemPath folder);
     /// A one-line message for the status bar.
     void statusMessage(QString message);
 
@@ -109,6 +113,8 @@ class CollectionTree : public QTreeWidget {
     QAction* duplicateAction_ = nullptr;
     QAction* deleteAction_ = nullptr;
     QAction* propertiesAction_ = nullptr;
+    QAction* runFolderAction_ = nullptr;
+    QAction* runCollectionAction_ = nullptr;
     QAction* closeAction_ = nullptr;
 };
 

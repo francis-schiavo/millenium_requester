@@ -133,6 +133,10 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     wiring_->setGlobals(&globals_);
     wiring_->setGlobalsEditor(
         [this](const std::vector<core::VariableEdit>& edits) { return applyGlobalEdits(edits); });
+    connect(tree_, &CollectionTree::runRequested, this,
+            [this](CollectionSession* session, const core::ItemPath& folder) {
+                wiring_->runFolder(session, folder);
+            });
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);

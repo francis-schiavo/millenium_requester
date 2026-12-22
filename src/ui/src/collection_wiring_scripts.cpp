@@ -115,7 +115,8 @@ void CollectionWiring::setGlobalsEditor(
 }
 
 void CollectionWiring::fillScripts(SendContext& context, CollectionSession* session,
-                                   const core::ItemPath& path, const core::RequestItem& own) {
+                                   const core::ItemPath& path, const core::RequestItem& own,
+                                   const std::optional<std::string>& env) {
     const core::Collection* collection = session != nullptr ? &session->collection() : nullptr;
     context.preScripts = detail::scriptChain(collection, path, own, detail::ScriptHook::PreRequest);
     context.testScripts = detail::scriptChain(collection, path, own, detail::ScriptHook::Tests);
@@ -124,8 +125,6 @@ void CollectionWiring::fillScripts(SendContext& context, CollectionSession* sess
     const QPointer<CollectionWiring> self(this);
     const QPointer<CollectionSession> target(session);
     const bool scratch = session == nullptr;
-    const std::optional<std::string> env =
-        session != nullptr ? session->activeEnvironment() : std::nullopt;
     context.applyEdits = [self, target, scratch,
                           env](const std::vector<core::VariableEdit>& edits) -> std::string {
         if (self == nullptr || edits.empty()) {

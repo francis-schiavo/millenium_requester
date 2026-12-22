@@ -9,6 +9,7 @@
 #include "mr/ui/history_store.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/runner_window.h"
 #include "send_prepare.h"
 
 #include <QDir>
@@ -115,25 +116,16 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             const core::RequestItem own = editor->item();
             SendContext scratch = detail::ownSendContext(own.request);
             fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
-            fillScripts(scratch, nullptr, {}, own);
+            fillScripts(scratch, nullptr, {}, own, std::nullopt);
             fillCookies(scratch, cookieJars_, QString(), QString());
             fillHistory(scratch, history_, QString(), {}, QString(), {});
             return scratch;
         }
-        SendContext context;
-        const core::ItemPath path = tabs_->pathOf(editor);
         // The editor's own settings count, saved or not, even when its request is gone from
         // the collection (an orphaned tab); only the folders above come from the model.
+        const core::ItemPath path = tabs_->pathOf(editor);
         const core::RequestItem ownItem = editor->item();
-        const core::Request& own = ownItem.request;
-        context.auth = core::effectiveAuth(session->collection(), path, own.auth);
-        context.options = core::effectiveOptions(session->collection(), path, own.options);
-        fillScripts(context, session, path, ownItem);
-        context.collectionDir = session->directory();
-        fillScopes(context, &session->collection(), &session->localState(),
-                   session->activeEnvironment(), globals_);
-        fillCookies(context, cookieJars_, keyOf(session),
-                    QString::fromStdString(session->activeEnvironment().value_or("")));
+        SendContext context = contextFor(session, path, ownItem, session->activeEnvironment());
         fillHistory(context, history_, keyOf(session), path,
                     QString::fromStdString(session->activeEnvironment().value_or("")),
                     ownItem.name);
@@ -180,9 +172,27 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     });
 }
 
+SendContext CollectionWiring::contextFor(CollectionSession* session, const core::ItemPath& path,
+                                         const core::RequestItem& ownItem,
+                                         const std::optional<std::string>& env) {
+    SendContext context;
+    const core::Request& own = ownItem.request;
+    context.auth = core::effectiveAuth(session->collection(), path, own.auth);
+    context.options = core::effectiveOptions(session->collection(), path, own.options);
+    fillScripts(context, session, path, ownItem, env);
+    context.collectionDir = session->directory();
+    fillScopes(context, &session->collection(), &session->localState(), env, globals_);
+    fillCookies(context, cookieJars_, keyOf(session), QString::fromStdString(env.value_or("")));
+    return context;
+}
+
 CollectionWiring::~CollectionWiring() {
     tabs_->setSendContextProvider({});
     globalsEditor_ = {};
+    for (const QPointer<RunnerWindow>& runner : runners_) {
+        delete runner.data();
+    }
+    runners_.clear();
     tabs_->setVariableDescriber({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
@@ -293,12 +303,32 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
     return session;
 }
 
+void CollectionWiring::runFolder(CollectionSession* session, const core::ItemPath& folder) {
+    if (const QPointer<RunnerWindow> open = runners_.value(session); open != nullptr) {
+        open->show();
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    auto* runner = new RunnerWindow(session, folder,
+                                    [this, session = QPointer<CollectionSession>(session)](
+                                        const core::ItemPath& path, const core::RequestItem& item,
+                                        const std::optional<std::string>& env) {
+                                        return session != nullptr
+                                                   ? contextFor(session, path, item, env)
+                                                   : SendContext{};
+                                    });
+    runners_.insert(session, runner);
+    runner->show();
+}
+
 void CollectionWiring::close(CollectionSession* session) {
     const auto it =
         std::ranges::find_if(sessions_, [&](const auto& s) { return s.get() == session; });
     if (it == sessions_.end()) {
         return;
     }
+    delete runners_.take(session).data(); // cancels a run in flight
     session->flush(); // reports a failure through `problem`; the destructor tries again
     for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         orphans_.remove(editor);

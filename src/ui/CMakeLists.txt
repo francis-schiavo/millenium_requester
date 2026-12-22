@@ -44,6 +44,9 @@ add_library(mr_ui STATIC
     src/collection_wiring.h
     src/collection_wiring_scripts.cpp
     src/collection_wiring_scripts.h
+    src/run_plan.cpp
+    src/run_plan.h
+    src/runner_window.cpp
     src/app_state.cpp
     src/app_paths.cpp
     src/main_window.cpp
@@ -72,6 +75,7 @@ add_library(mr_ui STATIC
     include/mr/ui/cookies_dialog.h
     include/mr/ui/history_store.h
     include/mr/ui/history_dock.h
+    include/mr/ui/runner_window.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
 target_link_libraries(mr_ui PUBLIC mr_core mr_http mr_scripting Qt6::Widgets Qt6::Concurrent
