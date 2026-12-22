@@ -2,10 +2,13 @@
 
 **Owns:** everything Qt: the Windows 2000 skin (`skin.h`), `CodeEditor` (line numbers and
 KSyntaxHighlighting), `RequestController` (variable resolution, worker thread, signals) and
-`RequestEditor` (one request: editor, response viewer, controller), `RequestTabs`
+`RequestEditor` (one request: editor, controller, Copy as curl), `ResponseView` (status, timings,
+size, HTTP version; Pretty/Raw/Hex/Image body modes; forced highlighting; headers), `RequestTabs`
 (closable, movable tabs of editors; scratch or tied to a collection item), `CollectionSession`
 (one open collection: model, debounced autosave through `mr_storage`, file watching),
-`CollectionTree` (open collections as a tree with a context menu), `AppState` (open collections
+`CollectionTree` (open collections as a tree with a context menu), `PropertiesDialog` (auth and
+option defaults of a folder or collection; the Auth and Options tabs of the request editor share its
+`AuthEditor` / `OptionsEditor`), `AppState` (open collections
 and tabs kept in `QSettings` across runs) and `MainWindow` (owns the
 sessions; the internal `CollectionWiring` in `src/collection_wiring.*` ties sessions, tree and
 tabs together).
@@ -15,8 +18,8 @@ tabs together).
 first, about 0.1 s per save for 1,000 requests (planned improvement).
 
 **Public entry points** (`include/mr/ui/`, namespace `mr::ui`): `applyWin2000Skin`, `MainWindow`,
-`RequestController`, `CodeEditor`, `RequestEditor`, `RequestTabs`, `CollectionSession`,
-`CollectionTree`, `AppState`.
+`RequestController`, `CodeEditor`, `RequestEditor`, `ResponseView`, `RequestTabs`, `CollectionSession`,
+`CollectionTree`, `PropertiesDialog`, `AppState`.
 
 **Test:** `build/dev/tests/mr_ui_tests` (sources in `tests/ui`); `ctest --preset dev` sets
 `QT_QPA_PLATFORM=offscreen`. Wait for async results with the `waitFor` helper; never use `QTRY_*`

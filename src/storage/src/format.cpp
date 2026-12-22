@@ -1,8 +1,8 @@
+#include "format_internal.h"
+
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <mr/storage/format.h>
-#include <stdexcept>
 #include <string_view>
 #include <yaml-cpp/yaml.h>
 
@@ -10,172 +10,20 @@ namespace mr::storage {
 namespace {
 
 using core::BodyKind;
-
-/// Thrown by the field readers; carries the user-facing message.
-struct FormatError : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
-
-// ---- writing ----------------------------------------------------------------------------
-//
-// A small hand-written emitter: the schema is fixed and tiny, and yaml-cpp cannot write block
-// scalars with a chomping indicator (`|-`), which keeps bodies readable and diffable in git.
-
-bool isControl(unsigned char c) { return c < 0x20 || c == 0x7f; }
-
-/// Double-quoted scalar with escapes; always represents `text` exactly.
-std::string doubleQuoted(const std::string& text) {
-    std::string out = "\"";
-    static constexpr std::string_view kHex = "0123456789ABCDEF";
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const auto c = static_cast<unsigned char>(text[i]);
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += static_cast<char>(c);
-        } else if (c == '\n') {
-            out += "\\n";
-        } else if (c == '\r') {
-            out += "\\r";
-        } else if (c == '\t') {
-            out += "\\t";
-        } else if (isControl(c)) {
-            out += "\\x";
-            out += kHex[c >> 4];
-            out += kHex[c & 0xF];
-        } else if (c == 0xEF && text.compare(i, 3, "\xEF\xBB\xBF") == 0) {
-            out += "\\uFEFF";
-            i += 2;
-        } else {
-            out += static_cast<char>(c);
-        }
-    }
-    out += '"';
-    return out;
-}
-
-bool looksLikeNumberOrDate(const std::string& s) {
-    if (s.find_first_not_of("0123456789+-.:_eExXoOabcdefABCDEF") == std::string::npos) {
-        return true;
-    }
-    char* end = nullptr;
-    std::strtod(s.c_str(), &end);
-    return end == s.c_str() + s.size();
-}
-
-/// True when `s` can be written as a plain (unquoted) single-line scalar and read back as text.
-bool isPlainSafe(const std::string& s) {
-    if (s.empty() || s.front() == ' ' || s.back() == ' ' || s.back() == ':') {
-        return false;
-    }
-    if (std::string_view("-?:,[]{}#&*!|>'\"%@`").find(s.front()) != std::string_view::npos) {
-        return false;
-    }
-    if (std::ranges::any_of(s, [](char c) { return isControl(static_cast<unsigned char>(c)); }) ||
-        s.find(": ") != std::string::npos || s.find(" #") != std::string::npos ||
-        s.find("\xEF\xBB\xBF") != std::string::npos) {
-        return false;
-    }
-    std::string lower = s;
-    std::ranges::transform(lower, lower.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    for (const char* word : {"true", "false", "null", "~", "yes", "no", "on", "off", "y", "n"}) {
-        if (lower == word) {
-            return false;
-        }
-    }
-    const char first = s.front();
-    const bool numeric =
-        std::isdigit(static_cast<unsigned char>(first)) != 0 || first == '.' || first == '+';
-    return !(numeric && looksLikeNumberOrDate(s));
-}
-
-/// Literal block scalar for `text` (which contains a newline), whose lines are indented by
-/// `indent` spaces. The header is `|`, `|-` or `|+` by trailing newline count, with an
-/// indentation indicator when the first non-empty line starts with a space.
-std::string literalBlock(const std::string& text, int indent) {
-    std::size_t end = text.size();
-    while (end > 0 && text[end - 1] == '\n') {
-        --end;
-    }
-    const std::size_t trailing = text.size() - end;
-    const std::string body = text.substr(0, end);
-    const std::string pad(static_cast<std::size_t>(indent), ' ');
-
-    std::string out = "|";
-    const auto firstContent = body.find_first_not_of('\n');
-    if (firstContent != std::string::npos && body[firstContent] == ' ') {
-        out += '2';
-    }
-    out += trailing == 0 ? "-" : (trailing == 1 ? "" : "+");
-    out += '\n';
-    std::size_t pos = 0;
-    while (pos <= body.size()) {
-        const auto nl = body.find('\n', pos);
-        const auto lineEnd = nl == std::string::npos ? body.size() : nl;
-        if (lineEnd > pos) {
-            out += pad;
-            out.append(body, pos, lineEnd - pos);
-        }
-        out += '\n';
-        if (nl == std::string::npos) {
-            break;
-        }
-        pos = nl + 1;
-    }
-    for (std::size_t i = 1; i < trailing; ++i) {
-        out += '\n';
-    }
-    return out;
-}
-
-/// True when the literal block form of `text` parses back to exactly `text`.
-bool blockRoundTrips(const std::string& text) {
-    try {
-        const YAML::Node n = YAML::Load("k: " + literalBlock(text, 2) + "z: 1\n")["k"];
-        return n.IsScalar() && n.Scalar() == text;
-    } catch (const YAML::Exception&) {
-        return false;
-    }
-}
-
-/// The scalar as written after `key:` (leading space included, trailing newline included).
-/// `indent` is the column of the key; block content goes 2 columns deeper. The choice is
-/// verified by parsing it back, falling back to a double-quoted scalar.
-std::string scalarValue(const std::string& text, int indent) {
-    const bool multiline = text.find('\n') != std::string::npos;
-    const bool blockable =
-        multiline && text.find("\xEF\xBB\xBF") == std::string::npos &&
-        std::ranges::none_of(text, [](char c) {
-            return c != '\n' && c != '\t' && isControl(static_cast<unsigned char>(c));
-        });
-    if (blockable && blockRoundTrips(text)) {
-        return " " + literalBlock(text, indent + 2);
-    }
-    if (!multiline && isPlainSafe(text)) {
-        return " " + text + "\n";
-    }
-    return " " + doubleQuoted(text) + "\n";
-}
-
-void emitKey(std::string& out, int indent, const char* key, const std::string& text) {
-    out.append(static_cast<std::size_t>(indent), ' ');
-    out += key;
-    out += ':';
-    out += scalarValue(text, indent);
-}
-
-void emitOrder(std::string& out, const std::vector<std::string>& order) {
-    if (order.empty()) {
-        return;
-    }
-    out += "order:\n";
-    for (const auto& slug : order) {
-        out += "  - ";
-        out +=
-            slug.find('\n') == std::string::npos && isPlainSafe(slug) ? slug : doubleQuoted(slug);
-        out += '\n';
-    }
-}
+using detail::emitAuth;
+using detail::emitFormFields;
+using detail::emitKey;
+using detail::emitOptions;
+using detail::emitOrder;
+using detail::FormatError;
+using detail::problem;
+using detail::readAuth;
+using detail::readBool;
+using detail::readContainer;
+using detail::readFormFields;
+using detail::readOptions;
+using detail::readOrder;
+using detail::readText;
 
 const char* kindName(BodyKind kind) {
     switch (kind) {
@@ -183,6 +31,12 @@ const char* kindName(BodyKind kind) {
         return "json";
     case BodyKind::Raw:
         return "raw";
+    case BodyKind::Form:
+        return "form";
+    case BodyKind::Multipart:
+        return "multipart";
+    case BodyKind::File:
+        return "file";
     case BodyKind::None:
         break;
     }
@@ -191,44 +45,28 @@ const char* kindName(BodyKind kind) {
 
 // ---- reading ----------------------------------------------------------------------------
 
-/// Reads `key` as text; absent or null yields `fallback`.
-std::string readText(const YAML::Node& map, const char* key, std::string fallback) {
-    const YAML::Node n = map[key];
-    if (!n.IsDefined() || n.IsNull()) {
-        return fallback;
+/// Accepts a missing version or a whole number from 1 to `kFormatVersion`; refuses larger
+/// numbers of any size as "newer" and anything else as malformed.
+void checkVersion(const YAML::Node& version) {
+    if (!version.IsDefined() || version.IsNull()) {
+        return;
     }
-    if (!n.IsScalar()) {
-        throw FormatError(std::string(key) + ": expected text");
+    const std::string malformed = "version: expected a positive whole number";
+    if (!version.IsScalar()) {
+        throw FormatError(malformed);
     }
-    return n.Scalar();
-}
-
-/// Returns the node for `key` if present and non-null, checking it is a map or a list.
-YAML::Node readContainer(const YAML::Node& map, const char* key, YAML::NodeType::value type) {
-    const YAML::Node n = map[key];
-    if (!n.IsDefined() || n.IsNull()) {
-        return {};
+    std::string digits = version.Scalar();
+    if (digits.empty() ||
+        !std::ranges::all_of(digits, [](unsigned char c) { return std::isdigit(c) != 0; })) {
+        throw FormatError(malformed);
     }
-    if (n.Type() != type) {
-        throw FormatError(std::string(key) + (type == YAML::NodeType::Sequence
-                                                  ? ": expected a list"
-                                                  : ": expected a map"));
+    digits.erase(0, std::min(digits.find_first_not_of('0'), digits.size()));
+    if (digits.empty()) {
+        throw FormatError(malformed);
     }
-    return n;
-}
-
-std::vector<std::string> readOrder(const YAML::Node& map) {
-    std::vector<std::string> order;
-    const YAML::Node seq = readContainer(map, "order", YAML::NodeType::Sequence);
-    if (seq.IsDefined()) {
-        for (const auto& item : seq) {
-            if (!item.IsScalar()) {
-                throw FormatError("order: expected a list of text");
-            }
-            order.push_back(item.Scalar());
-        }
+    if (digits.size() > 9 || std::stoi(digits) > kFormatVersion) {
+        throw FormatError("This collection was saved by a newer version of Millenium Requester");
     }
-    return order;
 }
 
 /// Parses `yaml` to a top-level map (an empty document is an empty map).
@@ -257,38 +95,41 @@ template <class T, class F> Parsed<T> guarded(F&& parse) {
     return result;
 }
 
-core::Header readHeader(const YAML::Node& n) {
+core::Header readHeader(const YAML::Node& n, std::size_t index) {
+    const std::string where = "headers[" + std::to_string(index) + "]";
     if (!n.IsMap()) {
-        throw FormatError("headers: expected a list of maps");
+        throw FormatError(problem(where, "expected a map", n));
     }
     core::Header h;
-    h.name = readText(n, "name", "");
-    h.value = readText(n, "value", "");
-    const YAML::Node enabled = n["enabled"];
-    if (enabled.IsDefined() && !enabled.IsNull()) {
-        bool value = true;
-        if (!enabled.IsScalar() || !YAML::convert<bool>::decode(enabled, value)) {
-            throw FormatError("headers: enabled: expected true or false");
-        }
-        h.enabled = value;
-    }
+    h.name = readText(n, "name", "", where + ".");
+    h.value = readText(n, "value", "", where + ".");
+    h.enabled = readBool(n, "enabled", where + ".").value_or(true);
     return h;
 }
 
 core::Body readBody(const YAML::Node& n) {
     core::Body b;
-    const std::string kind = readText(n, "kind", "none");
+    const std::string kind = readText(n, "kind", "none", "body.");
     if (kind == "none") {
         b.kind = BodyKind::None;
     } else if (kind == "json") {
         b.kind = BodyKind::Json;
     } else if (kind == "raw") {
         b.kind = BodyKind::Raw;
+    } else if (kind == "form") {
+        b.kind = BodyKind::Form;
+    } else if (kind == "multipart") {
+        b.kind = BodyKind::Multipart;
+    } else if (kind == "file") {
+        b.kind = BodyKind::File;
     } else {
-        throw FormatError("body: kind: expected none, json or raw");
+        throw FormatError(
+            problem("body.kind", "expected none, json, raw, form, multipart or file", n["kind"]));
     }
-    b.contentType = readText(n, "contentType", "");
-    b.text = readText(n, "text", "");
+    b.contentType = readText(n, "contentType", "", "body.");
+    b.text = readText(n, "text", "", "body.");
+    b.filePath = readText(n, "file", "", "body.");
+    b.fields = readFormFields(n);
     return b;
 }
 
@@ -312,17 +153,24 @@ std::string writeRequestYaml(const core::RequestItem& item) {
         }
     }
     const auto& body = item.request.body;
-    if (body.kind != BodyKind::None || !body.text.empty() || !body.contentType.empty()) {
+    if (body.kind != BodyKind::None || !body.text.empty() || !body.contentType.empty() ||
+        !body.filePath.empty() || !body.fields.empty()) {
         out += "body:\n  kind: ";
         out += kindName(body.kind);
         out += '\n';
         if (!body.contentType.empty()) {
             emitKey(out, 2, "contentType", body.contentType);
         }
+        if (!body.filePath.empty()) {
+            emitKey(out, 2, "file", detail::yamlPath(body.filePath));
+        }
         if (!body.text.empty()) {
             emitKey(out, 2, "text", body.text);
         }
+        emitFormFields(out, body.fields);
     }
+    emitAuth(out, item.request.auth, core::AuthKind::Inherit);
+    emitOptions(out, "options", item.request.options);
     return out;
 }
 
@@ -336,14 +184,16 @@ Parsed<core::RequestItem> parseRequestYaml(std::string_view yaml, std::string sl
         item.request.url = readText(root, "url", "");
         const YAML::Node headers = readContainer(root, "headers", YAML::NodeType::Sequence);
         if (headers.IsDefined()) {
-            for (const auto& h : headers) {
-                item.request.headers.push_back(readHeader(h));
+            for (std::size_t i = 0; i < headers.size(); ++i) {
+                item.request.headers.push_back(readHeader(headers[i], i));
             }
         }
         const YAML::Node body = readContainer(root, "body", YAML::NodeType::Map);
         if (body.IsDefined()) {
             item.request.body = readBody(body);
         }
+        item.request.auth = readAuth(root, core::AuthKind::Inherit);
+        item.request.options = readOptions(root, "options");
         return item;
     });
 }
@@ -351,6 +201,8 @@ Parsed<core::RequestItem> parseRequestYaml(std::string_view yaml, std::string sl
 std::string writeFolderYaml(const core::Folder& folder) {
     std::string out;
     emitKey(out, 0, "name", folder.name);
+    emitAuth(out, folder.auth, core::AuthKind::Inherit);
+    emitOptions(out, "defaults", folder.defaults);
     emitOrder(out, folder.order);
     return out;
 }
@@ -361,6 +213,8 @@ Parsed<core::Folder> parseFolderYaml(std::string_view yaml, std::string slug) {
         core::Folder folder;
         folder.name = readText(root, "name", slug);
         folder.slug = std::move(slug);
+        folder.auth = readAuth(root, core::AuthKind::Inherit);
+        folder.defaults = readOptions(root, "defaults");
         folder.order = readOrder(root);
         return folder;
     });
@@ -369,6 +223,8 @@ Parsed<core::Folder> parseFolderYaml(std::string_view yaml, std::string slug) {
 std::string writeCollectionYaml(const core::Collection& collection) {
     std::string out = "version: " + std::to_string(kFormatVersion) + "\n";
     emitKey(out, 0, "name", collection.name);
+    emitAuth(out, collection.auth, core::AuthKind::None);
+    emitOptions(out, "defaults", collection.defaults);
     emitOrder(out, collection.root.order);
     return out;
 }
@@ -376,19 +232,11 @@ std::string writeCollectionYaml(const core::Collection& collection) {
 Parsed<core::Collection> parseCollectionYaml(std::string_view yaml) {
     return guarded<core::Collection>([&] {
         const YAML::Node root = loadMap(yaml);
-        const YAML::Node version = root["version"];
-        if (version.IsDefined() && !version.IsNull()) {
-            int v = 0;
-            if (!version.IsScalar() || !YAML::convert<int>::decode(version, v)) {
-                throw FormatError("version: expected a number");
-            }
-            if (v > kFormatVersion) {
-                throw FormatError(
-                    "This collection was saved by a newer version of Millenium Requester");
-            }
-        }
+        checkVersion(root["version"]);
         core::Collection c;
         c.name = readText(root, "name", "");
+        c.auth = readAuth(root, core::AuthKind::None);
+        c.defaults = readOptions(root, "defaults");
         c.root.order = readOrder(root);
         return c;
     });

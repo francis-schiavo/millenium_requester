@@ -28,6 +28,8 @@ and directories you name by hand keep their name as their slug.
 |---|---|---|
 | `version` | Format version. Written first, always `1`. A higher number is refused: the collection is not opened and its files are never rewritten. | `1` |
 | `name` | Display name. | empty |
+| `auth` | Authentication for requests that inherit all the way up; see [Auth](#auth). Omitted when `none`. | `none` |
+| `defaults` | Option defaults for the whole collection; see [Options](#options). Omitted when nothing is set. | all unset |
 | `order` | Slugs of the top-level folders and requests, in display order. Unlisted items follow, sorted by name, folders first. Omitted when empty. | none |
 
 ```yaml
@@ -43,6 +45,8 @@ order:
 | Key | Meaning | Default |
 |---|---|---|
 | `name` | Display name. | the directory name |
+| `auth` | Authentication for the requests below that inherit; see [Auth](#auth). Omitted when `inherit`. | `inherit` |
+| `defaults` | Option defaults for the requests below; see [Options](#options). | all unset |
 | `order` | Child slugs in display order, as in `collection.yaml`. Omitted when empty. | none |
 
 ```yaml
@@ -59,7 +63,9 @@ order:
 | `method` | HTTP method. | `GET` |
 | `url` | URL; may contain `{{variables}}`. | empty |
 | `headers` | List of `{name, value, enabled}`. `enabled` is written always and defaults to `true` when absent. Omitted when there are no headers. | none |
-| `body` | `{kind, contentType, text}`. `kind` is `none`, `json` or `raw` (anything else is an error). `contentType` and `text` are omitted when empty. The whole key is omitted for an empty `none` body. | no body |
+| `body` | `{kind, contentType, file, text, fields}`. `kind` is `none`, `json`, `raw`, `form`, `multipart` or `file` (anything else is an error). `contentType`, `file`, `text` and `fields` are omitted when empty. The whole key is omitted for an empty `none` body. | no body |
+| `auth` | See [Auth](#auth). Omitted when `inherit`. | `inherit` |
+| `options` | See [Options](#options). Omitted when nothing is set. | all unset |
 
 Keys are written in the order shown. Unknown keys are ignored when reading. Text containing a
 newline is written as a literal block scalar: `|` when it ends in exactly one newline, `|-` when it
@@ -92,6 +98,107 @@ body:
 
 A file with a syntax error or a field of the wrong type (for example `headers: 5`) is reported as
 `line N: message` or `headers: expected a list`; the app skips it and never overwrites or deletes it.
+
+### Body fields and files
+
+Keys of a body kind other than `kind` (for example `text:` next to `kind: form`) are ignored when
+reading and dropped the next time the file is rewritten, like auth keys of another kind.
+
+`body.fields` (for `form` and `multipart`) is a list of `{name, value, enabled, contentType}`.
+`enabled` is written always and defaults to `true`; `contentType` is only used by multipart parts
+and is omitted when empty. A multipart part that sends a file has `file: <path>` instead of
+`value`. For the `file` kind, `body.file` is the path of the file sent as the body.
+
+File paths (`file`, `clientCert`, `clientKey`) are relative to the collection folder when the file
+is inside it, otherwise absolute. They are always written with `/` separators; `\` is accepted when
+reading and rewritten as `/` the next time the file is saved.
+
+```yaml
+body:
+  kind: multipart
+  fields:
+    - name: title
+      value: Rex
+      enabled: true
+    - name: photo
+      file: images/rex.png
+      enabled: true
+      contentType: image/png
+```
+
+### Auth
+
+`auth` is `{kind, ...}` with `kind` one of `inherit`, `none`, `basic`, `bearer`, `apikey`:
+
+| Kind | Keys |
+|---|---|
+| `inherit` | none: use the nearest folder's auth, else the collection's (nothing set means no auth) |
+| `none` | none: no authentication, whatever the folders say |
+| `basic` | `username`, `password` |
+| `bearer` | `token` |
+| `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
+
+Requests and folders default to `inherit`, the collection to `none`; the default is not written.
+Values may contain `{{variables}}`, which can only be defined from Plan 4 (environments) on:
+until then any `{{x}}` in a request being sent stops Send with "Unresolved variable". Only the keys of the chosen kind are kept: keys of other kinds
+(for example a `token` next to `kind: basic`) are ignored when reading and **dropped the next time
+the file is rewritten**.
+
+A request with auth and options, all keys shown:
+
+```yaml
+name: Create pet
+method: POST
+url: '{{baseUrl}}/pets'
+auth:
+  kind: apikey
+  key: X-Api-Key
+  value: '{{apiKey}}'
+  in: header
+options:
+  followRedirects: false
+  timeoutMs: 10000
+  verifyTls: true
+  clientCert: certs/client.pem
+  clientKey: certs/client.key
+  clientKeyPassphrase: '{{keyPassphrase}}'
+  proxy: manual
+  proxyUrl: http://127.0.0.1:8080
+```
+
+A folder (`folder.yaml`) or the collection (`collection.yaml`) carries the same two shapes as
+`auth:` and `defaults:`:
+
+```yaml
+name: Pets
+auth:
+  kind: bearer
+  token: '{{token}}'
+defaults:
+  timeoutMs: 5000
+  verifyTls: false
+```
+
+**Secrets are stored exactly as typed in this version**, in the file that is committed to git. Put
+`{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values
+out of the collection (a later version will keep them in `*.local.yaml`). Until environments exist
+(Plan 4) no `{{variable}}` can be resolved, so such a value cannot be sent yet.
+
+### Options
+
+`options` in a request and `defaults` in `folder.yaml` / `collection.yaml` share one shape; every
+key is optional and an unset key inherits (request, then folders from the nearest up, then the
+collection, then the app's own default):
+
+| Key | Meaning |
+|---|---|
+| `followRedirects` | `true` or `false` |
+| `timeoutMs` | whole number of milliseconds |
+| `verifyTls` | `true` or `false` |
+| `clientCert`, `clientKey` | paths of the client certificate and its private key |
+| `clientKeyPassphrase` | passphrase of the key (stored as typed, see above) |
+| `proxy` | `system`, `none` or `manual` |
+| `proxyUrl` | proxy URL for `manual` |
 
 ## Scripts and .gitignore
 

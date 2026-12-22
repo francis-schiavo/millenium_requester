@@ -2,6 +2,7 @@
 /// The tree's dialogs: context menu, F2 / Delete / Enter keys and the questions they ask.
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
+#include "mr/ui/properties_dialog.h"
 
 #include <QAction>
 #include <QInputDialog>
@@ -99,6 +100,15 @@ void CollectionTree::askDelete(CollectionSession* session, const core::ItemPath&
     deleteItem(session, path);
 }
 
+void CollectionTree::askProperties(CollectionSession* session, const core::ItemPath& path) {
+    if (!path.empty() && core::findFolder(session->collection(), path) == nullptr) {
+        emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
+        return;
+    }
+    PropertiesDialog dialog(session, path, this);
+    dialog.exec();
+}
+
 void CollectionTree::createActions() {
     newRequestAction_ = new QAction("New &Request...", this);
     newFolderAction_ = new QAction("New &Folder...", this);
@@ -107,6 +117,7 @@ void CollectionTree::createActions() {
     renameAction_ = new QAction("Re&name...\tF2", this);
     duplicateAction_ = new QAction("D&uplicate", this);
     deleteAction_ = new QAction("&Delete...\tDel", this);
+    propertiesAction_ = new QAction("&Properties...", this);
     closeAction_ = new QAction("&Close Collection", this);
 
     // Each handler copies what the current item says before any dialog: a reload may rebuild
@@ -135,6 +146,8 @@ void CollectionTree::createActions() {
     onCurrent(duplicateAction_,
               [this](CollectionSession* s, Path path, Path) { duplicateItem(s, path); });
     onCurrent(deleteAction_, [this](CollectionSession* s, Path path, Path) { askDelete(s, path); });
+    onCurrent(propertiesAction_,
+              [this](CollectionSession* s, Path path, Path) { askProperties(s, path); });
     onCurrent(closeAction_, [this](CollectionSession* s, Path, Path) { emit closeRequested(s); });
     updateActions();
 }
@@ -148,6 +161,7 @@ void CollectionTree::updateActions() {
     renameAction_->setEnabled(any && kind != Kind::Root);
     duplicateAction_->setEnabled(any && kind == Kind::Request);
     deleteAction_->setEnabled(any && kind != Kind::Root);
+    propertiesAction_->setEnabled(any && kind != Kind::Request);
     closeAction_->setEnabled(any);
 }
 
@@ -158,6 +172,8 @@ void CollectionTree::addCollectionActions(QMenu* menu) const {
     menu->addAction(renameAction_);
     menu->addAction(duplicateAction_);
     menu->addAction(deleteAction_);
+    menu->addSeparator();
+    menu->addAction(propertiesAction_);
     menu->addSeparator();
     menu->addAction(closeAction_);
 }
@@ -175,6 +191,10 @@ void CollectionTree::showMenu(const QPoint& pos) {
     menu.addAction(renameAction_);
     menu.addAction(duplicateAction_);
     menu.addAction(deleteAction_);
+    if (kindOf(item) != Kind::Request) {
+        menu.addSeparator();
+        menu.addAction(propertiesAction_);
+    }
     if (kindOf(item) == Kind::Root) {
         menu.addSeparator();
         menu.addAction(closeAction_);

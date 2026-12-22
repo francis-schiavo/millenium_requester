@@ -1,0 +1,344 @@
+#include "collection_session_util.h"
+#include "mr/ui/collection_session.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QSet>
+#include <algorithm>
+#include <mr/storage/store.h>
+#include <utility>
+
+namespace mr::ui {
+
+using namespace detail;
+
+void CollectionSession::scheduleReload() {
+    if (saving_) {
+        return;
+    }
+    if (!reloadTimer_.isActive()) {
+        reloadTimer_.start();
+    }
+}
+
+void CollectionSession::markGone() {
+    if (gone_) {
+        return;
+    }
+    gone_ = true;
+    autosaveTimer_.stop();
+    reloadTimer_.stop();
+    if (const auto files = watcher_.files(); !files.isEmpty()) {
+        watcher_.removePaths(files);
+    }
+    if (const auto dirs = watcher_.directories(); !dirs.isEmpty()) {
+        watcher_.removePaths(dirs);
+    }
+    watchForReturn();
+    reportGone();
+}
+
+void CollectionSession::reportGone() {
+    if (goneReported_) {
+        return;
+    }
+    goneReported_ = true;
+    emit problem(
+        QString("Collection folder %1 is no longer available").arg(QDir::toNativeSeparators(dir_)));
+}
+
+void CollectionSession::watchForReturn() {
+    // Watch the collection directory (if it is still there) and its nearest existing ancestor,
+    // so its return (git checkout, a rename back) is noticed.
+    QStringList wanted;
+    if (QFileInfo(dir_).isDir()) {
+        wanted << QFileInfo(dir_).absoluteFilePath();
+    }
+    for (QDir up(QFileInfo(dir_).absolutePath());;) {
+        if (up.exists()) {
+            wanted << up.absolutePath();
+            break;
+        }
+        if (!up.cdUp()) {
+            break;
+        }
+    }
+    if (const auto files = watcher_.files(); !files.isEmpty()) {
+        watcher_.removePaths(files);
+    }
+    const QStringList watched = watcher_.directories();
+    QStringList stale;
+    for (const auto& d : watched) {
+        if (!wanted.contains(d)) {
+            stale << d;
+        }
+    }
+    if (!stale.isEmpty()) {
+        watcher_.removePaths(stale);
+    }
+    QStringList add;
+    for (const auto& d : wanted) {
+        if (!watched.contains(d)) {
+            add << d;
+        }
+    }
+    if (!add.isEmpty()) {
+        watcher_.addPaths(add);
+    }
+}
+
+bool CollectionSession::tryResume() {
+    if (!gone_) {
+        return true;
+    }
+    if (!storage::loadCollection(root_).collection) {
+        return false;
+    }
+    gone_ = false;
+    goneReported_ = false;
+    const bool hadEdits = dirty_;
+    reload(); // takes in what is on disk now; pending edits win as usual
+    if (gone_) {
+        return false;
+    }
+    const bool saved = !dirty_ || save(Sync::AlreadyDone);
+    const QString where = QDir::toNativeSeparators(dir_);
+    if (!hadEdits) {
+        emit problem(QString("Collection folder %1 is back").arg(where));
+    } else if (saved) {
+        emit problem(QString("Collection folder %1 is back; your edits were saved").arg(where));
+    }
+    return !gone_;
+}
+
+void CollectionSession::reload() {
+    if (gone_) {
+        watchForReturn(); // before looking, so a change made meanwhile is not missed
+        tryResume();
+        return;
+    }
+    if (!fs::exists(root_ / "collection.yaml")) {
+        markGone();
+        return;
+    }
+    // Fresh watches before reading, so a change made while we read is not missed.
+    rearmWatcher();
+    auto loaded = storage::loadCollection(root_);
+    if (!loaded.collection) {
+        const auto error = QString::fromStdString(loaded.error);
+        if (error != lastLoadError_) {
+            lastLoadError_ = error;
+            emit problem(error);
+        }
+        return;
+    }
+    lastLoadError_.clear();
+    QStringList warnings;
+    for (const auto& w : loaded.warnings) {
+        warnings << QString::fromStdString(w);
+    }
+    QStringList newWarnings;
+    for (const auto& w : warnings) {
+        if (!warnings_.contains(w)) {
+            newWarnings << w;
+        }
+    }
+    warnings_ = warnings;
+    unreadable_ = std::move(loaded.unreadable);
+    const core::Collection& disk = *loaded.collection;
+    rememberFolderNames(disk);
+    if (sameCollection(disk, onDisk_)) {
+        // Our own write, or nothing that matters.
+    } else if (sameCollection(disk, model_)) {
+        onDisk_ = disk;
+        pending_.clear();
+        dirty_ = false;
+        autosaveTimer_.stop();
+    } else {
+        merge(disk);
+    }
+    rearmWatcher();
+    for (const auto& w : newWarnings) {
+        emit problem(w);
+    }
+}
+
+void CollectionSession::merge(const core::Collection& disk) {
+    rememberFolderNames(model_);
+    const RequestMap diskRequests = requestsOf(disk);
+    const RequestMap baseRequests = requestsOf(onDisk_);
+    const RequestMap localRequests = requestsOf(model_);
+    core::Collection merged = disk;
+    QStringList messages;
+    std::vector<core::ItemPath> changed;
+
+    // Unsaved local edits win; they are written by the next save.
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        const auto local = localRequests.find(*it);
+        if (local == localRequests.end()) {
+            it = pending_.erase(it);
+            continue;
+        }
+        const core::RequestItem& mine = *local->second;
+        const auto onDisk = diskRequests.find(*it);
+        const auto base = baseRequests.find(*it);
+        const QString name = QString::fromStdString(mine.name);
+        if (onDisk != diskRequests.end()) {
+            if (base != baseRequests.end() && *onDisk->second != *base->second &&
+                *onDisk->second != mine) {
+                messages << name + " changed on disk; your edits were kept";
+            }
+            *core::findRequest(merged, *it) = mine;
+        } else {
+            if (isUnreadable(*it)) {
+                messages << name + " could not be read on disk; your edits were kept";
+            } else if (base != baseRequests.end()) {
+                messages << name + " was deleted on disk; your edits were kept";
+            }
+            reinsert(merged, folderNames_, *it, mine);
+        }
+        ++it;
+    }
+    for (const auto& [path, item] : diskRequests) {
+        if (pending_.contains(path)) {
+            continue;
+        }
+        if (const auto local = localRequests.find(path);
+            local != localRequests.end() && *local->second != *item) {
+            changed.push_back(path);
+        }
+    }
+
+    const bool structureDiffers = !sameCollection(merged, model_);
+    model_ = std::move(merged);
+    onDisk_ = disk;
+    dirty_ = !pending_.empty();
+    if (dirty_ && !autosaveTimer_.isActive()) {
+        autosaveTimer_.start();
+    }
+    for (const auto& m : messages) {
+        emit problem(m);
+    }
+    if (structureDiffers) {
+        emit structureChanged();
+    }
+    for (const auto& path : changed) {
+        emit requestChangedOnDisk(path);
+    }
+}
+
+void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
+    // An open watch handle can keep Windows from deleting a directory: drop the item's watches.
+    fs::path target = root_;
+    for (const auto& slug : path) {
+        target /= fromUtf8(slug);
+    }
+    QStringList drop;
+    if (isFolder) {
+        const QString prefix = toQString(target);
+        const auto under = [&](const QString& p) {
+            return p == prefix || p.startsWith(prefix + '/') || p.startsWith(prefix + '\\');
+        };
+        for (const auto& p : watcher_.files() + watcher_.directories()) {
+            if (under(p)) {
+                drop << p;
+            }
+        }
+    } else {
+        const QStringList files = watcher_.files();
+        for (const char* suffix : {".request.yaml", ".pre.js", ".test.js"}) {
+            fs::path f = target;
+            f += fromUtf8(suffix);
+            if (const QString q = toQString(f); files.contains(q)) {
+                drop << q;
+            }
+        }
+    }
+    if (!drop.isEmpty()) {
+        watcher_.removePaths(drop);
+    }
+}
+
+bool CollectionSession::isUnreadable(const core::ItemPath& requestPath) const {
+    if (requestPath.empty()) {
+        return false;
+    }
+    fs::path rel;
+    for (std::size_t i = 0; i + 1 < requestPath.size(); ++i) {
+        rel /= fromUtf8(requestPath[i]);
+    }
+    rel /= fromUtf8(requestPath.back() + std::string(kRequestSuffix));
+    return std::ranges::any_of(unreadable_, [&](const fs::path& u) {
+        return u.lexically_normal() == rel.lexically_normal();
+    });
+}
+
+void CollectionSession::rearmWatcher() {
+    if (gone_) {
+        return;
+    }
+    QStringList dirs;
+    QStringList files;
+    const auto addFile = [&](const fs::path& p) {
+        const QString q = toQString(p);
+        if (QFileInfo::exists(q)) {
+            files << q;
+        }
+    };
+    const auto walk = [&](const auto& self, const core::Folder& folder,
+                          const fs::path& dir) -> void {
+        dirs << toQString(dir);
+        addFile(dir / (folder.slug.empty() ? "collection.yaml" : "folder.yaml"));
+        for (const auto& r : folder.requests) {
+            for (const char* suffix : {".request.yaml", ".pre.js", ".test.js"}) {
+                addFile(dir / fromUtf8(r.slug + suffix));
+            }
+        }
+        for (const auto& child : folder.folders) {
+            self(self, child, dir / fromUtf8(child.slug));
+        }
+    };
+    walk(walk, model_.root, root_);
+    for (const auto& rel : unreadable_) {
+        addFile(root_ / rel);
+    }
+    // Files are re-added every time: an editor that saves by renaming leaves the old watch on a
+    // deleted inode. Directories are only added when missing.
+    if (const auto old = watcher_.files(); !old.isEmpty()) {
+        watcher_.removePaths(old);
+    }
+    QStringList failed;
+    if (!files.isEmpty()) {
+        failed += watcher_.addPaths(files);
+    }
+    const QSet<QString> wanted(dirs.begin(), dirs.end());
+    const QStringList watchedList = watcher_.directories();
+    const QSet<QString> watchedDirs(watchedList.begin(), watchedList.end());
+    QStringList staleDirs;
+    for (const auto& d : watchedList) {
+        if (!wanted.contains(d)) {
+            staleDirs << d;
+        }
+    }
+    if (!staleDirs.isEmpty()) {
+        watcher_.removePaths(staleDirs);
+    }
+    QStringList newDirs;
+    for (const auto& d : dirs) {
+        if (!watchedDirs.contains(d) && QFileInfo(d).isDir()) {
+            newDirs << d;
+        }
+    }
+    if (!newDirs.isEmpty()) {
+        failed += watcher_.addPaths(newDirs);
+    }
+    // A path that vanished meanwhile is not a watch limit; one that still exists is.
+    const bool limitHit =
+        std::ranges::any_of(failed, [](const QString& p) { return QFileInfo::exists(p); });
+    if (limitHit && !watchLimitReported_) {
+        watchLimitReported_ = true;
+        emit problem("Too many files to watch; changes made outside the app may be missed");
+    }
+}
+
+} // namespace mr::ui

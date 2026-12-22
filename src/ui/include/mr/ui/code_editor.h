@@ -25,8 +25,9 @@ class CodeEditor : public QPlainTextEdit {
     void setLanguage(const QString& definitionName);
 
     /// Replaces the whole content. Highlighting is disabled while the UTF-8 size of `text`
-    /// exceeds `mr::core::kMaxPrettyPrintBytes`, and enabled again for smaller content.
-    void setContent(const QString& text);
+    /// exceeds `mr::core::kMaxPrettyPrintBytes`, and enabled again for smaller content. With
+    /// `forceHighlight` the size limit is ignored (the user asked for it).
+    void setContent(const QString& text, bool forceHighlight = false);
 
     /// True when a highlighter with a valid syntax definition is currently active.
     [[nodiscard]] bool isHighlighting() const;

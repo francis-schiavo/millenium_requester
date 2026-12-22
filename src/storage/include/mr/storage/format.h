@@ -16,7 +16,8 @@ template <class T> struct Parsed {
     std::string error;
 };
 
-/// Serialises a request (name, method, url, headers, body; not scripts) as YAML.
+/// Serialises a request (name, method, url, headers, body, auth, options; not scripts) as YAML.
+/// Keys at their default are omitted.
 /// The output is deterministic, uses `\n` only and ends with a newline.
 std::string writeRequestYaml(const core::RequestItem& item);
 
@@ -25,13 +26,14 @@ std::string writeRequestYaml(const core::RequestItem& item);
 /// the position is known).
 Parsed<core::RequestItem> parseRequestYaml(std::string_view yaml, std::string slug);
 
-/// Serialises a folder's `name` and `order` (not its children) as YAML.
+/// Serialises a folder's `name`, `auth`, `defaults` and `order` (not its children) as YAML.
 std::string writeFolderYaml(const core::Folder& folder);
 
-/// Parses a `folder.yaml`; the returned folder has no children, only name and order.
+/// Parses a `folder.yaml`; the returned folder has no children, only name, auth, defaults and
+/// order.
 Parsed<core::Folder> parseFolderYaml(std::string_view yaml, std::string slug);
 
-/// Serialises `version`, `name` and the root `order` of a collection as YAML.
+/// Serialises `version`, `name`, `auth`, `defaults` and the root `order` of a collection as YAML.
 std::string writeCollectionYaml(const core::Collection& collection);
 
 /// Parses a `collection.yaml`. A missing `version` means 1; a version above `kFormatVersion`

@@ -1,5 +1,8 @@
 #include "mr/http/client.h"
 
+#include "body.h"
+#include "http_version.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -32,6 +35,8 @@ struct CurlStringDeleter {
 struct Transfer {
     const CancelToken* cancel = nullptr;
     std::string body;
+    std::size_t maxBody = 0;
+    bool truncated = false;
     std::string reason;
     std::vector<core::Header> headers;
 };
@@ -55,8 +60,15 @@ bool equalsIgnoreCase(std::string_view a, std::string_view b) {
 
 size_t onBody(char* data, size_t size, size_t count, void* user) {
     auto* t = static_cast<Transfer*>(user);
-    t->body.append(data, size * count);
-    return size * count;
+    const std::size_t length = size * count;
+    const std::size_t room = t->maxBody > t->body.size() ? t->maxBody - t->body.size() : 0;
+    if (length > room) {
+        t->body.append(data, room);
+        t->truncated = true;
+        return 0; // makes libcurl stop the transfer with CURLE_WRITE_ERROR
+    }
+    t->body.append(data, length);
+    return length;
 }
 
 size_t onHeader(char* data, size_t size, size_t count, void* user) {
@@ -177,9 +189,59 @@ std::string describe(ErrorKind kind, CURLcode code, const std::string& host, con
         }
         return "Invalid URL: " + curlText;
     default:
+        if (code == CURLE_TOO_MANY_REDIRECTS) {
+            return "Too many redirects: " + curlText;
+        }
         return curlText;
     }
 }
+
+/// Upper-cases the standard methods; custom methods are sent as typed.
+std::string normalizeMethod(const std::string& method) {
+    static constexpr std::array<std::string_view, 9> kStandard = {
+        "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"};
+    for (const auto name : kStandard) {
+        if (equalsIgnoreCase(method, name)) {
+            return std::string(name);
+        }
+    }
+    return method;
+}
+
+std::string versionName(long v) {
+    switch (v) {
+    case CURL_HTTP_VERSION_1_0:
+        return "HTTP/1.0";
+    case CURL_HTTP_VERSION_1_1:
+        return "HTTP/1.1";
+    case CURL_HTTP_VERSION_2_0:
+        return "HTTP/2";
+    case CURL_HTTP_VERSION_3:
+        return "HTTP/3";
+    default:
+        return {};
+    }
+}
+
+/// Applies `curl_easy_setopt` calls and remembers the first failure.
+class Options {
+  public:
+    explicit Options(CURL* handle) : handle_(handle) {}
+
+    /// Sets `option`; after the first failure later calls are skipped.
+    template <typename T> void set(CURLoption option, T value) {
+        if (status_ == CURLE_OK) {
+            status_ = curl_easy_setopt(handle_, option, value);
+        }
+    }
+
+    /// The first failure, or `CURLE_OK`.
+    [[nodiscard]] CURLcode status() const noexcept { return status_; }
+
+  private:
+    CURL* handle_;
+    CURLcode status_ = CURLE_OK;
+};
 
 bool hasHeader(const core::Request& request, std::string_view name) {
     return std::ranges::any_of(request.headers, [&](const core::Header& h) {
@@ -226,8 +288,9 @@ CURLcode perform(CURL* easy, const CancelToken& cancel) {
             result = CURLE_RECV_ERROR;
             break;
         }
-        if (running > 0) {
-            curl_multi_poll(multi.get(), nullptr, 0, 20, nullptr);
+        if (running > 0 && curl_multi_poll(multi.get(), nullptr, 0, 20, nullptr) != CURLM_OK) {
+            result = CURLE_RECV_ERROR;
+            break;
         }
     }
     if (result == CURLE_OK) {
@@ -244,6 +307,11 @@ CURLcode perform(CURL* easy, const CancelToken& cancel) {
 
 } // namespace
 
+bool http2Available() {
+    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+    return info != nullptr && (info->features & CURL_VERSION_HTTP2) != 0;
+}
+
 SendResult send(const core::Request& request, const SendOptions& options,
                 const CancelToken& cancel) {
     initCurlOnce();
@@ -256,55 +324,110 @@ SendResult send(const core::Request& request, const SendOptions& options,
     CURL* h = easy.get();
     Transfer transfer;
     transfer.cancel = &cancel;
+    transfer.maxBody = options.maxResponseBytes;
     std::array<char, CURL_ERROR_SIZE> errorBuffer{};
 
     const std::string url = withScheme(request.url);
-    // A silently failing security control is worse than none: refuse to send if these fail.
-    if (curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https") != CURLE_OK ||
-        curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") != CURLE_OK) {
-        return {.response = std::nullopt,
-                .error = ErrorKind::InvalidUrl,
-                .message = "Could not restrict libcurl to http and https"};
-    }
-    curl_easy_setopt(h, CURLOPT_DEFAULT_PROTOCOL, "http");
-    curl_easy_setopt(h, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(h, CURLOPT_ERRORBUFFER, errorBuffer.data());
-    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
-#if LIBCURL_VERSION_NUM >= 0x080D00
-    // OBEYCODE lets libcurl turn a redirected POST into GET on 301/302/303 like curl -L.
-    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION,
-                     options.followRedirects ? static_cast<long>(CURLFOLLOW_OBEYCODE) : 0L);
-#else
-    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, options.followRedirects ? 1L : 0L);
-#endif
-    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(options.timeout.count()));
-    curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, options.verifyTls ? 1L : 0L);
-    curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, options.verifyTls ? 2L : 0L);
-    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, onBody);
-    curl_easy_setopt(h, CURLOPT_WRITEDATA, &transfer);
-    curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, onHeader);
-    curl_easy_setopt(h, CURLOPT_HEADERDATA, &transfer);
-    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
-    curl_easy_setopt(h, CURLOPT_XFERINFODATA, &transfer);
-
-    const bool isHead = request.method == "HEAD";
-    if (isHead) {
-        curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
-    }
+    const std::string method = normalizeMethod(request.method);
+    const bool isHead = method == "HEAD";
     const bool hasBody = !isHead && request.body.kind != core::BodyKind::None;
+    const bool streamsBody = hasBody && (request.body.kind == core::BodyKind::Form ||
+                                         request.body.kind == core::BodyKind::Multipart ||
+                                         request.body.kind == core::BodyKind::File);
     // Naming GET/POST/HEAD would stop libcurl changing the method on redirects, so only name
     // other methods, and GET with a body (POSTFIELDS would otherwise turn it into a POST).
-    const bool isPlain = request.method == "GET" || request.method == "POST" || isHead;
-    if (!request.method.empty() && (!isPlain || (request.method == "GET" && hasBody))) {
-        curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, request.method.c_str());
+    const bool isPlain = method == "GET" || method == "POST" || isHead;
+    const bool sendsPostFields =
+        hasBody || method == "POST" || method == "PUT" || method == "PATCH";
+
+    if (options.proxy == SendOptions::Proxy::Manual && options.proxyUrl.empty()) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message = "Manual proxy needs a proxy URL"};
     }
-    if (hasBody || request.method == "POST" || request.method == "PUT" ||
-        request.method == "PATCH") {
-        curl_easy_setopt(h, CURLOPT_POSTFIELDS, request.body.text.c_str());
-        curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE,
-                         static_cast<curl_off_t>(request.body.text.size()));
+    // Files are opened and checked now, before anything is sent.
+    detail::PreparedBody prepared;
+    if (streamsBody) {
+        if (std::string error = prepared.prepare(h, request); !error.empty()) {
+            return {.response = std::nullopt, .error = ErrorKind::Other, .message = error};
+        }
+    }
+    for (const auto& [path, what] : {std::pair{options.clientCert, "client certificate"},
+                                     std::pair{options.clientKey, "client key"}}) {
+        // libcurl would only notice at the TLS handshake, i.e. never for an http:// URL.
+        if (!path.empty() && !path.starts_with("pkcs11:")) {
+            if (std::string error = detail::checkReadable(path, what); !error.empty()) {
+                return {.response = std::nullopt, .error = ErrorKind::Other, .message = error};
+            }
+        }
+    }
+
+    Options o(h);
+    // A silently failing security control is worse than none: refuse to send if these fail.
+    o.set(CURLOPT_PROTOCOLS_STR, "http,https");
+    o.set(CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    o.set(CURLOPT_DEFAULT_PROTOCOL, "http");
+    o.set(CURLOPT_URL, url.c_str());
+    o.set(CURLOPT_ERRORBUFFER, errorBuffer.data());
+    o.set(CURLOPT_NOSIGNAL, 1L);
+    o.set(CURLOPT_ACCEPT_ENCODING, "");
+#if LIBCURL_VERSION_NUM >= 0x080D00
+    // OBEYCODE lets libcurl turn a redirected POST into GET on 301/302/303 like curl -L.
+    o.set(CURLOPT_FOLLOWLOCATION,
+          options.followRedirects ? static_cast<long>(CURLFOLLOW_OBEYCODE) : 0L);
+#else
+    o.set(CURLOPT_FOLLOWLOCATION, options.followRedirects ? 1L : 0L);
+#endif
+    o.set(CURLOPT_MAXREDIRS, static_cast<long>(options.maxRedirects));
+    o.set(CURLOPT_TIMEOUT_MS, static_cast<long>(options.timeout.count()));
+    const auto versionChoice = detail::chooseHttpVersion(options.httpVersion, http2Available());
+    if (!versionChoice.error.empty()) {
+        return {
+            .response = std::nullopt, .error = ErrorKind::Other, .message = versionChoice.error};
+    }
+    if (versionChoice.curlValue) {
+        o.set(CURLOPT_HTTP_VERSION, *versionChoice.curlValue);
+    }
+    o.set(CURLOPT_SSL_VERIFYPEER, options.verifyTls ? 1L : 0L);
+    o.set(CURLOPT_SSL_VERIFYHOST, options.verifyTls ? 2L : 0L);
+    o.set(CURLOPT_WRITEFUNCTION, onBody);
+    o.set(CURLOPT_WRITEDATA, &transfer);
+    o.set(CURLOPT_HEADERFUNCTION, onHeader);
+    o.set(CURLOPT_HEADERDATA, &transfer);
+    o.set(CURLOPT_NOPROGRESS, 0L);
+    o.set(CURLOPT_XFERINFOFUNCTION, onProgress);
+    o.set(CURLOPT_XFERINFODATA, &transfer);
+    if (isHead) {
+        o.set(CURLOPT_NOBODY, 1L);
+    }
+    if (!method.empty() && (!isPlain || (method == "GET" && hasBody))) {
+        o.set(CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
+    if (streamsBody) {
+        if (const CURLcode attached = prepared.attach(h); attached != CURLE_OK) {
+            return {.response = std::nullopt,
+                    .error = ErrorKind::Other,
+                    .message = std::string("Could not configure request: ") +
+                               curl_easy_strerror(attached)};
+        }
+    } else if (sendsPostFields) {
+        o.set(CURLOPT_POSTFIELDS, request.body.text.c_str());
+        o.set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body.text.size()));
+    }
+    if (!options.clientCert.empty()) {
+        o.set(CURLOPT_SSLCERT, options.clientCert.c_str());
+    }
+    if (!options.clientKey.empty()) {
+        o.set(CURLOPT_SSLKEY, options.clientKey.c_str());
+    }
+    if (!options.clientKeyPassphrase.empty()) {
+        o.set(CURLOPT_KEYPASSWD, options.clientKeyPassphrase.c_str());
+    }
+    if (options.proxy == SendOptions::Proxy::None) {
+        o.set(CURLOPT_PROXY, "");
+        o.set(CURLOPT_NOPROXY, "*");
+    } else if (options.proxy == SendOptions::Proxy::Manual) {
+        o.set(CURLOPT_PROXY, options.proxyUrl.c_str());
     }
 
     std::unique_ptr<curl_slist, ListDeleter> list;
@@ -316,22 +439,43 @@ SendResult send(const core::Request& request, const SendOptions& options,
         }
     };
     for (const auto& header : request.headers) {
-        if (header.enabled && !header.name.empty()) {
+        // libcurl adds `multipart/form-data; boundary=...`; a user's own type would lack the
+        // boundary.
+        const bool skipped = request.body.kind == core::BodyKind::Multipart && hasBody &&
+                             equalsIgnoreCase(trim(header.name), "Content-Type");
+        if (header.enabled && !header.name.empty() && !skipped) {
             // "Name:" with an empty value would make libcurl drop the header; ";" sends it empty.
             append(header.value.empty() ? header.name + ";" : header.name + ": " + header.value);
         }
     }
-    if (hasBody && !hasHeader(request, "Content-Type")) {
-        std::string type = request.body.contentType;
+    if (hasBody && !hasHeader(request, "Content-Type") &&
+        request.body.kind != core::BodyKind::Multipart) {
+        std::string type = streamsBody ? prepared.contentType() : request.body.contentType;
         if (type.empty()) {
             type = request.body.kind == core::BodyKind::Json ? "application/json" : "text/plain";
         }
         append("Content-Type: " + type);
     }
-    curl_easy_setopt(h, CURLOPT_HTTPHEADER, list.get());
+    if (sendsPostFields && !hasBody && !hasHeader(request, "Content-Type")) {
+        // libcurl would add a form content type to an empty POST; "Name:" removes it.
+        append("Content-Type:");
+    }
+    o.set(CURLOPT_HTTPHEADER, list.get());
+    if (o.status() != CURLE_OK) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message =
+                    std::string("Could not configure request: ") + curl_easy_strerror(o.status())};
+    }
 
-    const CURLcode code = perform(h, cancel);
+    CURLcode code = perform(h, cancel);
+    if (code == CURLE_WRITE_ERROR && transfer.truncated) {
+        code = CURLE_OK; // our own abort at the size cap: keep what was read
+    }
     if (code != CURLE_OK) {
+        if (const std::string readError = prepared.readError(); !readError.empty()) {
+            return {.response = std::nullopt, .error = ErrorKind::Other, .message = readError};
+        }
         const ErrorKind kind = cancel.isCancelled() ? ErrorKind::Cancelled : classify(code);
         return {.response = std::nullopt,
                 .error = kind,
@@ -342,9 +486,13 @@ SendResult send(const core::Request& request, const SendOptions& options,
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     response.status = static_cast<int>(status);
+    long version = 0;
+    curl_easy_getinfo(h, CURLINFO_HTTP_VERSION, &version);
+    response.httpVersion = versionName(version);
     response.reason = std::move(transfer.reason);
     response.headers = std::move(transfer.headers);
     response.body = std::move(transfer.body);
+    response.truncated = transfer.truncated;
     response.timings = readTimings(h);
     return {.response = std::move(response), .error = ErrorKind::None, .message = {}};
 }

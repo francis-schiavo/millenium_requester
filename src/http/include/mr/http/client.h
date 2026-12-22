@@ -7,20 +7,62 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 
 namespace mr::http {
 
+/// Which HTTP protocol version to ask for.
+enum class HttpVersion : std::uint8_t {
+    /// HTTP/2 over TLS (negotiated through ALPN), HTTP/1.1 for plain http.
+    Auto,
+    /// Always HTTP/1.1.
+    Http1_1,
+    /// HTTP/2, also over plain http (prior knowledge).
+    Http2
+};
+
+/// Largest response body kept, in bytes (200 MB). Past it the transfer is aborted and the response
+/// is returned with `Response::truncated` set.
+inline constexpr std::size_t kMaxResponseBytes = std::size_t{200} * 1000 * 1000;
+
 /// Per-request transport options.
 struct SendOptions {
     /// Follow 3xx redirects.
     bool followRedirects = true;
-    /// Overall timeout for the whole transfer.
+    /// Most redirects to follow; `-1` means unlimited.
+    int maxRedirects = 10;
+    /// Overall timeout for the whole transfer; `0` means no timeout.
     std::chrono::milliseconds timeout{30000};
+    /// Protocol version to request.
+    HttpVersion httpVersion = HttpVersion::Auto;
     /// Verify the server's TLS certificate and host name.
     bool verifyTls = true;
+    /// Client certificate file (PEM, or anything libcurl accepts); empty means none.
+    std::string clientCert;
+    /// Private key file of the client certificate; empty when the certificate file has it.
+    std::string clientKey;
+    /// Passphrase of the private key; empty means none.
+    std::string clientKeyPassphrase;
+    /// How a proxy is chosen.
+    enum class Proxy : std::uint8_t {
+        /// libcurl's environment-variable handling on every platform: `http_proxy`, `https_proxy`,
+        /// `all_proxy` and `no_proxy` (upper-case variants too). The operating system's proxy
+        /// settings are not consulted.
+        System,
+        /// Never use a proxy, whatever the environment says.
+        None,
+        /// Use `proxyUrl`.
+        Manual
+    };
+    /// Proxy selection.
+    Proxy proxy = Proxy::System;
+    /// Proxy URL for `Proxy::Manual`, e.g. `http://127.0.0.1:8080`.
+    std::string proxyUrl;
+    /// Most body bytes kept; the default is `kMaxResponseBytes`. Lowered by tests only.
+    std::size_t maxResponseBytes = kMaxResponseBytes;
 };
 
 /// Classification of a failed request.
@@ -60,9 +102,17 @@ class CancelToken {
     std::atomic<bool> cancelled_{false};
 };
 
+/// Whether the linked libcurl was built with HTTP/2. Without it `HttpVersion::Auto` uses
+/// HTTP/1.1 and `HttpVersion::Http2` fails with `ErrorKind::Other`.
+bool http2Available();
+
 /// Sends `request` and blocks until it completes, fails or is cancelled.
 ///
-/// A URL without a scheme gets `http://` prepended. Disabled headers are not sent.
+/// A URL without a scheme gets `http://` prepended. Disabled headers are not sent. Form,
+/// multipart and file bodies are built here; a file that cannot be read fails the request with
+/// `ErrorKind::Other` and "Cannot read file <path>: <reason>" before anything is sent.
+/// A body longer than `SendOptions::maxResponseBytes` aborts the transfer cleanly: the response
+/// keeps the first bytes, `truncated` is set and the error is `None`.
 /// Thread-safe: every call uses its own libcurl handle.
 /// @param request what to send
 /// @param options transport options

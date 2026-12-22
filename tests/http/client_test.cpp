@@ -1,8 +1,11 @@
+#include "http_version.h"
 #include "mr/http/client.h"
 #include "test_server.h"
 
+#include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -22,6 +25,23 @@ Request get(std::string url) {
     r.url = std::move(url);
     return r;
 }
+
+/// A string written by server threads and read by the test thread.
+class Shared {
+  public:
+    void set(std::string v) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        value_ = std::move(v);
+    }
+    std::string get() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return value_;
+    }
+
+  private:
+    mutable std::mutex mutex_;
+    std::string value_;
+};
 
 void addHello(TestServer& s) {
     s.server().Get("/hello", [](const httplib::Request&, httplib::Response& res) {
@@ -52,24 +72,24 @@ TEST(HttpClient, GetReturnsStatusHeadersBody) {
 
 TEST(HttpClient, PostSendsBodyAndJsonContentType) {
     TestServer s;
-    std::string seenType;
+    Shared seenType;
     s.server().Post("/echo", [&](const httplib::Request& req, httplib::Response& res) {
-        seenType = req.get_header_value("Content-Type");
+        seenType.set(req.get_header_value("Content-Type"));
         res.set_content(req.body, "text/plain");
     });
     Request r = get(s.url("/echo"));
     r.method = "POST";
-    r.body = Body{BodyKind::Json, R"({"a":1})", ""};
+    r.body = Body{BodyKind::Json, R"({"a":1})", "", {}, {}};
     const auto result = mr::http::send(r, {}, CancelToken{});
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->body, R"({"a":1})");
-    EXPECT_EQ(seenType, "application/json");
+    EXPECT_EQ(seenType.get(), "application/json");
 }
 
 TEST(HttpClient, DisabledHeadersAreNotSent) {
     TestServer s;
-    bool off = true;
-    bool on = false;
+    std::atomic<bool> off{true};
+    std::atomic<bool> on{false};
     s.server().Get("/h", [&](const httplib::Request& req, httplib::Response& res) {
         off = req.has_header("X-Off");
         on = req.has_header("X-On");
@@ -156,21 +176,21 @@ TEST(HttpClient, InvalidUrlReportsInvalidUrl) {
 
 TEST(HttpClient, GetWithBodyStaysGet) {
     TestServer s;
-    std::string seenMethod;
-    std::string seenLength;
+    Shared seenMethod;
+    Shared seenLength;
     s.server().Get("/g", [&](const httplib::Request& req, httplib::Response& res) {
         // cpp-httplib does not read GET bodies, so check the announced length instead.
-        seenMethod = req.method;
-        seenLength = req.get_header_value("Content-Length");
+        seenMethod.set(req.method);
+        seenLength.set(req.get_header_value("Content-Length"));
         res.set_content("ok", "text/plain");
     });
     Request r = get(s.url("/g"));
-    r.body = Body{BodyKind::Raw, "payload", ""};
+    r.body = Body{BodyKind::Raw, "payload", "", {}, {}};
     const auto result = mr::http::send(r, {}, CancelToken{});
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->status, 200);
-    EXPECT_EQ(seenMethod, "GET");
-    EXPECT_EQ(seenLength, "7");
+    EXPECT_EQ(seenMethod.get(), "GET");
+    EXPECT_EQ(seenLength.get(), "7");
 }
 
 TEST(HttpClient, RejectsNonHttpSchemes) {
@@ -203,22 +223,212 @@ TEST(HttpClient, SchemeLessUrlWithLaterSchemeInQueryIsHttp) {
 
 TEST(HttpClient, PostRedirectedWith303BecomesGet) {
     TestServer s;
-    std::string seenMethod;
+    Shared seenMethod;
     s.server().Post("/login", [](const httplib::Request&, httplib::Response& res) {
         res.set_redirect("/hello", 303);
     });
     s.server().Get("/hello", [&](const httplib::Request& req, httplib::Response& res) {
-        seenMethod = req.method;
+        seenMethod.set(req.method);
         res.set_content("hi", "text/plain");
     });
     Request r = get(s.url("/login"));
     r.method = "POST";
-    r.body = Body{BodyKind::Raw, "user=a", ""};
+    r.body = Body{BodyKind::Raw, "user=a", "", {}, {}};
     SendOptions on;
     on.followRedirects = true;
     const auto result = mr::http::send(r, on, CancelToken{});
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->status, 200);
     EXPECT_EQ(result.response->body, "hi");
-    EXPECT_EQ(seenMethod, "GET");
+    EXPECT_EQ(seenMethod.get(), "GET");
+}
+
+TEST(HttpClient, TimeoutZeroMeansNoTimeout) {
+    TestServer s;
+    s.server().Get("/slow", [&](const httplib::Request&, httplib::Response& res) {
+        s.sleepInterruptibly(1500ms);
+        res.set_content("late", "text/plain");
+    });
+    SendOptions o;
+    o.timeout = 0ms;
+    const auto result = mr::http::send(get(s.url("/slow")), o, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->body, "late");
+}
+
+TEST(HttpClient, MaxRedirectsIsEnforced) {
+    TestServer s;
+    addHello(s);
+    s.server().Get("/r1", [](const httplib::Request&, httplib::Response& res) {
+        res.set_redirect("/r2", 302);
+    });
+    s.server().Get("/r2", [](const httplib::Request&, httplib::Response& res) {
+        res.set_redirect("/r3", 302);
+    });
+    s.server().Get("/r3", [](const httplib::Request&, httplib::Response& res) {
+        res.set_redirect("/hello", 302);
+    });
+    SendOptions limited;
+    limited.maxRedirects = 2;
+    const auto a = mr::http::send(get(s.url("/r1")), limited, CancelToken{});
+    EXPECT_EQ(a.error, ErrorKind::Other) << a.message;
+    EXPECT_NE(a.message.find("redirect"), std::string::npos) << a.message;
+    SendOptions unlimited;
+    unlimited.maxRedirects = -1;
+    const auto b = mr::http::send(get(s.url("/r1")), unlimited, CancelToken{});
+    ASSERT_EQ(b.error, ErrorKind::None) << b.message;
+    EXPECT_EQ(b.response->body, "hi");
+}
+
+TEST(HttpClient, PostWithNoBodySendsNoContentType) {
+    TestServer s;
+    std::atomic<bool> hasType{true};
+    Shared length;
+    s.server().Post("/p", [&](const httplib::Request& req, httplib::Response& res) {
+        hasType = req.has_header("Content-Type");
+        length.set(req.get_header_value("Content-Length"));
+        res.set_content("ok", "text/plain");
+    });
+    Request r = get(s.url("/p"));
+    r.method = "POST";
+    const auto result = mr::http::send(r, {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_FALSE(hasType);
+    EXPECT_EQ(length.get(), "0");
+}
+
+TEST(HttpClient, StandardMethodsAreUpperCased) {
+    TestServer s;
+    Shared seen;
+    s.server().set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
+        seen.set(req.method);
+        res.status = 204;
+        return httplib::Server::HandlerResponse::Handled;
+    });
+    const std::pair<const char*, const char*> cases[] = {
+        {"get", "GET"},     {"head", "HEAD"},     {"post", "POST"},       {"put", "PUT"},
+        {"patch", "PATCH"}, {"delete", "DELETE"}, {"options", "OPTIONS"}, {"trace", "TRACE"},
+    };
+    for (const auto& [typed, expected] : cases) {
+        Request r = get(s.url("/m"));
+        r.method = typed;
+        const auto result = mr::http::send(r, {}, CancelToken{});
+        ASSERT_EQ(result.error, ErrorKind::None) << typed << ": " << result.message;
+        EXPECT_EQ(seen.get(), expected) << typed;
+    }
+    // cpp-httplib only parses standard method names (case-sensitively), so a custom method that
+    // is sent untouched is answered with 400 and never reaches the handler; upper-casing it
+    // ("pri" -> "PRI", which httplib knows) would have been handled.
+    seen.set("");
+    Request custom = get(s.url("/m"));
+    custom.method = "pri";
+    const auto result = mr::http::send(custom, {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->status, 400);
+    EXPECT_EQ(seen.get(), "");
+}
+
+TEST(HttpClient, ResolveErrorHasKindResolve) {
+    const auto result = mr::http::send(get("http://nonexistent.invalid/"), {}, CancelToken{});
+    if (result.error != ErrorKind::Resolve) {
+        GTEST_SKIP() << "resolver did not report a resolve failure: " << result.message;
+    }
+    EXPECT_NE(result.message.find("nonexistent.invalid"), std::string::npos) << result.message;
+}
+
+TEST(HttpClient, TlsErrorHasKindTls) {
+    TestServer s;
+    addHello(s);
+    const auto result = mr::http::send(
+        get("https://127.0.0.1:" + std::to_string(s.port()) + "/hello"), {}, CancelToken{});
+    EXPECT_EQ(result.error, ErrorKind::Tls) << result.message;
+}
+
+TEST(HttpClient, ReasonPhraseIsReported) {
+    TestServer s;
+    s.server().Get("/missing",
+                   [](const httplib::Request&, httplib::Response& res) { res.status = 404; });
+    const auto result = mr::http::send(get(s.url("/missing")), {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->status, 404);
+    EXPECT_EQ(result.response->reason, "Not Found");
+}
+
+TEST(HttpClient, Ipv6HostIsBracketedInMessages) {
+    const auto result = mr::http::send(get("http://[::1]:1/"), {}, CancelToken{});
+    EXPECT_NE(result.error, ErrorKind::None);
+    EXPECT_NE(result.message.find("[::1]:1"), std::string::npos) << result.message;
+}
+
+TEST(HttpClient, HttpVersionIsReported) {
+    TestServer s;
+    addHello(s);
+    const auto result = mr::http::send(get(s.url("/hello")), {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->httpVersion, "HTTP/1.1");
+}
+
+TEST(HttpClient, ExplicitHttp2WithoutSupportIsReported) {
+    if (mr::http::http2Available()) {
+        GTEST_SKIP() << "this libcurl build supports HTTP/2";
+    }
+    TestServer s;
+    addHello(s);
+    SendOptions o;
+    o.httpVersion = mr::http::HttpVersion::Http2;
+    const auto result = mr::http::send(get(s.url("/hello")), o, CancelToken{});
+    EXPECT_EQ(result.error, ErrorKind::Other);
+    EXPECT_EQ(result.message, "HTTP/2 is not available in this build of libcurl");
+}
+
+TEST(HttpClient, AutoVersionOverPlainHttpIsHttp1_1) {
+    TestServer s;
+    addHello(s);
+    const auto result = mr::http::send(get(s.url("/hello")), {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->httpVersion, "HTTP/1.1");
+}
+
+TEST(HttpClient, ResponseIsTruncatedAtCap) {
+    TestServer server;
+    server.server().Get("/big", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content(std::string(2 * 1024 * 1024, 'x'), "text/plain");
+    });
+    SendOptions options;
+    options.maxResponseBytes = 1024 * 1024;
+    CancelToken token;
+    const auto result = mr::http::send(get(server.url("/big")), options, token);
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    ASSERT_TRUE(result.response.has_value());
+    EXPECT_TRUE(result.response->truncated);
+    EXPECT_EQ(result.response->body.size(), std::size_t{1024 * 1024});
+    EXPECT_EQ(result.response->status, 200);
+    // A body that fits is not marked.
+    options.maxResponseBytes = 4 * 1024 * 1024;
+    const auto whole = mr::http::send(get(server.url("/big")), options, token);
+    ASSERT_TRUE(whole.response.has_value());
+    EXPECT_FALSE(whole.response->truncated);
+    EXPECT_EQ(whole.response->body.size(), std::size_t{2 * 1024 * 1024});
+}
+
+TEST(HttpVersionChoice, CoversEveryCombination) {
+    using mr::http::HttpVersion;
+    using mr::http::detail::chooseHttpVersion;
+    const auto autoYes = chooseHttpVersion(HttpVersion::Auto, true);
+    EXPECT_EQ(autoYes.curlValue, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    EXPECT_TRUE(autoYes.error.empty());
+    const auto autoNo = chooseHttpVersion(HttpVersion::Auto, false);
+    EXPECT_FALSE(autoNo.curlValue.has_value());
+    EXPECT_TRUE(autoNo.error.empty());
+    for (const bool avail : {true, false}) {
+        const auto h1 = chooseHttpVersion(HttpVersion::Http1_1, avail);
+        EXPECT_EQ(h1.curlValue, static_cast<long>(CURL_HTTP_VERSION_1_1));
+        EXPECT_TRUE(h1.error.empty());
+    }
+    const auto h2Yes = chooseHttpVersion(HttpVersion::Http2, true);
+    EXPECT_EQ(h2Yes.curlValue, static_cast<long>(CURL_HTTP_VERSION_2_0));
+    EXPECT_TRUE(h2Yes.error.empty());
+    const auto h2No = chooseHttpVersion(HttpVersion::Http2, false);
+    EXPECT_FALSE(h2No.curlValue.has_value());
+    EXPECT_EQ(h2No.error, "HTTP/2 is not available in this build of libcurl");
 }

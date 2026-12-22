@@ -333,9 +333,10 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
             continue;
         }
         const auto file = withSuffix(dir, item.slug, kRequestSuffix);
-        if (existsButUnreadable(withSuffix(dir, item.slug, kPreSuffix)) ||
-            existsButUnreadable(withSuffix(dir, item.slug, kTestSuffix))) {
-            markSkipped(ctx, file);
+        const auto pre = withSuffix(dir, item.slug, kPreSuffix);
+        const auto test = withSuffix(dir, item.slug, kTestSuffix);
+        if (existsButUnreadable(pre) || existsButUnreadable(test)) {
+            markSkipped(ctx, existsButUnreadable(pre) ? pre : test);
             continue;
         }
         if (existingIsUnreadable(file, [&](const std::string& t) {
@@ -372,8 +373,9 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
         if (std::error_code emptyEc; isDirectory(childDir) && !pathExists(yamlPath) &&
                                      !(fs::is_empty(childDir, emptyEc) && !emptyEc)) {
             // A directory of someone else's files: writing folder.yaml would adopt them.
-            fail(ctx.result, "Not saved: " + relPath(ctx.root, childDir) +
-                                 " is a directory that is not a folder of this collection");
+            fail(ctx.result, relPath(ctx.root, childDir) +
+                                 " is not a folder of this collection any more; restore its "
+                                 "folder.yaml to save its requests");
             markSkipped(ctx, childDir);
             continue;
         }

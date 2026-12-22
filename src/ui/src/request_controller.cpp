@@ -1,6 +1,10 @@
 #include "mr/ui/request_controller.h"
 
+#include "send_prepare.h"
+
 #include <QtConcurrent>
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,24 +26,29 @@ RequestController::~RequestController() {
     watcher_.waitForFinished();
 }
 
-void RequestController::send(const core::Request& request, const core::VariableScopes& scopes) {
+void RequestController::send(const core::Request& request, const core::VariableScopes& scopes,
+                             const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
+                             const QString& collectionDir) {
     if (busy_) {
         return;
     }
-    std::vector<std::string> unresolved;
-    core::Request resolved = core::resolveRequest(request, scopes, unresolved);
-    if (!unresolved.empty()) {
+    detail::PreparedRequest prepared =
+        detail::prepareRequest(request, scopes, effectiveAuth, effectiveOptions, collectionDir);
+    if (!prepared.unresolved.empty()) {
         QString names;
-        for (const std::string& name : unresolved) {
+        for (const std::string& name : prepared.unresolved) {
             names += (names.isEmpty() ? "" : ", ") + QString::fromStdString(name);
         }
         emit failed("Unresolved variable: " + names);
         return;
     }
+    core::Request resolved = std::move(prepared.request);
+    http::SendOptions sendOptions = detail::toSendOptions(prepared.options);
     busy_ = true;
     token_ = std::make_shared<http::CancelToken>();
-    watcher_.setFuture(QtConcurrent::run(
-        [req = std::move(resolved), token = token_]() { return http::send(req, {}, *token); }));
+    watcher_.setFuture(
+        QtConcurrent::run([req = std::move(resolved), sendOptions = std::move(sendOptions),
+                           token = token_]() { return http::send(req, sendOptions, *token); }));
     emit started();
 }
 

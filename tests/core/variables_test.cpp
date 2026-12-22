@@ -44,11 +44,16 @@ TEST(Variables, UnterminatedBraceIsLiteral) {
 }
 
 TEST(Variables, ResolveRequestCoversUrlHeadersBodyWithoutDuplicates) {
-    Request req{
-        .method = "POST",
-        .url = "{{host}}/x",
-        .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
-        .body = {.kind = BodyKind::Json, .text = R"({"t":"{{token}}"})", .contentType = ""}};
+    Request req{.method = "POST",
+                .url = "{{host}}/x",
+                .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
+                .body = {.kind = BodyKind::Json,
+                         .text = R"({"t":"{{token}}"})",
+                         .contentType = "",
+                         .fields = {},
+                         .filePath = ""},
+                .auth = {},
+                .options = {}};
     VariableScopes s;
     s.push({{"host", "http://h"}});
     std::vector<std::string> missing;
@@ -58,11 +63,16 @@ TEST(Variables, ResolveRequestCoversUrlHeadersBodyWithoutDuplicates) {
 }
 
 TEST(Variables, ResolveRequestSubstitutesEnabledHeaderAndBody) {
-    Request req{
-        .method = "POST",
-        .url = "http://h/x",
-        .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
-        .body = {.kind = BodyKind::Json, .text = R"({"t":"{{token}}"})", .contentType = ""}};
+    Request req{.method = "POST",
+                .url = "http://h/x",
+                .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
+                .body = {.kind = BodyKind::Json,
+                         .text = R"({"t":"{{token}}"})",
+                         .contentType = "",
+                         .fields = {},
+                         .filePath = ""},
+                .auth = {},
+                .options = {}};
     VariableScopes s;
     s.push({{"token", "abc"}});
     std::vector<std::string> missing;
@@ -77,11 +87,81 @@ TEST(Variables, ResolveRequestIgnoresDisabledHeadersAndUnusedBody) {
         .method = "GET",
         .url = "http://h/x",
         .headers = {{.name = "Authorization", .value = "Bearer {{token}}", .enabled = false}},
-        .body = {.kind = BodyKind::None, .text = "{{ghost}}", .contentType = ""}};
+        .body = {.kind = BodyKind::None,
+                 .text = "{{ghost}}",
+                 .contentType = "",
+                 .fields = {},
+                 .filePath = ""},
+        .auth = {},
+        .options = {}};
     VariableScopes s;
     std::vector<std::string> missing;
     auto out = resolveRequest(req, s, missing);
     EXPECT_TRUE(missing.empty());
     EXPECT_EQ(out.headers[0].value, "Bearer {{token}}");
     EXPECT_EQ(out.body.text, "{{ghost}}");
+}
+
+TEST(Variables, EmptyNameIsUnresolved) {
+    VariableScopes s;
+    s.push({{"x", "1"}});
+    auto r = resolveVariables("a{{}}b", s);
+    EXPECT_EQ(r.text, "a{{}}b");
+    EXPECT_EQ(r.unresolved, std::vector<std::string>{""});
+}
+
+TEST(Variables, TripleBracesKeepOuterBraces) {
+    VariableScopes s;
+    s.push({{"x", "v"}});
+    auto r = resolveVariables("{{{x}}}", s);
+    EXPECT_EQ(r.text, "{v}");
+    EXPECT_TRUE(r.unresolved.empty());
+}
+
+TEST(Variables, SpacesInsideBracesAreTrimmed) {
+    VariableScopes s;
+    s.push({{"x", "v"}});
+    auto r = resolveVariables("{{ x }}", s);
+    EXPECT_EQ(r.text, "v");
+    EXPECT_TRUE(r.unresolved.empty());
+}
+
+TEST(Variables, UnusedAuthFieldsAreNotResolved) {
+    VariableScopes s;
+    s.push({{"user", "u"}, {"pw", "p"}});
+    Auth auth;
+    auth.kind = AuthKind::Basic;
+    auth.username = "{{user}}";
+    auth.password = "{{pw}}";
+    auth.token = "{{old}}"; // left over from an earlier kind
+    auth.keyValue = "{{older}}";
+    std::vector<std::string> unresolved;
+    const Auth out = resolveAuth(auth, s, unresolved);
+    EXPECT_TRUE(unresolved.empty());
+    EXPECT_EQ(out.username, "u");
+    EXPECT_EQ(out.password, "p");
+    EXPECT_EQ(out.token, "{{old}}");
+
+    Request request;
+    request.auth = auth;
+    std::vector<std::string> fromRequest;
+    resolveRequest(request, s, fromRequest);
+    EXPECT_TRUE(fromRequest.empty());
+}
+
+TEST(Variables, ProxyUrlResolvedOnlyForManual) {
+    VariableScopes s;
+    s.push({{"p", "proxy.test"}});
+    Request request;
+    request.options.proxyUrl = "http://{{p}}:{{port}}";
+    request.options.proxy = ProxyMode::System;
+    std::vector<std::string> unresolved;
+    Request out = resolveRequest(request, s, unresolved);
+    EXPECT_TRUE(unresolved.empty());
+    EXPECT_EQ(out.options.proxyUrl, "http://{{p}}:{{port}}");
+
+    request.options.proxy = ProxyMode::Manual;
+    out = resolveRequest(request, s, unresolved);
+    EXPECT_EQ(unresolved, std::vector<std::string>{"port"});
+    EXPECT_EQ(out.options.proxyUrl, "http://proxy.test:{{port}}");
 }

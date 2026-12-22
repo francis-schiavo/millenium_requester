@@ -18,7 +18,7 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing | std, nlohmann/json |
 | `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
-| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, Qt 6, KSyntaxHighlighting |
+| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, Qt 6, KSyntaxHighlighting |
 | `millenium_requester` | `src/app` | `main()` | ui |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
@@ -39,7 +39,10 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   (`storage::namesInUse`); folders are renamed by renaming their directory.
 - Files are written atomically (temp file in the same directory, then rename) and only when their meaning changes.
 - UI tests use the helpers in `tests/support/qt_wait.h` (`waitFor`, `FIND`).
-- Response bodies above 2 MB are shown without highlighting or pretty printing.
+- Response bodies above 2 MB are shown without highlighting or pretty printing until the user
+  presses Highlight anyway; bodies above 200 MB (`http::kMaxResponseBytes`) are truncated.
+- The System proxy mode means libcurl's environment variables (`http_proxy`, ...), never the OS settings.
+- Send and Copy as curl share `detail::prepareRequest` (`send_prepare.h`); change request preparation there only.
 - Commit with `git commit -s` (DCO).
 
 ## Where things live

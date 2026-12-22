@@ -1,0 +1,45 @@
+/// @file
+/// The Properties dialog of a folder or of the collection: its auth and option defaults.
+#pragma once
+
+#include "mr/core/collection.h"
+#include "mr/core/model.h"
+
+#include <QDialog>
+#include <QPointer>
+
+namespace mr::ui {
+
+class AuthEditor;
+class CollectionSession;
+class OptionsEditor;
+
+/// Edits the auth and the option defaults of the folder at `path`, or of the collection when
+/// `path` is empty (the collection has no Inherit choice). The name is shown read-only: renaming
+/// stays in the tree. OK saves through the session at once.
+class PropertiesDialog : public QDialog {
+    Q_OBJECT
+  public:
+    /// Opens the dialog for `session` (which must outlive it) and the item at `path`.
+    PropertiesDialog(CollectionSession* session, core::ItemPath path, QWidget* parent = nullptr);
+
+    /// Destroys the dialog.
+    ~PropertiesDialog() override;
+
+    /// Saves the edited auth and options through the session. False when the folder vanished or
+    /// the save failed (the session reports why through its `problem` signal).
+    bool apply();
+
+    /// Applies, then closes the dialog when that worked.
+    void accept() override;
+
+  private:
+    QPointer<CollectionSession> session_;
+    core::ItemPath path_;
+    core::Auth storedAuth_;
+    core::Auth shownAuth_;
+    AuthEditor* auth_;
+    OptionsEditor* options_;
+};
+
+} // namespace mr::ui

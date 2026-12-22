@@ -97,6 +97,7 @@ class CollectionTree : public QTreeWidget {
     void showMenu(const QPoint& pos);
     void askRename(CollectionSession* session, const core::ItemPath& path);
     void askDelete(CollectionSession* session, const core::ItemPath& path);
+    void askProperties(CollectionSession* session, const core::ItemPath& path);
     void askNew(CollectionSession* session, const core::ItemPath& folder, bool isFolder);
     static CollectionSession* sessionOf(const QTreeWidgetItem* item);
     static core::ItemPath pathOf(const QTreeWidgetItem* item);
@@ -107,6 +108,7 @@ class CollectionTree : public QTreeWidget {
     QAction* renameAction_ = nullptr;
     QAction* duplicateAction_ = nullptr;
     QAction* deleteAction_ = nullptr;
+    QAction* propertiesAction_ = nullptr;
     QAction* closeAction_ = nullptr;
 };
 

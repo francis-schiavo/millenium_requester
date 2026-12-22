@@ -12,7 +12,7 @@ core::RequestItem sample() {
     item.request.method = "POST";
     item.request.url = "https://example.com/pets?x={{id}}";
     item.request.headers = {{"Accept", "application/json", true}, {"X-Debug", "1: yes", false}};
-    item.request.body = {BodyKind::Json, "{\n  \"a\": 1\n}", "application/json"};
+    item.request.body = {BodyKind::Json, "{\n  \"a\": 1\n}", "application/json", {}, {}};
     return item;
 }
 } // namespace
@@ -29,7 +29,7 @@ TEST(Format, BodyTextRoundTripsVerbatim) {
          {"line1\nline2", "no newline at end", "ends\n", "  leading spaces\n\ttab",
           "---\n# not a comment\n...", "unicode ✓ é", "", "\r\nwindows"}) {
         auto item = sample();
-        item.request.body = {BodyKind::Raw, text, "text/plain"};
+        item.request.body = {BodyKind::Raw, text, "text/plain", {}, {}};
         item.name = text;
         item.request.headers[0].value = text;
         const auto yaml = storage::writeRequestYaml(item);
@@ -86,7 +86,8 @@ TEST(Format, ParseRejectsWrongTypes) {
         EXPECT_FALSE(parsed.value) << y;
         EXPECT_FALSE(parsed.error.empty()) << y;
     }
-    EXPECT_EQ(storage::parseRequestYaml("headers: 5\n", "s").error, "headers: expected a list");
+    EXPECT_EQ(storage::parseRequestYaml("headers: 5\n", "s").error,
+              "headers: expected a list (line 1)");
 }
 
 TEST(Format, HeaderEnabledDefaultsToTrue) {
@@ -129,7 +130,7 @@ TEST(Format, RefusesNewerCollectionVersion) {
 
 TEST(Format, JsonBodyIsWrittenAsLiteralBlock) {
     auto item = sample();
-    item.request.body = {BodyKind::Json, "{\n  \"id\": 1\n}", "application/json"};
+    item.request.body = {BodyKind::Json, "{\n  \"id\": 1\n}", "application/json", {}, {}};
     const auto yaml = storage::writeRequestYaml(item);
     EXPECT_NE(yaml.find("  text: |-\n"), std::string::npos) << yaml;
     EXPECT_NE(yaml.find("\n      \"id\": 1\n"), std::string::npos) << yaml;
@@ -170,7 +171,7 @@ TEST(Format, KeywordLikeValuesRoundTrip) {
         item.request.url = v;
         item.request.headers[0].name = v;
         item.request.headers[0].value = v;
-        item.request.body = {BodyKind::Raw, v, v};
+        item.request.body = {BodyKind::Raw, v, v, {}, {}};
         const auto yaml = storage::writeRequestYaml(item);
         const auto parsed = storage::parseRequestYaml(yaml, item.slug);
         ASSERT_TRUE(parsed.value) << parsed.error << "\n" << yaml;
@@ -183,4 +184,222 @@ TEST(Format, KeywordLikeValuesRoundTrip) {
     ASSERT_TRUE(pf.value) << pf.error;
     EXPECT_EQ(pf.value->name, f.name);
     EXPECT_EQ(pf.value->order, f.order);
+}
+
+TEST(Format, NestedErrorNamesParentKeyAndLine) {
+    const auto header = storage::parseRequestYaml(
+        "name: x\nheaders:\n  - name: A\n  - name: [b]\n    value: v\n", "s");
+    EXPECT_FALSE(header.value);
+    EXPECT_EQ(header.error, "headers[1].name: expected text (line 4)");
+    const auto enabled =
+        storage::parseRequestYaml("headers:\n  - name: A\n    enabled: maybe\n", "s");
+    EXPECT_EQ(enabled.error, "headers[0].enabled: expected true or false (line 3)");
+    const auto body = storage::parseRequestYaml("url: x\nbody:\n  kind: weird\n", "s");
+    EXPECT_EQ(body.error, "body.kind: expected none, json, raw, form, multipart or file (line 3)");
+    const auto order = storage::parseFolderYaml("name: f\norder:\n  - a\n  - [b]\n", "f");
+    EXPECT_EQ(order.error, "order[1]: expected text (line 4)");
+}
+
+TEST(Format, VersionEdgeCases) {
+    const std::string notPositive = "version: expected a positive whole number";
+    for (const char* v : {"0", "-1", "-5", "1.5", "abc", "[1]", "\"\"", "0000"}) {
+        const auto parsed =
+            storage::parseCollectionYaml(std::string("version: ") + v + "\nname: x\n");
+        EXPECT_FALSE(parsed.value) << v;
+        EXPECT_EQ(parsed.error, notPositive) << v;
+    }
+    const std::string newer = "This collection was saved by a newer version of Millenium Requester";
+    for (const char* v : {"2", "999", "99999999999999999999999999", "000002"}) {
+        const auto parsed =
+            storage::parseCollectionYaml(std::string("version: ") + v + "\nname: x\n");
+        EXPECT_FALSE(parsed.value) << v;
+        EXPECT_EQ(parsed.error, newer) << v;
+    }
+    EXPECT_TRUE(storage::parseCollectionYaml("version: 1\nname: x\n").value);
+    EXPECT_TRUE(storage::parseCollectionYaml("version: 01\nname: x\n").value);
+}
+
+namespace {
+core::Auth authOf(core::AuthKind kind) {
+    core::Auth a;
+    a.kind = kind;
+    return a;
+}
+
+core::Options fullOptions() {
+    core::Options o;
+    o.followRedirects = false;
+    o.timeoutMs = 2500;
+    o.verifyTls = false;
+    o.clientCert = "certs/client.pem";
+    o.clientKey = "/etc/ssl/client.key";
+    o.clientKeyPassphrase = "pass: word";
+    o.proxy = core::ProxyMode::Manual;
+    o.proxyUrl = "http://proxy.local:3128";
+    return o;
+}
+
+core::RequestItem roundTripped(const core::RequestItem& item) {
+    const auto yaml = storage::writeRequestYaml(item);
+    const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+    EXPECT_TRUE(parsed.value) << parsed.error << "\n" << yaml;
+    return parsed.value.value_or(core::RequestItem{});
+}
+} // namespace
+
+TEST(Format, NewFieldsRoundTrip) {
+    // Every body kind.
+    for (auto kind : {BodyKind::None, BodyKind::Json, BodyKind::Raw, BodyKind::Form,
+                      BodyKind::Multipart, BodyKind::File}) {
+        auto item = sample();
+        item.request.body = {};
+        item.request.body.kind = kind;
+        if (kind == BodyKind::Form || kind == BodyKind::Multipart) {
+            item.request.body.fields = {{"a b", "1&2", true, false, ""},
+                                        {"off", "", false, false, ""}};
+        }
+        if (kind == BodyKind::Multipart) {
+            item.request.body.fields.push_back(
+                {"upload", "files/pic.png", true, true, "image/png"});
+            item.request.body.fields.push_back({"note", "hi\nthere", true, false, "text/plain"});
+        }
+        if (kind == BodyKind::File) {
+            item.request.body.filePath = "data/payload.bin";
+            item.request.body.contentType = "application/octet-stream";
+        }
+        EXPECT_EQ(roundTripped(item), item) << storage::writeRequestYaml(item);
+    }
+    // Every auth kind.
+    auto basic = authOf(core::AuthKind::Basic);
+    basic.username = "user";
+    basic.password = "pässword";
+    auto bearer = authOf(core::AuthKind::Bearer);
+    bearer.token = "{{token}}";
+    auto key = authOf(core::AuthKind::ApiKey);
+    key.keyName = "api_key";
+    key.keyValue = "s3cret";
+    key.in = core::ApiKeyIn::Query;
+    auto headerKey = key;
+    headerKey.in = core::ApiKeyIn::Header;
+    for (const auto& auth : {authOf(core::AuthKind::None), basic, bearer, key, headerKey}) {
+        auto item = sample();
+        item.request.auth = auth;
+        EXPECT_EQ(roundTripped(item), item) << storage::writeRequestYaml(item);
+    }
+    // Every option, and every proxy mode.
+    auto item = sample();
+    item.request.options = fullOptions();
+    EXPECT_EQ(roundTripped(item), item) << storage::writeRequestYaml(item);
+    for (auto mode : {core::ProxyMode::System, core::ProxyMode::None}) {
+        item.request.options = {};
+        item.request.options.proxy = mode;
+        EXPECT_EQ(roundTripped(item), item);
+    }
+}
+
+TEST(Format, FolderAndCollectionKeepAuthAndDefaults) {
+    core::Folder folder;
+    folder.slug = "pets";
+    folder.name = "Pets";
+    folder.auth = authOf(core::AuthKind::Bearer);
+    folder.auth.token = "t";
+    folder.defaults = fullOptions();
+    const auto f = storage::parseFolderYaml(storage::writeFolderYaml(folder), "pets");
+    ASSERT_TRUE(f.value) << f.error;
+    EXPECT_EQ(*f.value, folder);
+
+    core::Collection c;
+    c.name = "C";
+    c.auth = authOf(core::AuthKind::Basic);
+    c.auth.username = "u";
+    c.defaults = fullOptions();
+    const auto parsed = storage::parseCollectionYaml(storage::writeCollectionYaml(c));
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(*parsed.value, c);
+    c.auth = core::noAuth();
+    EXPECT_EQ(storage::parseCollectionYaml(storage::writeCollectionYaml(c)).value->auth,
+              core::noAuth());
+    c.auth = core::Auth{}; // Inherit at the top is kept as written, not turned into none
+    EXPECT_EQ(storage::parseCollectionYaml(storage::writeCollectionYaml(c)).value->auth.kind,
+              core::AuthKind::Inherit);
+}
+
+TEST(Format, DefaultsAreOmitted) {
+    core::RequestItem item;
+    item.slug = "plain";
+    item.name = "Plain";
+    item.request.url = "https://example.com";
+    const auto yaml = storage::writeRequestYaml(item);
+    EXPECT_EQ(yaml.find("auth"), std::string::npos) << yaml;
+    EXPECT_EQ(yaml.find("options"), std::string::npos) << yaml;
+    EXPECT_EQ(yaml.find("body"), std::string::npos) << yaml;
+
+    core::Folder folder;
+    folder.name = "F";
+    const auto folderYaml = storage::writeFolderYaml(folder);
+    EXPECT_EQ(folderYaml.find("auth"), std::string::npos) << folderYaml;
+    EXPECT_EQ(folderYaml.find("defaults"), std::string::npos) << folderYaml;
+
+    core::Collection c;
+    c.name = "C";
+    const auto collectionYaml = storage::writeCollectionYaml(c);
+    EXPECT_EQ(collectionYaml, "version: 1\nname: C\n");
+}
+
+TEST(Format, OldFilesStillLoad) {
+    const auto parsed = storage::parseRequestYaml("name: Old\nmethod: POST\nurl: http://x\n"
+                                                  "headers:\n  - name: A\n    value: b\n"
+                                                  "body:\n  kind: json\n  text: '{}'\n",
+                                                  "old");
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(parsed.value->request.auth, core::Auth{});
+    EXPECT_EQ(parsed.value->request.auth.kind, core::AuthKind::Inherit);
+    EXPECT_EQ(parsed.value->request.options, core::Options{});
+    EXPECT_TRUE(parsed.value->request.body.fields.empty());
+    EXPECT_TRUE(parsed.value->request.body.filePath.empty());
+    // Writing it back gives the same file, so nothing is rewritten.
+    EXPECT_EQ(storage::parseRequestYaml(storage::writeRequestYaml(*parsed.value), "old").value,
+              parsed.value);
+
+    const auto folder = storage::parseFolderYaml("name: F\n", "f");
+    ASSERT_TRUE(folder.value);
+    EXPECT_EQ(folder.value->auth.kind, core::AuthKind::Inherit);
+    EXPECT_EQ(folder.value->defaults, core::Options{});
+    const auto collection = storage::parseCollectionYaml("version: 1\nname: C\n");
+    ASSERT_TRUE(collection.value);
+    EXPECT_EQ(collection.value->auth, core::noAuth());
+    EXPECT_EQ(collection.value->defaults, core::Options{});
+}
+
+TEST(Format, FilePathsUseForwardSlashes) {
+    auto item = sample();
+    item.request.body.kind = BodyKind::Multipart;
+    item.request.body.fields = {{"f", "dir\\sub\\pic.png", true, true, ""}};
+    item.request.options.clientCert = "certs\\c.pem";
+    item.request.options.clientKey = "certs\\c.key";
+    auto yaml = storage::writeRequestYaml(item);
+    EXPECT_NE(yaml.find("dir/sub/pic.png"), std::string::npos) << yaml;
+    EXPECT_NE(yaml.find("certs/c.pem"), std::string::npos) << yaml;
+    EXPECT_NE(yaml.find("certs/c.key"), std::string::npos) << yaml;
+    EXPECT_EQ(yaml.find("\\"), std::string::npos) << yaml;
+
+    item.request.body.kind = BodyKind::File;
+    item.request.body.filePath = "a\\b.bin";
+    yaml = storage::writeRequestYaml(item);
+    EXPECT_NE(yaml.find("file: a/b.bin"), std::string::npos) << yaml;
+
+    // Hand-written backslashes are accepted when reading.
+    const auto parsed = storage::parseRequestYaml("body:\n  kind: file\n  file: 'a\\b.bin'\n", "x");
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(parsed.value->request.body.filePath, "a\\b.bin");
+}
+
+TEST(Format, BadNewValuesAreReported) {
+    EXPECT_FALSE(storage::parseRequestYaml("auth:\n  kind: magic\n", "x").value);
+    EXPECT_FALSE(storage::parseRequestYaml("options:\n  proxy: socks\n", "x").value);
+    EXPECT_FALSE(storage::parseRequestYaml("options:\n  timeoutMs: soon\n", "x").value);
+    EXPECT_FALSE(storage::parseRequestYaml("options:\n  verifyTls: maybe\n", "x").value);
+    EXPECT_FALSE(storage::parseRequestYaml("body:\n  kind: json\n  fields: nope\n", "x").value);
+    EXPECT_FALSE(storage::parseRequestYaml("auth:\n  kind: apikey\n  in: cookie\n", "x").value);
+    EXPECT_TRUE(storage::parseRequestYaml("auth:\n  kind: bearer\n  token: t\n", "x").value);
 }

@@ -3,11 +3,13 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/ui/request_controller.h"
 
 #include <QHash>
 #include <QList>
 #include <QString>
 #include <QTabWidget>
+#include <functional>
 
 namespace mr::ui {
 
@@ -22,6 +24,10 @@ class RequestTabs : public QTabWidget {
 
     /// Destroys all tabs.
     ~RequestTabs() override;
+
+    /// Sets how an editor learns what its request inherits (auth, options, collection folder) at
+    /// send time; applies to every editor, open now or later. Without it nothing is inherited.
+    void setSendContextProvider(std::function<SendContext(RequestEditor*)> provider);
 
     /// Opens a new unsaved "Untitled" GET request tab and focuses it.
     RequestEditor* openScratch();
@@ -77,6 +83,8 @@ class RequestTabs : public QTabWidget {
   protected:
     /// Closes a tab on middle-click on the tab bar.
     bool eventFilter(QObject* watched, QEvent* event) override;
+    /// Opens a scratch tab when the last tab went away, however it was removed.
+    void tabRemoved(int index) override;
 
   private:
     struct TabInfo {
@@ -90,6 +98,7 @@ class RequestTabs : public QTabWidget {
     void cycle(int step);
 
     QHash<RequestEditor*, TabInfo> infos_;
+    std::function<SendContext(RequestEditor*)> sendContext_;
 };
 
 } // namespace mr::ui

@@ -1,0 +1,113 @@
+#include "send_prepare.h"
+
+#include "mr/core/inherit.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <optional>
+
+namespace mr::ui::detail {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// `path` (UTF-8, '/' separators) against `dir`, in native form; unchanged when it is absolute.
+std::string absolutePath(const std::string& path, const QString& dir) {
+    if (path.empty() || dir.isEmpty()) {
+        return path;
+    }
+    const fs::path relative{std::u8string(path.begin(), path.end())};
+    if (relative.has_root_name() || relative.has_root_directory()) {
+        return path;
+    }
+    fs::path joined = fs::path(dir.toStdU16String()) / relative;
+    joined.make_preferred();
+    const std::u8string text = joined.u8string();
+    return {text.begin(), text.end()};
+}
+
+} // namespace
+
+void absolutizePaths(core::Request& request, const QString& collectionDir) {
+    request.body.filePath = absolutePath(request.body.filePath, collectionDir);
+    for (core::FormField& field : request.body.fields) {
+        if (field.isFile) {
+            field.value = absolutePath(field.value, collectionDir);
+        }
+    }
+}
+
+void absolutizePaths(core::Options& options, const QString& collectionDir) {
+    if (options.clientCert) {
+        options.clientCert = absolutePath(*options.clientCert, collectionDir);
+    }
+    if (options.clientKey) {
+        options.clientKey = absolutePath(*options.clientKey, collectionDir);
+    }
+}
+
+SendContext ownSendContext(const core::Request& request) {
+    SendContext context;
+    context.auth = request.auth;
+    if (context.auth.kind == core::AuthKind::Inherit) {
+        context.auth = core::Auth{};
+        context.auth.kind = core::AuthKind::None;
+    }
+    context.options = request.options;
+    return context;
+}
+
+http::SendOptions toSendOptions(const core::Options& options) {
+    http::SendOptions out;
+    out.followRedirects = options.followRedirects.value_or(true);
+    out.timeout = std::chrono::milliseconds(std::max(0, options.timeoutMs.value_or(30000)));
+    out.verifyTls = options.verifyTls.value_or(true);
+    out.clientCert = options.clientCert.value_or("");
+    out.clientKey = options.clientKey.value_or("");
+    out.clientKeyPassphrase = options.clientKeyPassphrase.value_or("");
+    switch (options.proxy.value_or(core::ProxyMode::System)) {
+    case core::ProxyMode::System:
+        out.proxy = http::SendOptions::Proxy::System;
+        break;
+    case core::ProxyMode::None:
+        out.proxy = http::SendOptions::Proxy::None;
+        break;
+    case core::ProxyMode::Manual:
+        out.proxy = http::SendOptions::Proxy::Manual;
+        out.proxyUrl = options.proxyUrl.value_or("");
+        break;
+    }
+    return out;
+}
+
+PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
+                               const core::Auth& effectiveAuth,
+                               const core::Options& effectiveOptions,
+                               const QString& collectionDir) {
+    PreparedRequest out;
+    out.request = core::resolveRequest(request, scopes, out.unresolved);
+    const core::Auth auth = core::resolveAuth(effectiveAuth, scopes, out.unresolved);
+    out.options = effectiveOptions;
+    // The proxy URL only counts (and is only resolved) in Manual mode.
+    const bool manualProxy = out.options.proxy == core::ProxyMode::Manual;
+    for (std::optional<std::string>* text :
+         {&out.options.proxyUrl, &out.options.clientCert, &out.options.clientKey,
+          &out.options.clientKeyPassphrase}) {
+        if (text->has_value() && (text != &out.options.proxyUrl || manualProxy)) {
+            core::Resolved r = core::resolveVariables(**text, scopes);
+            for (std::string& name : r.unresolved) {
+                if (std::ranges::find(out.unresolved, name) == out.unresolved.end()) {
+                    out.unresolved.push_back(std::move(name));
+                }
+            }
+            *text = std::move(r.text);
+        }
+    }
+    core::applyAuth(out.request, auth);
+    absolutizePaths(out.request, collectionDir);
+    absolutizePaths(out.options, collectionDir);
+    return out;
+}
+
+} // namespace mr::ui::detail

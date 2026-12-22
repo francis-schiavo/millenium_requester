@@ -4,7 +4,8 @@ add_library(mr_test_support INTERFACE)
 target_include_directories(mr_test_support INTERFACE support)
 target_link_libraries(mr_test_support INTERFACE httplib::httplib)
 
-add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp core/json_format_test.cpp)
+add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp core/json_format_test.cpp core/url_test.cpp
+                         core/curl_export_test.cpp core/inherit_test.cpp)
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests)
 
@@ -12,13 +13,17 @@ add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests)
 
-add_executable(mr_http_tests http/client_test.cpp)
+add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
+target_include_directories(mr_http_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/http/src)
 gtest_discover_tests(mr_http_tests)
 
 add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp ui/request_tabs_test.cpp
-    ui/collection_session_test.cpp ui/collection_tree_test.cpp ui/app_state_test.cpp)
+    ui/collection_session_test.cpp ui/collection_tree_test.cpp ui/app_state_test.cpp
+    ui/request_controller_test.cpp ui/request_editor_tabs_test.cpp
+    ui/auth_options_test.cpp ui/body_rows_test.cpp ui/response_view_test.cpp)
 target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_test_support GTest::gtest Qt6::Test)
+target_include_directories(mr_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/src)
 gtest_discover_tests(mr_ui_tests)
 foreach(t mr_core_tests mr_storage_tests mr_http_tests mr_ui_tests)
     mr_target_defaults(${t})

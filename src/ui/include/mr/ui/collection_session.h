@@ -6,12 +6,14 @@
 
 #include <QFileSystemWatcher>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -92,6 +94,16 @@ class CollectionSession : public QObject {
     /// name of `item` are ignored) and restarts the autosave timer.
     void updateRequest(const core::ItemPath& path, const core::RequestItem& item);
 
+    /// Sets the auth and the option defaults of the folder at `path` (not the root: see
+    /// `updateCollectionSettings`). Takes in changes on disk first, then saves at once and emits
+    /// `structureChanged` so inherited values shown elsewhere refresh. Unchanged settings write
+    /// nothing. False if there is no such folder or the save failed (after `problem`): the model
+    /// then keeps the old settings, so nothing unsaved is ever used for sending.
+    bool updateFolderSettings(const core::ItemPath& path, const core::Auth& auth,
+                              const core::Options& defaults);
+    /// The same for the collection itself (`collection.yaml`).
+    bool updateCollectionSettings(const core::Auth& auth, const core::Options& defaults);
+
     /// Structural changes first take in changes made on disk, then apply and save at once.
     /// Adds an empty GET request named `name` to `folder` and saves; nullopt if no such folder.
     std::optional<core::ItemPath> addRequest(const core::ItemPath& folder, const QString& name);
@@ -158,6 +170,8 @@ class CollectionSession : public QObject {
     void reload();
     void merge(const core::Collection& disk);
     void markGone();
+    void reportGone();
+    void rememberFolderNames(const core::Collection& from);
     void rearmWatcher();
     bool afterStructuralChange();
     void reportRemoveResult(bool ok, const std::string& error,
@@ -176,6 +190,12 @@ class CollectionSession : public QObject {
     bool gone_ = false;
     bool saving_ = false;
     bool watchLimitReported_ = false;
+    bool goneReported_ = false;
+    /// Save failures already shown (a folder without `folder.yaml`), until the next good save.
+    QSet<QString> reportedFolderProblems_;
+    /// The last known display name of every folder seen, so `restoreRequest` can give a
+    /// recreated folder its name back.
+    std::map<core::ItemPath, std::string> folderNames_;
     QString lastLoadError_;
     QTimer autosaveTimer_;
     QTimer reloadTimer_;

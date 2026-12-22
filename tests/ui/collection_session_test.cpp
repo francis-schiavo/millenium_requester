@@ -11,6 +11,9 @@
 #include <memory>
 #include <qt_wait.h>
 #include <thread>
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -206,7 +209,8 @@ TEST_F(CollectionSession, RemoveFolderReportsKeptFiles) {
     EXPECT_TRUE(session->removeItem(*folder));
     EXPECT_TRUE(QFileInfo::exists(file("notes/readme.txt")));
     EXPECT_FALSE(QFileInfo::exists(file("notes/folder.yaml")));
-    EXPECT_TRUE(problems.join('\n').contains("Kept files not made by Millenium Requester"))
+    EXPECT_TRUE(
+        problems.join('\n').contains("Kept files the app could not read or did not create: "))
         << problems.join('\n').toStdString();
     EXPECT_TRUE(problems.join('\n').contains("readme.txt"));
 }
@@ -726,3 +730,90 @@ TEST_F(CollectionSession, DeleteRequestNeverRemovesSameNamedFolder) {
     EXPECT_TRUE(QFileInfo::exists(file("auth/login.request.yaml")));
     EXPECT_TRUE(readText(file("auth.request.yaml")).contains("/auth"));
 }
+
+TEST_F(CollectionSession, MissingFolderYamlReportedOnce) {
+    const auto folder = session->addFolder({}, "Dogs");
+    ASSERT_TRUE(folder.has_value());
+    const auto rex = session->addRequest(*folder, "Rex");
+    ASSERT_TRUE(rex.has_value());
+    ASSERT_TRUE(session->flush());
+    problems.clear();
+    editUrl(*rex, "http://127.0.0.1/rex1");
+    ASSERT_TRUE(QFile::remove(file("dogs/folder.yaml")));
+    const QString expected = "dogs is not a folder of this collection any more; restore its "
+                             "folder.yaml to save its requests";
+    ASSERT_TRUE(waitFor([this, &expected] { return problems.contains(expected); },
+                        [this] { return problems.join('\n'); }));
+    for (int i = 2; i < 6; ++i) {
+        editUrl(*rex, "http://127.0.0.1/rex" + std::to_string(i));
+        EXPECT_FALSE(session->flush());
+    }
+    EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
+    EXPECT_FALSE(QFile::exists(file("dogs/folder.yaml"))); // never adopted
+    // Restoring the file lets the edits through, and a later loss is reported again.
+    writeText(file("dogs/folder.yaml"), "name: Dogs\n");
+    ASSERT_TRUE(waitFor([this] { return !session->hasPendingSave(); },
+                        [this] { return problems.join('\n'); }));
+    EXPECT_TRUE(readText(file("dogs/rex.request.yaml")).contains("/rex5"));
+}
+
+TEST_F(CollectionSession, RestoreRequestKeepsFolderNames) {
+    const auto folder = session->addFolder({}, "My Dogs");
+    ASSERT_TRUE(folder.has_value());
+    ASSERT_EQ(folder->back(), "my-dogs");
+    const auto rex = session->addRequest(*folder, "Rex");
+    ASSERT_TRUE(rex.has_value());
+    ASSERT_TRUE(session->flush());
+    core::RequestItem item = *core::findRequest(session->collection(), *rex);
+    ASSERT_TRUE(QDir(file("my-dogs")).removeRecursively());
+
+    const auto restored = session->restoreRequest(*rex, item);
+    ASSERT_TRUE(restored.has_value()) << problems.join('\n').toStdString();
+    const auto* recreated = core::findFolder(session->collection(), *folder);
+    ASSERT_NE(recreated, nullptr);
+    EXPECT_EQ(recreated->name, "My Dogs");
+    EXPECT_TRUE(readText(file("my-dogs/folder.yaml")).contains("My Dogs"));
+}
+
+TEST_F(CollectionSession, GoneMessageShownOnce) {
+    const QString yaml = readText(file("collection.yaml"));
+    ASSERT_TRUE(QFile::remove(file("collection.yaml")));
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    editUrl(listPets, "http://127.0.0.1/gone");
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_FALSE(session->flush());
+    }
+    const auto gone = [this] {
+        return static_cast<int>(std::ranges::count_if(
+            problems, [](const QString& m) { return m.contains("no longer available"); }));
+    };
+    EXPECT_EQ(gone(), 1) << problems.join('\n').toStdString();
+    // Back and away again: reported again.
+    writeText(file("collection.yaml"), yaml);
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "is back"));
+    ASSERT_TRUE(QFile::remove(file("collection.yaml")));
+    ASSERT_TRUE(waitFor([&] { return gone() == 2; }, [this] { return problems.join('\n'); }));
+}
+
+#ifndef Q_OS_WIN
+TEST_F(CollectionSession, FailedSaveRetriesPendingEdits) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    const QFileDevice::Permissions normal = QFileInfo(dir).permissions();
+    ASSERT_TRUE(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    editUrl(listPets, "http://127.0.0.1/retried");
+    // The autosave fails: the problem is reported once and the edit stays pending.
+    ASSERT_TRUE(
+        waitFor([this] { return !problems.isEmpty(); }, [this] { return problems.join('\n'); }));
+    EXPECT_TRUE(session->hasPendingSave());
+    QTest::qWait(1200); // two more retries, still failing: not reported again
+    EXPECT_EQ(problems.size(), 1) << problems.join('\n').toStdString();
+    EXPECT_TRUE(session->hasPendingSave());
+    // The folder is writable again: the timer saves without any new edit.
+    ASSERT_TRUE(QFile::setPermissions(dir, normal));
+    ASSERT_TRUE(waitFor([this] { return !session->hasPendingSave(); },
+                        [] { return QString("still pending"); }));
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/retried"));
+}
+#endif

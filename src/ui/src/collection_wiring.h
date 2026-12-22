@@ -87,6 +87,8 @@ class CollectionWiring : public QObject {
     void onChangedOnDisk(CollectionSession* session, const core::ItemPath& path);
     void onStructureChanged(CollectionSession* session);
     void onSaved(CollectionSession* session);
+    /// Tells `only` (every editor of `session` when null) what it inherits now.
+    void refreshInherited(CollectionSession* session, RequestEditor* only = nullptr);
 
     RequestTabs* tabs_;
     CollectionTree* tree_;
@@ -95,6 +97,9 @@ class CollectionWiring : public QObject {
     QSet<RequestEditor*> orphans_;
     /// Orphans edited since they were orphaned (their request could not be put back).
     QSet<RequestEditor*> touchedOrphans_;
+    /// Orphans whose last attempt to put the request back failed; cleared by the next
+    /// `structureChanged`, so a failure is not retried (and reported) on every keystroke.
+    QSet<RequestEditor*> failedRestores_;
     /// The key of each session, fixed when it was adopted.
     QHash<const CollectionSession*, QString> keys_;
     /// The editor whose tab is being closed (flushing on close may reload from disk).

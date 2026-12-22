@@ -20,6 +20,9 @@ class TestServer {
             std::fprintf(stderr, "TestServer: cannot bind a port on 127.0.0.1\n");
             std::abort();
         }
+        // Short read timeout so a client that speaks the wrong protocol (TLS to this plain
+        // server) is dropped quickly instead of after httplib's 5 s default.
+        server_.set_read_timeout(0, 200 * 1000);
         thread_ = std::thread([this] { server_.listen_after_bind(); });
         server_.wait_until_ready();
     }

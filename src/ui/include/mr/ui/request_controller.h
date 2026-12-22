@@ -13,6 +13,17 @@
 
 namespace mr::ui {
 
+/// What applies to a request besides its own fields: the auth and options it inherits and the
+/// collection folder its relative file paths are relative to.
+struct SendContext {
+    /// The effective auth (`core::effectiveAuth`); `Inherit` is treated as none.
+    core::Auth auth;
+    /// The effective options (`core::effectiveOptions`); unset fields get the defaults.
+    core::Options options;
+    /// Collection folder for relative file paths; empty for scratch requests (paths used as given).
+    QString collectionDir;
+};
+
 /// Resolves variables, sends one request at a time on a worker thread and delivers the outcome
 /// as signals on the thread that owns the controller. Never blocks that thread, except in the
 /// destructor, which cancels and waits for a request still in flight.
@@ -28,10 +39,16 @@ class RequestController : public QObject {
     RequestController(const RequestController&) = delete;
     RequestController& operator=(const RequestController&) = delete;
 
-    /// Resolves `{{variables}}` in `request` using `scopes`. If names stay unresolved, emits
-    /// `failed("Unresolved variable: a, b")` and sends nothing. Otherwise emits `started()` and
-    /// sends in the background. Ignored while busy.
-    void send(const core::Request& request, const core::VariableScopes& scopes);
+    /// Resolves `{{variables}}` in `request`, `effectiveAuth` and the text options (proxy URL,
+    /// certificate paths) using `scopes`. If names stay unresolved, emits
+    /// `failed("Unresolved variable: a, b")` and sends nothing. Otherwise adds the credentials
+    /// of `effectiveAuth` (an explicit header of the same name wins), makes relative file paths
+    /// absolute against `collectionDir`, maps `effectiveOptions` to transport options (the
+    /// System proxy mode means libcurl's environment variables), emits `started()` and sends in the
+    /// background. Ignored while busy.
+    void send(const core::Request& request, const core::VariableScopes& scopes,
+              const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
+              const QString& collectionDir = {});
 
     /// Cancels the request in flight, if any; `failed` is then emitted with "Cancelled".
     void cancel();

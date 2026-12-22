@@ -57,9 +57,10 @@ void CodeEditor::setLanguage(const QString& definitionName) {
     applyHighlighting(!tooLarge_);
 }
 
-void CodeEditor::setContent(const QString& text) {
+void CodeEditor::setContent(const QString& text, bool forceHighlight) {
     // Detach first so a huge document is never highlighted while loading.
-    tooLarge_ = static_cast<std::size_t>(text.toUtf8().size()) > mr::core::kMaxPrettyPrintBytes;
+    tooLarge_ = !forceHighlight &&
+                static_cast<std::size_t>(text.toUtf8().size()) > mr::core::kMaxPrettyPrintBytes;
     applyHighlighting(false);
     setPlainText(text);
     applyHighlighting(!tooLarge_);

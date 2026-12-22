@@ -4,7 +4,11 @@
 namespace mr::core {
 
 std::optional<std::string> prettyPrintJson(std::string_view text) {
-    if (text.size() > kMaxPrettyPrintBytes) {
+    return prettyPrintJson(text, kMaxPrettyPrintBytes);
+}
+
+std::optional<std::string> prettyPrintJson(std::string_view text, std::size_t maxBytes) {
+    if (text.size() > maxBytes) {
         return std::nullopt;
     }
     const auto parsed = nlohmann::ordered_json::parse(text, nullptr, /*allow_exceptions=*/false);

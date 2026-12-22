@@ -1,9 +1,12 @@
 #include "collection_wiring.h"
 
+#include "inherit_info.h"
+#include "mr/core/inherit.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "send_prepare.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -23,10 +26,26 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     : QObject(parent), tabs_(tabs), tree_(tree) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
+    tabs_->setSendContextProvider([this](RequestEditor* editor) {
+        const CollectionSession* session = sessionOf(editor);
+        if (session == nullptr) {
+            return detail::ownSendContext(editor->item().request); // a scratch tab
+        }
+        SendContext context;
+        const core::ItemPath path = tabs_->pathOf(editor);
+        // The editor's own settings count, saved or not, even when its request is gone from
+        // the collection (an orphaned tab); only the folders above come from the model.
+        const core::Request own = editor->item().request;
+        context.auth = core::effectiveAuth(session->collection(), path, own.auth);
+        context.options = core::effectiveOptions(session->collection(), path, own.options);
+        context.collectionDir = session->directory();
+        return context;
+    });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
         touchedOrphans_.remove(editor);
+        failedRestores_.remove(editor);
         CollectionSession* session = sessionOf(editor);
         if (session == nullptr || !session->hasPendingSave()) {
             return;
@@ -41,6 +60,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
 }
 
 CollectionWiring::~CollectionWiring() {
+    tabs_->setSendContextProvider({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
     for (const auto& session : sessions_) {
@@ -171,8 +191,18 @@ void CollectionWiring::openRequest(CollectionSession* session, const core::ItemP
         emit statusMessage("That request no longer exists");
         return;
     }
-    tabs_->openItem(keyOf(session), path, *item);
+    refreshInherited(session, tabs_->openItem(keyOf(session), path, *item));
     emit locationsChanged();
+}
+
+void CollectionWiring::refreshInherited(CollectionSession* session, RequestEditor* only) {
+    if (only != nullptr) {
+        only->setInheritedSettings(inheritedAbove(session->collection(), tabs_->pathOf(only)));
+        return;
+    }
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
+        refreshInherited(session, editor);
+    }
 }
 
 void CollectionWiring::onEdited(RequestEditor* editor) {
@@ -185,6 +215,13 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
         tabs_->setModified(editor, session->hasPendingSave());
         return;
     }
+    if (failedRestores_.contains(editor)) {
+        // The last attempt failed and nothing changed on disk since: do not reload and report
+        // again on every keystroke.
+        touchedOrphans_.insert(editor);
+        tabs_->setModified(editor, true);
+        return;
+    }
     // The first edit in an orphaned tab puts its request back (`itemMoved` retargets the tab if
     // the slug had to change). While restoring, the editor is not judged by structureChanged.
     RequestEditor* const outer = restoring_;
@@ -192,12 +229,14 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
     const auto restored = session->restoreRequest(tabs_->pathOf(editor), editor->item());
     restoring_ = outer;
     if (!restored) {
+        failedRestores_.insert(editor);   // until the tree changes again
         touchedOrphans_.insert(editor);   // its edits now exist only in the tab
         tabs_->setModified(editor, true); // the session reported why
         return;
     }
     orphans_.remove(editor);
     touchedOrphans_.remove(editor);
+    failedRestores_.remove(editor);
     tabs_->setModified(editor, session->hasPendingSave());
     emit statusMessage(QString::fromStdString(editor->item().name) +
                        " was recreated from your edits");
@@ -228,6 +267,7 @@ void CollectionWiring::onMoved(CollectionSession* session, const core::ItemPath&
         }
         tabs_->refreshTitle(editor);
     }
+    refreshInherited(session);
     emit locationsChanged();
 }
 
@@ -235,6 +275,7 @@ void CollectionWiring::onRemoved(CollectionSession* session, const core::ItemPat
     for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         if (editor != closing_ && startsWith(tabs_->pathOf(editor), path)) {
             orphans_.remove(editor);
+            failedRestores_.remove(editor);
             tabs_->closeEditor(editor);
         }
     }
@@ -253,6 +294,7 @@ void CollectionWiring::onChangedOnDisk(CollectionSession* session, const core::I
 }
 
 void CollectionWiring::onStructureChanged(CollectionSession* session) {
+    failedRestores_.clear(); // something changed: a new attempt may succeed
     for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         if (editor == closing_ || editor == restoring_) {
             continue;
@@ -264,6 +306,7 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
             connect(editor, &QObject::destroyed, this, [this, editor] {
                 orphans_.remove(editor);
                 touchedOrphans_.remove(editor);
+                failedRestores_.remove(editor);
             });
             tabs_->setModified(editor, true);
             emit statusMessage(QString::fromStdString(editor->item().name) +
@@ -283,6 +326,8 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
             }
         }
     }
+    refreshInherited(session); // a folder's auth or defaults may have changed
+    emit locationsChanged();   // the collection's name may have changed on disk
 }
 
 } // namespace mr::ui

@@ -40,9 +40,13 @@ std::string resolveInto(std::string_view input, const VariableScopes& scopes,
     out.reserve(input.size());
     std::size_t pos = 0;
     while (pos < input.size()) {
-        const auto open = input.find("{{", pos);
+        auto open = input.find("{{", pos);
         if (open == std::string_view::npos) {
             break;
+        }
+        // "{{{x}}}": the innermost "{{" opens the variable; extra braces stay literal.
+        while (open + 2 < input.size() && input[open + 2] == '{') {
+            ++open;
         }
         const auto close = input.find("}}", open + 2);
         if (close == std::string_view::npos) {
@@ -70,6 +74,30 @@ Resolved resolveVariables(std::string_view input, const VariableScopes& scopes) 
     return result;
 }
 
+Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
+                 std::vector<std::string>& unresolved) {
+    // Only the fields the kind uses: a leftover from an earlier kind is not sent, so it must not
+    // stop the send either.
+    Auth out = auth;
+    switch (auth.kind) {
+    case AuthKind::Basic:
+        out.username = resolveInto(out.username, scopes, unresolved);
+        out.password = resolveInto(out.password, scopes, unresolved);
+        break;
+    case AuthKind::Bearer:
+        out.token = resolveInto(out.token, scopes, unresolved);
+        break;
+    case AuthKind::ApiKey:
+        out.keyName = resolveInto(out.keyName, scopes, unresolved);
+        out.keyValue = resolveInto(out.keyValue, scopes, unresolved);
+        break;
+    case AuthKind::Inherit:
+    case AuthKind::None:
+        break;
+    }
+    return out;
+}
+
 Request resolveRequest(const Request& request, const VariableScopes& scopes,
                        std::vector<std::string>& unresolved) {
     Request out = request;
@@ -83,6 +111,18 @@ Request resolveRequest(const Request& request, const VariableScopes& scopes,
     }
     if (request.body.kind != BodyKind::None) {
         out.body.text = resolveInto(request.body.text, scopes, unresolved);
+        out.body.filePath = resolveInto(request.body.filePath, scopes, unresolved);
+        for (auto& field : out.body.fields) {
+            if (!field.enabled) {
+                continue;
+            }
+            field.name = resolveInto(field.name, scopes, unresolved);
+            field.value = resolveInto(field.value, scopes, unresolved);
+        }
+    }
+    out.auth = resolveAuth(request.auth, scopes, unresolved);
+    if (out.options.proxyUrl && out.options.proxy == ProxyMode::Manual) {
+        out.options.proxyUrl = resolveInto(*out.options.proxyUrl, scopes, unresolved);
     }
     return out;
 }

@@ -69,6 +69,13 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
             editor->sendOrCancel();
         }
     });
+    copyCurlAction_ = new QAction("Copy as &curl", this);
+    copyCurlAction_->setShortcut(QKeySequence("Ctrl+Shift+C"));
+    connect(copyCurlAction_, &QAction::triggered, this, [this] {
+        if (RequestEditor* editor = tabs_->currentEditor()) {
+            editor->copyAsCurl();
+        }
+    });
     buildMenus();
     addToolBar("Main")->addAction(sendAction_);
 
@@ -173,15 +180,33 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     QMainWindow::closeEvent(event);
 }
 
+QStringList MainWindow::collectionsToRemember() {
+    QStringList dirs;
+    QStringList keys;
+    for (const CollectionSession* session : wiring_->sessions()) {
+        dirs << wiring_->keyOf(session);
+        keys << wiring_->keyOf(session);
+    }
+    // Collections that could not be reopened at start (an unmounted drive) stay remembered
+    // until the user opens them again; one opened meanwhile is listed once, as a session.
+    QStringList stillMissing;
+    for (const QString& dir : unopened_) {
+        const QString k = CollectionWiring::key(dir);
+        if (!keys.contains(k)) {
+            keys << k;
+            dirs << dir;
+            stillMissing << dir;
+        }
+    }
+    unopened_ = stillMissing;
+    return dirs;
+}
+
 void MainWindow::saveCollections() {
     if (settings_ == nullptr || restoring_) {
         return;
     }
-    QStringList dirs;
-    for (const CollectionSession* session : wiring_->sessions()) {
-        dirs << wiring_->keyOf(session);
-    }
-    AppState(*settings_).saveCollections(dirs);
+    AppState(*settings_).saveCollections(collectionsToRemember());
 }
 
 void MainWindow::saveState() {
@@ -189,9 +214,7 @@ void MainWindow::saveState() {
         return;
     }
     SavedState state;
-    for (const CollectionSession* session : wiring_->sessions()) {
-        state.collections << wiring_->keyOf(session);
-    }
+    state.collections = collectionsToRemember();
     const RequestEditor* current = tabs_->currentEditor();
     for (int i = 0; i < tabs_->count(); ++i) {
         auto* editor = qobject_cast<RequestEditor*>(tabs_->widget(i));
@@ -222,6 +245,7 @@ void MainWindow::restoreState() {
         auto session = CollectionSession::open(dir, error);
         if (session == nullptr) {
             skipped << "Could not reopen " + dir + ": " + error;
+            unopened_ << dir; // stays in the saved list: the drive may be back next time
             continue;
         }
         wiring_->adopt(std::move(session));
@@ -255,9 +279,6 @@ void MainWindow::restoreState() {
         }
     }
     restoring_ = false;
-    if (!skipped.isEmpty()) {
-        saveCollections(); // drop the entries that could not be reopened
-    }
     updateSendAction();
     updateLocation();
     if (!skipped.isEmpty()) {
@@ -333,7 +354,9 @@ void MainWindow::buildMenus() {
     connect(exit, &QAction::triggered, this, &QWidget::close);
     menuBar()->addMenu("&Edit");
     menuBar()->addMenu("&View");
-    menuBar()->addMenu("&Request")->addAction(sendAction_);
+    QMenu* request = menuBar()->addMenu("&Request");
+    request->addAction(sendAction_);
+    request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
     menuBar()->addMenu("E&nvironment");
     menuBar()->addMenu("&Tools");
