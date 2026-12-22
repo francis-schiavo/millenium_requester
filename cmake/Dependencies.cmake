@@ -49,6 +49,26 @@ FetchContent_MakeAvailable(yaml_cpp)
 set(CMAKE_POLICY_VERSION_MINIMUM "${_mr_saved_policy_min}")
 set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 
+# QuickJS-ng: static library only (no qjs/qjsc executables, no examples, no tests).
+FetchContent_Declare(quickjs_ng
+    GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
+    GIT_TAG v0.18.0
+    GIT_SHALLOW ON
+    # EXCLUDE_FROM_ALL: only the `qjs` library is built (as a dependency); the qjs/qjsc executables,
+    # api-test and friends are not. SYSTEM: its headers never trip our warning flags.
+    EXCLUDE_FROM_ALL
+    SYSTEM)
+set(QJS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(QJS_BUILD_LIBC OFF CACHE BOOL "" FORCE)
+set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(QJS_BUILD_WERROR OFF CACHE BOOL "" FORCE)
+set(_mr_saved_shared "${BUILD_SHARED_LIBS}")
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_MakeAvailable(quickjs_ng)
+set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
+# The global CMAKE_AUTOMOC would add a pointless moc step to the C library.
+set_target_properties(qjs PROPERTIES AUTOMOC OFF)
+
 if(MR_FETCH_KSYNTAXHIGHLIGHTING)
     # KSyntaxHighlighting calls find_package(ECM NO_MODULE), which needs an installed
     # ECMConfig.cmake. FetchContent only populates the sources; configure and install ECM into a

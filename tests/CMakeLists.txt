@@ -9,6 +9,11 @@ add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp co
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests DISCOVERY_TIMEOUT 60)
 
+add_executable(mr_scripting_tests scripting/script_test.cpp)
+target_link_libraries(mr_scripting_tests PRIVATE mr_scripting GTest::gtest_main)
+target_include_directories(mr_scripting_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/scripting/src)
+gtest_discover_tests(mr_scripting_tests DISCOVERY_TIMEOUT 60)
+
 add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
@@ -25,6 +30,6 @@ add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/code_editor_test.cpp 
 target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_test_support GTest::gtest Qt6::Test)
 target_include_directories(mr_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/src)
 gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60)
-foreach(t mr_core_tests mr_storage_tests mr_http_tests mr_ui_tests)
+foreach(t mr_core_tests mr_scripting_tests mr_storage_tests mr_http_tests mr_ui_tests)
     mr_target_defaults(${t})
 endforeach()
