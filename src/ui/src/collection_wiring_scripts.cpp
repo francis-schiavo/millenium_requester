@@ -6,6 +6,7 @@
 
 #include <QSettings>
 #include <QVariant>
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <optional>
@@ -45,13 +46,13 @@ void add(std::vector<scripting::ScriptSource>& chain, std::string origin, std::s
     }
 }
 
-int positiveSetting(const QSettings* settings, const char* key, int fallback) {
+int clampedSetting(const QSettings* settings, const char* key, int fallback, int low, int high) {
     if (settings == nullptr) {
         return fallback;
     }
     bool ok = false;
     const int value = settings->value(key, fallback).toInt(&ok);
-    return ok && value > 0 ? value : fallback;
+    return ok ? std::clamp(value, low, high) : fallback;
 }
 
 } // namespace
@@ -100,9 +101,9 @@ std::vector<scripting::ScriptSource> scriptChain(const core::Collection* collect
 scripting::ScriptLimits scriptLimits(const QSettings* settings) {
     scripting::ScriptLimits limits;
     limits.wallTime = std::chrono::milliseconds(
-        positiveSetting(settings, "scripts/timeLimitMs", kDefaultTimeLimitMs));
-    limits.memoryBytes = static_cast<std::size_t>(positiveSetting(settings, "scripts/memoryLimitMb",
-                                                                  kDefaultMemoryLimitMb)) *
+        clampedSetting(settings, "scripts/timeLimitMs", kDefaultTimeLimitMs, 1000, 300000));
+    limits.memoryBytes = static_cast<std::size_t>(clampedSetting(settings, "scripts/memoryLimitMb",
+                                                                 kDefaultMemoryLimitMb, 8, 1024)) *
                          1024 * 1024;
     return limits;
 }

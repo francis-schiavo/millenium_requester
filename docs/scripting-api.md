@@ -23,6 +23,7 @@ A script is a global script, not a module: no `import`, no `require`, no top-lev
   `env`, `collection` and `globals`.
 - A request that is not sent (unresolved variable, pre-request error, Cancel during a script) does
   not run its tests and is not added to History. History records only requests that were sent.
+  It still reports the `test()` results its pre-request scripts recorded.
 - **Run Folder / Run Collection** (context menu of the tree) runs every request below the folder in
   the tree's display order, depth-first, with the environment that is active and the cookie jar of
   that collection and environment as they were when Run was pressed. Runs are not recorded in
@@ -191,13 +192,15 @@ those of QuickJS. There is no `setTimeout`, so a script cannot wait.
 Every script run (one script, not a whole send) is limited to **5 seconds** of wall time and
 **64 MB** of memory: the JavaScript heap plus what the script makes the app keep (variables set
 with `env`/`collection`/`globals`/`vars`, the request it changed, test results, also from the
-earlier scripts of the same send). Repeated `set`s of one name keep only the last value. Change them in **Tools › Preferences** (1–300 s, 8–1024 MB).
+earlier scripts of the same send). Host memory counts across the pre-request scripts of one send
+and across its test scripts, not from the pre-request scripts to the tests. Repeated `set`s of one name keep only the last value. Change them in **Tools › Preferences** (1–300 s, 8–1024 MB).
 
 | What happened | Message |
 |---|---|
 | Time ran out | `Script stopped after 5 s (limit in Tools › Preferences)` |
 | Memory ran out | `Script ran out of memory (64 MB limit)` |
 | Infinite recursion | `InternalError: stack overflow` |
+| A host function failed | `InternalError: host function failed` (ends the run; cannot be caught) |
 | Cancel (Send pressed again, or Stop in a run) | `Cancelled` |
 | A promise was rejected and nobody handled it | `Unhandled promise rejection: <reason>` ends the run with an error |
 
@@ -216,3 +219,4 @@ A script has no file system, no network, no process access, no modules, no timer
 reach anything of the app but the API above (`require`, `process`, `fetch`, `XMLHttpRequest`,
 `setTimeout` and `WebAssembly` are `undefined`; `import()` is rejected). The only network access
 is the user's own request, sent by the app. Opening a collection from someone else runs nothing.
+A pre-request script can change where a request goes (req.url) and what it carries. Read the scripts of a collection you received before you send its requests.

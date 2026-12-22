@@ -26,7 +26,8 @@ std::vector<scripting::ScriptSource> scriptChain(const core::Collection* collect
                                                  const core::RequestItem& own, ScriptHook hook);
 
 /// The limits from `settings` (`scripts/timeLimitMs`, default 5000; `scripts/memoryLimitMb`,
-/// default 64); the defaults for null settings or values that are not positive numbers.
+/// default 64) clamped to the Preferences ranges (1 to 300 s, 8 to 1024 MB); the defaults for
+/// null settings or values that are not numbers.
 scripting::ScriptLimits scriptLimits(const QSettings* settings);
 
 } // namespace mr::ui::detail
