@@ -17,13 +17,38 @@ namespace {
 using mr::ui::CodeEditor;
 using mr::ui::MainWindow;
 
-template <typename T> T* child(MainWindow& window, const char* name) {
-    T* widget = window.findChild<T*>(name);
-    EXPECT_NE(widget, nullptr) << name;
-    return widget;
+/// The child of `window` named `name`, or null.
+template <typename T> T* childOrNull(MainWindow& window, const char* name) {
+    return window.findChild<T*>(name);
 }
 
-QString statusMessage(MainWindow& w) { return child<QLabel>(w, "statusMessage")->text(); }
+/// Declares `auto* var` for the child of `window` named `name`; a missing widget fails only the
+/// calling test (ASSERT semantics, so it must be used directly in a void test body).
+// NOLINTBEGIN(bugprone-macro-parentheses): `var` is a declarator name
+#define FIND(var, Type, window, name)                                                              \
+    auto* var = childOrNull<Type>((window), (name));                                               \
+    ASSERT_NE(var, nullptr) << "missing widget " << (name)
+// NOLINTEND(bugprone-macro-parentheses)
+
+/// Spins the event loop until `pred` holds, at most `timeoutMs`. On timeout the failure carries
+/// `describe()` (the observed state). Unlike QTRY_*, a timeout fails the GoogleTest test.
+template <typename Pred, typename Describe>
+::testing::AssertionResult waitFor(Pred pred, Describe describe, int timeoutMs = 5000) {
+    if (QTest::qWaitFor(pred, timeoutMs)) {
+        return ::testing::AssertionSuccess();
+    }
+    return ::testing::AssertionFailure()
+           << "timed out after " << timeoutMs << " ms; observed: " << describe().toStdString();
+}
+
+/// Waits until `label` text contains `needle`.
+::testing::AssertionResult waitForContains(const QLabel* label, const QString& needle,
+                                           int timeoutMs = 5000) {
+    return waitFor([&] { return label->text().contains(needle); }, [&] { return label->text(); },
+                   timeoutMs);
+}
+
+void clickSend(QPushButton* button) { QTest::mouseClick(button, Qt::LeftButton); }
 
 } // namespace
 
@@ -34,24 +59,41 @@ TEST(MainWindow, SendsGetAndShowsPrettyJson) {
     });
     MainWindow window;
     window.show();
-    child<QLineEdit>(window, "urlEdit")->setText(QString::fromStdString(server.url("/pets")));
-    QTest::mouseClick(child<QPushButton>(window, "sendButton"), Qt::LeftButton);
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(send, QPushButton, window, "sendButton");
+    FIND(status, QLabel, window, "statusLabel");
+    FIND(editor, CodeEditor, window, "responseEditor");
+    url->setText(QString::fromStdString(server.url("/pets")));
+    clickSend(send);
 
-    auto* status = child<QLabel>(window, "statusLabel");
-    QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("200 OK"), 5000);
-    EXPECT_EQ(child<CodeEditor>(window, "responseEditor")->toPlainText(),
-              QString("{\n  \"id\": 1\n}"));
+    ASSERT_TRUE(waitForContains(status, "200 OK"));
+    EXPECT_EQ(editor->toPlainText(), QString("{\n  \"id\": 1\n}"));
 }
 
 TEST(MainWindow, ShowsErrorWhenServerUnreachable) {
+    TestServer server;
+    server.server().Get("/pets", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content(R"({"id":1})", "application/json");
+    });
     MainWindow window;
     window.show();
-    child<QLineEdit>(window, "urlEdit")->setText("http://127.0.0.1:1/");
-    auto* send = child<QPushButton>(window, "sendButton");
-    QTest::mouseClick(send, Qt::LeftButton);
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(send, QPushButton, window, "sendButton");
+    FIND(status, QLabel, window, "statusLabel");
+    FIND(message, QLabel, window, "statusMessage");
+    FIND(editor, CodeEditor, window, "responseEditor");
 
-    QTRY_VERIFY_WITH_TIMEOUT(statusMessage(window).contains("127.0.0.1"), 5000);
-    QTRY_COMPARE_WITH_TIMEOUT(send->text(), QString("Send"), 5000);
+    // A prior successful response must not linger after a failure.
+    url->setText(QString::fromStdString(server.url("/pets")));
+    clickSend(send);
+    ASSERT_TRUE(waitForContains(status, "200 OK"));
+
+    url->setText("http://127.0.0.1:1/");
+    clickSend(send);
+    ASSERT_TRUE(waitForContains(message, "127.0.0.1"));
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }));
+    EXPECT_TRUE(editor->toPlainText().contains("127.0.0.1")) << editor->toPlainText().toStdString();
+    EXPECT_FALSE(status->text().contains("200 OK")) << status->text().toStdString();
 }
 
 TEST(MainWindow, RefusesToSendWithUnresolvedVariable) {
@@ -63,10 +105,14 @@ TEST(MainWindow, RefusesToSendWithUnresolvedVariable) {
     });
     MainWindow window;
     window.show();
-    child<QLineEdit>(window, "urlEdit")->setText("{{baseUrl}}/pets");
-    QTest::mouseClick(child<QPushButton>(window, "sendButton"), Qt::LeftButton);
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(send, QPushButton, window, "sendButton");
+    FIND(message, QLabel, window, "statusMessage");
+    url->setText("{{baseUrl}}/pets");
+    clickSend(send);
 
-    QTRY_COMPARE_WITH_TIMEOUT(statusMessage(window), QString("Unresolved variable: baseUrl"), 5000);
+    ASSERT_TRUE(waitFor([&] { return message->text() == "Unresolved variable: baseUrl"; },
+                        [&] { return message->text(); }));
     QTest::qWait(200);
     EXPECT_EQ(received.load(), 0);
 }
@@ -79,14 +125,17 @@ TEST(MainWindow, SendButtonTogglesToCancel) {
     });
     MainWindow window;
     window.show();
-    child<QLineEdit>(window, "urlEdit")->setText(QString::fromStdString(server.url("/slow")));
-    auto* send = child<QPushButton>(window, "sendButton");
-    QTest::mouseClick(send, Qt::LeftButton);
-    QTRY_COMPARE_WITH_TIMEOUT(send->text(), QString("Cancel"), 5000);
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(send, QPushButton, window, "sendButton");
+    FIND(message, QLabel, window, "statusMessage");
+    url->setText(QString::fromStdString(server.url("/slow")));
+    clickSend(send);
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Cancel"; }, [&] { return send->text(); }));
 
-    QTest::mouseClick(send, Qt::LeftButton);
-    QTRY_COMPARE_WITH_TIMEOUT(send->text(), QString("Send"), 1000);
-    EXPECT_TRUE(statusMessage(window).contains("Cancelled"));
+    clickSend(send);
+    ASSERT_TRUE(
+        waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }, 1000));
+    ASSERT_TRUE(waitForContains(message, "Cancelled", 1000));
 }
 
 TEST(MainWindow, ShowsBinaryBodySummary) {
@@ -96,11 +145,14 @@ TEST(MainWindow, ShowsBinaryBodySummary) {
     });
     MainWindow window;
     window.show();
-    child<QLineEdit>(window, "urlEdit")->setText(QString::fromStdString(server.url("/bin")));
-    QTest::mouseClick(child<QPushButton>(window, "sendButton"), Qt::LeftButton);
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(send, QPushButton, window, "sendButton");
+    FIND(editor, CodeEditor, window, "responseEditor");
+    url->setText(QString::fromStdString(server.url("/bin")));
+    clickSend(send);
 
-    auto* editor = child<CodeEditor>(window, "responseEditor");
-    QTRY_COMPARE_WITH_TIMEOUT(editor->toPlainText(), QString("Binary body, 4 bytes"), 5000);
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText() == "Binary body, 4 bytes"; },
+                        [&] { return editor->toPlainText(); }));
 }
 
 TEST(MainWindow, PostsJsonBody) {
@@ -118,14 +170,19 @@ TEST(MainWindow, PostsJsonBody) {
     });
     MainWindow window;
     window.show();
-    child<QComboBox>(window, "methodCombo")->setCurrentText("POST");
-    child<QLineEdit>(window, "urlEdit")->setText(QString::fromStdString(server.url("/echo")));
-    child<QRadioButton>(window, "bodyKindJson")->setChecked(true);
-    child<CodeEditor>(window, "bodyEditor")->setPlainText(R"({"a":1})");
-    QTest::mouseClick(child<QPushButton>(window, "sendButton"), Qt::LeftButton);
+    FIND(method, QComboBox, window, "methodCombo");
+    FIND(url, QLineEdit, window, "urlEdit");
+    FIND(json, QRadioButton, window, "bodyKindJson");
+    FIND(bodyEditor, CodeEditor, window, "bodyEditor");
+    FIND(send, QPushButton, window, "sendButton");
+    FIND(status, QLabel, window, "statusLabel");
+    method->setCurrentText("POST");
+    url->setText(QString::fromStdString(server.url("/echo")));
+    json->setChecked(true);
+    bodyEditor->setPlainText(R"({"a":1})");
+    clickSend(send);
 
-    auto* status = child<QLabel>(window, "statusLabel");
-    QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("200 OK"), 5000);
+    ASSERT_TRUE(waitForContains(status, "200 OK"));
     std::scoped_lock lock(mutex);
     EXPECT_EQ(body, R"({"a":1})");
     EXPECT_EQ(contentType, "application/json");

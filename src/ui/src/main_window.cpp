@@ -126,7 +126,11 @@ MainWindow::MainWindow(QWidget* parent)
     statusBar()->addPermanentWidget(offlineLabel_);
 
     connect(sendButton_, &QPushButton::clicked, this, &MainWindow::sendOrCancel);
-    connect(controller_, &RequestController::started, this, [this] { setBusy(true); });
+    connect(controller_, &RequestController::started, this, [this] {
+        setBusy(true);
+        statusLabel_->clear();
+        responseEditor_->setContent({});
+    });
     connect(controller_, &RequestController::finished, this, &MainWindow::showResponse);
     connect(controller_, &RequestController::failed, this, &MainWindow::showFailure);
 }
@@ -297,6 +301,14 @@ void MainWindow::showResponse(const core::Response& response) {
 void MainWindow::showFailure(const QString& message) {
     setBusy(false);
     statusMessage_->setText(message);
+    showError(message);
+}
+
+void MainWindow::showError(const QString& message) {
+    statusLabel_->clear();
+    responseEditor_->setLanguage("");
+    responseEditor_->setContent(message);
+    responseHeadersTable_->setRowCount(0);
 }
 
 } // namespace mr::ui

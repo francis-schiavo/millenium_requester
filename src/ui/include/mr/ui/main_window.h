@@ -38,6 +38,7 @@ class MainWindow : public QMainWindow {
     void setBusy(bool busy);
     void showResponse(const core::Response& response);
     void showFailure(const QString& message);
+    void showError(const QString& message);
 
     RequestController* controller_;
     QComboBox* methodCombo_;
