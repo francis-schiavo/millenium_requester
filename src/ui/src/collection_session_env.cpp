@@ -1,0 +1,355 @@
+#include "collection_session_util.h"
+#include "mr/ui/collection_session.h"
+
+#include <QFileInfo>
+#include <algorithm>
+#include <mr/storage/store.h>
+#include <utility>
+
+namespace mr::ui {
+
+using namespace detail;
+
+namespace {
+
+constexpr std::string_view kYaml = ".yaml";
+
+std::string lowerAscii(std::string s) {
+    for (auto& c : s) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+/// A secret has no stored value.
+void normalize(std::vector<core::Variable>& variables) {
+    for (auto& v : variables) {
+        if (v.secret) {
+            v.value.clear();
+        }
+    }
+}
+
+} // namespace
+
+CollectionSession::EnvSnapshot CollectionSession::snapshotEnvironments() const {
+    return {.variables = model_.variables,
+            .environments = model_.environments,
+            .local = local_,
+            .active = active_};
+}
+
+void CollectionSession::restoreEnvironments(const EnvSnapshot& snapshot) {
+    model_.variables = snapshot.variables;
+    model_.environments = snapshot.environments;
+    local_ = snapshot.local;
+    active_ = snapshot.active;
+}
+
+void CollectionSession::sortEnvironments() {
+    std::ranges::sort(model_.environments,
+                      [](const core::Environment& a, const core::Environment& b) {
+                          const auto la = lowerAscii(a.name);
+                          const auto lb = lowerAscii(b.name);
+                          return la != lb ? la < lb : a.slug < b.slug;
+                      });
+}
+
+bool CollectionSession::environmentsWritable() {
+    syncWithDisk(); // never write over a change the watcher has not reported yet
+    return !gone_;
+}
+
+bool CollectionSession::commitEnvironments(const EnvSnapshot& before) {
+    const bool wasDirty = dirty_;
+    dirty_ = true;
+    if (save(Sync::AlreadyDone)) {
+        emit environmentsChanged();
+        return true;
+    }
+    // Nothing unsaved may stay in the model: it would be used for sending. `save` reported why.
+    restoreEnvironments(before);
+    dirty_ = wasDirty;
+    emit environmentsChanged();
+    return false;
+}
+
+std::string CollectionSession::freshEnvironmentSlug(const std::string& name,
+                                                    const core::Environment* except) const {
+    auto taken = storage::environmentNamesInUse(root_);
+    for (const auto& env : model_.environments) {
+        taken.push_back(lowerAscii(env.slug));
+    }
+    if (except != nullptr) {
+        const std::string exceptLower = lowerAscii(except->slug);
+        std::erase_if(taken, [&](const std::string& n) { return n == exceptLower; });
+    }
+    std::string base = core::slugify(name);
+    if (base.empty()) {
+        base = "environment";
+    }
+    std::string slug = base;
+    for (int n = 2; std::ranges::find(taken, lowerAscii(slug)) != taken.end(); ++n) {
+        slug = base + "-" + std::to_string(n);
+    }
+    return slug;
+}
+
+bool CollectionSession::setActiveEnvironment(std::optional<std::string> slug) {
+    if (slug) {
+        const auto known = std::ranges::any_of(
+            model_.environments, [&](const core::Environment& e) { return e.slug == *slug; });
+        if (!known) {
+            return false;
+        }
+    }
+    if (slug != active_) {
+        active_ = std::move(slug);
+        emit environmentsChanged();
+    }
+    return true;
+}
+
+bool CollectionSession::setCurrentValue(const std::optional<std::string>& envSlug,
+                                        const std::string& name, std::optional<std::string> value) {
+    if (name.empty() || !environmentsWritable()) {
+        return false;
+    }
+    if (envSlug && std::ranges::none_of(model_.environments, [&](const core::Environment& e) {
+            return e.slug == *envSlug;
+        })) {
+        return false;
+    }
+    const auto before = local_;
+    if (value) {
+        (envSlug ? local_.environments[*envSlug] : local_.collection)[name] = std::move(*value);
+    } else if (envSlug) {
+        if (const auto it = local_.environments.find(*envSlug); it != local_.environments.end()) {
+            it->second.erase(name); // the entry stays, so saving rewrites the file
+        }
+    } else {
+        local_.collection.erase(name);
+    }
+    if (local_ == before) {
+        return true;
+    }
+    saving_ = true;
+    const auto result = storage::saveLocal(root_, local_);
+    saving_ = false;
+    if (!result.ok) {
+        local_ = before;
+        emit problem(QString::fromStdString(result.error));
+        emit environmentsChanged();
+        return false;
+    }
+    emit environmentsChanged();
+    return true;
+}
+
+std::optional<std::string> CollectionSession::addEnvironment(const std::string& name) {
+    if (name.empty() || !environmentsWritable()) {
+        return std::nullopt;
+    }
+    const auto before = snapshotEnvironments();
+    std::string slug = freshEnvironmentSlug(name, nullptr);
+    model_.environments.push_back({.slug = slug, .name = name, .variables = {}});
+    sortEnvironments();
+    if (!commitEnvironments(before)) {
+        return std::nullopt;
+    }
+    return slug;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): API fixed by the plan (slug, display name)
+bool CollectionSession::renameEnvironment(const std::string& slug, const std::string& name) {
+    if (name.empty() || !environmentsWritable()) {
+        return false;
+    }
+    const auto it = std::ranges::find(model_.environments, slug, &core::Environment::slug);
+    if (it == model_.environments.end()) {
+        return false;
+    }
+    const auto before = snapshotEnvironments();
+    std::string newSlug = slug;
+    const std::string base = core::slugify(name);
+    if (!base.empty() && base != lowerAscii(slug)) {
+        newSlug = freshEnvironmentSlug(name, &*it);
+    }
+    const bool moves = newSlug != slug;
+    if (moves) {
+        for (const auto* suffix : {".yaml", ".local.yaml"}) {
+            const QString f = toQString(root_ / "environments" / fromUtf8(slug + suffix));
+            if (watcher_.files().contains(f)) {
+                watcher_.removePaths({f});
+            }
+        }
+        const auto renamed = storage::renameEnvironmentOnDisk(root_, slug, newSlug);
+        if (!renamed.ok) {
+            rearmWatcher();
+            emit problem(QString::fromStdString(renamed.error));
+            return false;
+        }
+        if (const auto local = local_.environments.find(slug); local != local_.environments.end()) {
+            local_.environments[newSlug] = std::move(local->second);
+            local_.environments.erase(slug);
+        }
+        if (active_ == slug) {
+            active_ = newSlug;
+        }
+    }
+    auto& env = *std::ranges::find(model_.environments, slug, &core::Environment::slug);
+    env.slug = newSlug;
+    env.name = name;
+    sortEnvironments();
+    if (commitEnvironments(before)) {
+        return true;
+    }
+    if (moves) {
+        std::ignore = storage::renameEnvironmentOnDisk(root_, newSlug, slug);
+        rearmWatcher();
+    }
+    return false;
+}
+
+std::optional<std::string> CollectionSession::duplicateEnvironment(const std::string& slug) {
+    if (!environmentsWritable()) {
+        return std::nullopt;
+    }
+    const auto it = std::ranges::find(model_.environments, slug, &core::Environment::slug);
+    if (it == model_.environments.end()) {
+        return std::nullopt;
+    }
+    const auto before = snapshotEnvironments();
+    core::Environment copy = *it;
+    copy.name = it->name + " copy";
+    copy.slug = freshEnvironmentSlug(copy.name, nullptr);
+    std::string newSlug = copy.slug;
+    model_.environments.push_back(std::move(copy));
+    sortEnvironments();
+    if (!commitEnvironments(before)) {
+        return std::nullopt;
+    }
+    return newSlug;
+}
+
+bool CollectionSession::removeEnvironment(const std::string& slug) {
+    if (!environmentsWritable()) {
+        return false;
+    }
+    if (std::ranges::find(model_.environments, slug, &core::Environment::slug) ==
+        model_.environments.end()) {
+        return false;
+    }
+    const auto before = snapshotEnvironments();
+    std::erase_if(model_.environments, [&](const core::Environment& e) { return e.slug == slug; });
+    local_.environments.erase(slug);
+    if (active_ == slug) {
+        active_.reset();
+    }
+    if (!commitEnvironments(before)) {
+        return false;
+    }
+    // The model no longer lists it: now delete the files the app manages, nothing else.
+    for (const auto* suffix : {".yaml", ".local.yaml"}) {
+        const QString f = toQString(root_ / "environments" / fromUtf8(slug + suffix));
+        if (watcher_.files().contains(f)) {
+            watcher_.removePaths({f});
+        }
+    }
+    const auto removed = storage::removeEnvironmentFiles(root_, slug);
+    reportRemoveResult(removed.ok, removed.error, removed.skipped);
+    rearmWatcher();
+    if (!removed.ok) {
+        // A file that could not be deleted brings its environment back: take in what is on disk.
+        syncWithDisk();
+        if (before.active == slug && std::ranges::any_of(model_.environments, [&](const auto& e) {
+                return e.slug == slug;
+            })) {
+            active_ = slug;
+        }
+        emit environmentsChanged();
+        return false;
+    }
+    return true;
+}
+
+bool CollectionSession::updateEnvironmentVariables(const std::string& slug,
+                                                   std::vector<core::Variable> variables) {
+    if (!environmentsWritable()) {
+        return false;
+    }
+    const auto it = std::ranges::find(model_.environments, slug, &core::Environment::slug);
+    if (it == model_.environments.end()) {
+        return false;
+    }
+    normalize(variables);
+    if (it->variables == variables) {
+        return true;
+    }
+    const auto before = snapshotEnvironments();
+    it->variables = std::move(variables);
+    return commitEnvironments(before);
+}
+
+bool CollectionSession::updateCollectionVariables(std::vector<core::Variable> variables) {
+    if (!environmentsWritable()) {
+        return false;
+    }
+    normalize(variables);
+    if (model_.variables == variables) {
+        return true;
+    }
+    const auto before = snapshotEnvironments();
+    model_.variables = std::move(variables);
+    return commitEnvironments(before);
+}
+
+void CollectionSession::takeInEnvironments(const EnvSnapshot& before,
+                                           const core::LocalState& disk) {
+    bool changed =
+        model_.variables != before.variables || model_.environments != before.environments;
+    if (local_ != disk) {
+        local_ = disk;
+        changed = true;
+    }
+    if (active_ && std::ranges::none_of(model_.environments, [&](const core::Environment& e) {
+            return e.slug == *active_;
+        })) {
+        const auto old = std::ranges::find(before.environments, *active_, &core::Environment::slug);
+        const std::string shown = old != before.environments.end() ? old->name : *active_;
+        active_.reset();
+        changed = true;
+        emit problem(QString("Environment \"%1\" no longer exists; using no environment")
+                         .arg(QString::fromStdString(shown)));
+    }
+    if (changed) {
+        emit environmentsChanged();
+    }
+}
+
+CollectionSession::WatchLists CollectionSession::watchEnvironmentFiles() const {
+    WatchLists out;
+    const auto envDir = root_ / "environments";
+    std::error_code ec;
+    if (const auto local = root_ / "collection.local.yaml"; fs::is_regular_file(local, ec)) {
+        out.files << toQString(local);
+    }
+    if (fs::is_symlink(envDir, ec) || !fs::is_directory(envDir, ec) ||
+        fs::exists(envDir / "folder.yaml", ec)) {
+        return out; // absent, not ours, or an ordinary folder (already walked)
+    }
+    out.dirs << toQString(envDir);
+    for (fs::directory_iterator it(envDir, ec); !ec && it != fs::directory_iterator();
+         it.increment(ec)) {
+        const auto name = it->path().filename().u8string();
+        const std::string text(name.begin(), name.end());
+        if (text.size() > kYaml.size() && text.ends_with(kYaml) && it->is_regular_file(ec)) {
+            out.files << toQString(it->path());
+        }
+    }
+    return out;
+}
+
+} // namespace mr::ui

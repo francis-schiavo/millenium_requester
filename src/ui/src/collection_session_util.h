@@ -45,6 +45,7 @@ inline core::Folder normalized(core::Folder f) {
 
 inline bool sameCollection(const core::Collection& a, const core::Collection& b) {
     return a.name == b.name && a.auth == b.auth && a.defaults == b.defaults &&
+           a.variables == b.variables && a.environments == b.environments &&
            normalized(a.root) == normalized(b.root);
 }
 

@@ -26,6 +26,7 @@ add_library(mr_ui STATIC
     src/request_tabs.cpp
     src/collection_session.cpp
     src/collection_session_watch.cpp
+    src/collection_session_env.cpp
     src/collection_session_util.h
     src/collection_tree.cpp
     src/collection_tree_menu.cpp

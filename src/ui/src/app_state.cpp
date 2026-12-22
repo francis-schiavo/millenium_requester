@@ -1,5 +1,7 @@
 #include "mr/ui/app_state.h"
 
+#include <QByteArray>
+#include <QDir>
 #include <QSettings>
 
 namespace mr::ui {
@@ -11,6 +13,14 @@ constexpr auto kTabDirs = "tabs/dirs";
 constexpr auto kTabPaths = "tabs/paths";
 constexpr auto kOldTabs = "tabs/open"; // "dir|path" strings, read when the lists are absent
 constexpr auto kActive = "tabs/active";
+constexpr auto kActiveEnvironments = "environments/active/";
+
+/// The settings key of a collection: its cleaned path, percent-encoded so that `/` and `\`
+/// do not become settings groups.
+QString environmentKey(const QString& collectionKey) {
+    return QString::fromLatin1(kActiveEnvironments) +
+           QString::fromLatin1(QDir::cleanPath(collectionKey).toUtf8().toPercentEncoding());
+}
 
 } // namespace
 
@@ -33,6 +43,19 @@ void AppState::save(const SavedState& state) {
 
 void AppState::saveCollections(const QStringList& collections) {
     settings_.setValue(kCollections, collections);
+    settings_.sync();
+}
+
+QString AppState::activeEnvironment(const QString& collectionKey) const {
+    return settings_.value(environmentKey(collectionKey)).toString();
+}
+
+void AppState::setActiveEnvironment(const QString& collectionKey, const QString& slug) {
+    if (slug.isEmpty()) {
+        settings_.remove(environmentKey(collectionKey));
+    } else {
+        settings_.setValue(environmentKey(collectionKey), slug);
+    }
     settings_.sync();
 }
 

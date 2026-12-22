@@ -41,6 +41,14 @@ class AppState {
     /// Replaces only the saved list of open collections, keeping the saved tabs.
     void saveCollections(const QStringList& collections);
 
+    /// The slug of the active environment remembered for the collection in `collectionKey` (its
+    /// canonical directory); empty for none. Kept in the settings group `environments/active`,
+    /// not in the collection.
+    [[nodiscard]] QString activeEnvironment(const QString& collectionKey) const;
+
+    /// Remembers `slug` as the active environment of `collectionKey`; an empty slug forgets it.
+    void setActiveEnvironment(const QString& collectionKey, const QString& slug);
+
     /// The saved state; malformed entries are dropped, `activeTab` is -1 unless it is valid.
     [[nodiscard]] SavedState load() const;
 

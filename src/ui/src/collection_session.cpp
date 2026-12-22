@@ -13,10 +13,10 @@ namespace mr::ui {
 
 using namespace detail;
 
-CollectionSession::CollectionSession(QString dir, core::Collection model, QStringList warnings,
-                                     std::vector<fs::path> unreadable)
+CollectionSession::CollectionSession(QString dir, core::Collection model, core::LocalState local,
+                                     QStringList warnings, std::vector<fs::path> unreadable)
     : dir_(std::move(dir)), root_(toPath(dir_)), model_(std::move(model)), onDisk_(model_),
-      warnings_(std::move(warnings)), unreadable_(std::move(unreadable)) {
+      local_(std::move(local)), warnings_(std::move(warnings)), unreadable_(std::move(unreadable)) {
     autosaveTimer_.setSingleShot(true);
     autosaveTimer_.setInterval(kAutosaveDelay);
     connect(&autosaveTimer_, &QTimer::timeout, this, &CollectionSession::autosave);
@@ -51,8 +51,9 @@ std::unique_ptr<CollectionSession> CollectionSession::open(const QString& dir, Q
     for (const auto& w : loaded.warnings) {
         warnings << QString::fromStdString(w);
     }
-    return std::unique_ptr<CollectionSession>(new CollectionSession(
-        dir, std::move(*loaded.collection), warnings, std::move(loaded.unreadable)));
+    return std::unique_ptr<CollectionSession>(
+        new CollectionSession(dir, std::move(*loaded.collection), std::move(loaded.local), warnings,
+                              std::move(loaded.unreadable)));
 }
 
 std::unique_ptr<CollectionSession> CollectionSession::create(const QString& dir,

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
 
 #include <QFileSystemWatcher>
 #include <QObject>
@@ -132,6 +133,43 @@ class CollectionSession : public QObject {
     /// Removes a folder or request and deletes its files; false if there is no such item.
     bool removeItem(const core::ItemPath& path);
 
+    // ---- environments and variables ----------------------------------------------------------
+    // Environment changes are saved at once (never autosaved), after taking in changes made on
+    // disk; a failed save rolls the model back (`problem`). Each success or rollback emits
+    // `environmentsChanged`. Current values go to the local files only (`saveLocal`), so sending
+    // or switching environments never changes a tracked file.
+
+    /// Current values of the collection and of every environment (including orphans).
+    [[nodiscard]] const core::LocalState& localState() const { return local_; }
+    /// The slug of the active environment; empty for "No environment".
+    [[nodiscard]] std::optional<std::string> activeEnvironment() const { return active_; }
+    /// Makes the environment `slug` (or none) the active one; false for an unknown slug. The
+    /// session does not store the choice: see `AppState::setActiveEnvironment`. If the active
+    /// environment disappears on disk the choice falls back to none with `problem("Environment
+    /// \"<name>\" no longer exists; using no environment")`.
+    bool setActiveEnvironment(std::optional<std::string> slug);
+    /// Sets (or, with a null `value`, clears) the current value of `name` in environment
+    /// `envSlug` or, with a null `envSlug`, in the collection variables. False for an unknown
+    /// environment, an empty name or a failed save.
+    bool setCurrentValue(const std::optional<std::string>& envSlug, const std::string& name,
+                         std::optional<std::string> value);
+    /// Adds an empty environment named `name` under a new unique slug and returns the slug.
+    std::optional<std::string> addEnvironment(const std::string& name);
+    /// Gives the environment `slug` the display name `name`. If its slug would change, its file
+    /// and its local file are renamed (the active choice follows); else only `name:` is
+    /// rewritten. False for an unknown slug, an empty name or a failure.
+    bool renameEnvironment(const std::string& slug, const std::string& name);
+    /// Copies the environment `slug` (name + " copy", variables only, no current values) and
+    /// returns the new slug.
+    std::optional<std::string> duplicateEnvironment(const std::string& slug);
+    /// Deletes `<slug>.yaml` and `<slug>.local.yaml` (only files the app manages; other files
+    /// stay and are reported). False for an unknown slug.
+    bool removeEnvironment(const std::string& slug);
+    /// Replaces the variables of an environment (a secret never keeps a stored value).
+    bool updateEnvironmentVariables(const std::string& slug, std::vector<core::Variable> variables);
+    /// Replaces the collection variables.
+    bool updateCollectionVariables(std::vector<core::Variable> variables);
+
     /// Saves now if anything is pending (resuming first if the collection folder is back).
     /// Returns false (after emitting `problem`) when the save fails or the folder is gone.
     bool flush();
@@ -145,14 +183,25 @@ class CollectionSession : public QObject {
     void itemRemoved(mr::core::ItemPath path);
     /// The request at `path` was replaced by the version another program wrote.
     void requestChangedOnDisk(mr::core::ItemPath path);
+    /// The environments, the active one, their variables or any current value changed (our own
+    /// change or a reload from disk).
+    void environmentsChanged();
     /// Everything pending was written.
     void saved();
     /// Something went wrong or needs the user's attention (one line, for the status bar).
     void problem(QString message);
 
   private:
-    CollectionSession(QString dir, core::Collection model, QStringList warnings,
-                      std::vector<std::filesystem::path> unreadable);
+    CollectionSession(QString dir, core::Collection model, core::LocalState local,
+                      QStringList warnings, std::vector<std::filesystem::path> unreadable);
+
+    /// Everything an environment change can touch, to roll it back when the save fails.
+    struct EnvSnapshot {
+        std::vector<core::Variable> variables;
+        std::vector<core::Environment> environments;
+        core::LocalState local;
+        std::optional<std::string> active;
+    };
 
     /// Whether `save` first takes in changes made on disk.
     enum class Sync : std::uint8_t { First, AlreadyDone };
@@ -173,6 +222,22 @@ class CollectionSession : public QObject {
     void reportGone();
     void rememberFolderNames(const core::Collection& from);
     void rearmWatcher();
+    /// Directories and files to watch for the environments and the local files.
+    struct WatchLists {
+        QStringList dirs;
+        QStringList files;
+    };
+    [[nodiscard]] WatchLists watchEnvironmentFiles() const;
+    [[nodiscard]] EnvSnapshot snapshotEnvironments() const;
+    void restoreEnvironments(const EnvSnapshot& snapshot);
+    bool commitEnvironments(const EnvSnapshot& before);
+    bool environmentsWritable();
+    void sortEnvironments();
+    /// Takes in the local values and the environments from a reload; emits what changed.
+    void takeInEnvironments(const EnvSnapshot& before, const core::LocalState& disk);
+    /// A slug for `name` that avoids every name in use; the files of `except` do not count.
+    [[nodiscard]] std::string freshEnvironmentSlug(const std::string& name,
+                                                   const core::Environment* except) const;
     bool afterStructuralChange();
     void reportRemoveResult(bool ok, const std::string& error,
                             const std::vector<std::filesystem::path>& skipped);
@@ -183,6 +248,8 @@ class CollectionSession : public QObject {
     std::filesystem::path root_;
     core::Collection model_;
     core::Collection onDisk_;
+    core::LocalState local_;
+    std::optional<std::string> active_;
     QStringList warnings_;
     std::vector<std::filesystem::path> unreadable_;
     std::set<core::ItemPath> pending_;
