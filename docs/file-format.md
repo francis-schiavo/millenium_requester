@@ -94,3 +94,14 @@ A file with a syntax error or a field of the wrong type (for example `headers: 5
 `<slug>.pre.js` and `<slug>.test.js` hold the scripts as plain text next to the request file; they
 are not part of the YAML. `*.local.yaml` files (machine-specific values) are kept out of git by the
 `.gitignore` the app creates.
+
+## How the app treats your files
+
+- Loading skips a request file or `folder.yaml` that cannot be parsed (a bad `folder.yaml` skips the
+  whole folder) and names it in a warning. Sub-directories without `folder.yaml` are ignored.
+- Saving writes only files whose content changed, and never overwrites a file it could not parse
+  (including a `collection.yaml` of a newer version, which makes the save fail). It never deletes
+  files it does not know, nor request files removed from the model; deleting is an explicit action
+  and only touches `<slug>.request.yaml`, `.pre.js`, `.test.js`, or a folder directory that contains
+  `folder.yaml`. An empty script deletes its `.pre.js` / `.test.js`.
+- Script files are read and written byte for byte.

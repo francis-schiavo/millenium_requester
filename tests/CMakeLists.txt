@@ -8,7 +8,7 @@ add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp co
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests)
 
-add_executable(mr_storage_tests storage/format_test.cpp)
+add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests)
 

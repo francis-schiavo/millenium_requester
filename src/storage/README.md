@@ -1,7 +1,7 @@
 # mr_storage
 
 **Owns:** the on-disk format of collections: YAML text for requests, folders and collections
-(`format.h`), and later reading and writing collection directories. The format is documented in
+(`format.h`), and reading, writing, creating and deleting collection directories (`store.h`). The format is documented in
 [docs/file-format.md](../../docs/file-format.md).
 
 **Must not:** include or link Qt, touch the network, or know about the UI. Depends only on `mr_core`
@@ -12,5 +12,9 @@ and yaml-cpp (static, fetched by `cmake/Dependencies.cmake`).
 `writeCollectionYaml` / `parseCollectionYaml`, `Parsed<T>`, `kFormatVersion`. Output is
 deterministic; parse errors come back as a one-line message, never an exception.
 
-**Test:** `ctest --preset dev -R Format` or `build/dev/tests/mr_storage_tests` (sources in
+**Directories** (`include/mr/storage/store.h`): `loadCollection`, `saveCollection`, `createCollection`,
+`removeItemFiles`, `writeFileAtomically`. Files that fail to parse are skipped on load and never
+overwritten or deleted on save; files the model does not know are never deleted by a save.
+
+**Test:** `ctest --preset dev -R 'Format|Store'` or `build/dev/tests/mr_storage_tests` (sources in
 `tests/storage`). Tests touch only temp directories.
