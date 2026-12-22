@@ -1,0 +1,88 @@
+#pragma once
+
+#include "mr/core/environment.h"
+#include "mr/core/model.h"
+#include "mr/scripting/script.h"
+
+#include <string>
+#include <vector>
+
+namespace mr::scripting {
+
+/// What pre-request scripts start from.
+struct PreRequestInput {
+    /// The request as typed (`{{placeholders}}` unresolved).
+    core::Request request;
+    /// Effective values of every scope; `scopes.local` starts empty.
+    core::ScopeValues scopes;
+    /// Stored values only (no current values; secrets absent): what `unset` falls back to.
+    core::ScopeValues stored;
+    /// True when an environment is active; `env.set` throws otherwise.
+    bool hasEnvironment = false;
+};
+
+/// What pre-request scripts produced.
+struct PreRequestOutput {
+    /// The request after every script that ran.
+    core::Request request;
+    /// The scopes after every edit (feed `core::toScopes`).
+    core::ScopeValues scopes;
+    /// Current-value edits in the order the scripts made them (also from a failing script, up to
+    /// its error).
+    std::vector<core::VariableEdit> edits;
+    /// Console lines of all scripts and the first error, if any.
+    ScriptRun run;
+};
+
+/// Runs @p scripts in order on the same request and scopes (`req`, `env`, `collection`, `globals`
+/// and `vars` are available; `res` is not). Stops at the first error: later scripts do not run.
+/// Same thread-stack requirement as `runScript`.
+PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequestInput input,
+                               const ScriptLimits& limits, const CancelCheck& cancelled);
+
+/// What test scripts start from.
+struct TestsInput {
+    /// The request that was sent (read-only for scripts).
+    core::Request sentRequest;
+    /// The response (`res`).
+    core::Response response;
+    /// Effective values of every scope; `scopes.local` carries the pre-request `vars`.
+    core::ScopeValues scopes;
+    /// Stored values only (no current values; secrets absent): what `unset` falls back to.
+    core::ScopeValues stored;
+    /// True when an environment is active; `env.set` throws otherwise.
+    bool hasEnvironment = false;
+};
+
+/// The result of one `test(name, fn)`.
+struct TestResult {
+    /// The test name.
+    std::string name;
+    /// True when the test function returned without throwing.
+    bool passed = false;
+    /// The failure message; empty when passed.
+    std::string message;
+    /// Which script defined the test.
+    std::string origin;
+};
+
+/// What test scripts produced.
+struct TestsOutput {
+    /// One entry per test, plus a failed `Script error` entry for each script that threw.
+    std::vector<TestResult> results;
+    /// Current-value edits in order.
+    std::vector<core::VariableEdit> edits;
+    /// The scopes after every edit.
+    core::ScopeValues scopes;
+    /// Console lines of all scripts.
+    std::vector<ConsoleLine> console;
+    /// Script-level errors (each also appears in `results`).
+    std::vector<ScriptError> errors;
+};
+
+/// Runs @p scripts in order on the response; every script runs even when an earlier one failed.
+/// `req` is read-only. Same thread-stack requirement as `runScript`.
+TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
+                     const ScriptLimits& limits, const CancelCheck& cancelled);
+
+} // namespace mr::scripting

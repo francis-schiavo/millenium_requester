@@ -9,7 +9,7 @@ add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp co
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests DISCOVERY_TIMEOUT 60)
 
-add_executable(mr_scripting_tests scripting/script_test.cpp)
+add_executable(mr_scripting_tests scripting/script_test.cpp scripting/api_test.cpp)
 target_link_libraries(mr_scripting_tests PRIVATE mr_scripting GTest::gtest_main)
 target_include_directories(mr_scripting_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/scripting/src)
 gtest_discover_tests(mr_scripting_tests DISCOVERY_TIMEOUT 60)

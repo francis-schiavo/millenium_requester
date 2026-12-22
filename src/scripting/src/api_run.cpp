@@ -1,0 +1,216 @@
+#include "api_internal.h"
+#include "mr/scripting/api.h"
+#include "script_detail.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <quickjs.h>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace mr::scripting {
+namespace detail {
+namespace {
+
+thread_local ApiState* currentState = nullptr;
+
+constexpr std::string_view kReplacement = "\xEF\xBF\xBD";
+
+/// Length of the valid UTF-8 sequence at the start of @p s, 0 when it is invalid.
+std::size_t validSequence(std::string_view s) {
+    const auto c = static_cast<unsigned char>(s[0]);
+    std::size_t extra = 0;
+    std::uint32_t cp = 0;
+    std::uint32_t min = 0;
+    if (c < 0x80U) {
+        return 1;
+    }
+    if (c >= 0xC2U && c <= 0xDFU) {
+        extra = 1;
+        cp = c & 0x1FU;
+        min = 0x80;
+    } else if (c >= 0xE0U && c <= 0xEFU) {
+        extra = 2;
+        cp = c & 0x0FU;
+        min = 0x800;
+    } else if (c >= 0xF0U && c <= 0xF4U) {
+        extra = 3;
+        cp = c & 0x07U;
+        min = 0x10000;
+    } else {
+        return 0;
+    }
+    if (extra >= s.size()) {
+        return 0;
+    }
+    for (std::size_t k = 1; k <= extra; ++k) {
+        const auto cc = static_cast<unsigned char>(s[k]);
+        if ((cc & 0xC0U) != 0x80U) {
+            return 0;
+        }
+        cp = (cp << 6U) | (cc & 0x3FU);
+    }
+    if (cp < min || cp > 0x10FFFFU || (cp >= 0xD800U && cp <= 0xDFFFU)) {
+        return 0;
+    }
+    return extra + 1;
+}
+
+/// Runs the glue (@p glue is a function body over `h` and `inTests`) on the fresh context.
+void runGlue(JSContext* ctx, const std::string& glue, JSValueConst host, bool inTests) {
+    const std::string source = "(function (h, inTests) {'use strict';" + glue + "})";
+    JSValue fn = JS_Eval(ctx, source.data(), source.size(), "<api>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(fn)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    std::array<JSValue, 2> args = {JS_DupValue(ctx, host), JS_NewBool(ctx, inTests)};
+    JSValue result = JS_Call(ctx, fn, JS_UNDEFINED, 2, args.data());
+    if (JS_IsException(result)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, result);
+    JS_FreeValue(ctx, args.at(0));
+    JS_FreeValue(ctx, args.at(1));
+    JS_FreeValue(ctx, fn);
+}
+
+void install(JSContext* ctx, bool inTests) {
+    JSValue host = JS_NewObject(ctx);
+    addReqResHost(ctx, host);
+    addVarsHost(ctx, host);
+    runGlue(ctx, kReqResGlue, host, inTests);
+    runGlue(ctx, kVarsGlue, host, inTests);
+    JS_FreeValue(ctx, host);
+}
+
+/// Runs one script with @p state as the API state.
+ScriptRun runOne(const ScriptSource& script, ApiState& state, const ScriptLimits& limits,
+                 const CancelCheck& cancelled, bool inTests) {
+    const ApiScope scope(state);
+    return runScript(script, limits, cancelled,
+                     [inTests](JSContext* ctx) { install(ctx, inTests); });
+}
+
+void prepareScopes(ApiState& state, core::ScopeValues scopes, const core::ScopeValues* stored,
+                   bool hasEnvironment) {
+    state.scopes = std::move(scopes);
+    state.stored = stored;
+    state.hasEnvironment = hasEnvironment;
+    if (hasEnvironment && !state.scopes.environment) {
+        state.scopes.environment.emplace();
+    } else if (!hasEnvironment) {
+        state.scopes.environment.reset();
+    }
+}
+
+} // namespace
+
+ApiState& apiState() { return *currentState; }
+
+ApiScope::ApiScope(ApiState& state) { currentState = &state; }
+ApiScope::~ApiScope() { currentState = nullptr; }
+
+JSValue newString(JSContext* ctx, std::string_view text) {
+    std::string fixed;
+    bool changed = false;
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t n = validSequence(text.substr(i));
+        if (n == 0) {
+            if (!changed) {
+                fixed.assign(text.substr(0, i));
+                changed = true;
+            }
+            fixed += kReplacement;
+            ++i;
+            continue;
+        }
+        if (changed) {
+            fixed.append(text.substr(i, n));
+        }
+        i += n;
+    }
+    return changed ? JS_NewStringLen(ctx, fixed.data(), fixed.size())
+                   : JS_NewStringLen(ctx, text.data(), text.size());
+}
+
+bool argString(JSContext* ctx, JSValueConst v, std::string& out) {
+    std::size_t len = 0;
+    const char* chars = JS_ToCStringLen(ctx, &len, v);
+    if (chars == nullptr) {
+        return false;
+    }
+    out.assign(chars, len);
+    JS_FreeCString(ctx, chars);
+    return true;
+}
+
+bool iequals(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        auto x = static_cast<unsigned char>(a[i]);
+        auto y = static_cast<unsigned char>(b[i]);
+        x = (x >= 'A' && x <= 'Z') ? static_cast<unsigned char>(x + 32) : x;
+        y = (y >= 'A' && y <= 'Z') ? static_cast<unsigned char>(y + 32) : y;
+        if (x != y) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace detail
+
+PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequestInput input,
+                               const ScriptLimits& limits, const CancelCheck& cancelled) {
+    detail::ApiState state;
+    state.request = std::move(input.request);
+    state.memoryBytes = limits.memoryBytes;
+    detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
+    PreRequestOutput out;
+    for (const auto& script : scripts) {
+        ScriptRun run = detail::runOne(script, state, limits, cancelled, false);
+        for (auto& line : run.console) {
+            out.run.console.push_back(std::move(line));
+        }
+        if (run.error) {
+            out.run.error = std::move(run.error);
+            break;
+        }
+    }
+    out.request = std::move(state.request);
+    out.scopes = std::move(state.scopes);
+    out.edits = std::move(state.edits);
+    return out;
+}
+
+TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
+                     const ScriptLimits& limits, const CancelCheck& cancelled) {
+    detail::ApiState state;
+    state.request = std::move(input.sentRequest);
+    state.response = &input.response;
+    state.memoryBytes = limits.memoryBytes;
+    detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
+    TestsOutput out;
+    for (const auto& script : scripts) {
+        ScriptRun run = detail::runOne(script, state, limits, cancelled, true);
+        for (auto& line : run.console) {
+            out.console.push_back(std::move(line));
+        }
+        if (run.error) {
+            out.results.push_back({"Script error", false, run.error->message, script.origin});
+            out.errors.push_back(std::move(*run.error));
+        }
+    }
+    out.edits = std::move(state.edits);
+    out.scopes = std::move(state.scopes);
+    return out;
+}
+
+} // namespace mr::scripting

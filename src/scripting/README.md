@@ -14,4 +14,6 @@ project dependency.
 `LogLevel`, `CancelCheck`. No QuickJS type appears in a public header. Callers must run `runScript`
 on a thread with at least 4 MiB of stack.
 
+**API** (`include/mr/scripting/api.h`): `runPreRequest` and `runTests` install `req`, `res` (tests only), `env`, `collection`, `globals` and `vars` over `detail::runScript`; the JS side is a small glue function over hidden host functions (`src/api_*.cpp`). Inputs carry a `stored` snapshot so `unset` can fall back to stored values.
+
 **Test:** `build/dev/tests/mr_scripting_tests` (sources in `tests/scripting`).
