@@ -366,3 +366,24 @@ TEST(HttpClient, HttpVersionIsReported) {
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->httpVersion, "HTTP/1.1");
 }
+
+TEST(HttpClient, ExplicitHttp2WithoutSupportIsReported) {
+    if (mr::http::http2Available()) {
+        GTEST_SKIP() << "this libcurl build supports HTTP/2";
+    }
+    TestServer s;
+    addHello(s);
+    SendOptions o;
+    o.httpVersion = mr::http::HttpVersion::Http2;
+    const auto result = mr::http::send(get(s.url("/hello")), o, CancelToken{});
+    EXPECT_EQ(result.error, ErrorKind::Other);
+    EXPECT_EQ(result.message, "HTTP/2 is not available in this build of libcurl");
+}
+
+TEST(HttpClient, AutoVersionWorksWithoutHttp2Support) {
+    TestServer s;
+    addHello(s);
+    const auto result = mr::http::send(get(s.url("/hello")), {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->httpVersion, "HTTP/1.1");
+}

@@ -295,6 +295,15 @@ CURLcode perform(CURL* easy, const CancelToken& cancel) {
 
 } // namespace
 
+bool http2Available() {
+#ifdef MR_TEST_FORCE_NO_HTTP2
+    return false;
+#else
+    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+    return info != nullptr && (info->features & CURL_VERSION_HTTP2) != 0;
+#endif
+}
+
 SendResult send(const core::Request& request, const SendOptions& options,
                 const CancelToken& cancel) {
     initCurlOnce();
@@ -337,9 +346,17 @@ SendResult send(const core::Request& request, const SendOptions& options,
 #endif
     o.set(CURLOPT_MAXREDIRS, static_cast<long>(options.maxRedirects));
     o.set(CURLOPT_TIMEOUT_MS, static_cast<long>(options.timeout.count()));
+    if (options.httpVersion == HttpVersion::Http2 && !http2Available()) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::Other,
+                .message = "HTTP/2 is not available in this build of libcurl"};
+    }
     switch (options.httpVersion) {
     case HttpVersion::Auto:
-        o.set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+        // Builds of libcurl without HTTP/2 keep their default (HTTP/1.1) instead of failing.
+        if (http2Available()) {
+            o.set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+        }
         break;
     case HttpVersion::Http1_1:
         o.set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));

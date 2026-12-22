@@ -74,6 +74,10 @@ class CancelToken {
     std::atomic<bool> cancelled_{false};
 };
 
+/// Whether the linked libcurl was built with HTTP/2. Without it `HttpVersion::Auto` uses
+/// HTTP/1.1 and `HttpVersion::Http2` fails with `ErrorKind::Other`.
+bool http2Available();
+
 /// Sends `request` and blocks until it completes, fails or is cancelled.
 ///
 /// A URL without a scheme gets `http://` prepended. Disabled headers are not sent.

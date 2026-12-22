@@ -48,7 +48,7 @@ jobs:
           cache: true
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Install curl
-        run: vcpkg install curl[ssl]:x64-windows
+        run: vcpkg install curl[ssl,http2]:x64-windows
       - name: Configure
         run: >
           cmake --preset ci
