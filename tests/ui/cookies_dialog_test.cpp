@@ -344,3 +344,13 @@ TEST_F(Cookies, ClearOnAnUnreadableJarSaysWhyNothingWasSaved) {
     ASSERT_EQ(problems.size(), 1);
     EXPECT_TRUE(problems[0].contains("left alone")) << problems[0].toStdString();
 }
+
+TEST_F(Cookies, CookieDeletedDuringASendStaysDeleted) {
+    makeWindow();
+    jars->merge("", "", {}, {cookie("a", "1"), cookie("b", "2")});
+    const auto sent = jars->jarFor("", "");
+    jars->removeAt("", "", 0); // the user deletes `a` in the dialog while the send is in flight
+    jars->merge("", "", sent, sent); // the response echoes the jar it was sent
+    ASSERT_EQ(jars->jarFor("", "").size(), 1U);
+    EXPECT_EQ(jars->jarFor("", "")[0].name, "b");
+}
