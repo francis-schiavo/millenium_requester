@@ -83,6 +83,19 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
                    session->activeEnvironment(), globals_);
         return context;
     });
+    tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {
+        static const core::Collection kNoCollection;
+        static const core::LocalState kNoLocal;
+        static const core::Globals kNoGlobals;
+        const CollectionSession* session = sessionOf(editor);
+        const core::Globals& g = globals_ != nullptr ? *globals_ : kNoGlobals;
+        if (session == nullptr) {
+            return core::describeVariable(name, kNoCollection, nullptr, kNoLocal, g);
+        }
+        const std::optional<std::string>& active = session->activeEnvironment();
+        return core::describeVariable(name, session->collection(), active ? &*active : nullptr,
+                                      session->localState(), g);
+    });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
@@ -103,6 +116,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
 
 CollectionWiring::~CollectionWiring() {
     tabs_->setSendContextProvider({});
+    tabs_->setVariableDescriber({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
     for (const auto& session : sessions_) {
@@ -190,6 +204,7 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
                 state.setActiveEnvironment(keys_.value(session), now);
             }
         }
+        tabs_->refreshVariables();
         emit environmentsChanged();
     });
     tree_->addSession(session);

@@ -16,6 +16,8 @@ add_library(mr_ui STATIC
     src/params_tab.h
     src/body_tab.cpp
     src/body_tab.h
+    src/variable_highlight.cpp
+    src/variable_highlight.h
     src/auth_tab.cpp
     src/auth_editor.h
     src/options_tab.cpp

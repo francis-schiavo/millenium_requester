@@ -9,6 +9,7 @@
 #include "options_editor.h"
 #include "params_tab.h"
 #include "send_prepare.h"
+#include "variable_highlight.h"
 
 #include <QButtonGroup>
 #include <QClipboard>
@@ -55,6 +56,11 @@ QWidget* RequestEditor::buildRequestPane() {
     row->addWidget(urlEdit_, 1);
     row->addWidget(sendButton_);
     layout->addLayout(row);
+    const VariableLookup lookup = [this](std::string_view name) {
+        return describer_ ? describer_(name) : std::optional<core::VariableSource>();
+    };
+    urlVariables_ = new UrlVariableHighlighter(urlEdit_, lookup);
+    urlVariables_->setObjectName("urlVariables");
     connect(urlEdit_, &QLineEdit::returnPressed, this, &RequestEditor::sendOrCancel);
     connect(methodCombo_, &QComboBox::currentTextChanged, this, [this] { markEdited(); });
     connect(urlEdit_, &QLineEdit::textEdited, this, &RequestEditor::onUrlEdited);
@@ -81,6 +87,7 @@ QWidget* RequestEditor::buildRequestPane() {
     requestTabs_ = tabs;
     headersTable_->setWarnNamelessRows(true);
 
+    bodyTab_->setVariableLookup(lookup);
     connect(paramsTable_, &FieldTable::changed, this, &RequestEditor::onParamsEdited);
     connect(headersTable_, &FieldTable::changed, this, [this] {
         updateHeadersTitle();
@@ -197,6 +204,17 @@ void RequestEditor::setIdentity(const std::string& slug, const std::string& name
 void RequestEditor::setInheritedSettings(const InheritedSettings& inherited) {
     authEditor_->setInherited(inherited);
     optionsEditor_->setInherited(inherited);
+}
+
+void RequestEditor::setVariableDescriber(
+    std::function<std::optional<core::VariableSource>(std::string_view)> describer) {
+    describer_ = std::move(describer);
+    refreshVariables();
+}
+
+void RequestEditor::refreshVariables() {
+    urlVariables_->refresh();
+    bodyTab_->refreshVariables();
 }
 
 void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {

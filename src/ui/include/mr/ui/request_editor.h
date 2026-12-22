@@ -3,12 +3,15 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "mr/ui/request_controller.h"
 
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 
 class QComboBox;
 class QLabel;
@@ -26,6 +29,7 @@ struct InheritedSettings;
 class OptionsEditor;
 class RequestController;
 class ResponseView;
+class UrlVariableHighlighter;
 
 /// Editor and response viewer for a single request. Hosted by `RequestTabs`.
 class RequestEditor : public QWidget {
@@ -58,6 +62,16 @@ class RequestEditor : public QWidget {
     /// collection folder; without one (scratch tabs) nothing is inherited and the request's own
     /// auth and options are used.
     void setSendContextProvider(std::function<SendContext()> provider);
+
+    /// Sets the function that says what a `{{name}}` resolves to (scope, value, secret); without
+    /// one every placeholder counts as undefined. Recolours the placeholders; does not emit
+    /// `edited`.
+    void setVariableDescriber(
+        std::function<std::optional<core::VariableSource>(std::string_view)> describer);
+
+    /// Recolours the placeholders of the URL and the body now (the environment, the globals or the
+    /// variables changed). Does not emit `edited`.
+    void refreshVariables();
 
     /// Sends the request, or cancels it when one is in flight.
     void sendOrCancel();
@@ -102,6 +116,8 @@ class RequestEditor : public QWidget {
     QString status_ = "Ready";
     RequestController* controller_;
     std::function<SendContext()> sendContext_;
+    std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
+    UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;
     QLineEdit* urlEdit_ = nullptr;
     QPushButton* sendButton_ = nullptr;

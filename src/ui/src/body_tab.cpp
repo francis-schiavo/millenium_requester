@@ -221,6 +221,17 @@ void BodyTab::onBodyTextChanged() {
     }
 }
 
+void BodyTab::setVariableLookup(VariableLookup lookup) {
+    delete variables_;
+    variables_ = new BodyVariableHighlighter(editor_, std::move(lookup));
+}
+
+void BodyTab::refreshVariables() {
+    if (variables_ != nullptr) {
+        variables_->refresh();
+    }
+}
+
 void BodyTab::setBody(const core::Body& body) {
     stored_ = body;
     kinds_->button(static_cast<int>(body.kind))->setChecked(true);

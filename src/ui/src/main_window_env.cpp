@@ -62,8 +62,10 @@ void MainWindow::openGlobalsDialog() {
     auto* dialog = new GlobalsDialog(globals_, paths_.configDir / "globals.yaml", this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     // The wiring reads `globals_` at send time, so the next Send already uses the saved values.
-    connect(dialog, &GlobalsDialog::saved, this,
-            [this](core::Globals saved) { globals_ = std::move(saved); });
+    connect(dialog, &GlobalsDialog::saved, this, [this](core::Globals saved) {
+        globals_ = std::move(saved);
+        tabs_->refreshVariables();
+    });
     dialog->open();
 }
 
