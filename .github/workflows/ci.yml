@@ -25,7 +25,7 @@ jobs:
             libgl1-mesa-dev
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake --preset ci -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        run: cmake --preset ci
       - name: Build
         run: cmake --build --preset ci
       - name: Test

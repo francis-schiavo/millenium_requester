@@ -31,22 +31,53 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(nlohmann_json googletest httplib)
 
 if(MR_FETCH_KSYNTAXHIGHLIGHTING)
+    # KSyntaxHighlighting calls find_package(ECM NO_MODULE), which needs an installed
+    # ECMConfig.cmake. FetchContent only populates the sources; configure and install ECM into a
+    # build-tree prefix at configure time and point ECM_DIR at it.
     FetchContent_Declare(extra_cmake_modules
         GIT_REPOSITORY https://github.com/KDE/extra-cmake-modules.git
         GIT_TAG v6.13.0
-        GIT_SHALLOW ON)
+        GIT_SHALLOW ON
+        SOURCE_SUBDIR mr_no_add_subdirectory)
     FetchContent_Declare(syntax_highlighting
         GIT_REPOSITORY https://github.com/KDE/syntax-highlighting.git
         GIT_TAG v6.13.0
-        GIT_SHALLOW ON)
+        GIT_SHALLOW ON
+        # Skip its translations: building them needs Qt LinguistTools (lrelease), which we do not
+        # otherwise require.
+        PATCH_COMMAND ${CMAKE_COMMAND} -E remove_directory poqm)
+    FetchContent_MakeAvailable(extra_cmake_modules)
+
+    set(_mr_ecm_prefix "${CMAKE_BINARY_DIR}/ecm-install")
+    if(NOT EXISTS "${_mr_ecm_prefix}/share/ECM/cmake/ECMConfig.cmake")
+        execute_process(
+            COMMAND ${CMAKE_COMMAND} -S "${extra_cmake_modules_SOURCE_DIR}"
+                    -B "${CMAKE_BINARY_DIR}/ecm-build" -G "${CMAKE_GENERATOR}"
+                    "-DCMAKE_INSTALL_PREFIX=${_mr_ecm_prefix}"
+                    -DBUILD_TESTING=OFF -DBUILD_HTML_DOCS=OFF -DBUILD_MAN_DOCS=OFF
+                    -DBUILD_QTHELP_DOCS=OFF
+            RESULT_VARIABLE _mr_ecm_rc)
+        if(_mr_ecm_rc EQUAL 0)
+            execute_process(
+                COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}/ecm-build"
+                RESULT_VARIABLE _mr_ecm_rc)
+        endif()
+        if(NOT _mr_ecm_rc EQUAL 0)
+            message(FATAL_ERROR "Failed to configure/install extra-cmake-modules")
+        endif()
+    endif()
+    set(ECM_DIR "${_mr_ecm_prefix}/share/ECM/cmake" CACHE PATH "" FORCE)
+
+    # Scope the options to the KSyntaxHighlighting build.
+    set(_mr_saved_shared "${BUILD_SHARED_LIBS}")
+    set(BUILD_SHARED_LIBS OFF)
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(BUILD_QCH OFF CACHE BOOL "" FORCE)
-    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(KSYNTAXHIGHLIGHTING_USE_GUI ON CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(extra_cmake_modules)
-    list(APPEND CMAKE_MODULE_PATH "${extra_cmake_modules_SOURCE_DIR}/modules"
-         "${extra_cmake_modules_SOURCE_DIR}/find-modules")
     FetchContent_MakeAvailable(syntax_highlighting)
+    set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
+    if(NOT TARGET KF6::SyntaxHighlighting)
+        add_library(KF6::SyntaxHighlighting ALIAS KF6SyntaxHighlighting)
+    endif()
 else()
     find_package(KF6SyntaxHighlighting 6.0 REQUIRED)
 endif()

@@ -16,7 +16,7 @@
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_COMPILE_WARNING_AS_ERROR": "ON"
+        "MR_WARNINGS_AS_ERRORS": "ON"
       }
     }
   ],

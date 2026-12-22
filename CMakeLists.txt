@@ -13,7 +13,19 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     enable_testing()
 endif()
 
+option(MR_WARNINGS_AS_ERRORS "Treat warnings in project targets as errors" OFF)
+
 include(cmake/Dependencies.cmake)
+
+# Warning policy for our own targets only (never for fetched third-party code).
+function(mr_target_defaults target)
+    if(NOT MSVC)
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+    if(MR_WARNINGS_AS_ERRORS)
+        set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+    endif()
+endfunction()
 
 add_subdirectory(src/core)
 add_subdirectory(src/http)

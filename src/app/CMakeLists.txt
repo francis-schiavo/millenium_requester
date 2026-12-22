@@ -1,3 +1,4 @@
 add_executable(millenium_requester main.cpp)
 target_link_libraries(millenium_requester PRIVATE mr_ui)
 set_target_properties(millenium_requester PROPERTIES WIN32_EXECUTABLE ON)
+mr_target_defaults(millenium_requester)
