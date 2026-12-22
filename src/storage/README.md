@@ -13,8 +13,9 @@ and yaml-cpp (static, fetched by `cmake/Dependencies.cmake`).
 deterministic; parse errors come back as a one-line message, never an exception.
 
 **Directories** (`include/mr/storage/store.h`): `loadCollection`, `saveCollection`, `createCollection`,
-`removeItemFiles`, `writeFileAtomically`. Files that fail to parse are skipped on load and never
-overwritten or deleted on save; files the model does not know are never deleted by a save.
+`removeItemFiles`, `writeFileAtomically`. Files that fail to parse or read are skipped on load and never
+overwritten or deleted on save (reported in `SaveResult::skipped`, `ok == false`); files the model
+does not know are never deleted by a save; folder deletion removes only known files.
 
 **Test:** `ctest --preset dev -R 'Format|Store'` or `build/dev/tests/mr_storage_tests` (sources in
 `tests/storage`). Tests touch only temp directories.

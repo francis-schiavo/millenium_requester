@@ -17,11 +17,16 @@ bool isReserved(std::string_view s) {
            s[3] <= '9';
 }
 
+bool sameIgnoringCase(const std::string& a, const std::string& b) {
+    return std::ranges::equal(
+        a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+}
+
 bool slugTaken(const Folder& parent, const std::string& slug, const std::string* ignore) {
     if (ignore != nullptr && slug == *ignore) {
         return false;
     }
-    const auto same = [&](const auto& item) { return item.slug == slug; };
+    const auto same = [&](const auto& item) { return sameIgnoringCase(item.slug, slug); };
     return std::ranges::any_of(parent.folders, same) || std::ranges::any_of(parent.requests, same);
 }
 

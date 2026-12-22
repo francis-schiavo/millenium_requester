@@ -42,6 +42,12 @@ TEST(Collection, UniqueSlugAppendsCounter) {
     EXPECT_EQ(uniqueSlug(f, "Other"), "other-2");
 }
 
+TEST(Collection, UniqueSlugIgnoresCase) {
+    Folder f;
+    f.requests = {req("Health", "Health")};
+    EXPECT_EQ(uniqueSlug(f, "health"), "health-2");
+}
+
 TEST(Collection, DisplayOrderFollowsOrderThenNames) {
     Folder f;
     f.folders = {folder("a", "a")};

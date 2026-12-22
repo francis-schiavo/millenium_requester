@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -5,6 +6,9 @@
 #include <mr/storage/store.h>
 #include <random>
 #include <sstream>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace mr;
@@ -63,6 +67,14 @@ class Store : public ::testing::Test {
         std::error_code ec;
         fs::remove_all(dir, ec);
     }
+    /// Creates the collection (if `dir` has no collection.yaml yet) and saves `c` into it.
+    storage::SaveResult save(const core::Collection& c) {
+        if (!fs::exists(dir / "collection.yaml")) {
+            const auto made = storage::createCollection(dir, "x");
+            EXPECT_TRUE(made.ok) << made.error;
+        }
+        return storage::saveCollection(dir, c);
+    }
     fs::path dir;
 };
 
@@ -89,7 +101,7 @@ TEST_F(Store, CreateRefusesNonEmptyFolder) {
 
 TEST_F(Store, SaveThenLoadRoundTripsTree) {
     const auto model = sampleCollection();
-    const auto saved = storage::saveCollection(dir, model);
+    const auto saved = save(model);
     ASSERT_TRUE(saved.ok) << saved.error;
     const auto loaded = storage::loadCollection(dir);
     ASSERT_TRUE(loaded.collection) << loaded.error;
@@ -101,31 +113,31 @@ TEST_F(Store, SaveThenLoadRoundTripsTree) {
 
 TEST_F(Store, SaveWritesOnlyChangedFiles) {
     auto model = sampleCollection();
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    ASSERT_TRUE(save(model).ok);
     const auto before = fs::last_write_time(dir / "health.request.yaml");
-    const auto second = storage::saveCollection(dir, model);
+    const auto second = save(model);
     EXPECT_TRUE(second.ok);
     EXPECT_TRUE(second.written.empty());
     EXPECT_EQ(fs::last_write_time(dir / "health.request.yaml"), before);
 
     model.root.folders[0].requests[1].request.url = "https://changed";
-    const auto third = storage::saveCollection(dir, model);
+    const auto third = save(model);
     ASSERT_EQ(third.written.size(), 1u);
     EXPECT_EQ(third.written[0], fs::path("pets/list-pets.request.yaml"));
 }
 
 TEST_F(Store, EmptyScriptRemovesScriptFile) {
     auto model = sampleCollection();
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    ASSERT_TRUE(save(model).ok);
     ASSERT_TRUE(fs::exists(dir / "pets" / "create-pet.pre.js"));
     model.root.folders[0].requests[0].preRequestScript.clear();
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    ASSERT_TRUE(save(model).ok);
     EXPECT_FALSE(fs::exists(dir / "pets" / "create-pet.pre.js"));
     EXPECT_TRUE(fs::exists(dir / "pets" / "list-pets.test.js"));
 }
 
 TEST_F(Store, LoadSkipsMalformedRequestAndWarns) {
-    ASSERT_TRUE(storage::saveCollection(dir, sampleCollection()).ok);
+    ASSERT_TRUE(save(sampleCollection()).ok);
     spit(dir / "pets" / "bad.request.yaml", "name: [oops\n");
     const auto loaded = storage::loadCollection(dir);
     ASSERT_TRUE(loaded.collection) << loaded.error;
@@ -141,23 +153,28 @@ TEST_F(Store, LoadSkipsMalformedRequestAndWarns) {
 }
 
 TEST_F(Store, SaveNeverTouchesUnreadableFile) {
-    ASSERT_TRUE(storage::saveCollection(dir, sampleCollection()).ok);
+    ASSERT_TRUE(save(sampleCollection()).ok);
     const auto bad = dir / "pets" / "bad.request.yaml";
     spit(bad, "name: [oops\n");
     const auto before = fs::last_write_time(bad);
     auto loaded = storage::loadCollection(dir);
     ASSERT_TRUE(loaded.collection);
+    const auto clean = save(*loaded.collection);
+    EXPECT_TRUE(clean.ok) << clean.error;
+    EXPECT_TRUE(clean.skipped.empty());
     // The model gets a request with the same slug (e.g. user created one meanwhile).
     loaded.collection->root.folders[0].requests.push_back(makeRequest("bad", "Bad"));
-    const auto r = storage::saveCollection(dir, *loaded.collection);
-    EXPECT_TRUE(r.ok) << r.error;
+    const auto r = save(*loaded.collection);
+    EXPECT_FALSE(r.ok);
+    ASSERT_EQ(r.skipped.size(), 1u);
+    EXPECT_EQ(r.skipped[0], fs::path("pets/bad.request.yaml"));
     EXPECT_EQ(slurp(bad), "name: [oops\n");
     EXPECT_EQ(fs::last_write_time(bad), before);
 }
 
 TEST_F(Store, MalformedFolderYamlSkipsWholeFolderOnLoadAndSave) {
     auto model = sampleCollection();
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    ASSERT_TRUE(save(model).ok);
     spit(dir / "pets" / "folder.yaml", "name: [oops\n");
     const auto loaded = storage::loadCollection(dir);
     ASSERT_TRUE(loaded.collection);
@@ -165,7 +182,10 @@ TEST_F(Store, MalformedFolderYamlSkipsWholeFolderOnLoadAndSave) {
     ASSERT_EQ(loaded.unreadable.size(), 1u);
     EXPECT_EQ(loaded.unreadable[0], fs::path("pets/folder.yaml"));
     model.root.folders[0].requests[0].request.url = "https://changed";
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    const auto r = save(model);
+    EXPECT_FALSE(r.ok);
+    ASSERT_EQ(r.skipped.size(), 1u);
+    EXPECT_EQ(r.skipped[0], fs::path("pets/folder.yaml"));
     EXPECT_EQ(slurp(dir / "pets" / "folder.yaml"), "name: [oops\n");
     EXPECT_EQ(core::findRequest(*storage::loadCollection(dir).collection, {"health"})->slug,
               "health");
@@ -175,12 +195,12 @@ TEST_F(Store, MalformedFolderYamlSkipsWholeFolderOnLoadAndSave) {
 
 TEST_F(Store, SaveNeverDeletesUnknownFiles) {
     auto model = sampleCollection();
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    ASSERT_TRUE(save(model).ok);
     spit(dir / "notes.txt", "keep me");
     spit(dir / "stray" / "a.txt", "keep me too");
     model.root.requests.clear();
     model.root.order = {"pets"};
-    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    ASSERT_TRUE(save(model).ok);
     EXPECT_EQ(slurp(dir / "notes.txt"), "keep me");
     EXPECT_EQ(slurp(dir / "stray" / "a.txt"), "keep me too");
     EXPECT_TRUE(fs::exists(dir / "health.request.yaml"));
@@ -205,7 +225,7 @@ TEST_F(Store, NotACollectionError) {
 }
 
 TEST_F(Store, RemoveItemFilesDeletesRequestAndScripts) {
-    ASSERT_TRUE(storage::saveCollection(dir, sampleCollection()).ok);
+    ASSERT_TRUE(save(sampleCollection()).ok);
     spit(dir / "pets" / "create-pet.test.js", "x");
     const auto r = storage::removeItemFiles(dir, {"pets", "create-pet"}, false);
     EXPECT_TRUE(r.ok) << r.error;
@@ -216,7 +236,7 @@ TEST_F(Store, RemoveItemFilesDeletesRequestAndScripts) {
 }
 
 TEST_F(Store, RemoveFolderDeletesDirectoryWithFolderYaml) {
-    ASSERT_TRUE(storage::saveCollection(dir, sampleCollection()).ok);
+    ASSERT_TRUE(save(sampleCollection()).ok);
     EXPECT_TRUE(storage::removeItemFiles(dir, {"pets"}, true).ok);
     EXPECT_FALSE(fs::exists(dir / "pets"));
 }
@@ -233,7 +253,7 @@ TEST_F(Store, WritesAtomicallyLeavingNoTempFiles) {
     auto model = sampleCollection();
     for (int i = 0; i < 20; ++i) {
         model.root.folders[0].requests[0].request.url = "https://example.com/" + std::to_string(i);
-        ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+        ASSERT_TRUE(save(model).ok);
     }
     for (const auto& e : fs::recursive_directory_iterator(dir)) {
         EXPECT_EQ(e.path().filename().string().find(".tmp-"), std::string::npos) << e.path();
@@ -241,6 +261,146 @@ TEST_F(Store, WritesAtomicallyLeavingNoTempFiles) {
     std::string error;
     EXPECT_FALSE(storage::writeFileAtomically(dir / "no-such-dir" / "f", "x", error));
     EXPECT_FALSE(error.empty());
+}
+
+TEST_F(Store, NewItemCollidingWithUnreadableFileIsReported) {
+    ASSERT_TRUE(storage::createCollection(dir, "C").ok);
+    spit(dir / "bad.request.yaml", "name: [oops\n");
+    core::Collection c;
+    c.name = "C";
+    c.root.requests.push_back(makeRequest("bad", "Bad"));
+    c.root.requests.push_back(makeRequest("good", "Good"));
+    const auto r = storage::saveCollection(dir, c);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, "Not saved: bad.request.yaml could not be read on disk");
+    ASSERT_EQ(r.skipped.size(), 1u);
+    EXPECT_EQ(r.skipped[0], fs::path("bad.request.yaml"));
+    EXPECT_EQ(slurp(dir / "bad.request.yaml"), "name: [oops\n");
+    EXPECT_TRUE(fs::exists(dir / "good.request.yaml"));
+}
+
+TEST_F(Store, UnreadableScriptIsNeverDeleted) {
+#ifdef _WIN32
+    GTEST_SKIP() << "permissions";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root ignores file permissions";
+    }
+    auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const auto script = dir / "pets" / "create-pet.pre.js";
+    fs::permissions(script, fs::perms::none);
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    EXPECT_EQ(core::findRequest(*loaded.collection, {"pets", "create-pet"}), nullptr);
+    ASSERT_EQ(loaded.warnings.size(), 1u);
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: could not read "
+                                  "pets/create-pet.pre.js");
+    ASSERT_EQ(loaded.unreadable.size(), 1u);
+    EXPECT_EQ(loaded.unreadable[0], fs::path("pets/create-pet.request.yaml"));
+
+    model.root.folders[0].requests[0].preRequestScript.clear();
+    const auto r = save(model);
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(fs::exists(script));
+    ASSERT_FALSE(r.skipped.empty());
+    fs::permissions(script, fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_EQ(slurp(script), "console.log('pre');\r\nline2");
+#endif
+}
+
+TEST_F(Store, NonAsciiNamesAreHandled) {
+    const auto root = dir / fs::path(u8"colección-日本");
+    const auto made = storage::createCollection(root, "Çollection");
+    ASSERT_TRUE(made.ok) << made.error;
+    spit(root / fs::path(u8"notes-日本.txt"), "keep");
+    spit(root / fs::path(u8"日本") / "folder.yaml", "name: Café\n");
+    auto loaded = storage::loadCollection(root);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    ASSERT_EQ(loaded.collection->root.folders.size(), 1u);
+    EXPECT_EQ(loaded.collection->root.folders[0].name, "Café");
+    loaded.collection->root.folders[0].requests.push_back(makeRequest("r", "R"));
+    const auto saved = storage::saveCollection(root, *loaded.collection);
+    EXPECT_TRUE(saved.ok) << saved.error;
+    EXPECT_EQ(slurp(root / fs::path(u8"notes-日本.txt")), "keep");
+    const auto again = storage::loadCollection(root);
+    ASSERT_TRUE(again.collection);
+    EXPECT_EQ(*again.collection, *loaded.collection);
+    EXPECT_TRUE(storage::removeItemFiles(root, {"r"}, false).ok);
+    EXPECT_TRUE(storage::removeItemFiles(root, {"\xE6\x97\xA5\xE6\x9C\xAC"}, true).ok);
+    EXPECT_FALSE(fs::exists(root / fs::path(u8"日本")));
+}
+
+TEST_F(Store, CaseClashIsRefused) {
+    auto model = sampleCollection();
+    model.root.folders[0].requests = {makeRequest("a", "A"), makeRequest("A", "A again")};
+    const auto r = save(model);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error.rfind("Name clash in pets: ", 0), 0u) << r.error;
+    EXPECT_FALSE(fs::exists(dir / "pets" / "a.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "A.request.yaml"));
+}
+
+TEST_F(Store, RemoveFolderKeepsUserFiles) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "pets" / "notes.txt", "n");
+    spit(dir / "pets" / "x.local.yaml", "l");
+    spit(dir / "pets" / "plain" / "a.txt", "p");
+    spit(dir / "pets" / "sub" / "folder.yaml", "name: Sub\n");
+    spit(dir / "pets" / "sub" / "r.request.yaml", "name: R\n");
+    const auto r = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_TRUE(fs::exists(dir / "pets" / "notes.txt"));
+    EXPECT_TRUE(fs::exists(dir / "pets" / "x.local.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "pets" / "plain" / "a.txt"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "folder.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "create-pet.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "sub"));
+    std::vector<fs::path> skipped = r.skipped;
+    std::ranges::sort(skipped);
+    EXPECT_EQ(skipped,
+              (std::vector<fs::path>{"pets/notes.txt", "pets/plain", "pets/x.local.yaml"}));
+}
+
+TEST_F(Store, SaveRefusesMissingCollectionDir) {
+    const auto gone = dir / "gone";
+    const auto r = storage::saveCollection(gone, sampleCollection());
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, "Collection folder " + gone.generic_string() + " is no longer available");
+    EXPECT_FALSE(fs::exists(gone));
+    fs::create_directories(gone);
+    EXPECT_FALSE(storage::saveCollection(gone, sampleCollection()).ok);
+    EXPECT_TRUE(fs::is_empty(gone));
+}
+
+TEST_F(Store, SymlinkedFolderIsIgnored) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "outside" / "folder.yaml", "name: Out\n");
+    std::error_code ec;
+    fs::create_directory_symlink(dir / "outside", dir / "link", ec);
+    ASSERT_FALSE(ec);
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    EXPECT_EQ(core::findFolder(*loaded.collection, {"link"}), nullptr);
+    EXPECT_NE(core::findFolder(*loaded.collection, {"outside"}), nullptr);
+#endif
+}
+
+TEST_F(Store, AtomicWriteKeepsPermissions) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX permissions";
+#else
+    const auto file = dir / "f.txt";
+    spit(file, "old");
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    std::string error;
+    ASSERT_TRUE(storage::writeFileAtomically(file, "new", error)) << error;
+    EXPECT_EQ(slurp(file), "new");
+    EXPECT_EQ(fs::status(file).permissions(), fs::perms::owner_read | fs::perms::owner_write);
+#endif
 }
 
 class StoreTiming : public Store {
@@ -259,7 +419,7 @@ class StoreTiming : public Store {
             }
             c.root.folders.push_back(std::move(folder));
         }
-        ASSERT_TRUE(storage::saveCollection(dir, c).ok);
+        ASSERT_TRUE(save(c).ok);
     }
 };
 

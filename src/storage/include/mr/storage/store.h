@@ -35,6 +35,11 @@ struct SaveResult {
     std::string error;
     /// Files written (created or changed), relative to the directory, `/` separators.
     std::vector<std::filesystem::path> written;
+    /// Files or folders not touched because the file on disk is unreadable (broken YAML, an
+    /// unreadable script, a folder whose `folder.yaml` is broken, a symlinked folder), or, for
+    /// `removeItemFiles` on a folder, files kept because they are not ours to delete. Relative
+    /// to the directory, `/` separators.
+    std::vector<std::filesystem::path> skipped;
 };
 
 /// Writes every file of `c` below `dir` whose content differs from what is on disk (unchanged
@@ -42,22 +47,32 @@ struct SaveResult {
 /// `.pre.js` / `.test.js`. Folder directories are created as needed. Nothing else is ever
 /// deleted: files and folders the model does not know are left alone. A file that exists but
 /// fails to parse with its parse function (hand-edited and broken, or `collection.yaml` of a
-/// newer version) is never overwritten, and neither are its scripts; everything inside a folder
-/// whose `folder.yaml` is unreadable is skipped. A skipped `collection.yaml` makes the whole
-/// save fail with `ok == false`.
+/// newer version) or cannot be read (a script) is never overwritten or deleted, and neither are
+/// the scripts of an unreadable request; everything inside a folder whose `folder.yaml` is
+/// unreadable is skipped. Every such skip is listed in `skipped` and makes the result
+/// `ok == false` ("Not saved: <path> could not be read on disk"); everything else is still
+/// written. A broken or newer `collection.yaml` fails the whole save without writing anything.
+/// Two items of one folder whose file names differ only in ASCII case refuse that folder
+/// ("Name clash in ..."). The directory and its `collection.yaml` must already exist (else
+/// "Collection folder <dir> is no longer available"); this never creates a collection.
 SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c);
 
 /// Creates a new collection named `name` in `dir` (which must not exist or be empty): writes
 /// `collection.yaml` and a `.gitignore` containing `*.local.yaml`.
 SaveResult createCollection(const std::filesystem::path& dir, const std::string& name);
 
-/// Deletes the files of a request (`.request.yaml`, `.pre.js`, `.test.js`) or, for a folder, its
-/// directory recursively, but only if it contains `folder.yaml`. `path` is relative to the root.
+/// Deletes the files of a request (`.request.yaml`, `.pre.js`, `.test.js`) or a folder. A folder
+/// must contain `folder.yaml` (else an error); then only known files (`folder.yaml`,
+/// `*.request.yaml`, `*.pre.js`, `*.test.js`) and sub-directories that themselves contain
+/// `folder.yaml` are deleted, recursively under the same rule, and each directory is removed only
+/// if it ends up empty. Anything else (notes, `*.local.yaml`, plain sub-directories, symlinks) is
+/// kept and listed in `skipped`; that is not an error. `path` is relative to the root.
 SaveResult removeItemFiles(const std::filesystem::path& dir, const core::ItemPath& path,
                            bool isFolder);
 
 /// Writes `contents` to `.<name>.tmp-<random>` next to `file` and renames it over `file`.
-/// The temp file is removed on failure; `error` is set and false returned.
+/// The permissions of an existing `file` are copied to the temp file first. The temp file is
+/// removed on failure; `error` is set and false returned.
 bool writeFileAtomically(const std::filesystem::path& file, std::string_view contents,
                          std::string& error);
 

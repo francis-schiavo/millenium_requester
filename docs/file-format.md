@@ -98,10 +98,16 @@ are not part of the YAML. `*.local.yaml` files (machine-specific values) are kep
 ## How the app treats your files
 
 - Loading skips a request file or `folder.yaml` that cannot be parsed (a bad `folder.yaml` skips the
-  whole folder) and names it in a warning. Sub-directories without `folder.yaml` are ignored.
-- Saving writes only files whose content changed, and never overwrites a file it could not parse
-  (including a `collection.yaml` of a newer version, which makes the save fail). It never deletes
-  files it does not know, nor request files removed from the model; deleting is an explicit action
-  and only touches `<slug>.request.yaml`, `.pre.js`, `.test.js`, or a folder directory that contains
-  `folder.yaml`. An empty script deletes its `.pre.js` / `.test.js`.
-- Script files are read and written byte for byte.
+  whole folder), and a request whose `.pre.js` / `.test.js` exists but cannot be read; each is named
+  in a warning. Sub-directories without `folder.yaml` and symbolic links are ignored.
+- Saving writes only files whose content changed and never overwrites or deletes a file it could
+  not read or parse (including a `collection.yaml` of a newer version, which fails the whole save).
+  Such files are reported and the rest is still saved. It never deletes files it does not know,
+  nor request files removed from the model, and it never creates a missing collection folder.
+  Two names that differ only in ASCII case in one folder (`Health` and `health`) are refused.
+- Deleting is an explicit action. A request removes its `<slug>.request.yaml`, `.pre.js`, `.test.js`.
+  A folder (which must contain `folder.yaml`) removes only `folder.yaml`, `*.request.yaml`,
+  `*.pre.js`, `*.test.js` and sub-folders that contain `folder.yaml`, then each directory that is
+  empty; anything else (notes, `*.local.yaml`, plain directories) stays.
+- An empty script deletes its `.pre.js` / `.test.js`. Script files are read and written byte for byte.
+- A save keeps the permissions of the file it replaces.
