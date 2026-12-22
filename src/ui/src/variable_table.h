@@ -30,6 +30,10 @@ class VariableTable : public QTableWidget {
     /// `currentValues()` includes them.
     void load(const std::vector<core::Variable>& variables, const core::LocalValues& current);
 
+    /// Names the scope the table edits in the local-only tooltip ("the collection" by default,
+    /// "Globals" for the globals dialog). Set before `load`.
+    void setScopeName(const QString& name);
+
     /// True when `row` is a local-only row (a current value with no declaration).
     [[nodiscard]] bool isLocalOnly(int row) const;
 
@@ -84,6 +88,7 @@ class VariableTable : public QTableWidget {
     void applySecret(int row);
     void markLocalOnly(int row, bool localOnly);
 
+    QString scopeName_ = "the collection";
     bool loading_ = false;
     bool busy_ = false;
 };

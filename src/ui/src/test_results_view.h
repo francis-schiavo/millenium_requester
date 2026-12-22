@@ -5,6 +5,8 @@
 #include "mr/scripting/api.h"
 #include "mr/scripting/script.h"
 
+#include <QContextMenuEvent>
+#include <QKeyEvent>
 #include <QListWidget>
 #include <vector>
 
@@ -35,6 +37,18 @@ class ConsoleView : public QListWidget {
 
     /// Replaces the lines with `lines`.
     void setLines(const std::vector<scripting::ConsoleLine>& lines);
+
+    /// The selected lines (all when none is selected), joined with newlines.
+    [[nodiscard]] QString selectedText() const;
+
+    /// Copies `selectedText()` to the clipboard.
+    void copySelected() const;
+
+  protected:
+    /// Ctrl+C copies the selected lines.
+    void keyPressEvent(QKeyEvent* event) override;
+    /// Context menu with Copy.
+    void contextMenuEvent(QContextMenuEvent* event) override;
 };
 
 } // namespace mr::ui

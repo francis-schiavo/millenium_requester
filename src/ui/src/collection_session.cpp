@@ -150,6 +150,7 @@ bool CollectionSession::updateFolderScripts(const core::ItemPath& path,
     syncWithDisk();
     core::Folder* folder = core::findFolder(model_, path); // the root for an empty path
     if (folder == nullptr) {
+        emit problem("The folder no longer exists, its scripts were not saved");
         return false;
     }
     const std::string newPre = pre.value_or(folder->preRequestScript);

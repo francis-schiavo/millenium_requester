@@ -22,8 +22,6 @@ constexpr int kRefreshRole = Qt::UserRole + 9;
 /// Role on a Name cell that marks a local-only row (a current value with no declaration).
 constexpr int kLocalOnlyRole = Qt::UserRole + 10;
 
-constexpr const char* kLocalOnlyTip = "Set on this machine only (not declared in the collection)";
-
 /// The Current column's cell: remembers whether a value is set (so `""` differs from unset).
 class CurrentItem : public QTableWidgetItem {
   public:
@@ -224,6 +222,8 @@ core::LocalValues VariableTable::currentValues() const {
     return out;
 }
 
+void VariableTable::setScopeName(const QString& name) { scopeName_ = name; }
+
 bool VariableTable::isLocalOnly(int row) const {
     return row >= 0 && row < rowCount() && item(row, Name)->data(kLocalOnlyRole).toBool();
 }
@@ -235,7 +235,15 @@ void VariableTable::markLocalOnly(int row, bool localOnly) {
     QFont font = name->font();
     font.setItalic(localOnly);
     name->setFont(font);
-    name->setToolTip(localOnly ? QString(kLocalOnlyTip) : QString());
+    name->setToolTip(localOnly ? "Set on this machine only (not declared in " + scopeName_ + ")"
+                               : QString());
+    // Nothing but the current value counts on an undeclared row, until it is declared.
+    item(row, Stored)
+        ->setFlags(localOnly ? Qt::ItemIsSelectable
+                             : Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
+    item(row, Secret)
+        ->setFlags(localOnly ? Qt::ItemIsSelectable
+                             : Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
     name->setData(kLocalOnlyRole, localOnly);
     loading_ = was;
 }

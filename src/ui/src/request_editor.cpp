@@ -98,8 +98,10 @@ QWidget* RequestEditor::buildRequestPane() {
     testScriptEditor_->setLanguage("JavaScript");
     tabs->addTab(testScriptEditor_, "Tests");
     requestTabs_ = tabs;
-    connect(preScriptEditor_, &QPlainTextEdit::textChanged, this, [this] { markEdited(); });
-    connect(testScriptEditor_, &QPlainTextEdit::textChanged, this, [this] { markEdited(); });
+    connect(preScriptEditor_, &QPlainTextEdit::textChanged, this,
+            [this] { onScriptTextChanged(preScriptEditor_); });
+    connect(testScriptEditor_, &QPlainTextEdit::textChanged, this,
+            [this] { onScriptTextChanged(testScriptEditor_); });
     headersTable_->setWarnNamelessRows(true);
 
     bodyTab_->setVariableLookup(lookup);
@@ -175,6 +177,15 @@ RequestEditor::~RequestEditor() = default;
 
 bool RequestEditor::isBusy() const { return controller_->isBusy(); }
 
+void RequestEditor::onScriptTextChanged(const CodeEditor* editor) {
+    QString& last = editor == preScriptEditor_ ? lastPre_ : lastTest_;
+    const QString text = editor->toPlainText();
+    if (text != last) { // re-highlighting also fires textChanged; only a text change is an edit
+        last = text;
+        markEdited();
+    }
+}
+
 void RequestEditor::emitStatus(const QString& message) {
     status_ = message;
     emit statusMessage(message);
@@ -239,6 +250,8 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     optionsEditor_->setOptions(request.options);
     preScriptEditor_->setContent(QString::fromStdString(item.preRequestScript));
     testScriptEditor_->setContent(QString::fromStdString(item.testScript));
+    loadedPre_ = lastPre_ = preScriptEditor_->toPlainText();
+    loadedTest_ = lastTest_ = testScriptEditor_->toPlainText();
     responseView_->clear();
     loading_ = false;
 }
@@ -271,8 +284,15 @@ void RequestEditor::setSendContextProvider(std::function<SendContext()> provider
 core::RequestItem RequestEditor::item() const {
     core::RequestItem result = item_;
     result.request = currentRequest();
-    result.preRequestScript = preScriptEditor_->toPlainText().toStdString();
-    result.testScript = testScriptEditor_->toPlainText().toStdString();
+    // The stored bytes stay unless the user really edited the text.
+    const QString pre = preScriptEditor_->toPlainText();
+    const QString test = testScriptEditor_->toPlainText();
+    if (pre != loadedPre_) {
+        result.preRequestScript = pre.toStdString();
+    }
+    if (test != loadedTest_) {
+        result.testScript = test.toStdString();
+    }
     return result;
 }
 
@@ -364,7 +384,7 @@ void RequestEditor::showResponse(const core::Response& response) {
 
 void RequestEditor::showFailure(const QString& message) {
     setBusy(false);
-    emitStatus(message);
+    emitStatus(variablesProblem_.isEmpty() ? message : message + " — " + variablesProblem_);
     responseView_->showError(message);
 }
 

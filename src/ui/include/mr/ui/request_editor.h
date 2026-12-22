@@ -162,6 +162,15 @@ class RequestEditor : public QWidget {
     BodyTab* bodyTab_ = nullptr;
     AuthEditor* authEditor_ = nullptr;
     OptionsEditor* optionsEditor_ = nullptr;
+    void onScriptTextChanged(const CodeEditor* editor);
+    /// The text the script editors showed right after `setItem` (CRLF and anything that does not
+    /// round-trip through QString is normalised there): while it is unchanged the stored script
+    /// bytes are kept.
+    QString loadedPre_;
+    QString loadedTest_;
+    /// The last text seen by `textChanged` (re-highlighting fires it too, format-only).
+    QString lastPre_;
+    QString lastTest_;
     CodeEditor* preScriptEditor_ = nullptr;
     CodeEditor* testScriptEditor_ = nullptr;
     ResponseView* responseView_ = nullptr;

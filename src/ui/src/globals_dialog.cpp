@@ -18,6 +18,7 @@ GlobalsDialog::GlobalsDialog(const core::Globals& globals, std::filesystem::path
     setObjectName("globalsDialog");
     setWindowTitle("Globals");
     table_->setObjectName("variableTable");
+    table_->setScopeName("Globals");
     table_->load(globals.variables, globals.current);
     error_->setObjectName("editorError");
     error_->setStyleSheet("color: #c00000");

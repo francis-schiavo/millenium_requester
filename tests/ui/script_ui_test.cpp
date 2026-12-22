@@ -11,14 +11,20 @@
 #include "mr/ui/properties_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "test_results_view.h"
 #include "variable_table.h"
 
 #include <QAction>
+#include <QClipboard>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QGuiApplication>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -157,7 +163,7 @@ TEST_F(ScriptUi, ScriptTabsSaveToFiles) {
     ASSERT_TRUE(
         waitFor([&] { return readText(dir + "/pets/list.test.js") == "test('t', () => {});"; },
                 [&] { return readText(dir + "/pets/list.test.js"); }));
-    // Emptying a script removes its file, and the editor shows what is stored after a reopen.
+    // Emptying a script removes its file.
     pre->clear();
     ASSERT_TRUE(waitFor([&] { return !QFile::exists(dir + "/pets/list.pre.js"); },
                         [&] { return QString("still there"); }));
@@ -300,14 +306,27 @@ TEST_F(ScriptUi, PreferencesChangeLimits) {
     dialog->reject();
     EXPECT_FALSE(settings->contains("scripts/timeLimitMs"));
 
+    // The closed dialog deletes itself on the next event-loop turn: make sure it is gone first.
+    QPointer<mr::ui::PreferencesDialog> old(dialog);
+    ASSERT_TRUE(waitFor([&] { return old.isNull(); }, [] { return QString("still alive"); }));
     action->trigger();
     dialog = window->findChild<mr::ui::PreferencesDialog*>("preferencesDialog");
     ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->findChild<QSpinBox*>("timeLimitSpin")->value(), 5); // discarded
     dialog->findChild<QSpinBox*>("timeLimitSpin")->setValue(1);
     dialog->findChild<QSpinBox*>("memoryLimitSpin")->setValue(32);
     dialog->accept();
     EXPECT_EQ(settings->value("scripts/timeLimitMs").toInt(), 1000);
     EXPECT_EQ(settings->value("scripts/memoryLimitMb").toInt(), 32);
+
+    old = dialog;
+    ASSERT_TRUE(waitFor([&] { return old.isNull(); }, [] { return QString("still alive"); }));
+    action->trigger(); // a reopened dialog shows what was saved
+    dialog = window->findChild<mr::ui::PreferencesDialog*>("preferencesDialog");
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->findChild<QSpinBox*>("timeLimitSpin")->value(), 1);
+    EXPECT_EQ(dialog->findChild<QSpinBox*>("memoryLimitSpin")->value(), 32);
+    dialog->reject();
 
     sendAndSettle();
     EXPECT_TRUE(editor->statusText().endsWith(
@@ -328,7 +347,12 @@ TEST_F(ScriptUi, LocalOnlyRowsShowAndDeclare) {
               "Set on this machine only (not declared in the collection)");
     EXPECT_EQ(table.variables().size(), 1U); // not declared
     EXPECT_EQ(table.currentValues().at("zed"), "9");
+    // Only the current value counts on an undeclared row.
+    EXPECT_FALSE(table.item(1, VariableTable::Stored)->flags().testFlag(Qt::ItemIsEditable));
+    EXPECT_FALSE(table.item(1, VariableTable::Secret)->flags().testFlag(Qt::ItemIsUserCheckable));
     table.declare(1);
+    EXPECT_TRUE(table.item(1, VariableTable::Stored)->flags().testFlag(Qt::ItemIsEditable));
+    EXPECT_TRUE(table.item(1, VariableTable::Secret)->flags().testFlag(Qt::ItemIsUserCheckable));
     EXPECT_FALSE(table.isLocalOnly(1));
     EXPECT_FALSE(table.item(1, VariableTable::Name)->font().italic());
     ASSERT_EQ(table.variables().size(), 2U);
@@ -446,3 +470,107 @@ TEST_F(ScriptUi, FolderScriptEditedOnDiskIsUsedByNextSend) {
     EXPECT_EQ(editor->consoleLines()[0].text, "v2");
     EXPECT_EQ(editor->consoleLines()[0].origin, "Folder \"Pets\" pre-request");
 }
+
+TEST_F(ScriptUi, GlobalsLocalOnlyTooltipNamesGlobals) {
+    core::Globals g;
+    g.current["x"] = "1";
+    GlobalsDialog dialog(g, paths.configDir / "globals.yaml");
+    FIND(table, VariableTable, dialog, "variableTable");
+    ASSERT_TRUE(table->isLocalOnly(0));
+    EXPECT_EQ(table->item(0, VariableTable::Name)->toolTip(),
+              "Set on this machine only (not declared in Globals)");
+}
+
+TEST_F(ScriptUi, CrlfFolderScriptSurvivesPropertiesOk) {
+    const std::string crlf = "console.log('a');\r\nconsole.log('b');\r\n";
+    openCollection("http://127.0.0.1:1/x", {}, {}, crlf);
+    ASSERT_EQ(readText(dir + "/pets/_folder.pre.js").toStdString(), crlf);
+    mr::ui::PropertiesDialog dialog(session, {"pets"});
+    dialog.show();
+    FIND(test, CodeEditor, dialog, "propertiesTestScript");
+    test->setPlainText("test('f', () => {});");
+    // A disk change while the dialog is open (also CRLF) must not be undone by OK.
+    const std::string changed = "console.log('c');\r\n";
+    writeInPlace(dir + "/pets/_folder.pre.js", changed);
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return core::findFolder(session->collection(), {"pets"})->preRequestScript == changed;
+        },
+        [] { return QString("not reloaded"); }));
+    dialog.accept();
+    EXPECT_EQ(readText(dir + "/pets/_folder.pre.js").toStdString(), changed);
+    EXPECT_EQ(readText(dir + "/pets/_folder.test.js"), "test('f', () => {});");
+}
+
+TEST_F(ScriptUi, CrlfRequestScriptIsNotRewrittenByAnUrlEdit) {
+    const std::string crlf = "console.log('a');\r\nconsole.log('b');\r\n";
+    openCollection("http://127.0.0.1:1/x", crlf);
+    QFile raw(dir + "/pets/list.pre.js");
+    ASSERT_TRUE(raw.open(QIODevice::ReadOnly));
+    const QByteArray before = raw.readAll();
+    raw.close();
+    ASSERT_EQ(before.toStdString(), crlf);
+    auto* url = editor->findChild<QLineEdit*>("urlEdit");
+    url->setFocus();
+    QTest::keyClicks(url, "y");
+    ASSERT_TRUE(waitFor([&] { return readText(dir + "/pets/list.request.yaml").contains("/xy"); },
+                        [] { return QString("url not saved"); }));
+    ASSERT_TRUE(raw.open(QIODevice::ReadOnly));
+    EXPECT_EQ(raw.readAll(), before);
+}
+
+TEST_F(ScriptUi, OpeningARequestWithScriptsIsNotAnEdit) {
+    openCollection("http://127.0.0.1:1/x", "console.log(1);", "test('t', () => {});");
+    core::RequestItem item = editor->item();
+    RequestEditor fresh;
+    QSignalSpy spy(&fresh, &RequestEditor::edited);
+    fresh.setItem(item);
+    QTest::qWait(150); // re-highlighting fires textChanged on a later turn
+    EXPECT_EQ(spy.count(), 0);
+    EXPECT_FALSE(session->hasPendingSave());
+}
+
+TEST_F(ScriptUi, ConsoleCopiesSelectedLines) {
+    TestServer server;
+    server.server().Get("/x", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content("ok", "text/plain");
+    });
+    openCollection(server.url("/x"), "console.log('a'); console.warn('b'); console.log('c');");
+    sendAndSettle();
+    auto* console = editor->findChild<mr::ui::ConsoleView*>("consoleView");
+    ASSERT_NE(console, nullptr);
+    console->item(0)->setSelected(true);
+    console->item(1)->setSelected(true);
+    console->setFocus();
+    QGuiApplication::clipboard()->setText("");
+    QTest::keyClick(console, Qt::Key_C, Qt::ControlModifier);
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), "a\n[warn] b");
+}
+
+TEST_F(ScriptUi, UpdateFolderScriptsReportsAVanishedFolder) {
+    openCollection("http://127.0.0.1:1/x");
+    QSignalSpy problems(session, &CollectionSession::problem);
+    EXPECT_FALSE(session->updateFolderScripts({"nope"}, std::string("x"), std::nullopt));
+    EXPECT_EQ(problems.count(), 1);
+}
+
+#ifdef __linux__
+TEST_F(ScriptUi, SendFailureKeepsTheVariablesProblemOnTheStatusBar) {
+    openCollection("http://127.0.0.1:1/x", "env.set('v', '1'); throw new Error('boom');");
+    ASSERT_TRUE(QFile::setPermissions(dir + "/environments",
+                                      QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root ignores directory permissions";
+    }
+    sendAndSettle();
+    EXPECT_TRUE(editor->statusText().contains("Pre-request script error"))
+        << editor->statusText().toStdString();
+    EXPECT_TRUE(editor->statusText().contains(QString::fromUtf8(" \u2014 ")))
+        << editor->statusText().toStdString();
+    bool found = false;
+    for (const auto& line : editor->consoleLines()) {
+        found = found || line.origin == "Variables";
+    }
+    EXPECT_TRUE(found);
+}
+#endif

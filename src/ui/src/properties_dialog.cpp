@@ -54,6 +54,9 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     shownTest_ = QString::fromStdString(scripted.testScript);
     preScript_->setContent(shownPre_);
     testScript_->setContent(shownTest_);
+    // Compare with what the editors show (CRLF becomes LF there), not with the stored bytes.
+    shownPre_ = preScript_->toPlainText();
+    shownTest_ = testScript_->toPlainText();
 
     auto* tabs = new QTabWidget;
     tabs->addTab(auth_, "Auth");

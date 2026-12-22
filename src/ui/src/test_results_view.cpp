@@ -1,8 +1,13 @@
 #include "test_results_view.h"
 
 #include <QBrush>
+#include <QClipboard>
 #include <QColor>
+#include <QContextMenuEvent>
 #include <QFontDatabase>
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMenu>
 #include <algorithm>
 
 namespace mr::ui {
@@ -63,6 +68,42 @@ void ConsoleView::setLines(const std::vector<scripting::ConsoleLine>& lines) {
         auto* item = new QListWidgetItem(prefix + QString::fromStdString(line.text));
         item->setToolTip(QString::fromStdString(line.origin));
         addItem(item);
+    }
+}
+
+QString ConsoleView::selectedText() const {
+    QStringList texts;
+    const QList<QListWidgetItem*> chosen = selectedItems();
+    if (chosen.isEmpty()) {
+        for (int i = 0; i < count(); ++i) {
+            texts << item(i)->text();
+        }
+    } else {
+        for (int i = 0; i < count(); ++i) { // in display order
+            if (chosen.contains(item(i))) {
+                texts << item(i)->text();
+            }
+        }
+    }
+    return texts.join('\n');
+}
+
+void ConsoleView::copySelected() const { QGuiApplication::clipboard()->setText(selectedText()); }
+
+void ConsoleView::keyPressEvent(QKeyEvent* event) {
+    if (event->matches(QKeySequence::Copy)) {
+        copySelected();
+        return;
+    }
+    QListWidget::keyPressEvent(event);
+}
+
+void ConsoleView::contextMenuEvent(QContextMenuEvent* event) {
+    QMenu menu(this);
+    QAction* copy = menu.addAction("Copy");
+    copy->setEnabled(count() > 0);
+    if (menu.exec(event->globalPos()) == copy) {
+        copySelected();
     }
 }
 
