@@ -31,8 +31,11 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - The UI never blocks: network calls run off the UI thread.
 - Every public class and function has a `///` doc comment.
-- Namespaces `mr::core`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
+- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
+- Storage never deletes a file it does not know the name pattern of, and a file it cannot parse is never overwritten.
+- Files are written atomically (temp file in the same directory, then rename) and only when their meaning changes.
+- UI tests use the helpers in `tests/support/qt_wait.h` (`waitFor`, `FIND`).
 - Response bodies above 2 MB are shown without highlighting or pretty printing.
 - Commit with `git commit -s` (DCO).
 

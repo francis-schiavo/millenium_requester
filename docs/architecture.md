@@ -8,26 +8,27 @@ Rows marked *planned* do not exist yet.
 | Module | Responsibility | Depends on |
 |---|---|---|
 | `core` | Data model (Request, Response, Header, Body, Timings), variable resolution, JSON pretty printing | std, nlohmann/json |
-| `storage` *(planned)* | Collections as YAML + JS files, file watching, history, settings | core, yaml-cpp |
+| `storage` | Collections as YAML + JS files on disk: format, atomic writes, directory load/save | core, yaml-cpp |
 | `http` | Execute requests with libcurl; timings, timeouts, cancel | core, libcurl |
 | `scripting` *(planned)* | QuickJS-ng sandbox and the `req`/`res`/`env` API | core |
 | `openapi` *(planned)* | Import/export | core, yaml-cpp |
-| `ui` | Qt Widgets: main window, editors, skin, request controller | core, http, Qt 6, KSyntaxHighlighting |
+| `ui` | Qt Widgets: main window, collection tree, tabs, editors, sessions, skin, request controller | core, storage, http, Qt 6, KSyntaxHighlighting |
 | `app` | `main()` | ui |
 
 ## Dependency direction
 
 ```
 app -> ui -> http -> core
+        |  \-> storage -> core
         \---------> core
 ```
 
-Only `ui` and `app` may use Qt. `core` and `http` stay Qt-free so they can be tested alone and
+Only `ui` and `app` may use Qt. `core`, `storage` and `http` stay Qt-free so they can be tested alone and
 reused (for example by a future CLI runner).
 
 ## Request flow
 
-1. The user clicks Send in `MainWindow`, which builds a `core::Request` from the widgets.
+1. The user clicks Send in `MainWindow`, which asks the current tab's `RequestEditor` to build a `core::Request` from its widgets.
 2. `RequestController::send` calls `core::resolveRequest` with the variable scopes. If any
    `{{variable}}` stays unresolved it emits `failed("Unresolved variable: ...")` and sends nothing.
 3. Otherwise it emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`),
@@ -36,6 +37,29 @@ reused (for example by a future CLI runner).
 5. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
    `failed(QString)`; `MainWindow` shows it. Clicking Send again while busy cancels (the button
    reads "Cancel").
+
+## Collections
+
+A collection is a folder of readable files (see [file-format.md](file-format.md)).
+
+- **Session.** `CollectionSession` (one per open collection) loads the folder through
+  `storage::loadCollection`, owns the in-memory `core::Collection` and applies every change
+  (edit, add, rename, move, delete) to it first.
+- **Autosave.** Changes are saved 500 ms after the last one; closing a tab or a collection and
+  quitting flush at once. There are no "save?" prompts.
+- **File watching.** The session watches its folder. Its own saves are recognised and ignored;
+  changes by other programs reload the affected request into unmodified tabs, and a removed or
+  renamed collection folder is reported on the status bar while open tabs keep their content.
+- **Tree and tabs.** `CollectionTree` shows every open session. Activating a request makes
+  `CollectionWiring` (internal to `ui`) open or focus a `RequestEditor` tab in `RequestTabs`; edits
+  flow tab -> session -> autosave, and renames, moves and removals flow back to retarget or close
+  tabs.
+- **Restart.** `AppState` keeps the open collections and tabs in `QSettings`; `MainWindow` saves
+  them on close (collections also whenever one is opened or closed) and restores them on start.
+- **Never lose data.** Files are written atomically (temp file, then rename) and only when their
+  meaning changes. A file that cannot be parsed is skipped, named in a warning, and never
+  overwritten or deleted. The app deletes only files it recognises by name pattern. A collection
+  with a newer `version` is refused and left untouched.
 
 ## Threading rule
 
@@ -47,5 +71,6 @@ call) and cancellation is cooperative through `CancelToken`.
 
 - `src/core/include/mr/core/model.h`: the data everything else passes around.
 - `src/http/include/mr/http/client.h`: the whole HTTP contract in one header.
-- `src/ui/include/mr/ui/request_controller.h`, then `main_window.h`.
+- `src/storage/include/mr/storage/store.h`: the on-disk contract.
+- `src/ui/include/mr/ui/collection_session.h`, `request_controller.h`, then `main_window.h`.
 - `tests/`: each test file shows how its module is meant to be used.

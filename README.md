@@ -9,7 +9,10 @@ highlighting. Built with C++20, Qt 6 Widgets and libcurl.
 
 ## Status
 
-Early development. Today you can send one HTTP request (method,
+Early development. Collections work: requests live in folders of readable YAML files, shown
+as a tree on the left and opened in tabs on the right. Edits are saved automatically, changes
+made by other programs are picked up live, and open collections and tabs come back on restart.
+You can send an HTTP request (method,
 URL, headers, raw or JSON body, `{{variable}}` placeholders resolved in the core) and see the
 status, time, size, headers and the pretty-printed, syntax-highlighted body of the response.
 Errors (connection refused, timeout, unresolved variable) are shown in the response pane, and a
@@ -17,11 +20,10 @@ request in flight can be cancelled. The app makes no network calls except your o
 
 Planned, in order:
 
-1. Collections and storage (YAML on disk, tree, tabs, autosave, file watching)
-2. Complete request editing (params, forms, auth, environments, cookies, history, copy as curl)
-3. Scripting (JavaScript sandbox, tests, console)
-4. OpenAPI import/export
-5. Skins, performance hardening, packaging and releases
+1. Complete request editing (params, forms, auth, environments, cookies, history, copy as curl)
+2. Scripting (JavaScript sandbox, tests, console)
+3. OpenAPI import/export
+4. Skins, performance hardening, packaging and releases
 
 The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
 

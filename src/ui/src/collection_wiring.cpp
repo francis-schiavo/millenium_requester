@@ -98,6 +98,7 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
     if (!session->warnings().isEmpty()) {
         emit statusMessage(session->warnings().join("; "));
     }
+    emit sessionsChanged();
     return session;
 }
 
@@ -115,6 +116,7 @@ void CollectionWiring::close(CollectionSession* session) {
     tree_->removeSession(session);
     session->disconnect(this);
     sessions_.erase(it);
+    emit sessionsChanged();
     emit locationsChanged();
 }
 

@@ -1,6 +1,7 @@
 #include "mr/ui/main_window.h"
 
 #include "collection_wiring.h"
+#include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/request_editor.h"
@@ -15,6 +16,7 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QToolBar>
@@ -89,6 +91,8 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
         updateLocation();
         statusMessage_->setText(editor != nullptr ? editor->statusText() : "Ready");
     });
+    connect(wiring_.get(), &CollectionWiring::sessionsChanged, this, [this] { saveCollections(); });
+    restoreState();
 }
 
 MainWindow::~MainWindow() {
@@ -124,7 +128,95 @@ void MainWindow::closeCollection(CollectionSession* session) { wiring_->close(se
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     wiring_->flushAll();
+    saveState();
     QMainWindow::closeEvent(event);
+}
+
+void MainWindow::saveCollections() {
+    if (settings_ == nullptr || restoring_) {
+        return;
+    }
+    QStringList dirs;
+    for (const CollectionSession* session : wiring_->sessions()) {
+        dirs << CollectionWiring::key(session->directory());
+    }
+    AppState(*settings_).saveCollections(dirs);
+}
+
+void MainWindow::saveState() {
+    if (settings_ == nullptr) {
+        return;
+    }
+    SavedState state;
+    for (const CollectionSession* session : wiring_->sessions()) {
+        state.collections << CollectionWiring::key(session->directory());
+    }
+    const RequestEditor* current = tabs_->currentEditor();
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto* editor = qobject_cast<RequestEditor*>(tabs_->widget(i));
+        const QString dir = tabs_->collectionDirOf(editor);
+        if (editor == nullptr || dir.isEmpty()) {
+            continue; // scratch tab
+        }
+        if (editor == current) {
+            state.activeTab = static_cast<int>(state.tabs.size());
+        }
+        state.tabs.push_back({.collectionDir = dir, .itemPath = joinPath(tabs_->pathOf(editor))});
+    }
+    AppState(*settings_).save(state);
+}
+
+void MainWindow::restoreState() {
+    if (settings_ == nullptr) {
+        return;
+    }
+    const SavedState state = AppState(*settings_).load();
+    restoring_ = true;
+    QStringList skipped;
+    for (const QString& dir : state.collections) {
+        QString error;
+        auto session = CollectionSession::open(dir, error);
+        if (session == nullptr) {
+            skipped << "Could not reopen " + dir + ": " + error;
+            continue;
+        }
+        wiring_->adopt(std::move(session));
+    }
+    RequestEditor* active = nullptr;
+    bool any = false;
+    RequestEditor* const initialScratch = tabs_->currentEditor();
+    for (int i = 0; i < state.tabs.size(); ++i) {
+        CollectionSession* session = wiring_->find(state.tabs[i].collectionDir);
+        if (session == nullptr) {
+            continue;
+        }
+        core::ItemPath path;
+        for (const QString& slug : state.tabs[i].itemPath.split('/', Qt::SkipEmptyParts)) {
+            path.push_back(slug.toStdString());
+        }
+        const core::RequestItem* item = core::findRequest(session->collection(), path);
+        if (item == nullptr) {
+            continue;
+        }
+        RequestEditor* editor =
+            tabs_->openItem(CollectionWiring::key(session->directory()), path, *item);
+        any = true;
+        if (i == state.activeTab) {
+            active = editor;
+        }
+    }
+    if (any) {
+        tabs_->closeEditor(initialScratch);
+        if (active != nullptr) {
+            tabs_->setCurrentWidget(active);
+        }
+    }
+    restoring_ = false;
+    updateSendAction();
+    updateLocation();
+    if (!skipped.isEmpty()) {
+        statusMessage_->setText(skipped.join("; "));
+    }
 }
 
 void MainWindow::updateSendAction() {

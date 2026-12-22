@@ -22,8 +22,9 @@ class RequestTabs;
 class MainWindow : public QMainWindow {
     Q_OBJECT
   public:
-    /// Builds the window with menus, the toolbar, an empty tree and one scratch tab. `settings`
-    /// (may be null) will hold the window state; it must outlive the window.
+    /// Builds the window with menus, the toolbar, an empty tree and one scratch tab. With
+    /// `settings` (may be null; must outlive the window) the open collections and tabs saved by
+    /// the previous run are restored and are saved again as they change and on close.
     explicit MainWindow(QSettings* settings = nullptr, QWidget* parent = nullptr);
 
     /// Saves pending edits of every collection and destroys the tabs, cancelling any request
@@ -57,8 +58,12 @@ class MainWindow : public QMainWindow {
     void askNewCollection();
     void askOpenCollection();
     void closeCurrentCollection();
+    void saveCollections();
+    void saveState();
+    void restoreState();
 
-    [[maybe_unused]] QSettings* settings_;
+    QSettings* settings_;
+    bool restoring_ = false;
     RequestTabs* tabs_;
     CollectionTree* tree_;
     std::unique_ptr<CollectionWiring> wiring_;

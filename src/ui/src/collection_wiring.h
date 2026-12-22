@@ -61,6 +61,8 @@ class CollectionWiring : public QObject {
   signals:
     /// A one-line message for the status bar.
     void statusMessage(QString message);
+    /// A session was adopted or closed.
+    void sessionsChanged();
     /// A tab now points at a different item or collection (title and file label may change).
     void locationsChanged();
 
