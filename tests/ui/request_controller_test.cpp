@@ -54,6 +54,17 @@ void addEcho(TestServer& s, Seen& seen) {
     });
 }
 
+/// A send context with `auth`, `options`, `dir` and `collection` as the collection variables.
+mr::ui::SendContext contextWith(const core::Auth& auth, const core::Options& options,
+                                const QString& dir = {}, core::VariableMap collection = {}) {
+    mr::ui::SendContext context;
+    context.auth = auth;
+    context.options = options;
+    context.collectionDir = dir;
+    context.scopeValues.collection = std::move(collection);
+    return context;
+}
+
 void write(const QString& path, const std::string& bytes) {
     std::ofstream out(std::filesystem::path(path.toStdU16String()), std::ios::binary);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -82,12 +93,10 @@ TEST(RequestController, EffectiveAuthAndOptionsAreApplied) {
     core::Request request;
     request.method = "POST";
     request.url = s.url("/echo");
-    core::VariableScopes scopes;
-    scopes.push({{"tok", "abc123"}});
     RequestController controller;
     Outcome outcome;
     track(controller, outcome);
-    controller.send(request, scopes, auth, options);
+    controller.send(request, contextWith(auth, options, {}, {{"tok", "abc123"}}));
     ASSERT_TRUE(waitFor([&] { return outcome.done; }, [&] { return outcome.message; }));
     ASSERT_TRUE(outcome.ok) << outcome.message.toStdString();
     const std::lock_guard<std::mutex> lock(seen.mutex);
@@ -107,7 +116,7 @@ TEST(RequestController, UnresolvedVariableInEffectiveAuthSendsNothing) {
     RequestController controller;
     Outcome outcome;
     track(controller, outcome);
-    controller.send(request, core::VariableScopes{}, auth, core::Options{});
+    controller.send(request, contextWith(auth, core::Options{}));
     ASSERT_TRUE(outcome.done);
     EXPECT_FALSE(outcome.ok);
     EXPECT_EQ(outcome.message, "Unresolved variable: missing");
@@ -133,7 +142,7 @@ TEST(RequestController, RelativeFilePathResolvesAgainstCollection) {
     RequestController controller;
     Outcome outcome;
     track(controller, outcome);
-    controller.send(request, core::VariableScopes{}, core::Auth{}, core::Options{}, dir.path());
+    controller.send(request, contextWith(core::Auth{}, core::Options{}, dir.path()));
     ASSERT_TRUE(waitFor([&] { return outcome.done; }, [&] { return outcome.message; }));
     ASSERT_TRUE(outcome.ok) << outcome.message.toStdString();
     {
@@ -145,7 +154,7 @@ TEST(RequestController, RelativeFilePathResolvesAgainstCollection) {
     Outcome scratch;
     RequestController second;
     track(second, scratch);
-    second.send(request, core::VariableScopes{}, core::Auth{}, core::Options{});
+    second.send(request, contextWith(core::Auth{}, core::Options{}));
     ASSERT_TRUE(waitFor([&] { return scratch.done; }, [&] { return scratch.message; }));
     EXPECT_FALSE(scratch.ok);
     EXPECT_TRUE(scratch.message.startsWith("Cannot read file ")) << scratch.message.toStdString();
@@ -155,7 +164,7 @@ TEST(RequestController, RelativeFilePathResolvesAgainstCollection) {
     RequestController third;
     track(third, absolute);
     request.body.filePath = QDir(dir.path()).absoluteFilePath(name).toStdString();
-    third.send(request, core::VariableScopes{}, core::Auth{}, core::Options{}, "/nonexistent");
+    third.send(request, contextWith(core::Auth{}, core::Options{}, "/nonexistent"));
     ASSERT_TRUE(waitFor([&] { return absolute.done; }, [&] { return absolute.message; }));
     EXPECT_TRUE(absolute.ok) << absolute.message.toStdString();
 }

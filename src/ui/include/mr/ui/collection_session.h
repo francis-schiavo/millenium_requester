@@ -154,6 +154,14 @@ class CollectionSession : public QObject {
     /// environment, an empty name or a failed save.
     bool setCurrentValue(const std::optional<std::string>& envSlug, const std::string& name,
                          std::optional<std::string> value);
+    /// Applies the `Environment` and `Collection` edits of a script run (in order; `Globals` ones
+    /// are not the session's and are skipped) to the current values, with one write of the local
+    /// files. Environment edits go to `envSlug`, the environment active when Send was pressed;
+    /// they are dropped when it is null or no longer exists. True when nothing needed writing or
+    /// the write succeeded; false after `problem` when it failed (the values are then those on
+    /// disk) or the collection folder is gone.
+    bool applyVariableEdits(const std::optional<std::string>& envSlug,
+                            const std::vector<core::VariableEdit>& edits);
     /// Adds an empty environment named `name` under a new unique slug and returns the slug.
     std::optional<std::string> addEnvironment(const std::string& name);
     /// Gives the environment `slug` the display name `name`. If its slug would change, its file
@@ -238,6 +246,9 @@ class CollectionSession : public QObject {
     /// only then emits `environmentsChanged`.
     bool commitEnvironments(const EnvSnapshot& before, const std::function<void()>& undoDisk = {});
     bool environmentsWritable();
+    /// Writes the local files after `local_` changed from `before`; on failure takes the values
+    /// from disk and emits `problem`. Emits `environmentsChanged` either way.
+    bool saveLocalChange(const core::LocalState& before);
     void sortEnvironments();
     /// Takes in the local values and the environments from a reload; emits what changed.
     void takeInEnvironments(const EnvSnapshot& before, const core::LocalState& disk);

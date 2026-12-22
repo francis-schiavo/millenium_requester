@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class QComboBox;
 class QLabel;
@@ -77,7 +78,8 @@ class RequestEditor : public QWidget {
     void sendOrCancel();
 
     /// Puts the request as a `curl` command on the clipboard. It is prepared exactly as Send does
-    /// it (inherited auth and options, variables, file paths); variables that cannot be resolved
+    /// it (inherited auth and options, variables, file paths) except that scripts never run;
+    /// variables that cannot be resolved
     /// stay as `{{name}}` and are named in the status message. The command uses the same defaults
     /// as Send (redirects followed, TLS verified). The client key's passphrase is not exported:
     /// curl would ask for it (`--pass`) and it is a secret.
@@ -95,6 +97,17 @@ class RequestEditor : public QWidget {
 
     /// True while a request is in flight.
     [[nodiscard]] bool isBusy() const;
+
+    /// The console lines of the scripts of the last send (empty until one ends, and cleared when
+    /// the next starts).
+    [[nodiscard]] const std::vector<scripting::ConsoleLine>& consoleLines() const {
+        return consoleLines_;
+    }
+
+    /// The `test()` results of the last send (same lifetime as `consoleLines`).
+    [[nodiscard]] const std::vector<scripting::TestResult>& testResults() const {
+        return testResults_;
+    }
 
   signals:
     /// The user changed the method, URL, params, headers or anything in the body.
@@ -129,6 +142,8 @@ class RequestEditor : public QWidget {
     /// Where the history entry of the request in flight goes, and what it was sent as.
     std::function<void(core::HistoryEntry)> recordHistory_;
     core::HistoryEntry pending_;
+    std::vector<scripting::ConsoleLine> consoleLines_;
+    std::vector<scripting::TestResult> testResults_;
     /// True from `started` until the request ends: only requests that were really sent count.
     bool sentForHistory_ = false;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;

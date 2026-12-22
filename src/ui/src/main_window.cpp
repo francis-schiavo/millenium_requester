@@ -83,7 +83,9 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
         }
     });
     copyCurlAction_ = new QAction("Copy as &curl", this);
+    copyCurlAction_->setObjectName("copyCurlAction");
     copyCurlAction_->setShortcut(QKeySequence("Ctrl+Shift+C"));
+    copyCurlAction_->setToolTip("Scripts do not run for Copy as curl");
     connect(copyCurlAction_, &QAction::triggered, this, [this] {
         if (RequestEditor* editor = tabs_->currentEditor()) {
             editor->copyAsCurl();
@@ -128,6 +130,8 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     wiring_->setHistoryStore(history_);
     wiring_->setSettings(settings_);
     wiring_->setGlobals(&globals_);
+    wiring_->setGlobalsEditor(
+        [this](const std::vector<core::VariableEdit>& edits) { applyGlobalEdits(edits); });
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
@@ -424,6 +428,7 @@ void MainWindow::buildMenus() {
     menuBar()->addMenu("&Edit");
     viewMenu_ = menuBar()->addMenu("&View");
     QMenu* request = menuBar()->addMenu("&Request");
+    request->setToolTipsVisible(true); // "Scripts do not run for Copy as curl"
     request->addAction(sendAction_);
     request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));

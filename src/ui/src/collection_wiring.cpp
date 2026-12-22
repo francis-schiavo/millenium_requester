@@ -25,8 +25,9 @@ bool startsWith(const core::ItemPath& path, const core::ItemPath& prefix) {
     return path.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), path.begin());
 }
 
-/// Fills `context.scopes` and `context.secretNames` from the model, its local values, the active
-/// environment (when `collection` is not null) and `globals`.
+/// Fills the scope values (effective and stored only), `hasEnvironment` and `secretNames` of
+/// `context` from the model, its local values, the active environment (when `collection` is not
+/// null) and `globals`.
 void fillScopes(SendContext& context, const core::Collection* collection,
                 const core::LocalState* local, const std::optional<std::string>& active,
                 const core::Globals* globals) {
@@ -37,7 +38,12 @@ void fillScopes(SendContext& context, const core::Collection* collection,
     const core::LocalState& l = local != nullptr ? *local : kNoLocal;
     const core::Globals& g = globals != nullptr ? *globals : kNoGlobals;
     const std::string* env = active ? &*active : nullptr;
-    context.scopes = core::buildScopes(c, env, l, g);
+    context.scopeValues = core::scopeValues(c, env, l, g);
+    context.hasEnvironment = context.scopeValues.environment.has_value();
+    // What a script's `unset` falls back to: stored values only (secrets have none).
+    core::Globals storedGlobals;
+    storedGlobals.variables = g.variables;
+    context.storedValues = core::scopeValues(c, env, core::LocalState{}, storedGlobals);
     // Every name declared secret in a scope that applies; `missingSecrets` keeps those without a
     // value on this machine.
     std::vector<std::string> declared;
@@ -103,11 +109,13 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
-        const CollectionSession* session = sessionOf(editor);
+        CollectionSession* session = sessionOf(editor);
         if (session == nullptr) {
             // A scratch tab: globals only.
-            SendContext scratch = detail::ownSendContext(editor->item().request);
+            const core::RequestItem own = editor->item();
+            SendContext scratch = detail::ownSendContext(own.request);
             fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
+            fillScripts(scratch, nullptr, {}, own);
             fillCookies(scratch, cookieJars_, QString(), QString());
             fillHistory(scratch, history_, QString(), {}, QString(), {});
             return scratch;
@@ -116,9 +124,11 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         const core::ItemPath path = tabs_->pathOf(editor);
         // The editor's own settings count, saved or not, even when its request is gone from
         // the collection (an orphaned tab); only the folders above come from the model.
-        const core::Request own = editor->item().request;
+        const core::RequestItem ownItem = editor->item();
+        const core::Request& own = ownItem.request;
         context.auth = core::effectiveAuth(session->collection(), path, own.auth);
         context.options = core::effectiveOptions(session->collection(), path, own.options);
+        fillScripts(context, session, path, ownItem);
         context.collectionDir = session->directory();
         fillScopes(context, &session->collection(), &session->localState(),
                    session->activeEnvironment(), globals_);
@@ -126,7 +136,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
                     QString::fromStdString(session->activeEnvironment().value_or("")));
         fillHistory(context, history_, keyOf(session), path,
                     QString::fromStdString(session->activeEnvironment().value_or("")),
-                    editor->item().name);
+                    ownItem.name);
         return context;
     });
     tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {
@@ -172,6 +182,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
 
 CollectionWiring::~CollectionWiring() {
     tabs_->setSendContextProvider({});
+    globalsEditor_ = {};
     tabs_->setVariableDescriber({});
     tabs_->disconnect(this);
     tree_->disconnect(this);

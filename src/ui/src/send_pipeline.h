@@ -1,0 +1,102 @@
+/// @file
+/// Internal: the worker-thread pipeline of a send, shared by the request editor and the runner:
+/// pre-request scripts, request preparation, `http::send`, test scripts.
+#pragma once
+
+#include "mr/core/cookies.h"
+#include "mr/core/environment.h"
+#include "mr/core/model.h"
+#include "mr/http/client.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
+
+#include <QString>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+class QThreadPool;
+
+namespace mr::ui {
+
+struct SendContext;
+
+namespace detail {
+
+/// Everything one send needs, by value, so the worker shares nothing with the UI thread.
+struct PipelineInput {
+    /// The request as typed (`{{placeholders}}` unresolved).
+    core::Request request;
+    /// The effective auth (`Inherit` counts as none).
+    core::Auth auth;
+    /// The effective options.
+    core::Options options;
+    /// Collection folder for relative file paths; empty for scratch requests.
+    QString collectionDir;
+    /// Secret variables declared in some scope that have no value on this machine.
+    std::vector<std::string> secretNames;
+    /// The jar's cookies the transfer starts with.
+    std::vector<core::Cookie> cookies;
+    /// Pre-request scripts in run order (collection, folders outermost first, request).
+    std::vector<scripting::ScriptSource> preScripts;
+    /// Test scripts in the same order.
+    std::vector<scripting::ScriptSource> testScripts;
+    /// Effective values of every scope when Send was pressed (`local` empty).
+    core::ScopeValues scopeValues;
+    /// Stored values only (no current values, secrets absent): what `unset` falls back to.
+    core::ScopeValues storedValues;
+    /// True when an environment is active.
+    bool hasEnvironment = false;
+    /// Time and memory limit per script.
+    scripting::ScriptLimits limits;
+};
+
+/// What a send produced.
+struct PipelineResult {
+    /// The response, when the request was sent and completed.
+    std::optional<core::Response> response;
+    /// The jar after the transfer (only with a response).
+    std::vector<core::Cookie> cookies;
+    /// Why there is no response: `Cancelled`, a refusal, a pre-request script error or the
+    /// transfer's error. Empty with a response.
+    QString error;
+    /// Results of `test()` calls: pre-request ones first, then those of the test scripts
+    /// (including a failed `Script error` entry for each test script that threw).
+    std::vector<scripting::TestResult> tests;
+    /// Console lines of every script that ran, in order.
+    std::vector<scripting::ConsoleLine> console;
+    /// Every current-value edit the scripts made, in order (also those made before an error or
+    /// a cancel).
+    std::vector<core::VariableEdit> edits;
+    /// The request as it was handed to `http::send` (resolved, auth applied); empty when it was
+    /// not sent.
+    core::Request sent;
+    /// True when `http::send` was called (the request may still have failed or been cancelled).
+    bool wasSent = false;
+};
+
+/// The message for a pre-request script that stopped the send:
+/// `Pre-request script error (<origin>, line N): <message>` (without `, line N` when the line is
+/// unknown).
+QString preRequestErrorMessage(const scripting::ScriptError& error);
+
+/// Runs one send on the calling thread, which must be a worker thread with at least 4 MiB of
+/// stack (see `pipelinePool`): the pre-request scripts (`scripting::runPreRequest`), then
+/// `prepareRequest` with `core::toScopes` of the scopes after the scripts, the refusal check
+/// (`refusalMessage`), `http::send` and, only with a response, the test scripts
+/// (`scripting::runTests`, which see the pre-request `vars`). A pre-request error or a cancel
+/// stops before the request is sent. Cancelling `token` stops a script at its next interrupt
+/// check and the transfer as `http::send` does.
+PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::CancelToken>& token);
+
+/// The thread pool sends run in: 8 MiB of stack per thread (scripts need at least 4 MiB) and at
+/// most `QThread::idealThreadCount()` threads.
+QThreadPool& pipelinePool();
+
+/// The pipeline input for sending `request` with `context` (scripts, scopes, limits, auth,
+/// options, cookies).
+PipelineInput pipelineInput(const core::Request& request, const SendContext& context);
+
+} // namespace detail
+} // namespace mr::ui

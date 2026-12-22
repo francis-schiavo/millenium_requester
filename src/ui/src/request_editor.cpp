@@ -31,6 +31,8 @@
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 
@@ -123,7 +125,15 @@ RequestEditor::RequestEditor(QWidget* parent)
         sentForHistory_ = true;
         setBusy(true);
         responseView_->clear();
+        consoleLines_.clear();
+        testResults_.clear();
     });
+    connect(
+        controller_, &RequestController::testsFinished, this,
+        [this](std::vector<scripting::TestResult> results) { testResults_ = std::move(results); });
+    connect(
+        controller_, &RequestController::consoleOutput, this,
+        [this](std::vector<scripting::ConsoleLine> lines) { consoleLines_ = std::move(lines); });
     connect(responseView_, &ResponseView::statusMessage, this, &RequestEditor::emitStatus);
     connect(controller_, &RequestController::cookiesReceived, this,
             [this](const std::vector<core::Cookie>& cookies) {
@@ -276,16 +286,17 @@ void RequestEditor::sendOrCancel() {
                             std::chrono::system_clock::now().time_since_epoch())
                             .count();
     pending_.request = currentRequest(); // as typed: variables stay unresolved
-    controller_->send(currentRequest(), context.scopes, context.auth, context.options,
-                      context.collectionDir, context.secretNames, context.cookies);
+    controller_->send(currentRequest(), context);
 }
 
 void RequestEditor::recordEnd(std::optional<core::Response> response, const std::string& error) {
-    // A send refused before it started (unresolved variable, missing secret) is not history.
-    if (!sentForHistory_) {
+    // A send refused before it went out (unresolved variable, missing secret, pre-request script
+    // error, cancelled during the scripts) is not history.
+    const bool started = std::exchange(sentForHistory_, false);
+    if (!started || !controller_->lastWasSent()) {
+        pending_ = {};
         return;
     }
-    sentForHistory_ = false;
     if (!recordHistory_) {
         return;
     }
@@ -329,10 +340,11 @@ void RequestEditor::showFailure(const QString& message) {
 
 void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
-    // `{{name}}` in the command.
+    // `{{name}}` in the command. Scripts never run here: the values are those stored and current.
     const SendContext context = currentSendContext();
-    detail::PreparedRequest prepared = detail::prepareRequest(
-        currentRequest(), context.scopes, context.auth, context.options, context.collectionDir);
+    detail::PreparedRequest prepared =
+        detail::prepareRequest(currentRequest(), core::toScopes(context.scopeValues), context.auth,
+                               context.options, context.collectionDir);
     prepared.request.options = prepared.options;
     detail::addJarCookies(prepared.request, context.cookies, QDateTime::currentSecsSinceEpoch());
     // What Send does when an option is unset, so the command behaves like the app.

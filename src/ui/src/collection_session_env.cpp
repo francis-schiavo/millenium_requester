@@ -139,6 +139,10 @@ bool CollectionSession::setCurrentValue(const std::optional<std::string>& envSlu
     if (local_ == before) {
         return true;
     }
+    return saveLocalChange(before);
+}
+
+bool CollectionSession::saveLocalChange(const core::LocalState& before) {
     saving_ = true;
     const auto result = storage::saveLocal(root_, local_);
     saving_ = false;
@@ -158,6 +162,40 @@ bool CollectionSession::setCurrentValue(const std::optional<std::string>& envSlu
     }
     emit environmentsChanged();
     return true;
+}
+
+bool CollectionSession::applyVariableEdits(const std::optional<std::string>& envSlug,
+                                           const std::vector<core::VariableEdit>& edits) {
+    const bool any = std::ranges::any_of(edits, [](const core::VariableEdit& e) {
+        return e.scope != core::EditScope::Globals && !e.name.empty();
+    });
+    if (!any || !environmentsWritable()) {
+        return !any;
+    }
+    const bool envKnown =
+        envSlug && std::ranges::any_of(model_.environments, [&](const core::Environment& e) {
+            return e.slug == *envSlug;
+        });
+    const auto before = local_;
+    for (const core::VariableEdit& edit : edits) {
+        if (edit.name.empty() || edit.scope == core::EditScope::Globals ||
+            (edit.scope == core::EditScope::Environment && !envKnown)) {
+            continue;
+        }
+        const bool inEnv = edit.scope == core::EditScope::Environment;
+        if (edit.value) {
+            (inEnv ? local_.environments[*envSlug] : local_.collection)[edit.name] = *edit.value;
+        } else if (!inEnv) {
+            local_.collection.erase(edit.name);
+        } else if (const auto it = local_.environments.find(*envSlug);
+                   it != local_.environments.end()) {
+            it->second.erase(edit.name); // the entry stays, so saving rewrites the file
+        }
+    }
+    if (local_ == before) {
+        return true;
+    }
+    return saveLocalChange(before);
 }
 
 std::optional<std::string> CollectionSession::addEnvironment(const std::string& name) {

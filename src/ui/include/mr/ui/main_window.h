@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <memory>
+#include <vector>
 
 class QAction;
 class QComboBox;
@@ -94,6 +95,9 @@ class MainWindow : public QMainWindow {
     [[nodiscard]] CollectionSession* managedSession() const;
     void openEnvironmentEditor();
     void openGlobalsDialog();
+    /// Applies the `Globals` edits of a script run to the current values and saves
+    /// `globals.yaml` (once); a failed save is reported on the status bar and undone.
+    void applyGlobalEdits(const std::vector<core::VariableEdit>& edits);
     void openCookiesDialog();
     void updateSendAction();
     void updateLocation();

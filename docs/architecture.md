@@ -10,7 +10,7 @@ Rows marked *planned* do not exist yet.
 | `core` | Data model (Request, Response, Header, Body, Auth, Options, Timings, Variable, Environment, Cookie, HistoryEntry), variable scopes and resolution, auth/option inheritance, URL query helpers, curl export, JSON pretty printing | std, nlohmann/json |
 | `storage` | Collections as YAML + JS files on disk: format, environments and local files, atomic writes, directory load/save; app-level globals, cookie jars and history | core, yaml-cpp |
 | `http` | Execute requests with libcurl; timings, timeouts, cancel, cookies | core, libcurl |
-| `scripting` *(planned)* | QuickJS-ng sandbox and the `req`/`res`/`env` API | core |
+| `scripting` | QuickJS-ng sandbox and the `req`/`res`/`env` API | core |
 | `openapi` *(planned)* | Import/export | core, yaml-cpp |
 | `ui` | Qt Widgets: main window, collection tree, tabs, editors, sessions, skin, request controller | core, storage, http, Qt 6, KSyntaxHighlighting |
 | `app` | `main()` | ui |
@@ -44,13 +44,22 @@ reused (for example by a future CLI runner).
    passphrase is not exported. Only the fields in use are resolved: the auth fields of the chosen
    kind and the proxy URL in Manual mode. A scratch tab (no collection) sends with its own auth and
    options.
-4. It emits `started()` and runs `http::send` on a worker thread (`QtConcurrent`), passing a
-   shared `http::CancelToken`; the System proxy mode is libcurl's environment-variable handling.
+4. It emits `started()` and runs the send pipeline (`detail::runPipeline`, `send_pipeline.h`) on a
+   worker thread of its own pool (8 MiB stacks, at most `QThread::idealThreadCount()` threads),
+   passing a shared `http::CancelToken`: the pre-request scripts (collection, folders outermost
+   first, request) edit the request and the variables, then the request is prepared with the
+   scopes after the scripts (a refusal, a script error or a cancel stops here, nothing is sent),
+   then `http::send` (the System proxy mode is libcurl's environment-variable handling), then the
+   test scripts, in the same order, with the response. Without pre-request scripts the refusal
+   check runs before `started()`, as before. Copy as curl never runs scripts.
    The body is kept up to `http::kMaxResponseBytes` (200 MB); past that the transfer is aborted and
    the response comes back with `truncated` set.
 5. `http::send` returns a `SendResult` (a `core::Response` or an `ErrorKind` plus message).
-6. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
-   `failed(QString)`; the tab's `RequestEditor` hands it to its `ResponseView`. Clicking Send again
+6. A `QFutureWatcher` delivers the result back on the UI thread: first the scripts' variable
+   edits go to `SendContext::applyEdits` (bound at press time to that collection and environment;
+   environment and collection values to the local files through
+   `CollectionSession::applyVariableEdits`, globals to `globals.yaml`), then `testsFinished`,
+   `consoleOutput`, and `finished(Response)` or `failed(QString)`; the tab's `RequestEditor` hands it to its `ResponseView`. Clicking Send again
    while busy cancels (the button reads "Cancel").
 
 ## Response view
@@ -127,8 +136,8 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
 
 ## Threading rule
 
-Network I/O never blocks the UI: it only happens inside `http::send` on a worker thread, and
-results return to the UI thread through Qt signals. Collection saves run on the UI thread and
+Network I/O and scripts never block the UI: they only run inside the send pipeline on a worker
+thread, and results return to the UI thread through Qt signals. Collection saves run on the UI thread and
 re-read the collection first (so a change made on disk is never overwritten); that costs about
 0.1 s per save for a 1,000-request collection. This is a known limit; moving storage off the
 UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per

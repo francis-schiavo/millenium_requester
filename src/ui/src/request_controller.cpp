@@ -1,9 +1,9 @@
 #include "mr/ui/request_controller.h"
 
+#include "send_pipeline.h"
 #include "send_prepare.h"
 
 #include <QtConcurrent>
-#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -11,10 +11,15 @@
 
 namespace mr::ui {
 
-RequestController::RequestController(QObject* parent) : QObject(parent) {
+RequestController::RequestController(QObject* parent)
+    : QObject(parent), watcher_(std::make_unique<QFutureWatcher<detail::PipelineResult>>()) {
     qRegisterMetaType<mr::core::Response>("mr::core::Response");
     qRegisterMetaType<std::vector<mr::core::Cookie>>("std::vector<mr::core::Cookie>");
-    connect(&watcher_, &QFutureWatcher<http::SendResult>::finished, this,
+    qRegisterMetaType<std::vector<mr::scripting::TestResult>>(
+        "std::vector<mr::scripting::TestResult>");
+    qRegisterMetaType<std::vector<mr::scripting::ConsoleLine>>(
+        "std::vector<mr::scripting::ConsoleLine>");
+    connect(watcher_.get(), &QFutureWatcher<detail::PipelineResult>::finished, this,
             &RequestController::onFinished);
 }
 
@@ -23,32 +28,35 @@ RequestController::~RequestController() {
         token_->cancel();
     }
     // Detach first so no slot runs during destruction, then wait for the worker.
-    watcher_.disconnect(this);
-    watcher_.waitForFinished();
+    watcher_->disconnect(this);
+    watcher_->waitForFinished();
 }
 
-void RequestController::send(const core::Request& request, const core::VariableScopes& scopes,
-                             const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
-                             const QString& collectionDir,
-                             const std::vector<std::string>& secretNames,
-                             const std::vector<core::Cookie>& cookies) {
+void RequestController::send(const core::Request& request, const SendContext& context) {
     if (busy_) {
         return;
     }
-    detail::PreparedRequest prepared = detail::prepareRequest(
-        request, scopes, effectiveAuth, effectiveOptions, collectionDir, secretNames);
-    if (const QString refusal = detail::refusalMessage(prepared); !refusal.isEmpty()) {
-        emit failed(refusal);
-        return;
+    if (context.preScripts.empty()) {
+        // Nothing can change the variables before the request is prepared: refuse at once.
+        const detail::PreparedRequest prepared =
+            detail::prepareRequest(request, core::toScopes(context.scopeValues), context.auth,
+                                   context.options, context.collectionDir, context.secretNames);
+        if (const QString refusal = detail::refusalMessage(prepared); !refusal.isEmpty()) {
+            lastWasSent_ = false;
+            emit testsFinished({});
+            emit consoleOutput({});
+            emit failed(refusal);
+            return;
+        }
     }
-    core::Request resolved = std::move(prepared.request);
-    http::SendOptions sendOptions = detail::toSendOptions(prepared.options);
-    sendOptions.cookies = cookies;
     busy_ = true;
+    applyEdits_ = context.applyEdits;
     token_ = std::make_shared<http::CancelToken>();
-    watcher_.setFuture(
-        QtConcurrent::run([req = std::move(resolved), sendOptions = std::move(sendOptions),
-                           token = token_]() { return http::send(req, sendOptions, *token); }));
+    watcher_->setFuture(
+        QtConcurrent::run(&detail::pipelinePool(), [input = detail::pipelineInput(request, context),
+                                                    token = token_]() mutable {
+            return detail::runPipeline(std::move(input), token);
+        }));
     emit started();
 }
 
@@ -61,16 +69,21 @@ void RequestController::cancel() {
 bool RequestController::isBusy() const { return busy_; }
 
 void RequestController::onFinished() {
-    http::SendResult result = watcher_.result();
+    detail::PipelineResult result = watcher_->result();
     busy_ = false;
     token_.reset();
-    if (result.error == http::ErrorKind::None && result.response) {
+    lastWasSent_ = result.wasSent;
+    // Edits first, so whatever reacts to the result already sees the new values.
+    if (const auto apply = std::exchange(applyEdits_, {}); apply) {
+        apply(std::move(result.edits));
+    }
+    emit testsFinished(std::move(result.tests));
+    emit consoleOutput(std::move(result.console));
+    if (result.response) {
         emit cookiesReceived(std::move(result.cookies));
         emit finished(std::move(*result.response));
-    } else if (result.error == http::ErrorKind::Cancelled) {
-        emit failed("Cancelled");
     } else {
-        emit failed(QString::fromStdString(result.message));
+        emit failed(result.error);
     }
 }
 

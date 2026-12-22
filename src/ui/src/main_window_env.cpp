@@ -1,4 +1,5 @@
 #include "collection_wiring.h"
+#include "mr/storage/app_data.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/environment_editor.h"
@@ -12,7 +13,9 @@
 #include <QMenu>
 #include <QToolBar>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 
@@ -83,6 +86,31 @@ void MainWindow::openGlobalsDialog() {
         tabs_->refreshVariables();
     });
     dialog->open();
+}
+
+void MainWindow::applyGlobalEdits(const std::vector<core::VariableEdit>& edits) {
+    const core::Globals before = globals_;
+    for (const core::VariableEdit& edit : edits) {
+        if (edit.scope != core::EditScope::Globals || edit.name.empty()) {
+            continue;
+        }
+        if (edit.value) {
+            globals_.current[edit.name] = *edit.value;
+        } else {
+            globals_.current.erase(edit.name);
+        }
+    }
+    if (globals_ == before) {
+        return;
+    }
+    std::string error;
+    if (!storage::saveGlobals(paths_.configDir / "globals.yaml", globals_, error)) {
+        globals_ = before;
+        statusMessage_->setText(
+            QString::fromStdString(error.empty() ? "Could not save the globals" : error));
+        return;
+    }
+    tabs_->refreshVariables();
 }
 
 void MainWindow::refreshEnvironmentUi() {
