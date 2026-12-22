@@ -385,6 +385,44 @@ TEST(Spec, LargeMappingsLoadInLinearTime) {
     }
 }
 
+TEST(Spec, AliasedLargeStringIsRefusedWithoutThrowing) {
+    TempDir dir;
+    {
+        std::ofstream out(dir.path() / "str.yaml", std::ios::binary);
+        out << kHeader << "x-s: &A \"" << std::string(8 * 1024 * 1024, 'a') << "\"\nx-list: [";
+        for (int i = 0; i < 2000; ++i) {
+            out << (i == 0 ? "" : ", ") << "*A";
+        }
+        out << "]\n";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    mr::openapi::LoadResult result;
+    ASSERT_NO_THROW(result = mr::openapi::loadSpec(dir.path() / "str.yaml"));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_FALSE(result.spec.has_value());
+    EXPECT_EQ(result.error, "The document expands to more than 512 MB");
+#ifdef NDEBUG
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+#else
+    EXPECT_LT(elapsed, std::chrono::seconds(20));
+#endif
+}
+
+TEST(Spec, MillionsOfValuesInMappingsStillLoad) {
+    // 500k mappings of two keys: 1.5M values (keys are not counted), well under 2M.
+    TempDir dir;
+    {
+        std::ofstream out(dir.path() / "many.yaml", std::ios::binary);
+        out << kHeader << "x-list:\n";
+        for (int i = 0; i < 500000; ++i) {
+            out << "  - {a: 1, b: 2}\n";
+        }
+    }
+    const auto result = mr::openapi::loadSpec(dir.path() / "many.yaml");
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    EXPECT_EQ(result.spec->files.at("many.yaml")["x-list"].size(), 500000U);
+}
+
 TEST(Spec, DuplicateKeysLastWinsAndComplexKeysStayDistinct) {
     TempDir dir;
     writeFile(dir.path() / "d.yaml", std::string(kHeader) +

@@ -33,8 +33,12 @@ struct Problem {
 struct LoadLimits {
     /// Largest file read, in bytes.
     std::uintmax_t maxFileBytes = 64ULL * 1024 * 1024;
-    /// Most JSON values produced across all files of one spec (aliases count each time expanded).
+    /// Most JSON values produced across all files of one spec (aliases count each time expanded;
+    /// mapping keys are not counted, only their bytes).
     std::size_t maxNodes = 2'000'000;
+    /// Most bytes of string scalars and keys produced across all files of one load, aliases
+    /// expanded each time (refused with "The document expands to more than 512 MB").
+    std::uintmax_t maxExpandedBytes = 512ULL * 1024 * 1024;
     /// Most bytes read across all files of one spec.
     std::uintmax_t maxTotalBytes = 256ULL * 1024 * 1024;
     /// Most files loaded (the main file included).

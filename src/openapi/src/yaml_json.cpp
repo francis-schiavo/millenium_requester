@@ -1,7 +1,9 @@
 #include "yaml_json.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <new>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -155,6 +157,8 @@ Json scalarValue(const std::string& text, bool forceString) {
 
 /// Thrown from the handler to abandon the parse.
 struct LimitReached {};
+/// Thrown when the produced string bytes pass the budget.
+struct BytesLimitReached {};
 
 /// Builds JSON from parser events.
 class Builder : public YAML::EventHandler {
@@ -167,26 +171,30 @@ class Builder : public YAML::EventHandler {
     void OnDocumentEnd() override {}
 
     void OnNull(const YAML::Mark&, YAML::anchor_t anchor) override {
-        charge(1);
-        finish(Json(nullptr), 1, anchor, std::string());
+        const std::size_t count = atKey() ? 0 : 1;
+        charge(count);
+        finish(Json(nullptr), count, 0, anchor, std::string());
     }
     void OnAlias(const YAML::Mark&, YAML::anchor_t anchor) override {
         const auto it = anchors_.find(anchor);
         if (it == anchors_.end()) {
             charge(1);
-            finish(Json(nullptr), 1, 0, std::nullopt);
+            finish(Json(nullptr), 1, 0, 0, std::nullopt);
             return;
         }
         charge(it->second.count);
+        chargeBytes(it->second.bytes);
         Json copy = it->second.value;
-        finish(std::move(copy), it->second.count, 0, std::nullopt);
+        finish(std::move(copy), it->second.count, it->second.bytes, 0, std::nullopt);
     }
     void OnScalar(const YAML::Mark&, const std::string& tag, YAML::anchor_t anchor,
                   const std::string& value) override {
-        charge(1);
+        const bool key = atKey();
+        charge(key ? 0 : 1);
+        chargeBytes(value.size());
         // "!" marks quoted and block scalars; an explicit !!str forces a string.
         const bool forceString = tag == "!" || tag == "tag:yaml.org,2002:str" || tag == "!!str";
-        finish(scalarValue(value, forceString), 1, anchor, value);
+        finish(scalarValue(value, forceString), key ? 0 : 1, value.size(), anchor, value);
     }
     void OnSequenceStart(const YAML::Mark&, const std::string&, YAML::anchor_t anchor,
                          YAML::EmitterStyle::value) override {
@@ -202,7 +210,8 @@ class Builder : public YAML::EventHandler {
   private:
     struct Frame {
         Json value;
-        std::size_t count = 1; // this container plus everything in it
+        std::size_t count = 1;    // this container plus everything in it
+        std::uintmax_t bytes = 0; // string bytes of its keys and values
         YAML::anchor_t anchor = 0;
         bool isMap = false;
         bool expectKey = true;
@@ -213,6 +222,7 @@ class Builder : public YAML::EventHandler {
     struct Anchored {
         Json value;
         std::size_t count = 0;
+        std::uintmax_t bytes = 0;
     };
 
     void charge(std::size_t n) {
@@ -220,6 +230,18 @@ class Builder : public YAML::EventHandler {
         if (budget_.used > budget_.max) {
             throw LimitReached{};
         }
+    }
+
+    void chargeBytes(std::uintmax_t n) {
+        budget_.bytesUsed += n;
+        if (budget_.bytesUsed > budget_.bytesMax) {
+            throw BytesLimitReached{};
+        }
+    }
+
+    /// True when the next scalar is a mapping key.
+    bool atKey() const {
+        return !frames_.empty() && frames_.back().isMap && frames_.back().expectKey;
     }
 
     void open(Json value, YAML::anchor_t anchor, bool isMap) {
@@ -237,22 +259,28 @@ class Builder : public YAML::EventHandler {
     void close() {
         Frame f = std::move(frames_.back());
         frames_.pop_back();
-        finish(std::move(f.value), f.count, f.anchor, std::nullopt);
+        finish(std::move(f.value), f.count, f.bytes, f.anchor, std::nullopt);
     }
 
     /// A value of @p count nodes is complete; @p text is the raw text of a scalar (for map keys).
-    void finish(Json value, std::size_t count, YAML::anchor_t anchor,
+    void finish(Json value, std::size_t count, std::uintmax_t bytes, YAML::anchor_t anchor,
                 std::optional<std::string> text) {
         if (anchor != 0) {
-            charge(count); // the copy kept for aliases
-            anchors_[anchor] = Anchored{.value = value, .count = count};
+            // The copy kept for aliases. A key scalar (count 0) still counts as one value there.
+            count = std::max<std::size_t>(count, 1);
+            charge(count);
+            chargeBytes(bytes);
+            anchors_[anchor] = Anchored{.value = value, .count = count, .bytes = bytes};
         }
         if (frames_.empty()) {
             root_ = std::move(value);
             return;
         }
         Frame& top = frames_.back();
-        top.count += count;
+        top.bytes += bytes;
+        if (!top.isMap || !top.expectKey) {
+            top.count += count;
+        }
         if (!top.isMap) {
             top.value.get_ref<Json::array_t&>().push_back(std::move(value));
             return;
@@ -292,6 +320,12 @@ bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::st
         parser.HandleNextDocument(builder);
     } catch (const LimitReached&) {
         error = kTooLarge;
+        return false;
+    } catch (const BytesLimitReached&) {
+        error = "The document expands to more than 512 MB";
+        return false;
+    } catch (const std::bad_alloc&) {
+        error = "Not enough memory to load the spec";
         return false;
     } catch (const YAML::DeepRecursion&) {
         error = kTooLarge;

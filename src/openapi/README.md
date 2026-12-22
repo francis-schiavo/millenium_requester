@@ -11,9 +11,15 @@ depend on `mr_storage`.
 **Safety rules** (the spec file is untrusted):
 - Files above `LoadLimits::maxFileBytes` (64 MB) are refused; the error text is fixed.
 - The file is parsed through yaml-cpp's event API straight into JSON (no yaml-cpp node tree), each
-  value charged to `maxNodes` (2,000,000) as it appears; aliases are expanded and charged, and an
-  anchored value's kept copy is charged too. A hostile file stops at the first value past the limit with "The document is too large or too
-  deeply nested"; so does nesting beyond 1,000 levels (or yaml-cpp's own 500). The budget is shared by all files; `maxTotalBytes` (256 MB) caps bytes read. Duplicate mapping keys: the last wins, at the first one's position.
+  value charged to `maxNodes` (2,000,000) as it appears; mapping keys are not charged as values.
+  Aliases are expanded and charged, and an anchored value's kept copy is charged too. A hostile file
+  stops at the first value past the limit with "The document is too large or too deeply nested";
+  so does nesting beyond 1,000 levels (or yaml-cpp's own 500).
+- Bytes of every produced string scalar and key (alias expansions included) are charged to
+  `maxExpandedBytes` (512 MB): "The document expands to more than 512 MB". Running out of memory is
+  an error ("Not enough memory to load the spec"), never an exception. Both budgets are shared by
+  all files; `maxTotalBytes` (256 MB) caps bytes read. Duplicate mapping keys: the last wins, at
+  the first one's position.
 - `$ref` to a URL (`scheme:` with 2+ letters, or `//host`) is never followed. A file `$ref` must be
   relative, stay inside the folder after `lexically_normal`/`weakly_canonical`, and pass through no
   symlink; otherwise it is "not followed". At most `maxFiles` (256) files are loaded.

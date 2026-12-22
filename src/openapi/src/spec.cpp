@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cctype>
 #include <deque>
+#include <exception>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
 #include <mr/openapi/spec.h>
+#include <new>
 #include <set>
 #include <string_view>
 #include <system_error>
@@ -273,7 +275,8 @@ bool supportedVersion(const std::string& v) {
 
 } // namespace
 
-LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
+namespace {
+LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
     LoadResult result;
     std::error_code ec;
     const fs::path absolute = fs::absolute(file, ec);
@@ -284,7 +287,8 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
         return result;
     }
     std::uintmax_t totalBytes = text.size();
-    detail::NodeBudget budget{.used = 0, .max = limits.maxNodes};
+    detail::NodeBudget budget{
+        .used = 0, .max = limits.maxNodes, .bytesUsed = 0, .bytesMax = limits.maxExpandedBytes};
     Json root;
     if (!detail::parseToJson(text, root, budget, result.error)) {
         return result;
@@ -326,10 +330,14 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
             if (parts.file.empty() || isUrl(parts.file)) {
                 continue;
             }
-            const auto key =
-                spec.refKeys
-                    .try_emplace({current, parts.file}, safeKey(spec.folder, current, parts.file))
-                    .first->second;
+            auto known = spec.refKeys.find({current, parts.file});
+            if (known == spec.refKeys.end()) {
+                known = spec.refKeys
+                            .emplace(std::pair{current, parts.file},
+                                     safeKey(spec.folder, current, parts.file))
+                            .first;
+            }
+            const auto key = known->second;
             if (!key || spec.files.find(*key) != spec.files.end() || failed.count(*key) == 1) {
                 continue; // unsafe refs are reported by resolve; loaded files are not reloaded
             }
@@ -374,7 +382,7 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
                 result.warnings.push_back(
                     {cat({current, "#", at}), cat({"\"", *key, "\": ", error})});
                 failed.insert(*key);
-                if (budget.used > budget.max) {
+                if (budget.used > budget.max || budget.bytesUsed > budget.bytesMax) {
                     pending.clear();
                     break;
                 }
@@ -386,6 +394,22 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
     }
     result.spec = std::move(spec);
     return result;
+}
+
+} // namespace
+
+LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
+    try {
+        return loadSpecImpl(file, limits);
+    } catch (const std::bad_alloc&) {
+        LoadResult failed;
+        failed.error = "Not enough memory to load the spec";
+        return failed;
+    } catch (const std::exception& e) {
+        LoadResult failed;
+        failed.error = std::string("The spec could not be loaded: ") + e.what();
+        return failed;
+    }
 }
 
 Resolved resolve(const Spec& spec, const Json& node, const std::string& file,
