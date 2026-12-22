@@ -1,0 +1,17 @@
+include(GoogleTest)
+
+add_library(mr_test_support INTERFACE)
+target_include_directories(mr_test_support INTERFACE support)
+target_link_libraries(mr_test_support INTERFACE httplib::httplib)
+
+add_executable(mr_core_tests core/smoke_test.cpp)
+target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
+gtest_discover_tests(mr_core_tests)
+
+add_executable(mr_http_tests http/smoke_test.cpp)
+target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
+gtest_discover_tests(mr_http_tests)
+
+add_executable(mr_ui_tests ui/main.cpp ui/smoke_test.cpp)
+target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_test_support GTest::gtest Qt6::Test)
+gtest_discover_tests(mr_ui_tests)
