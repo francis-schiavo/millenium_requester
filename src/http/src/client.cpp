@@ -259,12 +259,15 @@ SendResult send(const core::Request& request, const SendOptions& options,
     curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
     curl_easy_setopt(h, CURLOPT_XFERINFODATA, &transfer);
 
-    if (request.method == "HEAD") {
+    const bool isHead = request.method == "HEAD";
+    if (isHead) {
         curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
-    } else if (request.method != "GET") {
+    }
+    // Always name the method: POSTFIELDS would otherwise turn a GET with a body into a POST.
+    if (!request.method.empty()) {
         curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, request.method.c_str());
     }
-    const bool hasBody = request.body.kind != core::BodyKind::None;
+    const bool hasBody = !isHead && request.body.kind != core::BodyKind::None;
     if (hasBody || request.method == "POST" || request.method == "PUT" ||
         request.method == "PATCH") {
         curl_easy_setopt(h, CURLOPT_POSTFIELDS, request.body.text.c_str());

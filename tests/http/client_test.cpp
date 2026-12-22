@@ -153,3 +153,22 @@ TEST(HttpClient, InvalidUrlReportsInvalidUrl) {
     const auto result = mr::http::send(get("http://"), {}, CancelToken{});
     EXPECT_EQ(result.error, ErrorKind::InvalidUrl) << result.message;
 }
+
+TEST(HttpClient, GetWithBodyStaysGet) {
+    TestServer s;
+    std::string seenMethod;
+    std::string seenLength;
+    s.server().Get("/g", [&](const httplib::Request& req, httplib::Response& res) {
+        // cpp-httplib does not read GET bodies, so check the announced length instead.
+        seenMethod = req.method;
+        seenLength = req.get_header_value("Content-Length");
+        res.set_content("ok", "text/plain");
+    });
+    Request r = get(s.url("/g"));
+    r.body = Body{BodyKind::Raw, "payload", ""};
+    const auto result = mr::http::send(r, {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->status, 200);
+    EXPECT_EQ(seenMethod, "GET");
+    EXPECT_EQ(seenLength, "7");
+}
