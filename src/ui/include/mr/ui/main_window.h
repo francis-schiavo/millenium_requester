@@ -81,6 +81,8 @@ class MainWindow : public QMainWindow {
     /// collection of the current tab and its active environment.
     void refreshEnvironmentUi();
     void chooseEnvironment(const QString& slug);
+    void openEnvironmentEditor();
+    void openGlobalsDialog();
     void updateSendAction();
     void updateLocation();
     void askNewCollection();

@@ -389,14 +389,15 @@ void MainWindow::buildMenus() {
     request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
     environmentMenu_ = menuBar()->addMenu("E&nvironment");
-    // Both open dialogs added by later tasks; they stay disabled until then.
     manageEnvironmentsAction_ = environmentMenu_->addAction("&Manage Environments…");
     manageEnvironmentsAction_->setObjectName("manageEnvironmentsAction");
     manageEnvironmentsAction_->setShortcut(QKeySequence("Ctrl+E"));
-    manageEnvironmentsAction_->setEnabled(false);
+    manageEnvironmentsAction_->setEnabled(false); // until a collection is current
+    connect(manageEnvironmentsAction_, &QAction::triggered, this,
+            [this] { openEnvironmentEditor(); });
     globalsAction_ = environmentMenu_->addAction("&Globals…");
     globalsAction_->setObjectName("globalsAction");
-    globalsAction_->setEnabled(false);
+    connect(globalsAction_, &QAction::triggered, this, [this] { openGlobalsDialog(); });
     environmentMenu_->addSeparator();
     menuBar()->addMenu("&Tools");
     QMenu* help = menuBar()->addMenu("&Help");

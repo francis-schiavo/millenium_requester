@@ -1,5 +1,6 @@
 #include "collection_wiring.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/environment_editor.h"
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
@@ -10,6 +11,7 @@
 #include <QMenu>
 #include <QToolBar>
 #include <optional>
+#include <utility>
 
 namespace mr::ui {
 
@@ -43,6 +45,26 @@ void MainWindow::chooseEnvironment(const QString& slug) {
         statusMessage_->setText("That environment no longer exists");
     }
     refreshEnvironmentUi();
+}
+
+void MainWindow::openEnvironmentEditor() {
+    RequestEditor* editor = tabs_->currentEditor();
+    CollectionSession* session = editor != nullptr ? wiring_->sessionOf(editor) : nullptr;
+    if (session == nullptr) {
+        return;
+    }
+    auto* dialog = new EnvironmentEditor(session, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open(); // window-modal without blocking
+}
+
+void MainWindow::openGlobalsDialog() {
+    auto* dialog = new GlobalsDialog(globals_, paths_.configDir / "globals.yaml", this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    // The wiring reads `globals_` at send time, so the next Send already uses the saved values.
+    connect(dialog, &GlobalsDialog::saved, this,
+            [this](core::Globals saved) { globals_ = std::move(saved); });
+    dialog->open();
 }
 
 void MainWindow::refreshEnvironmentUi() {
@@ -80,6 +102,7 @@ void MainWindow::refreshEnvironmentUi() {
         }
     }
     environmentCombo_->setEnabled(session != nullptr);
+    manageEnvironmentsAction_->setEnabled(session != nullptr);
     environmentStatus_->setText("Env: " + (activeName.isEmpty() ? QString("none") : activeName));
     refreshingEnvironments_ = false;
 }
