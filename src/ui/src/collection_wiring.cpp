@@ -5,6 +5,7 @@
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
+#include "mr/ui/cookie_jars.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "send_prepare.h"
@@ -57,6 +58,22 @@ void fillScopes(SendContext& context, const core::Collection* collection,
     context.secretNames = core::missingSecrets(c, env, l, g, declared);
 }
 
+/// Captures the jar of (`collectionKey`, `envSlug`) into `context`: its cookies now, and where the
+/// cookies of the response go when it arrives.
+void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
+                 const QString& collectionKey, const QString& envSlug) {
+    if (jars == nullptr) {
+        return;
+    }
+    context.cookies = jars->jarFor(collectionKey, envSlug);
+    context.storeCookies = [jars, collectionKey, envSlug,
+                            sent = context.cookies](const std::vector<core::Cookie>& received) {
+        if (jars != nullptr) {
+            jars->merge(collectionKey, envSlug, sent, received);
+        }
+    };
+}
+
 } // namespace
 
 CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
@@ -69,6 +86,7 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             // A scratch tab: globals only.
             SendContext scratch = detail::ownSendContext(editor->item().request);
             fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
+            fillCookies(scratch, cookieJars_, QString(), QString());
             return scratch;
         }
         SendContext context;
@@ -81,6 +99,8 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         context.collectionDir = session->directory();
         fillScopes(context, &session->collection(), &session->localState(),
                    session->activeEnvironment(), globals_);
+        fillCookies(context, cookieJars_, keyOf(session),
+                    QString::fromStdString(session->activeEnvironment().value_or("")));
         return context;
     });
     tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {
@@ -139,6 +159,8 @@ CollectionWiring::~CollectionWiring() {
 void CollectionWiring::setSettings(QSettings* settings) { settings_ = settings; }
 
 void CollectionWiring::setGlobals(const core::Globals* globals) { globals_ = globals; }
+
+void CollectionWiring::setCookieJars(CookieJars* jars) { cookieJars_ = jars; }
 
 QString CollectionWiring::key(const QString& dir) {
     const QFileInfo info(dir);

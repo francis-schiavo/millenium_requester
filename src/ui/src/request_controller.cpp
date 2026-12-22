@@ -13,6 +13,7 @@ namespace mr::ui {
 
 RequestController::RequestController(QObject* parent) : QObject(parent) {
     qRegisterMetaType<mr::core::Response>("mr::core::Response");
+    qRegisterMetaType<std::vector<mr::core::Cookie>>("std::vector<mr::core::Cookie>");
     connect(&watcher_, &QFutureWatcher<http::SendResult>::finished, this,
             &RequestController::onFinished);
 }
@@ -29,7 +30,8 @@ RequestController::~RequestController() {
 void RequestController::send(const core::Request& request, const core::VariableScopes& scopes,
                              const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
                              const QString& collectionDir,
-                             const std::vector<std::string>& secretNames) {
+                             const std::vector<std::string>& secretNames,
+                             const std::vector<core::Cookie>& cookies) {
     if (busy_) {
         return;
     }
@@ -41,6 +43,7 @@ void RequestController::send(const core::Request& request, const core::VariableS
     }
     core::Request resolved = std::move(prepared.request);
     http::SendOptions sendOptions = detail::toSendOptions(prepared.options);
+    sendOptions.cookies = cookies;
     busy_ = true;
     token_ = std::make_shared<http::CancelToken>();
     watcher_.setFuture(
@@ -62,6 +65,7 @@ void RequestController::onFinished() {
     busy_ = false;
     token_.reset();
     if (result.error == http::ErrorKind::None && result.response) {
+        emit cookiesReceived(std::move(result.cookies));
         emit finished(std::move(*result.response));
     } else if (result.error == http::ErrorKind::Cancelled) {
         emit failed("Cancelled");

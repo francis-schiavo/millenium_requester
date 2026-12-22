@@ -5,6 +5,7 @@
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
+#include "mr/ui/cookie_jars.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
@@ -104,7 +105,11 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     statusBar()->addPermanentWidget(fileLabel_);
     statusBar()->addPermanentWidget(offlineLabel_);
 
+    cookieJars_ = new CookieJars(paths_.dataDir / "cookies", this);
+    connect(cookieJars_, &CookieJars::problem, this,
+            [this](const QString& message) { statusMessage_->setText(message); });
     wiring_ = std::make_unique<CollectionWiring>(tabs_, tree_);
+    wiring_->setCookieJars(cookieJars_);
     wiring_->setSettings(settings_);
     wiring_->setGlobals(&globals_);
     connect(tree_, &CollectionTree::closeRequested, this,
@@ -207,6 +212,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     saveState();
+    cookieJars_->flush();
     QMainWindow::closeEvent(event);
 }
 
@@ -399,7 +405,10 @@ void MainWindow::buildMenus() {
     globalsAction_->setObjectName("globalsAction");
     connect(globalsAction_, &QAction::triggered, this, [this] { openGlobalsDialog(); });
     environmentMenu_->addSeparator();
-    menuBar()->addMenu("&Tools");
+    QMenu* tools = menuBar()->addMenu("&Tools");
+    cookiesAction_ = tools->addAction("&Cookies…");
+    cookiesAction_->setObjectName("cookiesAction");
+    connect(cookiesAction_, &QAction::triggered, this, [this] { openCookiesDialog(); });
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");
     connect(about, &QAction::triggered, this, [this] {

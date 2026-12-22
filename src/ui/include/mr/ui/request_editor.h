@@ -116,6 +116,8 @@ class RequestEditor : public QWidget {
     QString status_ = "Ready";
     RequestController* controller_;
     std::function<SendContext()> sendContext_;
+    /// Where the cookies of the request in flight go (see `SendContext::storeCookies`).
+    std::function<void(const std::vector<core::Cookie>&)> storeCookies_;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
     UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;

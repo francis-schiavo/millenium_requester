@@ -21,7 +21,9 @@ never overwritten or deleted (reported in `SaveResult::skipped`); files the mode
 are never deleted by a save, nor by a delete; a save never writes `folder.yaml` into a non-empty
 directory that has none. New slugs must avoid `namesInUse`.
 
-**App-level files** (`app_data.h`): `loadGlobals` / `saveGlobals` (`globals.yaml`).
+**App-level files** (`app_data.h`): `loadGlobals` / `saveGlobals` (`globals.yaml`), `loadCookieJar` / `saveCookieJar` / `cookieJarKey`
+(`<dataDir>/cookies/<key>.json`; session cookies are never written, an unreadable jar is never
+overwritten).
 
 **Test:** `ctest --preset dev -R 'Format|Store|Environment|AppData'` or `build/dev/tests/mr_storage_tests` (sources in
 `tests/storage`). Tests touch only temp directories.

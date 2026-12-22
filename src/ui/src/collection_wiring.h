@@ -7,6 +7,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -18,6 +19,7 @@ class QSettings;
 namespace mr::ui {
 
 class CollectionSession;
+class CookieJars;
 class CollectionTree;
 
 class RequestEditor;
@@ -51,6 +53,10 @@ class CollectionWiring : public QObject {
     /// The globals sends resolve against (read when Send or Copy as curl is pressed); null means
     /// none. Must outlive this object.
     void setGlobals(const core::Globals* globals);
+
+    /// The cookie jars sends use and fill (per collection and active environment; scratch tabs
+    /// use the jar of no collection); null means no cookies. Must outlive this object.
+    void setCookieJars(CookieJars* jars);
 
     /// The key of a collection directory: its canonical path (symbolic links resolved) when it
     /// exists, else `dir` made absolute and clean.
@@ -109,6 +115,7 @@ class CollectionWiring : public QObject {
     CollectionTree* tree_;
     QSettings* settings_ = nullptr;
     const core::Globals* globals_ = nullptr;
+    QPointer<CookieJars> cookieJars_;
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;

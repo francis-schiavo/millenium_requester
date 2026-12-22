@@ -1,3 +1,5 @@
+#include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <mr/storage/app_data.h>
@@ -68,4 +70,89 @@ TEST_F(AppData, BrokenGlobalsFileIsReportedAndNeverOverwritten) {
     EXPECT_FALSE(storage::saveGlobals(file, core::Globals{}, error));
     EXPECT_NE(error, "");
     EXPECT_EQ(slurp(file), "variables: [oops\n");
+}
+
+namespace {
+
+core::Cookie persistent(std::string name, std::string value) {
+    core::Cookie c;
+    c.domain = "127.0.0.1";
+    c.path = "/api";
+    c.secure = true;
+    c.expires = 4102444800; // 2100-01-01
+    c.name = std::move(name);
+    c.value = std::move(value);
+    c.httpOnly = true;
+    return c;
+}
+
+} // namespace
+
+TEST_F(AppData, CookieJarKeyIsStableHex) {
+    const auto a = storage::cookieJarKey("", "-");
+    const auto b = storage::cookieJarKey("/c", "dev");
+    ASSERT_EQ(a.size(), 16U);
+    ASSERT_EQ(b.size(), 16U);
+    EXPECT_NE(a, b);
+    EXPECT_EQ(a, storage::cookieJarKey("", "-"));
+    EXPECT_EQ(a.find_first_not_of("0123456789abcdef"), std::string::npos);
+    // Independent FNV-1a 64-bit computation of the same bytes.
+    std::uint64_t h = 14695981039346656037ULL;
+    for (const char ch : std::string("/c\ndev")) {
+        h ^= static_cast<unsigned char>(ch);
+        h *= 1099511628211ULL;
+    }
+    char expected[17];
+    std::snprintf(expected, sizeof expected, "%016llx", static_cast<unsigned long long>(h));
+    EXPECT_EQ(b, expected);
+}
+
+TEST_F(AppData, CookieJarRoundTrip) {
+    const auto file = dir / "cookies" / "k.json";
+    const std::vector<core::Cookie> jar{persistent("a", "1"), persistent("b", "two words")};
+    std::string error;
+    ASSERT_TRUE(storage::saveCookieJar(file, "/c", "dev", jar, error)) << error;
+    EXPECT_TRUE(fs::exists(file));
+    const auto back = storage::loadCookieJar(file, error);
+    EXPECT_EQ(error, "");
+    EXPECT_EQ(back, jar);
+    // Unchanged meaning: not rewritten.
+    const auto before = fs::last_write_time(file);
+    const auto text = slurp(file);
+    ASSERT_TRUE(storage::saveCookieJar(file, "/c", "dev", jar, error)) << error;
+    EXPECT_EQ(slurp(file), text);
+    EXPECT_EQ(fs::last_write_time(file), before);
+}
+
+TEST_F(AppData, SessionCookiesAreNotWritten) {
+    const auto file = dir / "k.json";
+    core::Cookie session = persistent("s", "x");
+    session.expires = 0;
+    std::string error;
+    ASSERT_TRUE(storage::saveCookieJar(file, "", "", {session}, error)) << error;
+    EXPECT_FALSE(fs::exists(file)); // nothing to write, no file
+    ASSERT_TRUE(storage::saveCookieJar(file, "", "", {session, persistent("p", "1")}, error));
+    const auto back = storage::loadCookieJar(file, error);
+    ASSERT_EQ(back.size(), 1U);
+    EXPECT_EQ(back[0].name, "p");
+    EXPECT_EQ(slurp(file).find("\"s\""), std::string::npos);
+    // Emptying the jar empties the file.
+    ASSERT_TRUE(storage::saveCookieJar(file, "", "", {session}, error));
+    EXPECT_TRUE(storage::loadCookieJar(file, error).empty());
+    EXPECT_EQ(error, "");
+}
+
+TEST_F(AppData, UnreadableCookieJarIsKeptAndReported) {
+    const auto file = dir / "k.json";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "{ not json";
+    }
+    std::string error;
+    EXPECT_TRUE(storage::loadCookieJar(file, error).empty());
+    EXPECT_NE(error, "");
+    error.clear();
+    EXPECT_FALSE(storage::saveCookieJar(file, "", "", {persistent("a", "1")}, error));
+    EXPECT_NE(error, "");
+    EXPECT_EQ(slurp(file), "{ not json");
 }

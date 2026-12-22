@@ -23,6 +23,7 @@ namespace mr::ui {
 class CollectionSession;
 class CollectionTree;
 class CollectionWiring;
+class CookieJars;
 class RequestTabs;
 
 /// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
@@ -83,6 +84,7 @@ class MainWindow : public QMainWindow {
     void chooseEnvironment(const QString& slug);
     void openEnvironmentEditor();
     void openGlobalsDialog();
+    void openCookiesDialog();
     void updateSendAction();
     void updateLocation();
     void askNewCollection();
@@ -104,6 +106,9 @@ class MainWindow : public QMainWindow {
     QStringList unopened_;
     RequestTabs* tabs_;
     CollectionTree* tree_;
+    /// Cookie jars under `<paths.dataDir>/cookies`; a child of the window, destroyed (and saved)
+    /// after the collections.
+    CookieJars* cookieJars_ = nullptr;
     std::unique_ptr<CollectionWiring> wiring_;
     QLabel* fileLabel_;
     QLabel* statusMessage_;
@@ -115,6 +120,7 @@ class MainWindow : public QMainWindow {
     QMenu* environmentMenu_ = nullptr;
     QAction* manageEnvironmentsAction_ = nullptr;
     QAction* globalsAction_ = nullptr;
+    QAction* cookiesAction_ = nullptr;
     /// The per-environment items at the end of the Environment menu.
     QList<QAction*> environmentItems_;
     bool refreshingEnvironments_ = false;

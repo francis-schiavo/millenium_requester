@@ -2,6 +2,7 @@
 /// Runs HTTP requests off the UI thread and reports results on it.
 #pragma once
 
+#include "mr/core/cookies.h"
 #include "mr/core/model.h"
 #include "mr/core/variables.h"
 #include "mr/http/client.h"
@@ -9,6 +10,7 @@
 #include <QFutureWatcher>
 #include <QObject>
 #include <QString>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +31,13 @@ struct SendContext {
     core::VariableScopes scopes;
     /// Secret variables declared in some scope that have no value on this machine.
     std::vector<std::string> secretNames;
+    /// The cookies of the jar for this collection and environment, captured when Send or Copy as
+    /// curl was pressed; sent where they match.
+    std::vector<core::Cookie> cookies;
+    /// Called on the UI thread with the jar a response ended with (see `http::SendResult`), to
+    /// merge it into the jar the request started from (the jar is fixed when Send is pressed, so
+    /// switching the environment mid-flight does not misfile cookies). Empty: nothing is kept.
+    std::function<void(const std::vector<core::Cookie>&)> storeCookies;
 };
 
 /// Resolves variables, sends one request at a time on a worker thread and delivers the outcome
@@ -53,10 +62,12 @@ class RequestController : public QObject {
     /// absolute against `collectionDir`, maps `effectiveOptions` to transport options (the
     /// System proxy mode means libcurl's environment variables), emits `started()` and sends in the
     /// background. Ignored while busy. If an unresolved name is one of `secretNames`, emits
-    /// `failed` with the secret message instead (see `detail::unresolvedMessage`).
+    /// `failed` with the secret message instead (see `detail::unresolvedMessage`). `cookies` start
+    /// the transfer's cookie jar.
     void send(const core::Request& request, const core::VariableScopes& scopes,
               const core::Auth& effectiveAuth, const core::Options& effectiveOptions,
-              const QString& collectionDir = {}, const std::vector<std::string>& secretNames = {});
+              const QString& collectionDir = {}, const std::vector<std::string>& secretNames = {},
+              const std::vector<core::Cookie>& cookies = {});
 
     /// Cancels the request in flight, if any; `failed` is then emitted with "Cancelled".
     void cancel();
@@ -67,6 +78,8 @@ class RequestController : public QObject {
   signals:
     /// A request was handed to the worker thread.
     void started();
+    /// The request completed; `cookies` is the jar it ended with. Emitted just before `finished`.
+    void cookiesReceived(std::vector<mr::core::Cookie> cookies);
     /// The request completed with an HTTP response.
     void finished(mr::core::Response response);
     /// The request was not sent or did not complete; `message` is human readable.

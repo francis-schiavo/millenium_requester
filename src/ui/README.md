@@ -8,7 +8,8 @@ size, HTTP version; Pretty/Raw/Hex/Image body modes; forced highlighting; header
 (one open collection: model, debounced autosave through `mr_storage`, file watching),
 `CollectionTree` (open collections as a tree with a context menu), `PropertiesDialog` (auth and
 option defaults of a folder or collection; the Auth and Options tabs of the request editor share its
-`AuthEditor` / `OptionsEditor`), `AppState` (open collections
+`AuthEditor` / `OptionsEditor`), `CookieJars` and `CookiesDialog` (a cookie jar per collection and environment, viewable and
+clearable from Tools › Cookies…), `AppState` (open collections
 and tabs kept in `QSettings` across runs) and `MainWindow` (owns the
 sessions; the internal `CollectionWiring` in `src/collection_wiring.*` ties sessions, tree and
 tabs together).
@@ -19,7 +20,7 @@ first, about 0.1 s per save for 1,000 requests (planned improvement).
 
 **Public entry points** (`include/mr/ui/`, namespace `mr::ui`): `applyWin2000Skin`, `MainWindow`,
 `RequestController`, `CodeEditor`, `RequestEditor`, `ResponseView`, `RequestTabs`, `CollectionSession`,
-`CollectionTree`, `PropertiesDialog`, `AppState`.
+`CollectionTree`, `PropertiesDialog`, `AppState`, `CookieJars`, `CookiesDialog`.
 
 **Test:** `build/dev/tests/mr_ui_tests` (sources in `tests/ui`); `ctest --preset dev` sets
 `QT_QPA_PLATFORM=offscreen`. Wait for async results with the `waitFor` helper; never use `QTRY_*`

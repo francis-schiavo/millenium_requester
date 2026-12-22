@@ -1,0 +1,140 @@
+#include "mr/ui/cookie_jars.h"
+
+#include "mr/storage/app_data.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace mr::ui {
+namespace {
+
+constexpr int kSaveDelayMs = 1000;
+
+std::string keyOf(const QString& collectionKey, const QString& envSlug) {
+    const QByteArray dir = collectionKey.toUtf8();
+    const QByteArray env = envSlug.isEmpty() ? QByteArray("-") : envSlug.toUtf8();
+    return storage::cookieJarKey(
+        std::string_view(dir.constData(), static_cast<size_t>(dir.size())),
+        std::string_view(env.constData(), static_cast<size_t>(env.size())));
+}
+
+bool sameCookie(const core::Cookie& a, const core::Cookie& b) {
+    return a.domain == b.domain && a.path == b.path && a.name == b.name;
+}
+
+std::filesystem::path fileIn(const std::filesystem::path& directory, const std::string& key) {
+    return directory / (key + ".json");
+}
+
+} // namespace
+
+CookieJars::CookieJars(std::filesystem::path directory, QObject* parent)
+    : QObject(parent), directory_(std::move(directory)) {
+    timer_.setSingleShot(true);
+    timer_.setInterval(kSaveDelayMs);
+    connect(&timer_, &QTimer::timeout, this, &CookieJars::flush);
+}
+
+CookieJars::~CookieJars() { flush(); }
+
+std::filesystem::path CookieJars::fileFor(const QString& collectionKey,
+                                          const QString& envSlug) const {
+    return fileIn(directory_, keyOf(collectionKey, envSlug));
+}
+
+CookieJars::Jar& CookieJars::load(const QString& collectionKey, const QString& envSlug) {
+    const std::string key = keyOf(collectionKey, envSlug);
+    if (const auto it = jars_.find(key); it != jars_.end()) {
+        return it->second;
+    }
+    Jar jar{.collectionKey = collectionKey, .envSlug = envSlug, .cookies = {}};
+    std::string error;
+    jar.cookies = storage::loadCookieJar(fileIn(directory_, key), error);
+    if (!error.empty()) {
+        jar.blocked = true; // kept as it is; reported once, here
+        emit problem(QString::fromStdString(error));
+    }
+    return jars_.emplace(key, std::move(jar)).first->second;
+}
+
+const std::vector<core::Cookie>& CookieJars::jarFor(const QString& collectionKey,
+                                                    const QString& envSlug) {
+    return load(collectionKey, envSlug).cookies;
+}
+
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): `sent` then `received`, documented
+void CookieJars::merge(const QString& collectionKey, const QString& envSlug,
+                       const std::vector<core::Cookie>& sent,
+                       const std::vector<core::Cookie>& received) {
+    Jar& jar = load(collectionKey, envSlug);
+    const std::vector<core::Cookie> before = jar.cookies;
+    for (const core::Cookie& old : sent) {
+        const bool kept = std::ranges::any_of(
+            received, [&](const core::Cookie& c) { return sameCookie(c, old); });
+        if (!kept) {
+            std::erase_if(jar.cookies, [&](const core::Cookie& c) { return sameCookie(c, old); });
+        }
+    }
+    for (const core::Cookie& c : received) {
+        const auto it = std::ranges::find_if(
+            jar.cookies, [&](const core::Cookie& existing) { return sameCookie(existing, c); });
+        if (it != jar.cookies.end()) {
+            *it = c;
+        } else {
+            jar.cookies.push_back(c);
+        }
+    }
+    if (jar.cookies == before) {
+        return;
+    }
+    jar.dirty = true;
+    timer_.start();
+    emit changed(collectionKey, envSlug);
+}
+// NOLINTEND(bugprone-easily-swappable-parameters)
+
+void CookieJars::removeAt(const QString& collectionKey, const QString& envSlug, int index) {
+    Jar& jar = load(collectionKey, envSlug);
+    if (index < 0 || static_cast<size_t>(index) >= jar.cookies.size()) {
+        return;
+    }
+    jar.cookies.erase(jar.cookies.begin() + index);
+    jar.dirty = true;
+    save(jar);
+    emit changed(collectionKey, envSlug);
+}
+
+void CookieJars::clear(const QString& collectionKey, const QString& envSlug) {
+    Jar& jar = load(collectionKey, envSlug);
+    jar.cookies.clear();
+    jar.dirty = true;
+    save(jar);
+    emit changed(collectionKey, envSlug);
+}
+
+void CookieJars::flush() {
+    timer_.stop();
+    for (auto& entry : jars_) {
+        if (entry.second.dirty) {
+            save(entry.second);
+        }
+    }
+}
+
+void CookieJars::save(Jar& jar) {
+    jar.dirty = false;
+    if (jar.blocked) {
+        return; // the file on disk is not ours to overwrite; the jar lives in memory
+    }
+    const QByteArray dir = jar.collectionKey.toUtf8();
+    const QByteArray env = jar.envSlug.toUtf8();
+    std::string error;
+    if (!storage::saveCookieJar(fileFor(jar.collectionKey, jar.envSlug),
+                                std::string_view(dir.constData(), static_cast<size_t>(dir.size())),
+                                std::string_view(env.constData(), static_cast<size_t>(env.size())),
+                                jar.cookies, error)) {
+        emit problem(QString::fromStdString(error));
+    }
+}
+
+} // namespace mr::ui

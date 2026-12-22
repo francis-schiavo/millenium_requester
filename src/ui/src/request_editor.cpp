@@ -3,6 +3,7 @@
 #include "auth_editor.h"
 #include "body_tab.h"
 #include "field_table.h"
+#include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/response_view.h"
@@ -14,6 +15,7 @@
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -122,6 +124,12 @@ RequestEditor::RequestEditor(QWidget* parent)
         responseView_->clear();
     });
     connect(responseView_, &ResponseView::statusMessage, this, &RequestEditor::emitStatus);
+    connect(controller_, &RequestController::cookiesReceived, this,
+            [this](const std::vector<core::Cookie>& cookies) {
+                if (storeCookies_) {
+                    storeCookies_(cookies);
+                }
+            });
     connect(controller_, &RequestController::finished, this, &RequestEditor::showResponse);
     connect(controller_, &RequestController::failed, this, &RequestEditor::showFailure);
 }
@@ -256,8 +264,9 @@ void RequestEditor::sendOrCancel() {
         return;
     }
     const SendContext context = currentSendContext();
+    storeCookies_ = context.storeCookies; // the jar is fixed now, whatever happens meanwhile
     controller_->send(currentRequest(), context.scopes, context.auth, context.options,
-                      context.collectionDir, context.secretNames);
+                      context.collectionDir, context.secretNames, context.cookies);
 }
 
 void RequestEditor::setBusy(bool busy) {
@@ -284,6 +293,19 @@ void RequestEditor::copyAsCurl() {
     detail::PreparedRequest prepared = detail::prepareRequest(
         currentRequest(), context.scopes, context.auth, context.options, context.collectionDir);
     prepared.request.options = prepared.options;
+    // The jar's cookies for this URL, unless the request sets its own Cookie header. The URL
+    // after redirects is not known, so cookies for redirect targets are not included.
+    const bool ownCookie = std::ranges::any_of(prepared.request.headers, [](const core::Header& h) {
+        return h.enabled &&
+               QString::fromStdString(h.name).trimmed().compare("Cookie", Qt::CaseInsensitive) == 0;
+    });
+    if (!ownCookie) {
+        const std::string cookie = core::cookieHeaderFor(prepared.request.url, context.cookies,
+                                                         QDateTime::currentSecsSinceEpoch());
+        if (!cookie.empty()) {
+            prepared.request.headers.push_back({"Cookie", cookie, true});
+        }
+    }
     // What Send does when an option is unset, so the command behaves like the app.
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
     prepared.request.options.verifyTls = prepared.options.verifyTls.value_or(true);
