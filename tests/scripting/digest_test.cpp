@@ -68,10 +68,8 @@ TEST(Digest, Base64RoundTrip) {
         EXPECT_EQ(base64Encode(plain), enc);
         EXPECT_EQ(base64Decode(enc), plain);
     }
-    EXPECT_EQ(base64Decode(std::string("\xff\x00\xfe", 3).empty()
-                               ? ""
-                               : base64Encode(std::string("\xff\x00\xfe", 3))),
-              std::string("\xff\x00\xfe", 3));
+    const std::string bin("\xff\x00\xfe", 3);
+    EXPECT_EQ(base64Decode(base64Encode(bin)), bin);
     for (const char* bad : {"Zg=", "Zg", "Z===", "Zm9v!", "Zg==Zg==", "=Zg=", "Zm=v", "Zm 9"}) {
         EXPECT_FALSE(base64Decode(bad).has_value()) << bad;
     }

@@ -39,7 +39,7 @@ bool algorithmArg(JSContext* ctx, JSValueConst v, Algorithm& out) {
     return true;
 }
 
-JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     if (magic == Uuid) {
         return newString(ctx, randomUuid());
     }
@@ -73,6 +73,14 @@ JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst*
     }
 }
 
+JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+    try {
+        return hostFnImpl(ctx, argc, argv, magic);
+    } catch (...) {
+        return JS_ThrowInternalError(ctx, "host function failed");
+    }
+}
+
 } // namespace
 
 void addCryptoHost(JSContext* ctx, JSValueConst host) {
@@ -93,19 +101,23 @@ const algorithmOf = (name) => {
   }
   return algorithms[key];
 };
-const hasher = (name) => (text) => h.hash(algorithms[name], String(text));
+const str = (v, what) => {
+  if (typeof v !== 'string') throw new TypeError(what + ' must be a string');
+  return v;
+};
+const hasher = (name) => (text) => h.hash(algorithms[name], str(text, 'text'));
 globalThis.crypto = Object.freeze({
   md5: hasher('md5'),
   sha1: hasher('sha1'),
   sha256: hasher('sha256'),
   sha512: hasher('sha512'),
-  hmac(algorithm, key, text) { return h.hmac(algorithmOf(algorithm), String(key), String(text)); },
+  hmac(algorithm, key, text) { return h.hmac(algorithmOf(algorithm), str(key, 'key'), str(text, 'text')); },
   randomUUID() { return h.uuid(); },
 });
 globalThis.base64 = Object.freeze({
-  encode(text) { return h.b64Encode(String(text)); },
+  encode(text) { return h.b64Encode(str(text, 'text')); },
   decode(text) {
-    const out = h.b64Decode(String(text));
+    const out = h.b64Decode(str(text, 'text'));
     if (out === undefined) throw new Error('invalid base64');
     return out;
   },

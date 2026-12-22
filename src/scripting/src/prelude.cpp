@@ -14,8 +14,21 @@ enum Fn : std::uint8_t { Begin, End };
 /// More tests than this in one run are refused (the results list lives outside the script heap).
 constexpr std::size_t kMaxTests = 10000;
 constexpr std::size_t kMaxNameBytes = 1000;
+constexpr std::size_t kMaxMessageBytes = 4000;
 
-JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+/// Cuts @p text to at most @p maxBytes without splitting a UTF-8 sequence.
+void cutUtf8(std::string& text, std::size_t maxBytes) {
+    if (text.size() <= maxBytes) {
+        return;
+    }
+    std::size_t end = maxBytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U) {
+        --end;
+    }
+    text.resize(end);
+}
+
+JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     ApiState& st = apiState();
     if (magic == Begin) {
         std::string name;
@@ -25,9 +38,7 @@ JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst*
         if (st.tests.size() >= kMaxTests) {
             return JS_ThrowRangeError(ctx, "too many tests in one script run");
         }
-        if (name.size() > kMaxNameBytes) {
-            name.resize(kMaxNameBytes);
-        }
+        cutUtf8(name, kMaxNameBytes);
         st.tests.push_back({name, false, "", st.origin});
         st.testDone.push_back(false);
         return JS_NewInt64(ctx, static_cast<int64_t>(st.tests.size() - 1));
@@ -43,9 +54,18 @@ JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst*
     }
     auto& result = st.tests.at(static_cast<std::size_t>(index));
     result.passed = JS_ToBool(ctx, argv[1]) > 0;
-    result.message = result.passed ? "" : message.substr(0, 4000);
+    cutUtf8(message, kMaxMessageBytes);
+    result.message = result.passed ? "" : message;
     st.testDone.at(static_cast<std::size_t>(index)) = true;
     return JS_UNDEFINED;
+}
+
+JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+    try {
+        return hostFnImpl(ctx, argc, argv, magic);
+    } catch (...) {
+        return JS_ThrowInternalError(ctx, "host function failed");
+    }
 }
 
 } // namespace
@@ -79,23 +99,43 @@ const show = (v) => {
   return text.length > 200 ? text.slice(0, 200) + '...' : text;
 };
 
+const tagOf = (v) => Object.prototype.toString.call(v);
+const boxedTags = ['[object Number]', '[object String]', '[object Boolean]', '[object BigInt]',
+                   '[object Symbol]'];
+const ownKeys = (o) => Object.keys(o).concat(
+    Object.getOwnPropertySymbols(o).filter((k) => Object.prototype.propertyIsEnumerable.call(o, k)));
+
 const deepEqual = (a, b, seen) => {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-  if (a instanceof Date) return Object.is(a.getTime(), b.getTime());
-  if (a instanceof RegExp) return String(a) === String(b);
+  const tag = tagOf(a);
+  if (tag !== tagOf(b)) return false;
   if (seen.length > 100) return false;
   if (seen.some(([x, y]) => x === a && y === b)) return true;
   const next = seen.concat([[a, b]]);
-  if (Array.isArray(a)) {
+  if (tag === '[object Date]') return Object.is(a.getTime(), b.getTime());
+  if (tag === '[object RegExp]') return a.source === b.source && a.flags === b.flags;
+  if (boxedTags.includes(tag)) return Object.is(a.valueOf(), b.valueOf());
+  if (tag === '[object Error]') {
+    if (a.name !== b.name || a.message !== b.message) return false;
+  } else if (tag === '[object Map]') {
+    if (a.size !== b.size) return false;
+    for (const [k, v] of a) if (!b.has(k) || !deepEqual(v, b.get(k), next)) return false;
+    return true;
+  } else if (tag === '[object Set]') {
+    if (a.size !== b.size) return false;
+    for (const v of a) if (!b.has(v)) return false;
+    return true;
+  } else if (Array.isArray(a) || ArrayBuffer.isView(a)) {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i], next)) return false;
     return true;
+  } else if (tag !== '[object Object]' && tag !== '[object Arguments]') {
+    return false;
   }
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
+  const keysA = ownKeys(a);
+  if (keysA.length !== ownKeys(b).length) return false;
   for (const k of keysA) {
     if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k], next)) return false;
   }
@@ -110,18 +150,27 @@ const parsePath = (path) => {
 };
 
 const isNumeric = (v) => typeof v === 'number' || typeof v === 'bigint';
+const needNumbers = (a, e) => {
+  if (!isNumeric(a) || !isNumeric(e)) {
+    throw new TypeError('expected a number or bigint, got ' + show(a) + ' and ' + show(e));
+  }
+};
+const compare = (op) => (a, e) => { needNumbers(a, e); return op(a, e); };
 
 // name -> [phrase, takes an expected value, test(actual, expected, argCount) -> boolean]
 const matchers = {
   toBe: ['to be', true, (a, e) => Object.is(a, e)],
   toEqual: ['to equal', true, (a, e) => deepEqual(a, e, [])],
   toContain: ['to contain', true, (a, e) => {
-    if (typeof a === 'string') return typeof e === 'string' && a.includes(e);
+    if (typeof a === 'string') {
+      if (typeof e !== 'string') throw new TypeError('expected a string to look for, got ' + show(e));
+      return a.includes(e);
+    }
     if (Array.isArray(a)) return a.some((x) => Object.is(x, e));
-    return false;
+    throw new TypeError('expected a string or an array, got ' + show(a));
   }],
   toMatch: ['to match', true, (a, e) => {
-    if (typeof a !== 'string') return false;
+    if (typeof a !== 'string') throw new TypeError('expected a string, got ' + show(a));
     if (e instanceof RegExp) return new RegExp(e.source, e.flags.replace(/[gy]/g, '')).test(a);
     return a.includes(String(e));
   }],
@@ -130,16 +179,21 @@ const matchers = {
   toBeDefined: ['to be defined', false, (a) => a !== undefined],
   toBeUndefined: ['to be undefined', false, (a) => a === undefined],
   toBeNull: ['to be null', false, (a) => a === null],
-  toBeGreaterThan: ['to be greater than', true, (a, e) => isNumeric(a) && isNumeric(e) && a > e],
+  toBeGreaterThan: ['to be greater than', true, compare((a, e) => a > e)],
   toBeGreaterThanOrEqual: ['to be greater than or equal to', true,
-    (a, e) => isNumeric(a) && isNumeric(e) && a >= e],
-  toBeLessThan: ['to be less than', true, (a, e) => isNumeric(a) && isNumeric(e) && a < e],
+    compare((a, e) => a >= e)],
+  toBeLessThan: ['to be less than', true, compare((a, e) => a < e)],
   toBeLessThanOrEqual: ['to be less than or equal to', true,
-    (a, e) => isNumeric(a) && isNumeric(e) && a <= e],
+    compare((a, e) => a <= e)],
   toHaveLength: ['to have length', true,
-    (a, e) => a !== null && a !== undefined && typeof a.length === 'number' && a.length === e],
+    (a, e) => {
+      if (a === null || a === undefined || typeof a.length !== 'number') {
+        throw new TypeError('expected a value with a length, got ' + show(a));
+      }
+      return a.length === e;
+    }],
   toHaveProperty: ['to have property', true, (a, path, n, value) => {
-    if (a === null || a === undefined) return false;
+    if (a === null || a === undefined) throw new TypeError('expected an object, got ' + show(a));
     let cur = Object(a);
     for (const key of parsePath(path)) {
       if (cur === null || cur === undefined || !(key in Object(cur))) return false;

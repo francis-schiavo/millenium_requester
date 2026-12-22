@@ -66,7 +66,7 @@ TEST(Expect, MatchersPassAndFail) {
     EXPECT_EQ(one("expect({a:1}).toEqual({a:2})").message, "expected {\"a\":1} to equal {\"a\":2}");
     EXPECT_EQ(one("expect(NaN).toBe(NaN)").passed, true);
     const auto longMsg = one("expect('" + std::string(500, 'x') + "').toBe(1)").message;
-    EXPECT_LT(longMsg.size(), 300U);
+    EXPECT_EQ(longMsg, "expected \"" + std::string(199, 'x') + "... to be 1");
 }
 
 TEST(Expect, TestFailuresDoNotStopLaterTests) {
@@ -150,4 +150,67 @@ test('uuid', () => {
 )JS");
     ASSERT_EQ(out.results.size(), 1U);
     EXPECT_TRUE(out.results[0].passed) << out.results[0].message;
+}
+
+TEST(Expect, ToEqualTable) {
+    const Case cases[] = {
+        {"new Map([[1,{a:1}]])", "new Map([[1,{a:2}]])"},
+        {"new Map([[1,2]])", "new Map()"},
+        {"new Set([1,2])", "new Set([1,3])"},
+        {"new Number(1)", "new Number(2)"},
+        {"new String('a')", "new String('b')"},
+        {"new Error('a')", "new Error('b')"},
+        {"new Date(5)", "new Date(6)"},
+        {"/a/g", "/a/i"},
+        {"[1,[2]]", "[1,[3]]"},
+        {"[1,2]", "{0:1,1:2}"},
+        {"{a:1,[Symbol.for('k')]:1}", "{a:1}"},
+        {"NaN", "0"},
+        {"new Uint8Array([1,2])", "new Uint8Array([1,3])"},
+        {"{a:1}", "Object.create(null)"},
+    };
+    for (const auto& c : cases) {
+        // pass: each side is compared with a fresh equal copy of itself.
+        const std::string good = std::string("expect(") + c.pass + ").toEqual(" + c.pass + ")";
+        const std::string bad = std::string("expect(") + c.pass + ").toEqual(" + c.fail + ")";
+        EXPECT_TRUE(one(good).passed) << good;
+        EXPECT_FALSE(one(bad).passed) << bad;
+    }
+    EXPECT_TRUE(
+        one("const a = {}; a.self = a; const b = {}; b.self = b; expect(a).toEqual(b);").passed);
+    EXPECT_TRUE(one("expect(new Map([[NaN,1]])).toEqual(new Map([[NaN,1]]))").passed);
+}
+
+TEST(Expect, WrongTypedActualThrowsTypeError) {
+    for (const char* body : {"expect('a').not.toBeGreaterThan(1)", "expect(5).not.toContain(1)",
+                             "expect(5).not.toMatch('x')", "expect(5).not.toHaveLength(1)",
+                             "expect(null).not.toHaveProperty('a')"}) {
+        const auto r = one(body);
+        EXPECT_FALSE(r.passed) << body;
+        EXPECT_TRUE(r.message.starts_with("TypeError: ")) << body << ": " << r.message;
+    }
+}
+
+TEST(Expect, TestCapAndUtf8Cut) {
+    const auto out = runT("for (let i = 0; i < 10001; i++) test('t' + i, () => {});");
+    EXPECT_EQ(out.results.size(), 10001U); // 10000 tests plus the Script error entry
+    EXPECT_EQ(out.results.back().name, "Script error");
+    EXPECT_NE(out.results.back().message.find("too many tests"), std::string::npos);
+    // 600 two-byte characters in a test name: cut at a character boundary, no U+FFFD.
+    const auto named = runT("test('\u00e9'.repeat(600), () => {});");
+    ASSERT_EQ(named.results.size(), 1U);
+    EXPECT_EQ(named.results[0].name.size(), 1000U);
+    EXPECT_EQ(named.results[0].name.find("\xEF\xBF\xBD"), std::string::npos);
+    const auto odd = runT("test('a' + '\u00e9'.repeat(600), () => {});");
+    EXPECT_EQ(odd.results[0].name.size(), 999U);
+}
+
+TEST(Crypto, RequiresStrings) {
+    const auto out = runT("test('a', () => crypto.sha256(undefined));"
+                          "test('b', () => base64.encode(5));"
+                          "test('c', () => crypto.hmac('md5', 1, 'x'));");
+    ASSERT_EQ(out.results.size(), 3U);
+    for (const auto& r : out.results) {
+        EXPECT_TRUE(r.message.starts_with("TypeError: ")) << r.message;
+    }
 }
