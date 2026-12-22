@@ -1,4 +1,5 @@
 #include "collection_wiring.h"
+#include "field_table.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_paths.h"
 #include "mr/ui/collection_session.h"
@@ -65,7 +66,11 @@ class Cookies : public ::testing::Test {
         server.server().Get("/echo", [this](const httplib::Request& req, httplib::Response& res) {
             {
                 const std::scoped_lock lock(mutex);
-                seen = req.get_header_value("Cookie");
+                seen.clear();
+                const auto range = req.headers.equal_range("Cookie");
+                for (auto it = range.first; it != range.second; ++it) {
+                    seen += (seen.empty() ? "" : "|") + it->second;
+                }
             }
             res.set_content("ok", "text/plain");
         });
@@ -282,4 +287,60 @@ TEST_F(Cookies, MergeKeepsOtherCookiesAndRemovesExpiredOnes) {
     jars->merge("", "", {}, {cookie("d", "4")});
     jars->merge("", "", {cookie("a", "9")}, {cookie("a", "10")});
     EXPECT_EQ(jars->jarFor("", "").size(), 3U);
+}
+
+TEST_F(Cookies, ConcurrentSendsKeepRotatedCookie) {
+    makeWindow();
+    jars->merge("", "", {}, {cookie("sid", "old"), cookie("keep", "1")});
+    // Request A rotated sid; request B (sent before that) comes back later with the old value.
+    jars->merge("", "", {cookie("sid", "old"), cookie("keep", "1")},
+                {cookie("sid", "new"), cookie("keep", "1")});
+    jars->merge("", "", {cookie("sid", "old"), cookie("keep", "1")},
+                {cookie("sid", "old"), cookie("keep", "1")});
+    const auto& jar = jars->jarFor("", "");
+    ASSERT_EQ(jar.size(), 2U);
+    EXPECT_EQ(jar[0].value, "new");
+    // A deletion by one request is not undone by another that still carries the cookie.
+    jars->merge("", "", {cookie("sid", "new"), cookie("keep", "1")}, {cookie("keep", "1")});
+    jars->merge("", "", {cookie("sid", "new"), cookie("keep", "1")},
+                {cookie("sid", "new"), cookie("keep", "1")});
+    ASSERT_EQ(jars->jarFor("", "").size(), 1U);
+    EXPECT_EQ(jars->jarFor("", "")[0].name, "keep");
+}
+
+TEST_F(Cookies, OwnCookieHeaderAndJarAreBothSentAndCopied) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    ASSERT_NE(openPets(&editor), nullptr);
+    chooseInCombo("Dev");
+    sendTo(editor, "/login");
+    // Add the request's own Cookie header through the headers table.
+    auto* headers = editor->findChild<mr::ui::FieldTable*>("headersTable");
+    ASSERT_NE(headers, nullptr);
+    headers->setRows({{.enabled = true, .cells = {"Cookie", "mine=1"}, .isFile = false}});
+    sendTo(editor, "/echo");
+    const std::string sent = seenCookie();
+    EXPECT_NE(sent.find("mine=1"), std::string::npos) << sent;
+    EXPECT_NE(sent.find("sid=abc"), std::string::npos) << sent;
+    editor->copyAsCurl();
+    const QString curl = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(curl.contains("Cookie: mine=1")) << curl.toStdString();
+    EXPECT_TRUE(curl.contains("sid=abc")) << curl.toStdString();
+}
+
+TEST_F(Cookies, ClearOnAnUnreadableJarSaysWhyNothingWasSaved) {
+    makeWindow();
+    const auto file = jars->fileFor("", "");
+    std::filesystem::create_directories(file.parent_path());
+    {
+        QFile out(QString::fromStdU16String(file.u16string()));
+        ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+        out.write("{ broken");
+    }
+    EXPECT_TRUE(jars->jarFor("", "").empty());
+    QStringList problems;
+    QObject::connect(jars, &CookieJars::problem, [&](const QString& m) { problems << m; });
+    jars->clear("", "");
+    ASSERT_EQ(problems.size(), 1);
+    EXPECT_TRUE(problems[0].contains("left alone")) << problems[0].toStdString();
 }

@@ -2,12 +2,14 @@
 /// Internal: turns the effective settings of a request into what `http::send` needs.
 #pragma once
 
+#include "mr/core/cookies.h"
 #include "mr/core/model.h"
 #include "mr/core/variables.h"
 #include "mr/http/client.h"
 #include "mr/ui/request_controller.h"
 
 #include <QString>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -58,5 +60,12 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
                                const core::Auth& effectiveAuth,
                                const core::Options& effectiveOptions, const QString& collectionDir,
                                const std::vector<std::string>& secretNames = {});
+
+/// Adds the jar's `Cookie` header for the request's URL (`cookies` that match it at `now`, seconds
+/// since the epoch), as Copy as curl needs it to mirror Send. The header is added even when the
+/// request has its own Cookie header: libcurl then sends both, and so does the command.
+/// Redirect targets are not known, so their cookies are not included.
+void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cookies,
+                   std::int64_t now);
 
 } // namespace mr::ui::detail

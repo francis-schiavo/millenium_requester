@@ -3,6 +3,9 @@
 #include "mr/storage/app_data.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace mr::ui {
@@ -68,6 +71,8 @@ void CookieJars::merge(const QString& collectionKey, const QString& envSlug,
                        const std::vector<core::Cookie>& received) {
     Jar& jar = load(collectionKey, envSlug);
     const std::vector<core::Cookie> before = jar.cookies;
+    // Only what this request changed relative to what it was sent: another request may have
+    // rotated or deleted other cookies (or the same ones) since, and keeps its changes.
     for (const core::Cookie& old : sent) {
         const bool kept = std::ranges::any_of(
             received, [&](const core::Cookie& c) { return sameCookie(c, old); });
@@ -76,6 +81,11 @@ void CookieJars::merge(const QString& collectionKey, const QString& envSlug,
         }
     }
     for (const core::Cookie& c : received) {
+        const bool unchanged = std::ranges::any_of(
+            sent, [&](const core::Cookie& old) { return sameCookie(old, c) && old == c; });
+        if (unchanged) {
+            continue;
+        }
         const auto it = std::ranges::find_if(
             jar.cookies, [&](const core::Cookie& existing) { return sameCookie(existing, c); });
         if (it != jar.cookies.end()) {
@@ -100,7 +110,7 @@ void CookieJars::removeAt(const QString& collectionKey, const QString& envSlug, 
     }
     jar.cookies.erase(jar.cookies.begin() + index);
     jar.dirty = true;
-    save(jar);
+    save(jar, true);
     emit changed(collectionKey, envSlug);
 }
 
@@ -108,7 +118,7 @@ void CookieJars::clear(const QString& collectionKey, const QString& envSlug) {
     Jar& jar = load(collectionKey, envSlug);
     jar.cookies.clear();
     jar.dirty = true;
-    save(jar);
+    save(jar, true);
     emit changed(collectionKey, envSlug);
 }
 
@@ -121,9 +131,14 @@ void CookieJars::flush() {
     }
 }
 
-void CookieJars::save(Jar& jar) {
+void CookieJars::save(Jar& jar, bool byUser) {
     jar.dirty = false;
     if (jar.blocked) {
+        if (byUser) {
+            emit problem("The cookie file " +
+                         QString::fromStdString(fileFor(jar.collectionKey, jar.envSlug).string()) +
+                         " cannot be read and was left alone; this change is not saved");
+        }
         return; // the file on disk is not ours to overwrite; the jar lives in memory
     }
     const QByteArray dir = jar.collectionKey.toUtf8();

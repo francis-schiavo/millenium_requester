@@ -143,6 +143,9 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 MainWindow::~MainWindow() {
     // Sessions go first (each saves what is pending), while the tabs and the tree still exist.
     wiring_.reset();
+    // Save the jars while the status bar still exists; nothing may report into a dead label.
+    cookieJars_->flush();
+    cookieJars_->disconnect(this);
 }
 
 CollectionSession* MainWindow::openCollection(const QString& dir) {

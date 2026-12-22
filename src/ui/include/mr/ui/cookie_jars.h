@@ -76,7 +76,8 @@ class CookieJars : public QObject {
     };
 
     Jar& load(const QString& collectionKey, const QString& envSlug);
-    void save(Jar& jar);
+    /// Writes `jar` if it is dirty; `byUser` makes an unwritable (blocked) jar say so.
+    void save(Jar& jar, bool byUser = false);
 
     std::filesystem::path directory_;
     std::map<std::string, Jar> jars_;

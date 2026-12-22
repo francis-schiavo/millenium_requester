@@ -138,4 +138,12 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
     return out;
 }
 
+void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cookies,
+                   std::int64_t now) {
+    const std::string header = core::cookieHeaderFor(request.url, cookies, now);
+    if (!header.empty()) {
+        request.headers.push_back({"Cookie", header, true});
+    }
+}
+
 } // namespace mr::ui::detail
