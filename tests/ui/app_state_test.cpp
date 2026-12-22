@@ -84,7 +84,7 @@ TEST_F(AppStateTest, SaveLoadRoundTrip) {
     QSettings again(iniPath, QSettings::IniFormat);
     const SavedState loaded = AppState(again).load();
     EXPECT_EQ(loaded.collections, saved.collections);
-    EXPECT_EQ(loaded.tabs, saved.tabs); // a '|' in the directory splits at the last '|'
+    EXPECT_EQ(loaded.tabs, saved.tabs);
     EXPECT_EQ(loaded.activeTab, 1);
 }
 
@@ -208,4 +208,37 @@ TEST_F(AppStateTest, DuplicateSavedCollectionOpensOnce) {
     // The unreadable entry was dropped from the saved list.
     QSettings check(iniPath, QSettings::IniFormat);
     EXPECT_EQ(AppState(check).load().collections.size(), 1);
+}
+
+TEST_F(AppStateTest, BarsInDirectoryAndPathRoundTrip) {
+    QSettings ini(iniPath, QSettings::IniFormat);
+    SavedState saved;
+    saved.collections = {"/c|d"};
+    saved.tabs = {{"/c|d", "a|b/x|y"}, {"/e", "plain"}};
+    saved.activeTab = 0;
+    AppState(ini).save(saved);
+    QSettings again(iniPath, QSettings::IniFormat);
+    const SavedState loaded = AppState(again).load();
+    EXPECT_EQ(loaded.tabs, saved.tabs);
+    EXPECT_EQ(loaded.activeTab, 0);
+}
+
+TEST_F(AppStateTest, ReadsTheOldTabFormatOnce) {
+    {
+        QSettings ini(iniPath, QSettings::IniFormat);
+        ini.setValue("collections/open", QStringList{"/a/b"});
+        ini.setValue("tabs/open", QStringList{"/a/b|pets/list-pets", "/a/b|x"});
+        ini.setValue("tabs/active", 1);
+    }
+    QSettings ini(iniPath, QSettings::IniFormat);
+    AppState state(ini);
+    SavedState loaded = state.load();
+    EXPECT_EQ(loaded.tabs, (QList<OpenTab>{{"/a/b", "pets/list-pets"}, {"/a/b", "x"}}));
+    EXPECT_EQ(loaded.activeTab, 1);
+    loaded.tabs.pop_back();
+    loaded.activeTab = 0;
+    state.save(loaded);
+    QSettings again(iniPath, QSettings::IniFormat);
+    EXPECT_FALSE(again.contains("tabs/open"));
+    EXPECT_EQ(AppState(again).load().tabs, (QList<OpenTab>{{"/a/b", "pets/list-pets"}}));
 }

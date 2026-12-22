@@ -9,8 +9,33 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <optional>
 
 namespace mr::ui {
+
+namespace {
+
+/// What a dialog was asked about: the kind and the name of the item at a path.
+struct Subject {
+    bool isFolder = false;
+    QString name;
+    bool operator==(const Subject&) const = default;
+};
+
+/// The item at `path` in `session`, or nullopt if there is none.
+std::optional<Subject> subjectAt(const CollectionSession& session, const core::ItemPath& path) {
+    if (const auto* f = core::findFolder(session.collection(), path)) {
+        return Subject{.isFolder = true, .name = QString::fromStdString(f->name)};
+    }
+    if (const auto* r = core::findRequest(session.collection(), path)) {
+        return Subject{.isFolder = false, .name = QString::fromStdString(r->name)};
+    }
+    return std::nullopt;
+}
+
+constexpr auto kChangedMeanwhile = "The item changed while the dialog was open";
+
+} // namespace
 
 void CollectionTree::askNew(CollectionSession* session, const core::ItemPath& folder,
                             bool isFolder) {
@@ -30,41 +55,48 @@ void CollectionTree::askNew(CollectionSession* session, const core::ItemPath& fo
 }
 
 void CollectionTree::askRename(CollectionSession* session, const core::ItemPath& path) {
-    QString current;
-    if (const auto* f = core::findFolder(session->collection(), path)) {
-        current = QString::fromStdString(f->name);
-    } else if (const auto* r = core::findRequest(session->collection(), path)) {
-        current = QString::fromStdString(r->name);
-    } else {
+    const auto subject = subjectAt(*session, path);
+    if (!subject) {
         emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
         return;
     }
     QPointer<CollectionSession> guard(session);
     bool ok = false;
     const QString name =
-        QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal, current, &ok);
-    if (ok && !guard.isNull() && rootFor(session) != nullptr && name != current) {
+        QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal, subject->name, &ok);
+    if (!ok || guard.isNull() || rootFor(session) == nullptr) {
+        return;
+    }
+    // A reload or another edit may have changed the item while the dialog was open.
+    if (subjectAt(*session, path) != subject) {
+        emit statusMessage(kChangedMeanwhile);
+        return;
+    }
+    if (name != subject->name) {
         renameItem(session, path, name);
     }
 }
 
 void CollectionTree::askDelete(CollectionSession* session, const core::ItemPath& path) {
-    QString what;
-    if (const auto* f = core::findFolder(session->collection(), path)) {
-        what =
-            QString("the folder \"%1\" and everything in it").arg(QString::fromStdString(f->name));
-    } else if (const auto* r = core::findRequest(session->collection(), path)) {
-        what = QString("\"%1\"").arg(QString::fromStdString(r->name));
-    } else {
+    const auto subject = subjectAt(*session, path);
+    if (!subject) {
         emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
         return;
     }
+    const QString what = subject->isFolder
+                             ? QString("the folder \"%1\" and everything in it").arg(subject->name)
+                             : QString("\"%1\"").arg(subject->name);
     QPointer<CollectionSession> guard(session);
     const auto answer = QMessageBox::question(
         this, "Delete", QString("Delete %1? Its files are deleted.").arg(what));
-    if (answer == QMessageBox::Yes && !guard.isNull() && rootFor(session) != nullptr) {
-        deleteItem(session, path);
+    if (answer != QMessageBox::Yes || guard.isNull() || rootFor(session) == nullptr) {
+        return;
     }
+    if (subjectAt(*session, path) != subject) {
+        emit statusMessage(kChangedMeanwhile);
+        return;
+    }
+    deleteItem(session, path);
 }
 
 void CollectionTree::createActions() {

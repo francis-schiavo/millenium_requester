@@ -22,11 +22,12 @@ bool sameIgnoringCase(const std::string& a, const std::string& b) {
         a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
 }
 
+/// True when an item of `parent` other than the one whose slug is `*ignore` uses `slug`
+/// (ASCII case-insensitively).
 bool slugTaken(const Folder& parent, const std::string& slug, const std::string* ignore) {
-    if (ignore != nullptr && slug == *ignore) {
-        return false;
-    }
-    const auto same = [&](const auto& item) { return sameIgnoringCase(item.slug, slug); };
+    const auto same = [&](const auto& item) {
+        return (ignore == nullptr || item.slug != *ignore) && sameIgnoringCase(item.slug, slug);
+    };
     return std::ranges::any_of(parent.folders, same) || std::ranges::any_of(parent.requests, same);
 }
 

@@ -10,8 +10,9 @@ and tabs kept in `QSettings` across runs) and `MainWindow` (owns the
 sessions; the internal `CollectionWiring` in `src/collection_wiring.*` ties sessions, tree and
 tabs together).
 
-**Must not:** block the UI thread (collection files are saved on it: they are small), call libcurl directly, or hold business logic that belongs in
-`core` or `http`.
+**Must not:** block the UI thread on the network, call libcurl directly, or hold business logic that belongs in
+`core` or `http`. Known limit: collection saves run on the UI thread and re-read the collection
+first, about 0.1 s per save for 1,000 requests (planned improvement).
 
 **Public entry points** (`include/mr/ui/`, namespace `mr::ui`): `applyWin2000Skin`, `MainWindow`,
 `RequestController`, `CodeEditor`, `RequestEditor`, `RequestTabs`, `CollectionSession`,

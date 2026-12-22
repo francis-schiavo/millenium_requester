@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
@@ -82,6 +83,8 @@ MainWindow::MainWindow(QSettings* settings, QWidget* parent)
     statusBar()->addPermanentWidget(offlineLabel_);
 
     wiring_ = std::make_unique<CollectionWiring>(tabs_, tree_);
+    connect(tree_, &CollectionTree::closeRequested, this,
+            [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
     connect(wiring_.get(), &CollectionWiring::locationsChanged, this, [this] { updateLocation(); });
     connect(tabs_, &RequestTabs::statusMessage, statusMessage_, &QLabel::setText);
@@ -102,6 +105,7 @@ MainWindow::~MainWindow() {
 
 CollectionSession* MainWindow::openCollection(const QString& dir) {
     if (CollectionSession* open = wiring_->find(dir)) {
+        open->flush(); // a collection whose folder came back resumes here at the latest
         tree_->selectSession(open);
         return open;
     }
@@ -126,8 +130,41 @@ CollectionSession* MainWindow::createCollection(const QString& dir, const QStrin
 
 void MainWindow::closeCollection(CollectionSession* session) { wiring_->close(session); }
 
+QStringList MainWindow::unsavedEditsReport(CollectionSession* only) {
+    if (only != nullptr) {
+        only->flush();
+    } else {
+        wiring_->flushAll();
+    }
+    return wiring_->unsavedEdits(only);
+}
+
+bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proceed) {
+    const QStringList names = unsavedEditsReport(only);
+    if (names.isEmpty()) {
+        return true;
+    }
+    QMessageBox box(QMessageBox::Warning, "Unsaved edits",
+                    "These edits could not be saved: " + names.join(", "), QMessageBox::NoButton,
+                    this);
+    QPushButton* go = box.addButton(proceed, QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == go;
+}
+
+void MainWindow::askCloseCollection(CollectionSession* session) {
+    if (confirmLosingEdits(session, "Close anyway")) {
+        closeCollection(session);
+    }
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
-    wiring_->flushAll();
+    if (!confirmLosingEdits(nullptr, "Quit anyway")) {
+        event->ignore();
+        return;
+    }
     saveState();
     QMainWindow::closeEvent(event);
 }
@@ -138,7 +175,7 @@ void MainWindow::saveCollections() {
     }
     QStringList dirs;
     for (const CollectionSession* session : wiring_->sessions()) {
-        dirs << CollectionWiring::key(session->directory());
+        dirs << wiring_->keyOf(session);
     }
     AppState(*settings_).saveCollections(dirs);
 }
@@ -149,7 +186,7 @@ void MainWindow::saveState() {
     }
     SavedState state;
     for (const CollectionSession* session : wiring_->sessions()) {
-        state.collections << CollectionWiring::key(session->directory());
+        state.collections << wiring_->keyOf(session);
     }
     const RequestEditor* current = tabs_->currentEditor();
     for (int i = 0; i < tabs_->count(); ++i) {
@@ -201,8 +238,7 @@ void MainWindow::restoreState() {
         if (item == nullptr) {
             continue;
         }
-        RequestEditor* editor =
-            tabs_->openItem(CollectionWiring::key(session->directory()), path, *item);
+        RequestEditor* editor = tabs_->openItem(wiring_->keyOf(session), path, *item);
         any = true;
         if (i == state.activeTab) {
             active = editor;
@@ -240,7 +276,7 @@ void MainWindow::updateLocation() {
     }
     setWindowTitle(
         QString("%1 - [%2]").arg(kAppTitle, QString::fromStdString(session->collection().name)));
-    const QString folder = QFileInfo(CollectionWiring::key(session->directory())).fileName();
+    const QString folder = QFileInfo(wiring_->keyOf(session)).fileName();
     fileLabel_->setText(folder + "/" + joinPath(tabs_->pathOf(editor)));
 }
 
@@ -277,7 +313,7 @@ void MainWindow::closeCurrentCollection() {
         statusMessage_->setText("No collection selected");
         return;
     }
-    closeCollection(session);
+    askCloseCollection(session);
 }
 
 void MainWindow::buildMenus() {

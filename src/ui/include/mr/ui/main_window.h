@@ -4,6 +4,7 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <QStringList>
 #include <memory>
 
 class QAction;
@@ -48,8 +49,15 @@ class MainWindow : public QMainWindow {
     /// Saves `session`, closes its tabs, removes it from the tree and destroys it.
     void closeCollection(CollectionSession* session);
 
+    /// Flushes `only` (or every session when null), then names the requests whose edits still
+    /// cannot be written (collection folder gone, files unreadable, a removed request whose tab
+    /// was edited but could not be put back). Close and quit show these in a warning.
+    QStringList unsavedEditsReport(CollectionSession* only = nullptr);
+
   protected:
-    /// Saves pending edits of every collection before the window closes.
+    /// Saves pending edits of every collection before the window closes. Edits that cannot be
+    /// saved (see `unsavedEditsReport`) are listed in a warning offering "Quit anyway" or
+    /// "Cancel"; Cancel keeps the window open.
     void closeEvent(QCloseEvent* event) override;
 
   private:
@@ -59,6 +67,8 @@ class MainWindow : public QMainWindow {
     void askNewCollection();
     void askOpenCollection();
     void closeCurrentCollection();
+    void askCloseCollection(CollectionSession* session);
+    bool confirmLosingEdits(CollectionSession* only, const QString& proceed);
     void saveCollections();
     void saveState();
     void restoreState();

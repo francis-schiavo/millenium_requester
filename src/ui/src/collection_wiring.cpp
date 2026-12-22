@@ -22,11 +22,11 @@ bool startsWith(const core::ItemPath& path, const core::ItemPath& prefix) {
 CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
     : QObject(parent), tabs_(tabs), tree_(tree) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
-    connect(tree_, &CollectionTree::closeRequested, this, &CollectionWiring::close);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
+        touchedOrphans_.remove(editor);
         CollectionSession* session = sessionOf(editor);
         if (session == nullptr || !session->hasPendingSave()) {
             return;
@@ -51,13 +51,29 @@ CollectionWiring::~CollectionWiring() {
 }
 
 QString CollectionWiring::key(const QString& dir) {
-    return QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
+    const QFileInfo info(dir);
+    if (const QString canonical = info.canonicalFilePath(); !canonical.isEmpty()) {
+        return canonical;
+    }
+    return QDir::cleanPath(info.absoluteFilePath());
+}
+
+QString CollectionWiring::keyOf(const CollectionSession* session) const {
+    if (const auto it = keys_.constFind(session); it != keys_.constEnd()) {
+        return *it;
+    }
+    return key(session->directory());
 }
 
 CollectionSession* CollectionWiring::find(const QString& dir) const {
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity kCase = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity kCase = Qt::CaseSensitive;
+#endif
     const QString wanted = key(dir);
     for (const auto& session : sessions_) {
-        if (key(session->directory()) == wanted) {
+        if (keyOf(session.get()).compare(wanted, kCase) == 0) {
             return session.get();
         }
     }
@@ -80,6 +96,7 @@ std::vector<CollectionSession*> CollectionWiring::sessions() const {
 
 CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> owned) {
     CollectionSession* session = owned.get();
+    keys_.insert(session, key(session->directory()));
     sessions_.push_back(std::move(owned));
     connect(session, &CollectionSession::problem, this, &CollectionWiring::statusMessage);
     connect(session, &CollectionSession::structureChanged, this,
@@ -109,12 +126,14 @@ void CollectionWiring::close(CollectionSession* session) {
         return;
     }
     session->flush(); // reports a failure through `problem`; the destructor tries again
-    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         orphans_.remove(editor);
+        touchedOrphans_.remove(editor);
         tabs_->closeEditor(editor);
     }
     tree_->removeSession(session);
     session->disconnect(this);
+    keys_.remove(session);
     sessions_.erase(it);
     emit sessionsChanged();
     emit locationsChanged();
@@ -126,6 +145,23 @@ void CollectionWiring::flushAll() {
     }
 }
 
+QStringList CollectionWiring::unsavedEdits(const CollectionSession* only) const {
+    QStringList names;
+    for (const auto& session : sessions_) {
+        if (only != nullptr && session.get() != only) {
+            continue;
+        }
+        names += session->unsavedRequestNames();
+        for (RequestEditor* editor : tabs_->editorsIn(keyOf(session.get()))) {
+            if (touchedOrphans_.contains(editor)) {
+                names << QString::fromStdString(editor->item().name);
+            }
+        }
+    }
+    names.removeDuplicates();
+    return names;
+}
+
 void CollectionWiring::openRequest(CollectionSession* session, const core::ItemPath& path) {
     if (find(session->directory()) != session) {
         return;
@@ -135,7 +171,7 @@ void CollectionWiring::openRequest(CollectionSession* session, const core::ItemP
         emit statusMessage("That request no longer exists");
         return;
     }
-    tabs_->openItem(key(session->directory()), path, *item);
+    tabs_->openItem(keyOf(session), path, *item);
     emit locationsChanged();
 }
 
@@ -156,10 +192,12 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
     const auto restored = session->restoreRequest(tabs_->pathOf(editor), editor->item());
     restoring_ = outer;
     if (!restored) {
+        touchedOrphans_.insert(editor);   // its edits now exist only in the tab
         tabs_->setModified(editor, true); // the session reported why
         return;
     }
     orphans_.remove(editor);
+    touchedOrphans_.remove(editor);
     tabs_->setModified(editor, session->hasPendingSave());
     emit statusMessage(QString::fromStdString(editor->item().name) +
                        " was recreated from your edits");
@@ -167,7 +205,7 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
 }
 
 void CollectionWiring::onSaved(CollectionSession* session) {
-    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         tabs_->setModified(editor, orphans_.contains(editor));
     }
 }
@@ -175,7 +213,7 @@ void CollectionWiring::onSaved(CollectionSession* session) {
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): `from` and `to` are the signal order
 void CollectionWiring::onMoved(CollectionSession* session, const core::ItemPath& from,
                                const core::ItemPath& to) {
-    const QString dir = key(session->directory());
+    const QString dir = keyOf(session);
     for (RequestEditor* editor : tabs_->editorsIn(dir)) {
         const core::ItemPath path = tabs_->pathOf(editor);
         if (!startsWith(path, from)) {
@@ -194,7 +232,7 @@ void CollectionWiring::onMoved(CollectionSession* session, const core::ItemPath&
 }
 
 void CollectionWiring::onRemoved(CollectionSession* session, const core::ItemPath& path) {
-    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         if (editor != closing_ && startsWith(tabs_->pathOf(editor), path)) {
             orphans_.remove(editor);
             tabs_->closeEditor(editor);
@@ -204,7 +242,7 @@ void CollectionWiring::onRemoved(CollectionSession* session, const core::ItemPat
 }
 
 void CollectionWiring::onChangedOnDisk(CollectionSession* session, const core::ItemPath& path) {
-    RequestEditor* editor = tabs_->editorFor(key(session->directory()), path);
+    RequestEditor* editor = tabs_->editorFor(keyOf(session), path);
     if (editor == nullptr || tabs_->isModified(editor)) {
         return; // a modified tab keeps its edits; the session reported the conflict
     }
@@ -215,7 +253,7 @@ void CollectionWiring::onChangedOnDisk(CollectionSession* session, const core::I
 }
 
 void CollectionWiring::onStructureChanged(CollectionSession* session) {
-    for (RequestEditor* editor : tabs_->editorsIn(key(session->directory()))) {
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         if (editor == closing_ || editor == restoring_) {
             continue;
         }
@@ -223,17 +261,24 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
         const core::RequestItem* item = core::findRequest(session->collection(), path);
         if (item == nullptr && !orphans_.contains(editor)) {
             orphans_.insert(editor);
-            connect(editor, &QObject::destroyed, this, [this, editor] { orphans_.remove(editor); });
+            connect(editor, &QObject::destroyed, this, [this, editor] {
+                orphans_.remove(editor);
+                touchedOrphans_.remove(editor);
+            });
             tabs_->setModified(editor, true);
             emit statusMessage(QString::fromStdString(editor->item().name) +
                                " was removed on disk");
         } else if (item != nullptr && orphans_.remove(editor)) {
-            // Back on disk: the tab's own edits win, as the session's do; else take the file.
-            if (tabs_->isModified(editor)) {
+            // Back on disk. Edits made in the tab since it was orphaned win, as the session's
+            // do; an untouched tab takes the file (its unsaved marker only meant "removed").
+            if (touchedOrphans_.remove(editor)) {
                 session->updateRequest(path, editor->item());
                 tabs_->setModified(editor, session->hasPendingSave());
+                emit statusMessage(QString::fromStdString(editor->item().name) +
+                                   " is back on disk; your edits were kept");
             } else {
                 editor->setItem(*item);
+                tabs_->setModified(editor, false);
                 tabs_->refreshTitle(editor);
             }
         }

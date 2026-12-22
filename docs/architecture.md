@@ -35,7 +35,7 @@ reused (for example by a future CLI runner).
    passing a shared `http::CancelToken`.
 4. `http::send` returns a `SendResult` (a `core::Response` or an `ErrorKind` plus message).
 5. A `QFutureWatcher` delivers the result back on the UI thread as `finished(Response)` or
-   `failed(QString)`; `MainWindow` shows it. Clicking Send again while busy cancels (the button
+   `failed(QString)`; the tab's `RequestEditor` shows it. Clicking Send again while busy cancels (the button
    reads "Cancel").
 
 ## Collections
@@ -56,15 +56,23 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   tabs.
 - **Restart.** `AppState` keeps the open collections and tabs in `QSettings`; `MainWindow` saves
   them on close (collections also whenever one is opened or closed) and restores them on start.
-- **Never lose data.** Files are written atomically (temp file, then rename) and only when their
-  meaning changes. A file that cannot be parsed is skipped, named in a warning, and never
-  overwritten or deleted. The app deletes only files it recognises by name pattern. A collection
-  with a newer `version` is refused and left untouched.
+- **Never lose data.** The app never deletes or overwrites a file it did not write. Files are
+  written atomically (temp file, then rename) and only when their meaning changes. A file that
+  cannot be parsed is skipped, named in a warning, and never overwritten or deleted, not even by
+  an explicit Delete of its folder. New slugs avoid every name in use on disk (stray scripts,
+  plain directories, notes), so the app never adopts a file or directory it did not create; a
+  folder is renamed by renaming its directory, so everything in it moves along. A collection
+  with a newer `version` is refused and left untouched. If the collection folder disappears
+  (for example `git checkout`), edits stay in memory and are saved when it comes back; closing
+  or quitting with edits that still cannot be saved lists them in a warning first.
 
 ## Threading rule
 
-The UI thread never blocks. Network I/O only happens inside `http::send` on a worker thread;
-results return to the UI thread through Qt signals. `send` is thread-safe (one libcurl handle per
+Network I/O never blocks the UI: it only happens inside `http::send` on a worker thread, and
+results return to the UI thread through Qt signals. Collection saves run on the UI thread and
+re-read the collection first (so a change made on disk is never overwritten); that costs about
+0.1 s per save for a 1,000-request collection. This is a known limit; moving storage off the
+UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per
 call) and cancellation is cooperative through `CancelToken`.
 
 ## Where to start reading

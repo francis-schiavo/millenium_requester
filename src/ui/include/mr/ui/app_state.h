@@ -27,8 +27,9 @@ struct SavedState {
     int activeTab = -1;      ///< Index into `tabs`; -1 when the active tab was a scratch tab.
 };
 
-/// Reads and writes `SavedState` in `QSettings` (keys `collections/open`, `tabs/open` as
-/// `dir|path` strings, `tabs/active`).
+/// Reads and writes `SavedState` in `QSettings` (keys `collections/open`, `tabs/dirs` and
+/// `tabs/paths` as parallel lists, `tabs/active`). The older `tabs/open` list of `dir|path`
+/// strings is read when the parallel lists are absent and removed by the next `save`.
 class AppState {
   public:
     /// Uses `settings`, which must outlive this object.

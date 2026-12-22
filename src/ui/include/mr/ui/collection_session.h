@@ -15,6 +15,8 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace mr::ui {
@@ -44,11 +46,18 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// overwritten). Folders and requests added or
 /// removed on disk are taken from disk (`structureChanged`). If `collection.yaml` disappears,
 /// `problem("Collection folder <dir> is no longer available")` is emitted once and nothing is
-/// written any more (the model is kept; reopen the collection to resume).
+/// written while it is gone; edits stay in the model. The directory (or its nearest existing
+/// ancestor) is watched meanwhile, and every edit, autosave and `flush` checks again: once
+/// `collection.yaml` loads again the session takes in what is on disk (pending edits win, as
+/// above), saves, resumes watching and emits `problem("Collection folder <dir> is back; your
+/// edits were saved")` (or "... is back" without pending edits).
 ///
-/// New slugs never reuse (ASCII case-insensitively) the slug of a file that could not be read.
+/// New slugs (add, rename, duplicate, restore) never reuse, ASCII case-insensitively, a name in
+/// use on disk in that folder (`storage::namesInUse`: stray scripts, plain directories, files
+/// that could not be read, ...), so the app never adopts or overwrites a file it did not write.
 ///
-/// Known limit: saving runs on the UI thread (a 2 MB body takes about 0.7 s in a Debug build).
+/// Known limit: saving runs on the UI thread and re-reads the collection first (about 0.1 s per
+/// save at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build).
 class CollectionSession : public QObject {
     Q_OBJECT
   public:
@@ -76,6 +85,8 @@ class CollectionSession : public QObject {
     [[nodiscard]] QStringList warnings() const { return warnings_; }
     /// True while edits are not yet on disk.
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
+    /// Names of the requests whose edits are not on disk yet (sorted).
+    [[nodiscard]] QStringList unsavedRequestNames() const;
 
     /// Replaces method, URL, headers, body and scripts of the request at `path` (the slug and
     /// name of `item` are ignored) and restarts the autosave timer.
@@ -86,26 +97,31 @@ class CollectionSession : public QObject {
     std::optional<core::ItemPath> addRequest(const core::ItemPath& folder, const QString& name);
     /// Adds an empty folder named `name` below `parent` and saves; nullopt if no such parent.
     std::optional<core::ItemPath> addFolder(const core::ItemPath& parent, const QString& name);
-    /// Renames a folder or request: saves its new files, then deletes the old ones, and emits
-    /// `itemMoved`. Returns the new path, nullopt if there is no such item.
+    /// Renames a folder or request and emits `itemMoved`. A folder is renamed by renaming its
+    /// directory (unknown and unreadable files move along), then its `folder.yaml` and the
+    /// parent's order are saved. A request is saved under its new slug with its scripts, then
+    /// its old files are deleted; a change of ASCII case only renames its files. Returns the
+    /// new path; nullopt if there is no such item or the directory cannot be renamed (after
+    /// `problem`).
     std::optional<core::ItemPath> renameItem(const core::ItemPath& path, const QString& newName);
     /// Copies a request (name + " copy") right after the original and saves; returns its path.
     std::optional<core::ItemPath> duplicateRequest(const core::ItemPath& path);
     /// Puts back a request that vanished on disk while open (for example in a tab): takes in
-    /// changes on disk first, recreates missing parent folders (named after their slugs), and
-    /// inserts `item` at `path` if that slug is free in its folder (ASCII case-insensitively,
-    /// slugs of unreadable files count as taken), else under a fresh slug of `item.name`. Saves
-    /// at once, emits `itemMoved(path, newPath)` if the slug changed, then `structureChanged`.
-    /// Returns the final path (a failed save is reported by `problem` and retried like any
-    /// edit); nullopt, after `problem`, if it cannot be put back (collection gone, a parent
-    /// folder that cannot be read on disk).
+    /// changes on disk first. If a request is at `path` again, this is `updateRequest(path,
+    /// item)` and returns `path`. Else it recreates missing parent folders (named after their
+    /// slugs) and inserts `item` at `path` if that slug is free in its folder (ASCII
+    /// case-insensitively, in the model and on disk), else under a fresh slug of `item.name`.
+    /// Saves at once, emits `itemMoved(path, newPath)` if the slug changed, then
+    /// `structureChanged`. Returns the final path (a failed save is reported by `problem` and
+    /// retried like any edit); nullopt, after `problem`, if it cannot be put back (collection
+    /// gone, a missing parent folder whose name is in use on disk).
     std::optional<core::ItemPath> restoreRequest(const core::ItemPath& path,
                                                  const core::RequestItem& item);
     /// Removes a folder or request and deletes its files; false if there is no such item.
     bool removeItem(const core::ItemPath& path);
 
-    /// Saves now if anything is pending. Returns false (after emitting `problem`) when the save
-    /// fails or the collection folder is gone.
+    /// Saves now if anything is pending (resuming first if the collection folder is back).
+    /// Returns false (after emitting `problem`) when the save fails or the folder is gone.
     bool flush();
 
   signals:
@@ -133,6 +149,10 @@ class CollectionSession : public QObject {
     void syncWithDisk();
     void unwatch(const core::ItemPath& path, bool isFolder);
     [[nodiscard]] bool isUnreadable(const core::ItemPath& requestPath) const;
+    [[nodiscard]] std::filesystem::path dirOf(const core::ItemPath& folder) const;
+    [[nodiscard]] bool inUseOnDisk(const core::ItemPath& folder, const std::string& slug) const;
+    bool tryResume();
+    void watchForReturn();
     void autosave();
     void scheduleReload();
     void reload();
@@ -142,8 +162,8 @@ class CollectionSession : public QObject {
     bool afterStructuralChange();
     void reportRemoveResult(bool ok, const std::string& error,
                             const std::vector<std::filesystem::path>& skipped);
-    [[nodiscard]] std::vector<std::string> reservedSlugs(const core::ItemPath& folder) const;
-    template <class Op> auto withReservedSlugs(const core::ItemPath& folder, Op op);
+    template <class Op>
+    auto withReservedSlugs(const core::ItemPath& folder, std::string_view except, Op op);
 
     QString dir_;
     std::filesystem::path root_;

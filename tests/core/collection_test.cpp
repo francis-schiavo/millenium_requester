@@ -125,3 +125,13 @@ TEST(Collection, RemoveDeletesItemAndOrderEntry) {
     EXPECT_FALSE(removeItem(c, {"f"}));
     EXPECT_FALSE(removeItem(c, {}));
 }
+
+TEST(Collection, RenameHandNamedItemToItsLowerCaseSlug) {
+    Collection c;
+    c.root.folders.push_back(folder("Zoo", "Zoo"));
+    c.root.order = {"Zoo"};
+    auto p = renameItem(c, {"Zoo"}, "zoo");
+    ASSERT_TRUE(p);
+    EXPECT_EQ(*p, ItemPath{"zoo"});
+    EXPECT_EQ(c.root.order, std::vector<std::string>{"zoo"});
+}

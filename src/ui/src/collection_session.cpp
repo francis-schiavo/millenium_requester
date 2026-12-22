@@ -24,11 +24,6 @@ fs::path toPath(const QString& s) { return {s.toStdU16String()}; }
 
 QString toQString(const fs::path& p) { return QString::fromStdU16String(p.u16string()); }
 
-std::string utf8(const fs::path& p) {
-    const auto s = p.u8string();
-    return {s.begin(), s.end()};
-}
-
 fs::path fromUtf8(const std::string& s) { return {std::u8string(s.begin(), s.end())}; }
 
 bool sameIgnoringAsciiCase(std::string_view a, std::string_view b) {
@@ -120,9 +115,13 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, QStrin
 }
 
 CollectionSession::~CollectionSession() {
-    if (dirty_ && !gone_) {
+    if (dirty_) {
         blockSignals(true);
-        save();
+        if (!gone_) {
+            save();
+        } else {
+            tryResume();
+        }
     }
 }
 
@@ -166,42 +165,33 @@ void CollectionSession::updateRequest(const core::ItemPath& path, const core::Re
     dirty_ = true;
     if (!gone_) {
         autosaveTimer_.start();
+    } else {
+        tryResume();
     }
 }
 
-std::vector<std::string> CollectionSession::reservedSlugs(const core::ItemPath& folder) const {
-    std::vector<std::string> slugs;
-    for (const auto& rel : unreadable_) {
-        core::ItemPath parts;
-        for (const auto& part : rel) {
-            parts.push_back(utf8(part));
-        }
-        if (parts.empty()) {
-            continue;
-        }
-        const std::string file = parts.back();
-        parts.pop_back();
-        if (file == "folder.yaml") {
-            if (parts.empty()) {
-                continue;
-            }
-            std::string slug = parts.back();
-            parts.pop_back();
-            if (parts == folder) {
-                slugs.push_back(std::move(slug));
-            }
-        } else if (file.ends_with(kRequestSuffix) && parts == folder) {
-            slugs.push_back(file.substr(0, file.size() - kRequestSuffix.size()));
-        }
+fs::path CollectionSession::dirOf(const core::ItemPath& folder) const {
+    fs::path dir = root_;
+    for (const auto& slug : folder) {
+        dir /= fromUtf8(slug);
     }
-    return slugs;
+    return dir;
+}
+
+bool CollectionSession::inUseOnDisk(const core::ItemPath& folder, const std::string& slug) const {
+    const auto names = storage::namesInUse(dirOf(folder));
+    return std::ranges::any_of(
+        names, [&](const std::string& name) { return sameIgnoringAsciiCase(name, slug); });
 }
 
 /// Runs `op` (a core tree operation on `model_` inside `folder`) while placeholder requests
-/// occupy the slugs of unreadable files there, so the new slug avoids them.
-template <class Op> auto CollectionSession::withReservedSlugs(const core::ItemPath& folder, Op op) {
+/// occupy every name in use on disk there (except the files of `except`), so a new slug never
+/// adopts or overwrites a file the app did not write.
+template <class Op>
+auto CollectionSession::withReservedSlugs(const core::ItemPath& folder, std::string_view except,
+                                          Op op) {
     if (core::Folder* f = core::findFolder(model_, folder); f != nullptr) {
-        for (auto& slug : reservedSlugs(folder)) {
+        for (auto& slug : storage::namesInUse(dirOf(folder), except)) {
             core::RequestItem placeholder;
             placeholder.slug = std::move(slug);
             placeholder.name = kReservedMarker;
@@ -220,7 +210,7 @@ std::optional<core::ItemPath> CollectionSession::addRequest(const core::ItemPath
                                                             const QString& name) {
     syncWithDisk();
     auto path = withReservedSlugs(
-        folder, [&] { return core::addRequest(model_, folder, name.toStdString(), {}); });
+        folder, {}, [&] { return core::addRequest(model_, folder, name.toStdString(), {}); });
     if (!path) {
         return std::nullopt;
     }
@@ -233,7 +223,7 @@ std::optional<core::ItemPath> CollectionSession::addFolder(const core::ItemPath&
                                                            const QString& name) {
     syncWithDisk();
     auto path = withReservedSlugs(
-        parent, [&] { return core::addFolder(model_, parent, name.toStdString()); });
+        parent, {}, [&] { return core::addFolder(model_, parent, name.toStdString()); });
     if (!path) {
         return std::nullopt;
     }
@@ -249,19 +239,38 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     syncWithDisk();
     const bool isFolder = core::findFolder(model_, path) != nullptr;
     const core::ItemPath parent(path.begin(), path.end() - 1);
+    const core::Collection before = model_;
     auto newPath = withReservedSlugs(
-        parent, [&] { return core::renameItem(model_, path, newName.toStdString()); });
+        parent, path.back(), [&] { return core::renameItem(model_, path, newName.toStdString()); });
     if (!newPath) {
         return std::nullopt;
     }
-    if (*newPath != path) {
+    const bool moved = *newPath != path;
+    // A folder moves as a whole directory, so files the app does not know (notes, *.local.yaml,
+    // files it could not read) move with it. A request whose name changes only in ASCII case
+    // is renamed too: on a case-insensitive file system writing the new name would overwrite
+    // the old file and deleting the old name would delete it.
+    const bool renameOnDisk =
+        moved && !gone_ && (isFolder || sameIgnoringAsciiCase(path.back(), newPath->back())) &&
+        fs::exists(isFolder ? dirOf(path) : dirOf(path).concat(kRequestSuffix));
+    if (renameOnDisk) {
+        unwatch(path, isFolder);
+        const auto result = storage::renameItemOnDisk(root_, path, newPath->back(), isFolder);
+        if (!result.ok) {
+            model_ = before;
+            rearmWatcher();
+            emit problem(QString::fromStdString(result.error));
+            return std::nullopt;
+        }
+    }
+    if (moved) {
         std::set<core::ItemPath> remapped;
         for (const auto& p : pending_) {
             if (startsWith(p, path)) {
-                core::ItemPath moved = *newPath;
-                moved.insert(moved.end(), p.begin() + static_cast<std::ptrdiff_t>(path.size()),
-                             p.end());
-                remapped.insert(std::move(moved));
+                core::ItemPath movedPath = *newPath;
+                movedPath.insert(movedPath.end(),
+                                 p.begin() + static_cast<std::ptrdiff_t>(path.size()), p.end());
+                remapped.insert(std::move(movedPath));
             } else {
                 remapped.insert(p);
             }
@@ -270,13 +279,13 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     }
     dirty_ = true;
     // The new files first; the old ones only once the new ones are safely on disk.
-    if (save(Sync::AlreadyDone) && *newPath != path) {
+    if (save(Sync::AlreadyDone) && moved && !renameOnDisk) {
         unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         rearmWatcher();
     }
-    if (*newPath != path) {
+    if (moved) {
         emit itemMoved(path, *newPath);
     }
     emit structureChanged();
@@ -289,7 +298,7 @@ std::optional<core::ItemPath> CollectionSession::duplicateRequest(const core::It
     }
     syncWithDisk();
     const core::ItemPath parent(path.begin(), path.end() - 1);
-    auto copy = withReservedSlugs(parent, [&] { return core::duplicateRequest(model_, path); });
+    auto copy = withReservedSlugs(parent, {}, [&] { return core::duplicateRequest(model_, path); });
     if (!copy) {
         return std::nullopt;
     }
@@ -304,24 +313,27 @@ std::optional<core::ItemPath> CollectionSession::restoreRequest(const core::Item
         return std::nullopt;
     }
     syncWithDisk();
-    if (gone_) {
+    if (gone_ && !tryResume()) {
         emit problem(QString("Collection folder %1 is no longer available")
                          .arg(QDir::toNativeSeparators(dir_)));
         return std::nullopt;
     }
+    if (core::findRequest(model_, path) != nullptr) {
+        // Back on disk meanwhile (for example `git checkout`): the edits go to that request.
+        updateRequest(path, item);
+        return path;
+    }
     const core::ItemPath folder(path.begin(), path.end() - 1);
-    // A missing parent folder is recreated, unless a folder of that slug exists on disk but
-    // cannot be read: its files are never overwritten.
+    // A missing parent folder is recreated, unless that name is in use on disk (a folder that
+    // cannot be read, a plain directory, a file): those are never adopted or overwritten.
     core::ItemPath parent;
     for (const auto& slug : folder) {
         core::ItemPath next = parent;
         next.push_back(slug);
-        if (core::findFolder(model_, next) == nullptr &&
-            std::ranges::any_of(reservedSlugs(parent), [&](const std::string& reserved) {
-                return sameIgnoringAsciiCase(reserved, slug);
-            })) {
-            emit problem(QString::fromStdString(item.name) + " could not be put back: " +
-                         QString::fromStdString(slug) + " could not be read on disk");
+        if (core::findFolder(model_, next) == nullptr && inUseOnDisk(parent, slug)) {
+            emit problem(QString::fromStdString(item.name) +
+                         " could not be put back: " + QString::fromStdString(slug) +
+                         " exists on disk but is not a folder the app can read");
             return std::nullopt;
         }
         parent = std::move(next);
@@ -329,21 +341,17 @@ std::optional<core::ItemPath> CollectionSession::restoreRequest(const core::Item
     core::RequestItem restored = item;
     restored.slug = path.back();
     core::ItemPath finalPath = path;
-    const core::Folder* existing = core::findFolder(model_, folder);
-    const auto taken = [&](const std::string& slug) {
+    if (const core::Folder* existing = core::findFolder(model_, folder); existing != nullptr) {
         const auto same = [&](const auto& other) {
-            return sameIgnoringAsciiCase(other.slug, slug);
+            return sameIgnoringAsciiCase(other.slug, restored.slug);
         };
-        return std::ranges::any_of(existing->folders, same) ||
-               std::ranges::any_of(existing->requests, same) ||
-               std::ranges::any_of(reservedSlugs(folder), [&](const std::string& reserved) {
-                   return sameIgnoringAsciiCase(reserved, slug);
-               });
-    };
-    if (existing != nullptr && taken(restored.slug)) {
-        restored.slug = withReservedSlugs(
-            folder, [&] { return core::uniqueSlug(*core::findFolder(model_, folder), item.name); });
-        finalPath.back() = restored.slug;
+        if (std::ranges::any_of(existing->folders, same) ||
+            std::ranges::any_of(existing->requests, same) || inUseOnDisk(folder, restored.slug)) {
+            restored.slug = withReservedSlugs(folder, {}, [&] {
+                return core::uniqueSlug(*core::findFolder(model_, folder), item.name);
+            });
+            finalPath.back() = restored.slug;
+        }
     }
     reinsert(model_, onDisk_, finalPath, restored);
     pending_.insert(finalPath);
@@ -379,7 +387,7 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
 }
 
 bool CollectionSession::flush() {
-    if (gone_) {
+    if (gone_ && !tryResume()) {
         emit problem(QString("Collection folder %1 is no longer available")
                          .arg(QDir::toNativeSeparators(dir_)));
         return false;
@@ -450,13 +458,15 @@ bool CollectionSession::save(Sync sync) {
 }
 
 void CollectionSession::autosave() {
-    if (dirty_) {
+    if (gone_) {
+        tryResume();
+    } else if (dirty_) {
         save();
     }
 }
 
 void CollectionSession::scheduleReload() {
-    if (gone_ || saving_) {
+    if (saving_) {
         return;
     }
     if (!reloadTimer_.isActive()) {
@@ -477,12 +487,78 @@ void CollectionSession::markGone() {
     if (const auto dirs = watcher_.directories(); !dirs.isEmpty()) {
         watcher_.removePaths(dirs);
     }
+    watchForReturn();
     emit problem(
         QString("Collection folder %1 is no longer available").arg(QDir::toNativeSeparators(dir_)));
 }
 
+void CollectionSession::watchForReturn() {
+    // Watch the collection directory (if it is still there) and its nearest existing ancestor,
+    // so its return (git checkout, a rename back) is noticed.
+    QStringList wanted;
+    if (QFileInfo(dir_).isDir()) {
+        wanted << QFileInfo(dir_).absoluteFilePath();
+    }
+    for (QDir up(QFileInfo(dir_).absolutePath());;) {
+        if (up.exists()) {
+            wanted << up.absolutePath();
+            break;
+        }
+        if (!up.cdUp()) {
+            break;
+        }
+    }
+    if (const auto files = watcher_.files(); !files.isEmpty()) {
+        watcher_.removePaths(files);
+    }
+    const QStringList watched = watcher_.directories();
+    QStringList stale;
+    for (const auto& d : watched) {
+        if (!wanted.contains(d)) {
+            stale << d;
+        }
+    }
+    if (!stale.isEmpty()) {
+        watcher_.removePaths(stale);
+    }
+    QStringList add;
+    for (const auto& d : wanted) {
+        if (!watched.contains(d)) {
+            add << d;
+        }
+    }
+    if (!add.isEmpty()) {
+        watcher_.addPaths(add);
+    }
+}
+
+bool CollectionSession::tryResume() {
+    if (!gone_) {
+        return true;
+    }
+    if (!storage::loadCollection(root_).collection) {
+        return false;
+    }
+    gone_ = false;
+    const bool hadEdits = dirty_;
+    reload(); // takes in what is on disk now; pending edits win as usual
+    if (gone_) {
+        return false;
+    }
+    const bool saved = !dirty_ || save(Sync::AlreadyDone);
+    const QString where = QDir::toNativeSeparators(dir_);
+    if (!hadEdits) {
+        emit problem(QString("Collection folder %1 is back").arg(where));
+    } else if (saved) {
+        emit problem(QString("Collection folder %1 is back; your edits were saved").arg(where));
+    }
+    return !gone_;
+}
+
 void CollectionSession::reload() {
     if (gone_) {
+        watchForReturn(); // before looking, so a change made meanwhile is not missed
+        tryResume();
         return;
     }
     if (!fs::exists(root_ / "collection.yaml")) {
@@ -705,6 +781,20 @@ void CollectionSession::rearmWatcher() {
         watchLimitReported_ = true;
         emit problem("Too many files to watch; changes made outside the app may be missed");
     }
+}
+
+QStringList CollectionSession::unsavedRequestNames() const {
+    QStringList names;
+    if (!dirty_) {
+        return names;
+    }
+    for (const auto& path : pending_) {
+        if (const auto* item = core::findRequest(model_, path)) {
+            names << QString::fromStdString(item->name);
+        }
+    }
+    names.sort(Qt::CaseInsensitive);
+    return names;
 }
 
 } // namespace mr::ui

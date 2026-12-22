@@ -4,9 +4,11 @@
 
 #include "mr/core/collection.h"
 
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <memory>
 #include <vector>
 
@@ -20,6 +22,9 @@ class RequestTabs;
 /// Owns the open sessions and keeps the tree and the tabs in step with them: tree activation
 /// opens a tab, edits go to `CollectionSession::updateRequest`, saves clear the unsaved markers,
 /// renames retarget tabs, removals close them and changes on disk refresh unmodified tabs.
+/// A tab whose request vanished on disk stays open as an orphan; its first edit puts the request
+/// back. If the file reappears first, an untouched orphan takes the file's content, one edited
+/// meanwhile (its request could not be put back) writes its edits over it.
 class CollectionWiring : public QObject {
     Q_OBJECT
   public:
@@ -34,8 +39,13 @@ class CollectionWiring : public QObject {
     CollectionWiring(CollectionWiring&&) = delete;
     CollectionWiring& operator=(CollectionWiring&&) = delete;
 
-    /// `dir` made absolute and clean: the key of a collection in the tabs.
+    /// The key of a collection directory: its canonical path (symbolic links resolved) when it
+    /// exists, else `dir` made absolute and clean.
     [[nodiscard]] static QString key(const QString& dir);
+
+    /// The key `session` was adopted under (stable even if its directory disappears later); the
+    /// tabs of `session` use it as their collection directory.
+    [[nodiscard]] QString keyOf(const CollectionSession* session) const;
 
     /// The open session whose directory is `dir` (any spelling), or nullptr.
     [[nodiscard]] CollectionSession* find(const QString& dir) const;
@@ -54,6 +64,10 @@ class CollectionWiring : public QObject {
 
     /// Flushes every session.
     void flushAll();
+
+    /// Names of the requests whose edits are not on disk: pending edits of `only` (every
+    /// session when null) and edited tabs whose request vanished and could not be put back.
+    [[nodiscard]] QStringList unsavedEdits(const CollectionSession* only = nullptr) const;
 
     /// Opens (or focuses) the tab of the request at `path` in `session`.
     void openRequest(CollectionSession* session, const core::ItemPath& path);
@@ -79,6 +93,10 @@ class CollectionWiring : public QObject {
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;
+    /// Orphans edited since they were orphaned (their request could not be put back).
+    QSet<RequestEditor*> touchedOrphans_;
+    /// The key of each session, fixed when it was adopted.
+    QHash<const CollectionSession*, QString> keys_;
     /// The editor whose tab is being closed (flushing on close may reload from disk).
     RequestEditor* closing_ = nullptr;
     /// The orphaned editor whose request is being put back.

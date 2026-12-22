@@ -3,6 +3,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <mr/storage/format.h>
@@ -105,6 +106,19 @@ std::vector<fs::directory_entry> listDir(const fs::path& dir) {
     return entries;
 }
 
+/// The sub-directories of `dir` that hold a `folder.yaml` (symlinks left out), keyed by their
+/// ASCII lower-cased name.
+std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
+    std::map<std::string, std::string> result;
+    for (const auto& entry : listDir(dir)) {
+        if (isDirectory(entry.path()) && isRegularFile(entry.path() / "folder.yaml")) {
+            const auto name = utf8(entry.path().filename());
+            result.emplace(asciiLower(name), name);
+        }
+    }
+    return result;
+}
+
 void fail(SaveResult& r, std::string message) {
     if (r.ok) {
         r.ok = false;
@@ -136,6 +150,7 @@ bool readScript(const fs::path& file, std::string& out) {
 
 /// Fills `folder` (name/order already set) from the directory `dir`.
 void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
+    const auto folderDirs = folderDirsOf(dir);
     for (const auto& entry : listDir(dir)) {
         const auto& path = entry.path();
         const auto fname = utf8(path.filename());
@@ -161,6 +176,12 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
         } else if (endsWith(fname, kRequestSuffix) && isRegularFile(path)) {
             const auto slug = fname.substr(0, fname.size() - kRequestSuffix.size());
             if (slug.empty()) {
+                continue;
+            }
+            // A request and a folder of one name (a git merge can do that) would share every
+            // operation on that path: the folder wins, the request is left alone.
+            if (const auto clash = folderDirs.find(asciiLower(slug)); clash != folderDirs.end()) {
+                skip(ctx, path, "name clash with folder " + clash->second);
                 continue;
             }
             std::string text;
@@ -241,13 +262,16 @@ void writeIfChanged(
     ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
 }
 
-/// Writes or removes a script file next to its request.
-void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script) {
+/// Writes or removes a script file next to its request. An empty script deletes the file only
+/// when the request file existed before this save: a script next to a request we have not
+/// written yet is the user's own file.
+void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script,
+                bool requestExisted) {
     if (!script.empty()) {
         writeIfChanged(ctx, file, script);
         return;
     }
-    if (!pathExists(file)) {
+    if (!requestExisted || !pathExists(file)) {
         return;
     }
     if (existsButUnreadable(file)) {
@@ -320,6 +344,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
             markSkipped(ctx, file);
             continue;
         }
+        const bool existed = pathExists(file);
         writeIfChanged(ctx, file, writeRequestYaml(item),
                        [&](const std::string& t) -> std::optional<std::string> {
                            auto parsed = parseRequestYaml(t, item.slug);
@@ -328,8 +353,8 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
                            }
                            return writeRequestYaml(*parsed.value);
                        });
-        syncScript(ctx, withSuffix(dir, item.slug, kPreSuffix), item.preRequestScript);
-        syncScript(ctx, withSuffix(dir, item.slug, kTestSuffix), item.testScript);
+        syncScript(ctx, withSuffix(dir, item.slug, kPreSuffix), item.preRequestScript, existed);
+        syncScript(ctx, withSuffix(dir, item.slug, kTestSuffix), item.testScript, existed);
     }
     for (const auto& child : folder.folders) {
         if (!safeSlug(child.slug)) {
@@ -342,6 +367,14 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
                 return parseFolderYaml(t, child.slug).value.has_value();
             })) {
             markSkipped(ctx, isSymlink(childDir) ? childDir : yamlPath);
+            continue;
+        }
+        if (std::error_code emptyEc; isDirectory(childDir) && !pathExists(yamlPath) &&
+                                     !(fs::is_empty(childDir, emptyEc) && !emptyEc)) {
+            // A directory of someone else's files: writing folder.yaml would adopt them.
+            fail(ctx.result, "Not saved: " + relPath(ctx.root, childDir) +
+                                 " is a directory that is not a folder of this collection");
+            markSkipped(ctx, childDir);
             continue;
         }
         std::error_code ec;
@@ -364,35 +397,79 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
 
 // ---- removing ---------------------------------------------------------------------------
 
-bool isKnownFileName(const std::string& name) {
-    return name == "folder.yaml" || endsWith(name, kRequestSuffix) || endsWith(name, kPreSuffix) ||
-           endsWith(name, kTestSuffix);
+/// Removes `file`, failing the result on error.
+void removeFile(SaveCtx& ctx, const fs::path& file) {
+    std::error_code ec;
+    fs::remove(file, ec);
+    if (ec) {
+        fail(ctx.result, "Cannot delete " + relPath(ctx.root, file) + ": " + ec.message());
+    }
 }
 
-/// Deletes the known files and folder-yaml sub-directories of `dir`; keeps and lists the rest.
+/// True when `<slug>.request.yaml` in `dir` is a request the loader takes in: it parses, its
+/// scripts can be read and no sibling folder has the same name.
+bool isOurRequest(const fs::path& dir, const std::string& slug,
+                  const std::map<std::string, std::string>& folderDirs) {
+    const auto file = withSuffix(dir, slug, kRequestSuffix);
+    if (slug.empty() || isSymlink(file) || !isRegularFile(file) ||
+        folderDirs.contains(asciiLower(slug))) {
+        return false;
+    }
+    std::string text;
+    if (!readFile(file, text) || !parseRequestYaml(text, slug).value) {
+        return false;
+    }
+    return !existsButUnreadable(withSuffix(dir, slug, kPreSuffix)) &&
+           !existsButUnreadable(withSuffix(dir, slug, kTestSuffix));
+}
+
+/// True when `dir/folder.yaml` is a regular file that parses.
+bool hasReadableFolderYaml(const fs::path& dir) {
+    const auto yamlPath = dir / "folder.yaml";
+    std::string text;
+    return !isSymlink(yamlPath) && isRegularFile(yamlPath) && readFile(yamlPath, text) &&
+           parseFolderYaml(text, utf8(dir.filename())).value.has_value();
+}
+
+/// The slug of `name` if it ends in one of `suffixes`, else empty.
+std::string stemOf(const std::string& name, std::initializer_list<std::string_view> suffixes) {
+    for (const auto suffix : suffixes) {
+        if (endsWith(name, suffix)) {
+            return name.substr(0, name.size() - suffix.size());
+        }
+    }
+    return {};
+}
+
+/// Deletes what the loader would take in from `dir` (whose folder.yaml parses): folder.yaml,
+/// the requests it reads and their scripts, and sub-folders under the same rule. Everything
+/// else (files that do not parse, stray scripts, notes, plain directories, symlinks) is kept
+/// and listed; each directory is removed only if it ends up empty.
 void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
-    std::error_code ec;
-    for (const auto& entry : [&] {
-             std::vector<fs::directory_entry> all;
-             fs::directory_iterator it(dir, ec);
-             for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
-                 all.push_back(*it);
-             }
-             return all;
-         }()) {
+    const auto folderDirs = folderDirsOf(dir);
+    std::vector<fs::directory_entry> all;
+    {
+        std::error_code ec;
+        fs::directory_iterator it(dir, ec);
+        for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            all.push_back(*it);
+        }
+    }
+    for (const auto& entry : all) {
         const auto& path = entry.path();
         const auto name = utf8(path.filename());
         const bool plainFile = !isSymlink(path) && isRegularFile(path);
         const bool plainDir = !isSymlink(path) && isDirectory(path);
-        if (plainDir && isRegularFile(path / "folder.yaml")) {
+        // folder.yaml (it parses: the caller checked), and the requests we load with their
+        // scripts are ours.
+        const bool ours =
+            plainFile && (name == "folder.yaml" ||
+                          isOurRequest(dir, stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix}),
+                                       folderDirs));
+        if (plainDir && isRegularFile(path / "folder.yaml") && hasReadableFolderYaml(path)) {
             removeFolderTree(ctx, path);
-        } else if (plainFile && isKnownFileName(name)) {
-            std::error_code rmEc;
-            fs::remove(path, rmEc);
-            if (rmEc) {
-                fail(ctx.result,
-                     "Cannot delete " + relPath(ctx.root, path) + ": " + rmEc.message());
-            }
+        } else if (ours) {
+            removeFile(ctx, path);
         } else {
             markSkipped(ctx, path);
         }
@@ -401,6 +478,31 @@ void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
     if (fs::is_empty(dir, emptyEc) && !emptyEc) {
         fs::remove(dir, emptyEc);
     }
+}
+
+/// Renames `from` to `to`; a change of ASCII case only goes through a temporary name.
+bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
+    std::error_code ec;
+    if (asciiLower(utf8(from.filename())) == asciiLower(utf8(to.filename()))) {
+        fs::path temp = from;
+        temp += pathFromUtf8(".rename-tmp");
+        fs::rename(from, temp, ec);
+        if (!ec) {
+            fs::rename(temp, to, ec);
+            if (ec) {
+                std::error_code ignored;
+                fs::rename(temp, from, ignored);
+            }
+        }
+    } else {
+        fs::rename(from, to, ec);
+    }
+    if (ec) {
+        error = "Cannot rename " + utf8(from.filename()) + " to " + utf8(to.filename()) + ": " +
+                ec.message();
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -560,20 +662,106 @@ SaveResult removeItemFiles(const fs::path& dir, const core::ItemPath& path, bool
             fail(r, "Not a folder of this collection (no folder.yaml): " + relPath(dir, target));
             return r;
         }
+        if (!hasReadableFolderYaml(target)) {
+            fail(r, "Not deleted: " + relPath(dir, target / "folder.yaml") +
+                        " could not be read on disk");
+            return r;
+        }
         removeFolderTree(ctx, target);
         return r;
     }
+    const fs::path parent = target.parent_path();
+    const std::string& slug = path.back();
+    if (!isOurRequest(parent, slug, folderDirsOf(parent))) {
+        // Missing, broken or clashing: its files (and any stray scripts) are not ours to delete.
+        for (const auto suffix : {kRequestSuffix, kPreSuffix, kTestSuffix}) {
+            if (const auto file = withSuffix(parent, slug, suffix); pathExists(file)) {
+                markSkipped(ctx, file);
+            }
+        }
+        return r;
+    }
     for (const auto suffix : {kRequestSuffix, kPreSuffix, kTestSuffix}) {
-        fs::path file = target;
-        file += pathFromUtf8(suffix);
-        if (isSymlink(file) || !isRegularFile(file)) {
+        if (const auto file = withSuffix(parent, slug, suffix);
+            !isSymlink(file) && isRegularFile(file)) {
+            removeFile(ctx, file);
+        }
+    }
+    return r;
+}
+
+std::vector<std::string> namesInUse(const fs::path& folderDir, std::string_view except) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    fs::directory_iterator it(folderDir, ec);
+    for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        const auto name = utf8(it->path().filename());
+        const bool isDir = isDirectory(it->path());
+        const auto stem =
+            isDir ? std::string{} : stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix});
+        if (!except.empty() && (isDir ? name == except : stem == except)) {
             continue;
         }
-        std::error_code ec;
-        fs::remove(file, ec);
-        if (ec) {
-            fail(r, "Cannot delete " + relPath(dir, file) + ": " + ec.message());
+        names.push_back(asciiLower(stem.empty() ? name : stem));
+    }
+    std::ranges::sort(names);
+    const auto [first, last] = std::ranges::unique(names);
+    names.erase(first, last);
+    return names;
+}
+
+SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
+                            const std::string& newSlug, bool isFolder) {
+    SaveResult r;
+    if (path.empty() || !safeSlug(newSlug)) {
+        fail(r, "Invalid name for a file: " + newSlug);
+        return r;
+    }
+    fs::path parent = dir;
+    for (std::size_t i = 0; i + 1 < path.size(); ++i) {
+        if (!safeSlug(path[i])) {
+            fail(r, "Invalid path: " + path[i]);
+            return r;
         }
+        parent /= pathFromUtf8(path[i]);
+        if (isSymlink(parent)) {
+            fail(r, "Refusing to rename through a symbolic link: " + relPath(dir, parent));
+            return r;
+        }
+    }
+    const std::string& oldSlug = path.back();
+    if (!safeSlug(oldSlug)) {
+        fail(r, "Invalid path: " + oldSlug);
+        return r;
+    }
+    if (std::ranges::binary_search(namesInUse(parent, oldSlug), asciiLower(newSlug))) {
+        fail(r, "Cannot rename " + oldSlug + ": " + newSlug + " already exists");
+        return r;
+    }
+    SaveCtx ctx{.result = r, .root = dir};
+    std::string error;
+    if (isFolder) {
+        const auto from = parent / pathFromUtf8(oldSlug);
+        if (isSymlink(from) || !isDirectory(from)) {
+            fail(r, "Not a folder of this collection: " + relPath(dir, from));
+            return r;
+        }
+        if (!renamePath(from, parent / pathFromUtf8(newSlug), error)) {
+            fail(r, error);
+        }
+        return r;
+    }
+    for (const auto suffix : {kRequestSuffix, kPreSuffix, kTestSuffix}) {
+        const auto from = withSuffix(parent, oldSlug, suffix);
+        if (!pathExists(from)) {
+            continue;
+        }
+        if (!renamePath(from, withSuffix(parent, newSlug, suffix), error)) {
+            fail(r, error);
+            return r;
+        }
+        ctx.result.written.emplace_back(
+            pathFromUtf8(relPath(dir, withSuffix(parent, newSlug, suffix))));
     }
     return r;
 }

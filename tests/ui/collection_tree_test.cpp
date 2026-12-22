@@ -5,6 +5,7 @@
 #include "mr/ui/request_tabs.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
@@ -13,6 +14,8 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -474,4 +477,127 @@ TEST_F(CollectionTree, EnterOnRequestOpensTab) {
     tree->setCurrentItem(item);
     QTest::keyClick(tree, Qt::Key_Return);
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "DELETE Delete pet");
+}
+
+TEST_F(CollectionTree, UntouchedOrphanTakesReappearingFile) {
+    click(createPet);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    const QString path = file("pets/create-pet.request.yaml");
+    ASSERT_TRUE(QFile::remove(path));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Create pet was removed on disk"));
+    // Back with other content, e.g. `git checkout` of another branch.
+    const QString other = "name: Create pet\nmethod: PUT\nurl: http://127.0.0.1/other-branch\n";
+    writeText(path, other);
+    ASSERT_TRUE(waitForContains([&] { return urlEdit(editor)->text(); }, "/other-branch"));
+    EXPECT_FALSE(tabs->isModified(editor));
+    QTest::qWait(static_cast<int>((mr::ui::kReloadDelay + mr::ui::kAutosaveDelay).count()) + 400);
+    EXPECT_EQ(readText(path), other);
+    EXPECT_FALSE(tabs->isModified(editor));
+}
+
+TEST_F(CollectionTree, TouchedOrphanKeepsEditsWhenFileReappears) {
+    click(createPet);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    const QString path = file("pets/create-pet.request.yaml");
+    const QString original = readText(path);
+    const QString folderYaml = readText(file("pets/folder.yaml"));
+    ASSERT_TRUE(QDir(file("pets")).removeRecursively());
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Create pet was removed on disk"));
+    // A plain directory of the same name: the request cannot be put back there.
+    ASSERT_TRUE(QDir(dir).mkdir("pets"));
+    writeText(file("pets/notes.txt"), "mine\n");
+    QTest::keyClicks(urlEdit(editor), "/touched");
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "could not be put back"));
+    EXPECT_TRUE(tabs->isModified(editor));
+    EXPECT_FALSE(QFile::exists(file("pets/folder.yaml")));
+    EXPECT_EQ(window.unsavedEditsReport(), QStringList{"Create pet"});
+    // The folder comes back (e.g. `git checkout`): the tab's edits win and are written.
+    writeText(file("pets/folder.yaml"), folderYaml);
+    writeText(path, original);
+    ASSERT_TRUE(waitForContains([&] { return readText(path); }, "/create/touched"));
+    EXPECT_TRUE(waitForContains([&] { return message->text(); }, "your edits were kept"));
+    EXPECT_TRUE(waitFor([&] { return !tabs->isModified(editor); },
+                        [&] { return tabs->tabText(tabs->indexOf(editor)); }));
+    EXPECT_TRUE(window.unsavedEditsReport().isEmpty());
+}
+
+TEST_F(CollectionTree, UnsavedEditsReportListsStuckEdits) {
+    click(createPet);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    EXPECT_TRUE(window.unsavedEditsReport().isEmpty());
+    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "no longer available"));
+    QTest::keyClicks(urlEdit(editor), "/stuck");
+    EXPECT_EQ(window.unsavedEditsReport(), QStringList{"Create pet"});
+    EXPECT_EQ(window.unsavedEditsReport(session), QStringList{"Create pet"});
+    ASSERT_TRUE(QDir().rename(dir + "-away", dir));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "is back; your edits were saved"));
+    EXPECT_TRUE(window.unsavedEditsReport().isEmpty());
+    EXPECT_TRUE(readText(file("pets/create-pet.request.yaml")).contains("/create/stuck"));
+}
+
+TEST_F(CollectionTree, OpeningThroughSymlinkSelectsSameCollection) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    const QString link = tmp.path() + "/link";
+    ASSERT_TRUE(QFile::link(dir, link));
+    EXPECT_EQ(window.openCollection(link), session);
+    EXPECT_EQ(window.openCollection(link + "/"), session);
+    EXPECT_EQ(tree->topLevelItemCount(), 1);
+#endif
+}
+
+TEST_F(CollectionTree, RenameDialogIgnoresItemChangedMeanwhile) {
+    tree->setCurrentItem(tree->itemFor(session, listPets));
+    tree->setFocus();
+    FIND(message, QLabel, window, "statusMessage");
+    int dialogs = 0;
+    QTimer acceptor;
+    QObject::connect(&acceptor, &QTimer::timeout, [&] {
+        if (auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget())) {
+            if (++dialogs == 1) {
+                // Another change lands while the dialog is open: same slug, other name.
+                ASSERT_TRUE(session->renameItem(listPets, "LIST PETS").has_value());
+            }
+            dialog->setTextValue("Renamed");
+            dialog->accept();
+        }
+    });
+    acceptor.start(20);
+    QTest::keyClick(tree, Qt::Key_F2);
+    QTest::qWait(200);
+    acceptor.stop();
+    EXPECT_EQ(dialogs, 1);
+    EXPECT_EQ(message->text(), "The item changed while the dialog was open");
+    ASSERT_NE(core::findRequest(session->collection(), listPets), nullptr);
+    EXPECT_EQ(core::findRequest(session->collection(), listPets)->name, "LIST PETS");
+    EXPECT_EQ(tree->itemFor(session, {"pets", "renamed"}), nullptr);
+}
+
+TEST_F(CollectionTree, DeleteDialogIgnoresItemChangedMeanwhile) {
+    tree->setCurrentItem(tree->itemFor(session, listPets));
+    tree->setFocus();
+    FIND(message, QLabel, window, "statusMessage");
+    int dialogs = 0;
+    QTimer acceptor;
+    QObject::connect(&acceptor, &QTimer::timeout, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            if (++dialogs == 1) {
+                ASSERT_TRUE(session->renameItem(listPets, "LIST PETS").has_value());
+            }
+            box->button(QMessageBox::Yes)->click();
+        }
+    });
+    acceptor.start(20);
+    QTest::keyClick(tree, Qt::Key_Delete);
+    QTest::qWait(200);
+    acceptor.stop();
+    EXPECT_EQ(dialogs, 1);
+    EXPECT_EQ(message->text(), "The item changed while the dialog was open");
+    EXPECT_NE(core::findRequest(session->collection(), listPets), nullptr);
+    EXPECT_TRUE(QFile::exists(file("pets/list-pets.request.yaml")));
 }

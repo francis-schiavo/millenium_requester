@@ -523,3 +523,151 @@ TEST_F(StoreTiming, LoadsThousandRequestsQuickly) {
     }
     EXPECT_EQ(total, 1000u);
 }
+
+TEST_F(Store, RemoveFolderKeepsUnreadableFiles) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "pets" / "bad.request.yaml", "name: [oops\n");
+    spit(dir / "pets" / "bad.test.js", "bad();\n");
+    spit(dir / "pets" / "stray.test.js", "jest();\n");
+    spit(dir / "pets" / "sub" / "folder.yaml", "name: [broken\n");
+    spit(dir / "pets" / "sub" / "x.request.yaml", "name: X\n");
+    spit(dir / "pets" / "clash" / "folder.yaml", "name: Clash\n");
+    spit(dir / "pets" / "Clash.request.yaml", "name: Clash request\n");
+    const auto r = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(slurp(dir / "pets" / "bad.request.yaml"), "name: [oops\n");
+    EXPECT_EQ(slurp(dir / "pets" / "bad.test.js"), "bad();\n");
+    EXPECT_EQ(slurp(dir / "pets" / "stray.test.js"), "jest();\n");
+    EXPECT_EQ(slurp(dir / "pets" / "sub" / "folder.yaml"), "name: [broken\n");
+    EXPECT_EQ(slurp(dir / "pets" / "sub" / "x.request.yaml"), "name: X\n");
+    EXPECT_EQ(slurp(dir / "pets" / "Clash.request.yaml"), "name: Clash request\n");
+    EXPECT_FALSE(fs::exists(dir / "pets" / "clash"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "folder.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "create-pet.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "create-pet.pre.js"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "list-pets.test.js"));
+    std::vector<fs::path> skipped = r.skipped;
+    std::ranges::sort(skipped);
+    EXPECT_EQ(skipped,
+              (std::vector<fs::path>{"pets/Clash.request.yaml", "pets/bad.request.yaml",
+                                     "pets/bad.test.js", "pets/stray.test.js", "pets/sub"}));
+}
+
+TEST_F(Store, RemoveRequestKeepsUnreadableOrStrayFiles) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "bad.request.yaml", "name: [oops\n");
+    spit(dir / "bad.pre.js", "pre();\n");
+    spit(dir / "stray.test.js", "jest();\n");
+    auto r = storage::removeItemFiles(dir, {"bad"}, false);
+    EXPECT_EQ(slurp(dir / "bad.request.yaml"), "name: [oops\n");
+    EXPECT_EQ(slurp(dir / "bad.pre.js"), "pre();\n");
+    EXPECT_FALSE(r.skipped.empty());
+    r = storage::removeItemFiles(dir, {"stray"}, false);
+    EXPECT_EQ(slurp(dir / "stray.test.js"), "jest();\n");
+}
+
+TEST_F(Store, RequestClashingWithFolderIsSkipped) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "Auth" / "folder.yaml", "name: Auth\n");
+    spit(dir / "Auth" / "login.request.yaml", "name: Login\n");
+    spit(dir / "auth.request.yaml", "name: Auth request\n");
+    spit(dir / "auth.test.js", "t();\n");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_NE(core::findFolder(*loaded.collection, {"Auth"}), nullptr);
+    EXPECT_NE(core::findRequest(*loaded.collection, {"Auth", "login"}), nullptr);
+    EXPECT_EQ(core::findRequest(*loaded.collection, {"auth"}), nullptr);
+    EXPECT_NE(std::ranges::find(loaded.unreadable, fs::path("auth.request.yaml")),
+              loaded.unreadable.end());
+    EXPECT_NE(
+        std::ranges::find(loaded.warnings,
+                          std::string("Skipped auth.request.yaml: name clash with folder Auth")),
+        loaded.warnings.end());
+    // Deleting the request by its path never touches the folder or the clashing files.
+    const auto r = storage::removeItemFiles(dir, {"auth"}, false);
+    EXPECT_TRUE(fs::exists(dir / "auth.request.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "auth.test.js"));
+    EXPECT_TRUE(fs::exists(dir / "Auth" / "login.request.yaml"));
+}
+
+TEST_F(Store, NamesInUseListsEverythingInTheFolder) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "Login.test.js", "x");
+    spit(dir / "helper.pre.js", "x");
+    spit(dir / "tests" / "api.test.js", "x");
+    spit(dir / "notes.txt", "x");
+    auto names = storage::namesInUse(dir);
+    std::ranges::sort(names);
+    for (const char* expected :
+         {"login", "helper", "tests", "pets", "health", "notes.txt", "collection.yaml"}) {
+        EXPECT_TRUE(std::ranges::binary_search(names, std::string(expected))) << expected;
+    }
+    auto except = storage::namesInUse(dir, "health");
+    EXPECT_EQ(std::ranges::find(except, std::string("health")), except.end());
+    EXPECT_NE(std::ranges::find(except, std::string("pets")), except.end());
+    EXPECT_TRUE(storage::namesInUse(dir / "missing").empty());
+}
+
+TEST_F(Store, SaveDoesNotAdoptPlainDirectory) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "tests" / "api.test.js", "mine");
+    auto model = sampleCollection();
+    core::Folder tests;
+    tests.slug = "tests";
+    tests.name = "Tests";
+    model.root.folders.push_back(tests);
+    const auto r = storage::saveCollection(dir, model);
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(fs::exists(dir / "tests" / "folder.yaml"));
+    EXPECT_EQ(slurp(dir / "tests" / "api.test.js"), "mine");
+    EXPECT_NE(std::ranges::find(r.skipped, fs::path("tests")), r.skipped.end());
+}
+
+TEST_F(Store, SaveKeepsStrayScriptOfNewRequest) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "login.test.js", "jest();\n");
+    auto model = sampleCollection();
+    model.root.requests.push_back(makeRequest("login", "Login"));
+    const auto r = storage::saveCollection(dir, model);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(slurp(dir / "login.test.js"), "jest();\n");
+}
+
+TEST_F(Store, RenameFolderOnDiskKeepsEveryFile) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "pets" / "bad.request.yaml", "name: [oops\n");
+    spit(dir / "pets" / "x.local.yaml", "l");
+    spit(dir / "pets" / "sub" / "folder.yaml", "name: [broken\n");
+    auto r = storage::renameItemOnDisk(dir, {"pets"}, "animals", true);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_FALSE(fs::exists(dir / "pets"));
+    EXPECT_EQ(slurp(dir / "animals" / "bad.request.yaml"), "name: [oops\n");
+    EXPECT_TRUE(fs::exists(dir / "animals" / "x.local.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "animals" / "sub" / "folder.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "animals" / "list-pets.test.js"));
+    // A target that exists (any ASCII case) is refused.
+    spit(dir / "Other" / "a.txt", "x");
+    r = storage::renameItemOnDisk(dir, {"animals"}, "other", true);
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(fs::exists(dir / "animals" / "folder.yaml"));
+    // A case-only rename works.
+    r = storage::renameItemOnDisk(dir, {"animals"}, "Animals", true);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_TRUE(fs::exists(dir / "Animals" / "bad.request.yaml"));
+    bool upper = false;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        upper = upper || e.path().filename() == "Animals";
+    }
+    EXPECT_TRUE(upper);
+    // Requests move with their scripts.
+    r = storage::renameItemOnDisk(dir, {"Animals", "list-pets"}, "List-Pets", false);
+    EXPECT_TRUE(r.ok) << r.error;
+    std::vector<std::string> names;
+    for (const auto& e : fs::directory_iterator(dir / "Animals")) {
+        names.push_back(e.path().filename().string());
+    }
+    EXPECT_NE(std::ranges::find(names, "List-Pets.request.yaml"), names.end());
+    EXPECT_NE(std::ranges::find(names, "List-Pets.test.js"), names.end());
+    EXPECT_EQ(std::ranges::find(names, "list-pets.test.js"), names.end());
+    EXPECT_EQ(std::ranges::find(names, "list-pets.request.yaml"), names.end());
+}

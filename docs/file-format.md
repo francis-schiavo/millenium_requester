@@ -18,7 +18,9 @@ my-collection/
 ```
 
 The part before `.request.yaml` is the request's *slug*; a folder's slug is its directory name.
-Slugs are lower-case ASCII letters, digits and single dashes.
+Slugs the app creates are lower-case ASCII letters, digits and single dashes, and never reuse a
+name already in use in that folder (any file or directory, compared ignoring ASCII case). Files
+and directories you name by hand keep their name as their slug.
 
 ## collection.yaml
 
@@ -100,16 +102,24 @@ are not part of the YAML. `*.local.yaml` files (machine-specific values) are kep
 ## How the app treats your files
 
 - Loading skips a request file or `folder.yaml` that cannot be parsed (a bad `folder.yaml` skips the
-  whole folder), and a request whose `.pre.js` / `.test.js` exists but cannot be read; each is named
-  in a warning. Sub-directories without `folder.yaml` and symbolic links are ignored.
+  whole folder), a request whose `.pre.js` / `.test.js` exists but cannot be read, and a request
+  whose slug equals a sibling folder's (ignoring ASCII case; "name clash with folder"); each is
+  named in a warning. Sub-directories without `folder.yaml` and symbolic links are ignored.
 - Saving writes only files whose content changed and never overwrites or deletes a file it could
   not read or parse (including a `collection.yaml` of a newer version, which fails the whole save).
   Such files are reported and the rest is still saved. It never deletes files it does not know,
   nor request files removed from the model, and it never creates a missing collection folder.
+  It never writes `folder.yaml` into an existing, non-empty directory that has none.
   Two names that differ only in ASCII case in one folder (`Health` and `health`) are refused.
-- Deleting is an explicit action. A request removes its `<slug>.request.yaml`, `.pre.js`, `.test.js`.
-  A folder (which must contain `folder.yaml`) removes only `folder.yaml`, `*.request.yaml`,
-  `*.pre.js`, `*.test.js` and sub-folders that contain `folder.yaml`, then each directory that is
-  empty; anything else (notes, `*.local.yaml`, plain directories) stays.
-- An empty script deletes its `.pre.js` / `.test.js`. Script files are read and written byte for byte.
+- Deleting is an explicit action and removes only what loading takes in. A request removes its
+  `<slug>.request.yaml`, `.pre.js`, `.test.js`. A folder (whose `folder.yaml` must parse) removes
+  its `folder.yaml`, the requests it loads with their scripts, and sub-folders under the same
+  rule, then each directory that is empty. Everything else stays and is reported: files that do
+  not parse, scripts without a readable request ("stray" scripts), notes, `*.local.yaml`, plain
+  directories, sub-folders whose `folder.yaml` does not parse.
+- Renaming a folder renames its directory, so everything in it moves along; renaming a request
+  writes it under the new slug with its scripts, then deletes the old files.
+- An empty script deletes its `.pre.js` / `.test.js`, but only for a request whose file existed
+  before the save (a script next to a new request is yours). Script files are read and written
+  byte for byte.
 - A save keeps the permissions of the file it replaces.
