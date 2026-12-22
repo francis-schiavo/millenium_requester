@@ -39,34 +39,44 @@ std::string resolveInto(std::string_view input, const VariableScopes& scopes,
     std::string out;
     out.reserve(input.size());
     std::size_t pos = 0;
-    while (pos < input.size()) {
-        auto open = input.find("{{", pos);
-        if (open == std::string_view::npos) {
-            break;
-        }
-        // "{{{x}}}": the innermost "{{" opens the variable; extra braces stay literal.
-        while (open + 2 < input.size() && input[open + 2] == '{') {
-            ++open;
-        }
-        const auto close = input.find("}}", open + 2);
-        if (close == std::string_view::npos) {
-            break;
-        }
-        out.append(input.substr(pos, open - pos));
-        const auto name = trim(input.substr(open + 2, close - open - 2));
-        if (auto value = scopes.lookup(name)) {
+    for (const auto& placeholder : findPlaceholders(input)) {
+        out.append(input.substr(pos, placeholder.begin - pos));
+        if (auto value = scopes.lookup(placeholder.name)) {
             out.append(*value);
         } else {
-            out.append(input.substr(open, close + 2 - open));
-            addUnique(unresolved, std::string(name));
+            out.append(input.substr(placeholder.begin, placeholder.end - placeholder.begin));
+            addUnique(unresolved, placeholder.name);
         }
-        pos = close + 2;
+        pos = placeholder.end;
     }
     out.append(input.substr(pos));
     return out;
 }
 
 } // namespace
+
+std::vector<Placeholder> findPlaceholders(std::string_view text) {
+    std::vector<Placeholder> found;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        auto open = text.find("{{", pos);
+        if (open == std::string_view::npos) {
+            break;
+        }
+        // "{{{x}}}": the innermost "{{" opens the variable; extra braces stay literal.
+        while (open + 2 < text.size() && text[open + 2] == '{') {
+            ++open;
+        }
+        const auto close = text.find("}}", open + 2);
+        if (close == std::string_view::npos) {
+            break;
+        }
+        found.push_back(
+            {open, close + 2, std::string(trim(text.substr(open + 2, close - open - 2)))});
+        pos = close + 2;
+    }
+    return found;
+}
 
 Resolved resolveVariables(std::string_view input, const VariableScopes& scopes) {
     Resolved result;
