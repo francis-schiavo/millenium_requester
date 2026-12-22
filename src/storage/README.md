@@ -9,15 +9,19 @@ and yaml-cpp (static, fetched by `cmake/Dependencies.cmake`).
 
 **Public entry points** (`include/mr/storage/format.h`, namespace `mr::storage`):
 `writeRequestYaml` / `parseRequestYaml`, `writeFolderYaml` / `parseFolderYaml`,
-`writeCollectionYaml` / `parseCollectionYaml`, `Parsed<T>`, `kFormatVersion`. Output is
+`writeCollectionYaml` / `parseCollectionYaml`, `writeEnvironmentYaml` / `parseEnvironmentYaml`,
+`writeLocalYaml` / `parseLocalYaml`, `writeGlobalsYaml` / `parseGlobalsYaml`, `Parsed<T>`, `kFormatVersion`. Output is
 deterministic; parse errors come back as a one-line message, never an exception.
 
 **Directories** (`include/mr/storage/store.h`): `loadCollection`, `saveCollection`, `createCollection`,
-`removeItemFiles`, `renameItemOnDisk`, `namesInUse`, `writeFileAtomically`. Nothing deletes or
+`removeItemFiles`, `renameItemOnDisk`, `namesInUse`, `environmentNamesInUse`, `saveLocal` (the
+`*.local.yaml` files; `saveCollection` never writes them), `writeFileAtomically`. Nothing deletes or
 overwrites a file the app did not write: files that fail to parse or read are skipped on load and
 never overwritten or deleted (reported in `SaveResult::skipped`); files the model does not know
 are never deleted by a save, nor by a delete; a save never writes `folder.yaml` into a non-empty
 directory that has none. New slugs must avoid `namesInUse`.
 
-**Test:** `ctest --preset dev -R 'Format|Store'` or `build/dev/tests/mr_storage_tests` (sources in
+**App-level files** (`app_data.h`): `loadGlobals` / `saveGlobals` (`globals.yaml`).
+
+**Test:** `ctest --preset dev -R 'Format|Store|Environment|AppData'` or `build/dev/tests/mr_storage_tests` (sources in
 `tests/storage`). Tests touch only temp directories.

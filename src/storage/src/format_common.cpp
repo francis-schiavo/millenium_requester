@@ -159,6 +159,14 @@ void emitKey(std::string& out, int indent, const char* key, const std::string& t
     out += scalarValue(text, indent);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): `key` then `text`, both text
+void emitKeyText(std::string& out, int indent, const std::string& key, const std::string& text) {
+    out.append(static_cast<std::size_t>(indent), ' ');
+    out += isPlainSafe(key) && key.find(':') == std::string::npos ? key : doubleQuoted(key);
+    out += ':';
+    out += scalarValue(text, indent);
+}
+
 void emitOrder(std::string& out, const std::vector<std::string>& order) {
     if (order.empty()) {
         return;

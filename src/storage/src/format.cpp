@@ -15,6 +15,8 @@ using detail::emitFormFields;
 using detail::emitKey;
 using detail::emitOptions;
 using detail::emitOrder;
+using detail::emitValues;
+using detail::emitVariables;
 using detail::FormatError;
 using detail::problem;
 using detail::readAuth;
@@ -24,6 +26,8 @@ using detail::readFormFields;
 using detail::readOptions;
 using detail::readOrder;
 using detail::readText;
+using detail::readValues;
+using detail::readVariables;
 
 const char* kindName(BodyKind kind) {
     switch (kind) {
@@ -225,11 +229,13 @@ std::string writeCollectionYaml(const core::Collection& collection) {
     emitKey(out, 0, "name", collection.name);
     emitAuth(out, collection.auth, core::AuthKind::None);
     emitOptions(out, "defaults", collection.defaults);
+    emitVariables(out, collection.variables);
     emitOrder(out, collection.root.order);
     return out;
 }
 
-Parsed<core::Collection> parseCollectionYaml(std::string_view yaml) {
+Parsed<core::Collection> parseCollectionYaml(std::string_view yaml,
+                                             std::vector<std::string>* ignoredSecrets) {
     return guarded<core::Collection>([&] {
         const YAML::Node root = loadMap(yaml);
         checkVersion(root["version"]);
@@ -237,8 +243,62 @@ Parsed<core::Collection> parseCollectionYaml(std::string_view yaml) {
         c.name = readText(root, "name", "");
         c.auth = readAuth(root, core::AuthKind::None);
         c.defaults = readOptions(root, "defaults");
+        c.variables = readVariables(root, ignoredSecrets);
         c.root.order = readOrder(root);
         return c;
+    });
+}
+
+std::string writeEnvironmentYaml(const core::Environment& env) {
+    std::string out = "version: " + std::to_string(kFormatVersion) + "\n";
+    emitKey(out, 0, "name", env.name);
+    emitVariables(out, env.variables);
+    return out;
+}
+
+Parsed<core::Environment> parseEnvironmentYaml(std::string_view yaml, std::string slug,
+                                               std::vector<std::string>* ignoredSecrets) {
+    return guarded<core::Environment>([&] {
+        const YAML::Node root = loadMap(yaml);
+        checkVersion(root["version"]);
+        core::Environment env;
+        env.name = readText(root, "name", slug);
+        env.slug = std::move(slug);
+        env.variables = readVariables(root, ignoredSecrets);
+        return env;
+    });
+}
+
+std::string writeLocalYaml(const core::LocalValues& values) {
+    std::string out = "version: " + std::to_string(kFormatVersion) + "\n";
+    emitValues(out, "values", values);
+    return out;
+}
+
+Parsed<core::LocalValues> parseLocalYaml(std::string_view yaml) {
+    return guarded<core::LocalValues>([&] {
+        const YAML::Node root = loadMap(yaml);
+        checkVersion(root["version"]);
+        return readValues(root, "values");
+    });
+}
+
+std::string writeGlobalsYaml(const core::Globals& globals) {
+    std::string out = "version: " + std::to_string(kFormatVersion) + "\n";
+    emitVariables(out, globals.variables);
+    emitValues(out, "values", globals.current);
+    return out;
+}
+
+Parsed<core::Globals> parseGlobalsYaml(std::string_view yaml,
+                                       std::vector<std::string>* ignoredSecrets) {
+    return guarded<core::Globals>([&] {
+        const YAML::Node root = loadMap(yaml);
+        checkVersion(root["version"]);
+        core::Globals globals;
+        globals.variables = readVariables(root, ignoredSecrets);
+        globals.current = readValues(root, "values");
+        return globals;
     });
 }
 

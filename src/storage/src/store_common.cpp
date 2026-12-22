@@ -1,0 +1,167 @@
+#include "store_internal.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+
+namespace mr::storage::detail {
+
+/// Path from UTF-8 text on every platform.
+fs::path pathFromUtf8(std::string_view text) {
+    const std::u8string u8(text.begin(), text.end());
+    return {u8};
+}
+
+/// UTF-8, `/`-separated text of a path on every platform.
+std::string utf8(const fs::path& p) {
+    const auto u8 = p.generic_u8string();
+    return {u8.begin(), u8.end()};
+}
+
+bool readFile(const fs::path& file, std::string& out) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+bool isRegularFile(const fs::path& p) {
+    std::error_code ec;
+    return fs::is_regular_file(p, ec);
+}
+
+bool isDirectory(const fs::path& p) {
+    std::error_code ec;
+    return fs::is_directory(p, ec);
+}
+
+bool isSymlink(const fs::path& p) {
+    std::error_code ec;
+    return fs::is_symlink(fs::symlink_status(p, ec));
+}
+
+bool pathExists(const fs::path& p) {
+    std::error_code ec;
+    return fs::exists(fs::symlink_status(p, ec));
+}
+
+std::string relPath(const fs::path& root, const fs::path& p) {
+    return utf8(p.lexically_relative(root));
+}
+
+bool endsWith(const std::string& s, std::string_view suffix) {
+    return s.size() >= suffix.size() &&
+           s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+std::string asciiLower(std::string s) {
+    std::ranges::transform(s, s.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return s;
+}
+
+/// A slug is used as a file name: refuse anything that could leave the folder.
+bool safeSlug(const std::string& slug) {
+    return !slug.empty() && slug != "." && slug != ".." &&
+           slug.find_first_of("/\\") == std::string::npos && slug.find('\0') == std::string::npos;
+}
+
+/// Sorted directory entries, symlinks left out; empty on error.
+std::vector<fs::directory_entry> listDir(const fs::path& dir) {
+    std::vector<fs::directory_entry> entries;
+    std::error_code ec;
+    fs::directory_iterator it(dir, ec);
+    for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        if (!isSymlink(it->path())) {
+            entries.push_back(*it);
+        }
+    }
+    std::ranges::sort(entries, [](const auto& a, const auto& b) {
+        return a.path().filename() < b.path().filename();
+    });
+    return entries;
+}
+
+/// The sub-directories of `dir` that hold a `folder.yaml` (symlinks left out), keyed by their
+/// ASCII lower-cased name.
+std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
+    std::map<std::string, std::string> result;
+    for (const auto& entry : listDir(dir)) {
+        if (isDirectory(entry.path()) && isRegularFile(entry.path() / "folder.yaml")) {
+            const auto name = utf8(entry.path().filename());
+            result.emplace(asciiLower(name), name);
+        }
+    }
+    return result;
+}
+
+void fail(SaveResult& r, std::string message) {
+    if (r.ok) {
+        r.ok = false;
+        r.error = std::move(message);
+    }
+}
+
+void skip(LoadCtx& ctx, const fs::path& file, const std::string& why) {
+    const auto rel = relPath(ctx.root, file);
+    ctx.result.unreadable.emplace_back(pathFromUtf8(rel));
+    ctx.result.warnings.push_back("Skipped " + rel + ": " + why);
+}
+
+void markSkipped(SaveCtx& ctx, const fs::path& file) {
+    ctx.result.skipped.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
+}
+
+/// True when `file` exists as a regular file whose bytes cannot be read (so leave it alone).
+bool existsButUnreadable(const fs::path& file) {
+    if (!pathExists(file)) {
+        return false;
+    }
+    std::string ignored;
+    return !isRegularFile(file) || !readFile(file, ignored);
+}
+
+/// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
+/// existing text and write it back in our form; nullopt when it does not parse), a file whose
+/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
+void writeIfChanged(
+    SaveCtx& ctx, const fs::path& file, const std::string& contents,
+    const std::function<std::optional<std::string>(const std::string&)>& canonical) {
+    std::string existing;
+    if (pathExists(file)) {
+        if (!isRegularFile(file) || !readFile(file, existing)) {
+            markSkipped(ctx, file);
+            return;
+        }
+        if (existing == contents) {
+            return;
+        }
+        if (canonical && canonical(existing) == contents) {
+            return;
+        }
+    }
+    std::string error;
+    if (!writeFileAtomically(file, contents, error)) {
+        fail(ctx.result, error);
+        return;
+    }
+    ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
+}
+
+/// Returns the clash message if two names differ only in ASCII case, else empty.
+std::string findClash(const std::vector<std::string>& names) {
+    std::map<std::string, std::string> seen;
+    for (const auto& name : names) {
+        const auto [it, inserted] = seen.emplace(asciiLower(name), name);
+        if (!inserted) {
+            return it->second + " and " + name;
+        }
+    }
+    return {};
+}
+
+} // namespace mr::storage::detail
