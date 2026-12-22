@@ -36,6 +36,7 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     storedAuth_ = folder != nullptr ? folder->auth : collection.auth;
     auth_->setAuth(storedAuth_);
     shownAuth_ = auth_->auth();
+    connect(auth_, &AuthEditor::changed, this, [this] { authTouched_ = true; });
     auth_->setInherited(inherited);
     options_->setInherited(inherited);
     options_->setOptions(folder != nullptr ? folder->defaults : collection.defaults);
@@ -62,8 +63,10 @@ bool PropertiesDialog::apply() {
         return false;
     }
     // An untouched auth keeps what is stored (a hand-edited "inherit" on the collection shows as
-    // "No auth" but is not rewritten).
-    const core::Auth auth = auth_->auth() == shownAuth_ ? storedAuth_ : auth_->auth();
+    // "No auth" but is not rewritten). Once the user touched the combo, what it shows is written,
+    // so choosing "No auth" over such an "inherit" stores `none`.
+    const core::Auth auth =
+        !authTouched_ && auth_->auth() == shownAuth_ ? storedAuth_ : auth_->auth();
     return path_.empty() ? session_->updateCollectionSettings(auth, options_->options())
                          : session_->updateFolderSettings(path_, auth, options_->options());
 }

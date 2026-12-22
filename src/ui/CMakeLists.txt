@@ -43,6 +43,7 @@ add_library(mr_ui STATIC
     src/main_window.cpp
     src/main_window_env.cpp
     src/main_window_cookies.cpp
+    src/main_window_recent.cpp
     src/cookie_jars.cpp
     src/cookies_dialog.cpp
     src/history_store.cpp

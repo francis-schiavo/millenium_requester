@@ -150,6 +150,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
         refreshEnvironmentUi();
     });
     restoreState();
+    rebuildRecentMenu(); // now that the collections that could not be reopened are known
     refreshEnvironmentUi();
     if (!globalsError.empty()) {
         statusMessage_->setText(QString::fromStdString(globalsError));
@@ -170,6 +171,7 @@ CollectionSession* MainWindow::openCollection(const QString& dir) {
     if (CollectionSession* open = wiring_->find(dir)) {
         open->flush(); // a collection whose folder came back resumes here at the latest
         tree_->selectSession(open);
+        rememberRecent(dir);
         return open;
     }
     QString error;
@@ -178,7 +180,9 @@ CollectionSession* MainWindow::openCollection(const QString& dir) {
         statusMessage_->setText(error);
         return nullptr;
     }
-    return wiring_->adopt(std::move(session));
+    CollectionSession* adopted = wiring_->adopt(std::move(session));
+    rememberRecent(dir);
+    return adopted;
 }
 
 CollectionSession* MainWindow::createCollection(const QString& dir, const QString& name) {
@@ -188,7 +192,9 @@ CollectionSession* MainWindow::createCollection(const QString& dir, const QStrin
         statusMessage_->setText(error);
         return nullptr;
     }
-    return wiring_->adopt(std::move(session));
+    CollectionSession* adopted = wiring_->adopt(std::move(session));
+    rememberRecent(dir);
+    return adopted;
 }
 
 void MainWindow::closeCollection(CollectionSession* session) { wiring_->close(session); }
@@ -407,6 +413,7 @@ void MainWindow::buildMenus() {
             [this] { askOpenCollection(); });
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
+    buildRecentMenu(file);
     file->addSeparator();
     QAction* exit = file->addAction("E&xit");
     connect(exit, &QAction::triggered, this, &QWidget::close);

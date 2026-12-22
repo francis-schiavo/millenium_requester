@@ -1,7 +1,8 @@
 # mr_core
 
 **Owns:** the data model (`model.h`: `Request`, `Response`, `Header`, `Body`, `Timings`),
-`{{variable}}` resolution (`variables.h`) and order-preserving JSON pretty printing
+`{{variable}}` resolution (`variables.h`), the variable and environment model with scope building
+(`environment.h`: `Variable`, `Environment`, `LocalState`, `Globals`, `buildScopes`) and order-preserving JSON pretty printing
 (`json_format.h`).
 
 **Must not:** include or link Qt, touch the network or the file system. Allowed: the standard

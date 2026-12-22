@@ -394,6 +394,20 @@ TEST(Format, FilePathsUseForwardSlashes) {
     EXPECT_EQ(parsed.value->request.body.filePath, "a\\b.bin");
 }
 
+TEST(Format, StrayInIsIgnoredForOtherKinds) {
+    for (const char* kind : {"none", "basic", "bearer", "inherit"}) {
+        const std::string yaml = std::string("auth:\n  kind: ") + kind + "\n  in: cookie\n";
+        const auto parsed = storage::parseRequestYaml(yaml, "x");
+        ASSERT_TRUE(parsed.value) << kind;
+        EXPECT_EQ(parsed.value->request.auth.in, core::ApiKeyIn::Header) << kind;
+    }
+    // Still validated where it means something.
+    EXPECT_FALSE(storage::parseRequestYaml("auth:\n  kind: apikey\n  in: cookie\n", "x").value);
+    const auto query = storage::parseRequestYaml("auth:\n  kind: apikey\n  in: query\n", "x");
+    ASSERT_TRUE(query.value);
+    EXPECT_EQ(query.value->request.auth.in, core::ApiKeyIn::Query);
+}
+
 TEST(Format, BadNewValuesAreReported) {
     EXPECT_FALSE(storage::parseRequestYaml("auth:\n  kind: magic\n", "x").value);
     EXPECT_FALSE(storage::parseRequestYaml("options:\n  proxy: socks\n", "x").value);

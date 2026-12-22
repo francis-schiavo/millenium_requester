@@ -79,6 +79,11 @@ class MainWindow : public QMainWindow {
 
   private:
     void buildMenus();
+    /// The File › Recent Collections submenu (last 10 opened; missing folders disabled).
+    void buildRecentMenu(QMenu* file);
+    void rebuildRecentMenu();
+    void rememberRecent(const QString& dir);
+    void forgetMissingCollections();
     void buildEnvironmentToolbar(QToolBar* toolbar);
     /// Brings the combo, the Environment menu and the status bar section in step with the
     /// collection of the current tab and its active environment.
@@ -125,6 +130,11 @@ class MainWindow : public QMainWindow {
     QLabel* environmentStatus_ = nullptr;
     QMenu* environmentMenu_ = nullptr;
     QMenu* viewMenu_ = nullptr;
+    QMenu* recentMenu_ = nullptr;
+    QAction* recentSeparator_ = nullptr;
+    QAction* forgetMissingAction_ = nullptr;
+    /// The collection entries of the Recent Collections menu, above the separator.
+    QList<QAction*> recentEntries_;
     QAction* manageEnvironmentsAction_ = nullptr;
     QAction* globalsAction_ = nullptr;
     QAction* cookiesAction_ = nullptr;

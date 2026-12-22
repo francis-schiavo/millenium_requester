@@ -144,8 +144,9 @@ body:
 | `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
 
 Requests and folders default to `inherit`, the collection to `none`; the default is not written.
-Values may contain `{{variables}}`, which can only be defined from Plan 4 (environments) on:
-until then any `{{x}}` in a request being sent stops Send with "Unresolved variable". Only the keys of the chosen kind are kept: keys of other kinds
+Values may contain `{{variables}}`, defined in an environment, the collection or the globals (see
+[Variables and environments](#variables-and-environments)); one with no value stops Send with
+"Unresolved variable". Only the keys of the chosen kind are kept: keys of other kinds
 (for example a `token` next to `kind: basic`) are ignored when reading and **dropped the next time
 the file is rewritten**.
 
@@ -186,8 +187,14 @@ defaults:
 
 **Secrets in auth fields are stored exactly as typed**, in the file that is committed to git. Put
 `{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values
-out of the collection (a later version will keep them in `*.local.yaml`). Until environments exist
-(Plan 4) no `{{variable}}` can be resolved, so such a value cannot be sent yet.
+out of the collection: define each as a **secret variable** (Environment › Manage Environments, tick
+Secret). A secret has no stored value; its value is typed once per machine and lives only in
+`*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each secret is set:
+`Secret variable "token" has no value on this machine; set its current value in Environment ›
+Manage Environments`.
+
+`in` is read only when `kind: apikey`; a stray `in:` next to another kind is ignored (and dropped
+the next time the file is rewritten).
 
 ### Options
 
@@ -228,6 +235,10 @@ the slug is the file name without `.yaml`. They are listed sorted by name, ignor
 directory `environments` that contains a `folder.yaml` is an ordinary folder of requests, as before.
 The name `environments` is reserved: new folders never take it.
 
+Names are looked up in this order, first match wins: script-local (empty until scripting exists),
+the active environment, the collection, the globals. Within a variable the current value wins over
+the stored one, and an empty current value (`""`) still wins.
+
 Current values live only in local files, which `.gitignore` keeps out of git:
 `collection.local.yaml` (for the collection variables) and `environments/<slug>.local.yaml`:
 
@@ -240,7 +251,7 @@ values:
 
 `values` is a map from variable name to current value, written sorted by name; `""` is a value. A
 current value wins over the stored one. Values of variables that no longer exist, and local files of
-environments that no longer exist, are kept as they are. Global variables are not in a collection:
+environments that no longer exist, are kept as they are. Typing a current value, switching environments or sending never changes a tracked file. Global variables are not in a collection:
 they live in the app's configuration directory (`globals.yaml`: `version`, `variables`, `values`).
 Files that cannot be parsed are reported, never overwritten, and the other environments keep working.
 
