@@ -18,6 +18,7 @@ namespace mr::ui {
 namespace {
 
 constexpr int kDebounceMs = 150;
+constexpr int kMaxTooltipValue = 200;
 
 /// Converts increasing UTF-8 byte offsets of `utf8` to UTF-16 offsets.
 class OffsetWalker {
@@ -56,11 +57,29 @@ QString describe(const core::Placeholder& placeholder, const VariableLookup& loo
     if (!source) {
         return name + ": not defined";
     }
+    if (isMissingSecret(*source)) {
+        return name + ": secret, no value on this machine";
+    }
     const QString scope = QString::fromStdString(source->scope);
     if (source->secret) {
         return name + " = \u2022\u2022\u2022\u2022\u2022\u2022 (" + scope + ", secret)";
     }
-    return name + " = " + QString::fromStdString(source->value) + " (" + scope + ")";
+    QString value = QString::fromStdString(source->value);
+    const qsizetype newline = value.indexOf(QLatin1Char('\n'));
+    bool cut = false;
+    if (newline >= 0) {
+        value.truncate(newline);
+        cut = true;
+    }
+    if (value.size() > kMaxTooltipValue) {
+        value.truncate(kMaxTooltipValue);
+        cut = true;
+    }
+    if (value.endsWith(QLatin1Char('\r'))) {
+        value.chop(1);
+    }
+    return name + " = " + value + (cut ? QString::fromUtf8("\u2026") : QString()) + " (" + scope +
+           ")";
 }
 
 bool showTooltipAt(const QString& text, int index, const VariableLookup& lookup,
@@ -70,15 +89,38 @@ bool showTooltipAt(const QString& text, int index, const VariableLookup& lookup,
         QToolTip::hideText();
         return false;
     }
-    QToolTip::showText(globalPos, tip);
+    // Rich text with everything escaped: shown literally, never interpreted as markup.
+    QToolTip::showText(globalPos, "<p style='white-space:pre'>" + tip.toHtmlEscaped() + "</p>");
     return true;
 }
 
 } // namespace
 
 std::vector<VariableSpan> variableSpans(const QString& text, const VariableLookup& lookup) {
+    return variableSpans(text.toUtf8(), lookup);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two callbacks differ in name only
+int characterUnder(int x, const std::function<int(int)>& boundaryAt,
+                   const std::function<int(int)>& advanceOf) {
+    constexpr int kScan = 64;
+    const int index = boundaryAt(x);
+    if (index <= 0) {
+        return index;
+    }
+    // Walk left to where the nearest boundary changes: the middle of character index - 1. The
+    // boundary `index` itself lies half a character further right.
+    for (int step = 1; step <= kScan; ++step) {
+        if (boundaryAt(x - step) != index) {
+            const int boundaryX = x - step + 1 + advanceOf(index - 1) / 2;
+            return x < boundaryX ? index - 1 : index;
+        }
+    }
+    return index;
+}
+
+std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup) {
     std::vector<VariableSpan> spans;
-    const QByteArray utf8 = text.toUtf8();
     OffsetWalker walker(utf8);
     for (const core::Placeholder& p : core::findPlaceholders(
              std::string_view(utf8.constData(), static_cast<size_t>(utf8.size())))) {
@@ -87,7 +129,8 @@ std::vector<VariableSpan> variableSpans(const QString& text, const VariableLooku
         }
         const int start = walker.at(p.begin);
         const int end = walker.at(p.end);
-        spans.push_back({start, end - start, lookup(p.name).has_value()});
+        const std::optional<core::VariableSource> source = lookup(p.name);
+        spans.push_back({start, end - start, source && !isMissingSecret(*source)});
     }
     return spans;
 }
@@ -139,7 +182,12 @@ void UrlVariableHighlighter::refresh() {
 bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
     if (watched == edit_ && event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<QHelpEvent*>(event);
-        const int index = edit_->cursorPositionAt(help->pos());
+        const QString text = edit_->text();
+        const QFontMetrics metrics = edit_->fontMetrics();
+        const int y = help->pos().y();
+        const int index = characterUnder(
+            help->pos().x(), [&](int x) { return edit_->cursorPositionAt(QPoint(x, y)); },
+            [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
         return showTooltipAt(edit_->text(), index, lookup_, help->globalPos());
     }
     return QObject::eventFilter(watched, event);
@@ -160,13 +208,18 @@ void BodyVariableHighlighter::refresh() {
     // Cheap size test first: the document counts UTF-16 units, a unit is 1 to 3 UTF-8 bytes.
     const qsizetype units = editor_->document()->characterCount();
     const auto limit = static_cast<qsizetype>(core::kMaxPrettyPrintBytes);
-    const QString text = units > limit ? QString() : editor_->toPlainText();
-    if (units > limit || (units * 3 > limit && text.toUtf8().size() > limit)) {
+    if (units > limit) {
+        editor_->setExtraSelections({});
+        return;
+    }
+    const QString text = editor_->toPlainText();
+    const QByteArray utf8 = text.toUtf8(); // converted once; the scan reuses it
+    if (utf8.size() > limit) {
         editor_->setExtraSelections({});
         return;
     }
     QList<QTextEdit::ExtraSelection> selections;
-    for (const VariableSpan& span : variableSpans(text, lookup_)) {
+    for (const VariableSpan& span : variableSpans(utf8, lookup_)) {
         QTextEdit::ExtraSelection selection;
         selection.cursor = QTextCursor(editor_->document());
         selection.cursor.setPosition(span.start);
@@ -184,8 +237,14 @@ bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
             static_cast<qsizetype>(core::kMaxPrettyPrintBytes)) {
             return QObject::eventFilter(watched, event);
         }
-        const int index = editor_->cursorForPosition(help->pos()).position();
-        return showTooltipAt(editor_->toPlainText(), index, lookup_, help->globalPos());
+        const QString text = editor_->toPlainText();
+        const QFontMetrics metrics = editor_->fontMetrics();
+        const int y = help->pos().y();
+        const int index = characterUnder(
+            help->pos().x(),
+            [&](int x) { return editor_->cursorForPosition(QPoint(x, y)).position(); },
+            [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
+        return showTooltipAt(text, index, lookup_, help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }

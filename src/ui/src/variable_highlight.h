@@ -5,6 +5,7 @@
 
 #include "mr/core/environment.h"
 
+#include <QByteArray>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -21,6 +22,12 @@ namespace mr::ui {
 
 /// Finds the value (and scope) a variable resolves to; empty result means it is not defined.
 using VariableLookup = std::function<std::optional<core::VariableSource>(std::string_view)>;
+
+/// The answer of a `VariableLookup` for a secret declared in a scope that applies but without a
+/// value on this machine (secret, no scope): it does not resolve.
+inline bool isMissingSecret(const core::VariableSource& source) {
+    return source.secret && source.scope.empty();
+}
 
 /// Colour of a placeholder that resolves.
 inline constexpr const char* kResolvedColour = "#000080";
@@ -41,9 +48,21 @@ struct VariableSpan {
 /// `kMaxHighlightedPlaceholders`).
 std::vector<VariableSpan> variableSpans(const QString& text, const VariableLookup& lookup);
 
+/// Like `variableSpans` for text already converted to UTF-8.
+std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup);
+
+/// The index of the character under the point `x` of a text widget, given `boundaryAt` (the
+/// character boundary nearest to a horizontal pixel position, like `cursorPositionAt`) and the
+/// advance in pixels of character `c`. A pointer in the left half of a character gives that
+/// character, not the next boundary.
+int characterUnder(int x, const std::function<int(int)>& boundaryAt,
+                   const std::function<int(int)>& advanceOf);
+
 /// The tooltip for the placeholder of `text` containing character index `index`, or an empty
-/// string when `index` is not inside one. `base = https://x (Environment: Dev)`; secrets show
-/// `••••••` and ", secret"; an unknown name gives `name: not defined`.
+/// string when `index` is not inside one. Plain text: `base = https://x (Environment: Dev)`;
+/// secrets show `••••••` and ", secret"; a secret without value gives `name: secret, no value on
+/// this machine`; an unknown name gives `name: not defined`. Values are cut at the first line and
+/// 200 characters ("…").
 QString variableTooltip(const QString& text, int index, const VariableLookup& lookup);
 
 /// Colours the placeholders of a line edit through input-method text formats and shows the

@@ -89,12 +89,22 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         static const core::Globals kNoGlobals;
         const CollectionSession* session = sessionOf(editor);
         const core::Globals& g = globals_ != nullptr ? *globals_ : kNoGlobals;
-        if (session == nullptr) {
-            return core::describeVariable(name, kNoCollection, nullptr, kNoLocal, g);
+        const core::Collection& c = session != nullptr ? session->collection() : kNoCollection;
+        const core::LocalState& l = session != nullptr ? session->localState() : kNoLocal;
+        const std::optional<std::string> active =
+            session != nullptr ? session->activeEnvironment() : std::nullopt;
+        const std::string* env = active ? &*active : nullptr;
+        std::optional<core::VariableSource> source = core::describeVariable(name, c, env, l, g);
+        if (!source) {
+            // A secret declared here without a value on this machine: told apart from an unknown
+            // name (see `isMissingSecret`).
+            const std::vector<std::string> missing =
+                core::missingSecrets(c, env, l, g, {std::string(name)});
+            if (!missing.empty()) {
+                source = core::VariableSource{.value = {}, .scope = {}, .secret = true};
+            }
         }
-        const std::optional<std::string>& active = session->activeEnvironment();
-        return core::describeVariable(name, session->collection(), active ? &*active : nullptr,
-                                      session->localState(), g);
+        return source;
     });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {

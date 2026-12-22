@@ -7,12 +7,15 @@
 #include "variable_highlight.h"
 
 #include <QComboBox>
+#include <QHelpEvent>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
+#include <QToolTip>
 #include <gtest/gtest.h>
 #include <memory>
 #include <qt_wait.h>
@@ -182,4 +185,105 @@ TEST_F(VariableHighlight, LargeBodyIsNotScanned) {
     EXPECT_TRUE(bodyEditor->extraSelections().isEmpty());
     QTest::qWait(300); // the debounce timer fires; still nothing
     EXPECT_TRUE(bodyEditor->extraSelections().isEmpty());
+}
+
+namespace {
+
+/// The cursor rectangle of `edit` (`QLineEdit::cursorRect` is protected).
+QRect cursorRectOf(QLineEdit* edit) {
+    return edit->inputMethodQuery(Qt::ImCursorRectangle).toRect();
+}
+
+/// Sends a tooltip request at viewport point `pos` of `target` and returns the tooltip text
+/// shown (empty when none).
+QString hoverTip(QWidget* target, const QPoint& pos) {
+    // `hideText` fades out after a delay, so mark the tip stale and see whether it is replaced.
+    const QPoint global = target->mapToGlobal(pos);
+    QToolTip::showText(global, "stale");
+    QHelpEvent event(QEvent::ToolTip, pos, global);
+    QCoreApplication::sendEvent(target, &event);
+    const QString text = QToolTip::isVisible() ? QToolTip::text() : QString();
+    return text == "stale" ? QString() : text;
+}
+
+} // namespace
+
+TEST_F(VariableHighlight, SecretWithoutValueTooltip) {
+    const auto slug = session->addEnvironment("Dev");
+    ASSERT_TRUE(slug.has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables(*slug, {var("token", "", true)}));
+    ASSERT_TRUE(session->setActiveEnvironment(*slug));
+    urlEdit->setText("{{token}} {{other}}");
+    ASSERT_EQ(urlHighlighter->spans().size(), 2U);
+    EXPECT_FALSE(urlHighlighter->spans()[0].resolved);
+    EXPECT_FALSE(urlHighlighter->spans()[1].resolved);
+    urlEdit->setCursorPosition(2);
+    const QPoint inToken(cursorRectOf(urlEdit).center());
+    EXPECT_TRUE(hoverTip(urlEdit, inToken).contains("token: secret, no value on this machine"));
+    urlEdit->setCursorPosition(12);
+    EXPECT_TRUE(hoverTip(urlEdit, cursorRectOf(urlEdit).center()).contains("other: not defined"));
+    // With a current value the secret resolves and is masked.
+    ASSERT_TRUE(session->setCurrentValue(*slug, "token", std::string("hunter2")));
+    EXPECT_TRUE(urlHighlighter->spans()[0].resolved);
+    const QString tip = hoverTip(urlEdit, inToken);
+    EXPECT_TRUE(tip.contains("secret")) << tip.toStdString();
+    EXPECT_FALSE(tip.contains("hunter2"));
+}
+
+TEST_F(VariableHighlight, TooltipHitsTheCharacterUnderThePointer) {
+    ASSERT_TRUE(session->updateCollectionVariables({var("v", "1")}));
+    const QString text = "ab{{v}}cd"; // placeholder = characters 2..6
+    urlEdit->setText(text);
+    // Left edge of every character from the font metrics; the origin comes from where the
+    // nearest boundary first leaves 0 (the middle of the first character).
+    const QFontMetrics metrics = urlEdit->fontMetrics();
+    const int y = urlEdit->height() / 2;
+    int firstSwitch = 0;
+    while (urlEdit->cursorPositionAt(QPoint(firstSwitch, y)) == 0) {
+        ++firstSwitch;
+    }
+    const int origin = firstSwitch - metrics.horizontalAdvance(text.at(0)) / 2;
+    for (int i = 0; i < text.size(); ++i) {
+        const bool inside = i >= 2 && i < 7;
+        const int left = origin + metrics.horizontalAdvance(text.left(i));
+        const int right = origin + metrics.horizontalAdvance(text.left(i + 1));
+        // Just inside either edge of character i.
+        for (const int x : {left + 2, right - 3}) {
+            EXPECT_EQ(!hoverTip(urlEdit, QPoint(x, y)).isEmpty(), inside)
+                << "char " << i << " x " << x;
+        }
+    }
+    // The body editor follows the same rule.
+    bodyEditor->setPlainText(text);
+    QTextCursor cursor(bodyEditor->document());
+    cursor.setPosition(6);
+    const int lastBrace = bodyEditor->cursorRect(cursor).x();
+    cursor.setPosition(7);
+    const int afterBrace = bodyEditor->cursorRect(cursor).x();
+    const int by = bodyEditor->cursorRect(cursor).center().y();
+    EXPECT_FALSE(hoverTip(bodyEditor->viewport(), QPoint(lastBrace + 1, by)).isEmpty());
+    EXPECT_FALSE(hoverTip(bodyEditor->viewport(), QPoint(afterBrace - 2, by)).isEmpty());
+    cursor.setPosition(2);
+    const int firstBrace = bodyEditor->cursorRect(cursor).x();
+    EXPECT_TRUE(hoverTip(bodyEditor->viewport(), QPoint(firstBrace - 2, by)).isEmpty());
+}
+
+TEST_F(VariableHighlight, TooltipIsPlainTextAndShortened) {
+    ASSERT_TRUE(
+        session->updateCollectionVariables({var("m", "<b>x</b>"), var("long", "line one\nline two"),
+                                            var("huge", std::string(500, 'z'))}));
+    const mr::ui::VariableLookup lookup = [this](std::string_view name) {
+        return core::describeVariable(name, session->collection(), nullptr, session->localState(),
+                                      {});
+    };
+    EXPECT_EQ(mr::ui::variableTooltip("{{long}}", 0, lookup),
+              QString::fromUtf8("long = line one\u2026 (Collection)"));
+    const QString huge = mr::ui::variableTooltip("{{huge}}", 0, lookup);
+    EXPECT_EQ(huge, "huge = " + QString(200, QLatin1Char('z')) + QString::fromUtf8("\u2026") +
+                        " (Collection)");
+    urlEdit->setText("{{m}}");
+    urlEdit->setCursorPosition(2);
+    const QString shown = hoverTip(urlEdit, cursorRectOf(urlEdit).center());
+    EXPECT_TRUE(shown.contains("&lt;b&gt;x&lt;/b&gt;")) << shown.toStdString();
+    EXPECT_FALSE(shown.contains("<b>"));
 }
