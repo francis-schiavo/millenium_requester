@@ -8,6 +8,10 @@ add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp co
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests)
 
+add_executable(mr_storage_tests storage/format_test.cpp)
+target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
+gtest_discover_tests(mr_storage_tests)
+
 add_executable(mr_http_tests http/client_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
 gtest_discover_tests(mr_http_tests)
@@ -15,6 +19,6 @@ gtest_discover_tests(mr_http_tests)
 add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp)
 target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_test_support GTest::gtest Qt6::Test)
 gtest_discover_tests(mr_ui_tests)
-foreach(t mr_core_tests mr_http_tests mr_ui_tests)
+foreach(t mr_core_tests mr_storage_tests mr_http_tests mr_ui_tests)
     mr_target_defaults(${t})
 endforeach()

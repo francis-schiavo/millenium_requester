@@ -1,0 +1,89 @@
+# File format
+
+A collection is a folder you can commit to git and edit by hand. All files are UTF-8 with `\n`
+line endings and are written atomically (temp file, then rename).
+
+```
+my-collection/
+  collection.yaml          the collection (required)
+  .gitignore               contains *.local.yaml (created with new collections)
+  create-pet.request.yaml  one request
+  create-pet.pre.js        optional pre-request script (plain text)
+  create-pet.test.js       optional test script (plain text)
+  pets/                    a folder
+    folder.yaml            the folder (required for it to count as a folder)
+    list-pets.request.yaml
+```
+
+The part before `.request.yaml` is the request's *slug*; a folder's slug is its directory name.
+Slugs are lower-case ASCII letters, digits and single dashes.
+
+## collection.yaml
+
+| Key | Meaning | Default |
+|---|---|---|
+| `version` | Format version. Written first, always `1`. A higher number is refused: the collection is not opened and its files are never rewritten. | `1` |
+| `name` | Display name. | empty |
+| `order` | Slugs of the top-level folders and requests, in display order. Unlisted items follow, sorted by name, folders first. Omitted when empty. | none |
+
+```yaml
+version: 1
+name: Pet store
+order:
+  - pets
+  - create-pet
+```
+
+## folder.yaml
+
+| Key | Meaning | Default |
+|---|---|---|
+| `name` | Display name. | the directory name |
+| `order` | Child slugs in display order, as in `collection.yaml`. Omitted when empty. | none |
+
+```yaml
+name: Pets
+order:
+  - list-pets
+```
+
+## *.request.yaml
+
+| Key | Meaning | Default |
+|---|---|---|
+| `name` | Display name. | the slug |
+| `method` | HTTP method. | `GET` |
+| `url` | URL; may contain `{{variables}}`. | empty |
+| `headers` | List of `{name, value, enabled}`. `enabled` is written always and defaults to `true` when absent. Omitted when there are no headers. | none |
+| `body` | `{kind, contentType, text}`. `kind` is `none`, `json` or `raw` (anything else is an error). `contentType` and `text` are omitted when empty. The whole key is omitted for an empty `none` body. | no body |
+
+Keys are written in the order shown. Unknown keys are ignored when reading. Multi-line text is
+written as a literal block (`|`) when that reproduces it exactly (in practice: text ending in a
+single newline), otherwise as a double-quoted string with escapes, so text always round-trips byte
+for byte. You may write a body as a literal block by hand; the app reads either form.
+
+```yaml
+name: Create pet
+method: POST
+url: "{{baseUrl}}/pets"
+headers:
+  - name: Accept
+    value: application/json
+    enabled: true
+  - name: X-Debug
+    value: "1"
+    enabled: false
+body:
+  kind: json
+  contentType: application/json
+  text: "{\n  \"name\": \"Rex\"\n}"
+```
+
+A file with a syntax error or a field of the wrong type (for example `headers: 5`) is reported as
+`line N: message` or `headers: expected a list`; the app skips it and never overwrites or deletes it.
+
+## Scripts and .gitignore
+
+`<slug>.pre.js` and `<slug>.test.js` hold the scripts as plain text next to the request file; they
+are not part of the YAML. `*.local.yaml` files (machine-specific values) are kept out of git by the
+`.gitignore` the app creates.

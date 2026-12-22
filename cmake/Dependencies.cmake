@@ -25,10 +25,25 @@ FetchContent_Declare(httplib
     GIT_TAG v0.18.3
     GIT_SHALLOW ON)
 
+FetchContent_Declare(yaml_cpp
+    GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+    GIT_TAG 0.8.0
+    GIT_SHALLOW ON)
+
 set(JSON_Install OFF CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(nlohmann_json googletest httplib)
+
+# yaml-cpp: static, no tests/tools/contrib. The options and BUILD_SHARED_LIBS are scoped to it.
+set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
+set(_mr_saved_shared "${BUILD_SHARED_LIBS}")
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_MakeAvailable(yaml_cpp)
+set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 
 if(MR_FETCH_KSYNTAXHIGHLIGHTING)
     # KSyntaxHighlighting calls find_package(ECM NO_MODULE), which needs an installed

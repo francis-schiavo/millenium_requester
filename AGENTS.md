@@ -16,6 +16,7 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | Module | Path | Owns | Depends on |
 |---|---|---|---|
 | `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing | std, nlohmann/json |
+| `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
 | `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller, main window | core, http, Qt 6, KSyntaxHighlighting |
 | `millenium_requester` | `src/app` | `main()` | ui |
@@ -25,7 +26,7 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 ## Rules that bite
 
-- No Qt (header or library) in `mr_core` or `mr_http`; `mr_core` uses only std and nlohmann/json.
+- No Qt (header or library) in `mr_core`, `mr_storage` or `mr_http`; `mr_core` uses only std and nlohmann/json.
 - No network access outside `mr_http`, and none except the user's own requests.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - The UI never blocks: network calls run off the UI thread.

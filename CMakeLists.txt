@@ -35,6 +35,7 @@ endfunction()
 
 add_subdirectory(src/core)
 add_subdirectory(src/http)
+add_subdirectory(src/storage)
 add_subdirectory(src/ui)
 add_subdirectory(src/app)
 add_subdirectory(tests)
