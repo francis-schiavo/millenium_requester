@@ -26,13 +26,28 @@ struct Folder {
     std::vector<Folder> folders;
     std::vector<RequestItem> requests;
     std::vector<std::string> order;
+    /// Authentication for requests below that inherit; a folder inherits by default.
+    Auth auth;
+    /// Option defaults for requests below.
+    Options defaults;
     bool operator==(const Folder&) const = default;
 };
+
+/// Auth with kind None: what a collection uses until the user picks something else.
+inline Auth noAuth() {
+    Auth auth;
+    auth.kind = AuthKind::None;
+    return auth;
+}
 
 /// A collection: a name and a root folder (root slug is empty, root name unused).
 struct Collection {
     std::string name;
     Folder root;
+    /// Authentication for requests that inherit all the way up; none by default.
+    Auth auth = noAuth();
+    /// Option defaults for the whole collection.
+    Options defaults;
     bool operator==(const Collection&) const = default;
 };
 

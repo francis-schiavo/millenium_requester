@@ -44,11 +44,16 @@ TEST(Variables, UnterminatedBraceIsLiteral) {
 }
 
 TEST(Variables, ResolveRequestCoversUrlHeadersBodyWithoutDuplicates) {
-    Request req{
-        .method = "POST",
-        .url = "{{host}}/x",
-        .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
-        .body = {.kind = BodyKind::Json, .text = R"({"t":"{{token}}"})", .contentType = ""}};
+    Request req{.method = "POST",
+                .url = "{{host}}/x",
+                .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
+                .body = {.kind = BodyKind::Json,
+                         .text = R"({"t":"{{token}}"})",
+                         .contentType = "",
+                         .fields = {},
+                         .filePath = ""},
+                .auth = {},
+                .options = {}};
     VariableScopes s;
     s.push({{"host", "http://h"}});
     std::vector<std::string> missing;
@@ -58,11 +63,16 @@ TEST(Variables, ResolveRequestCoversUrlHeadersBodyWithoutDuplicates) {
 }
 
 TEST(Variables, ResolveRequestSubstitutesEnabledHeaderAndBody) {
-    Request req{
-        .method = "POST",
-        .url = "http://h/x",
-        .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
-        .body = {.kind = BodyKind::Json, .text = R"({"t":"{{token}}"})", .contentType = ""}};
+    Request req{.method = "POST",
+                .url = "http://h/x",
+                .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
+                .body = {.kind = BodyKind::Json,
+                         .text = R"({"t":"{{token}}"})",
+                         .contentType = "",
+                         .fields = {},
+                         .filePath = ""},
+                .auth = {},
+                .options = {}};
     VariableScopes s;
     s.push({{"token", "abc"}});
     std::vector<std::string> missing;
@@ -77,7 +87,13 @@ TEST(Variables, ResolveRequestIgnoresDisabledHeadersAndUnusedBody) {
         .method = "GET",
         .url = "http://h/x",
         .headers = {{.name = "Authorization", .value = "Bearer {{token}}", .enabled = false}},
-        .body = {.kind = BodyKind::None, .text = "{{ghost}}", .contentType = ""}};
+        .body = {.kind = BodyKind::None,
+                 .text = "{{ghost}}",
+                 .contentType = "",
+                 .fields = {},
+                 .filePath = ""},
+        .auth = {},
+        .options = {}};
     VariableScopes s;
     std::vector<std::string> missing;
     auto out = resolveRequest(req, s, missing);

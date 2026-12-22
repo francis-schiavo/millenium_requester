@@ -78,7 +78,7 @@ TEST(HttpClient, PostSendsBodyAndJsonContentType) {
     });
     Request r = get(s.url("/echo"));
     r.method = "POST";
-    r.body = Body{BodyKind::Json, R"({"a":1})", ""};
+    r.body = Body{BodyKind::Json, R"({"a":1})", "", {}, {}};
     const auto result = mr::http::send(r, {}, CancelToken{});
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->body, R"({"a":1})");
@@ -184,7 +184,7 @@ TEST(HttpClient, GetWithBodyStaysGet) {
         res.set_content("ok", "text/plain");
     });
     Request r = get(s.url("/g"));
-    r.body = Body{BodyKind::Raw, "payload", ""};
+    r.body = Body{BodyKind::Raw, "payload", "", {}, {}};
     const auto result = mr::http::send(r, {}, CancelToken{});
     ASSERT_EQ(result.error, ErrorKind::None) << result.message;
     EXPECT_EQ(result.response->status, 200);
@@ -232,7 +232,7 @@ TEST(HttpClient, PostRedirectedWith303BecomesGet) {
     });
     Request r = get(s.url("/login"));
     r.method = "POST";
-    r.body = Body{BodyKind::Raw, "user=a", ""};
+    r.body = Body{BodyKind::Raw, "user=a", "", {}, {}};
     SendOptions on;
     on.followRedirects = true;
     const auto result = mr::http::send(r, on, CancelToken{});

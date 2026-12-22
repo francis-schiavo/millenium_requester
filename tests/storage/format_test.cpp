@@ -12,7 +12,7 @@ core::RequestItem sample() {
     item.request.method = "POST";
     item.request.url = "https://example.com/pets?x={{id}}";
     item.request.headers = {{"Accept", "application/json", true}, {"X-Debug", "1: yes", false}};
-    item.request.body = {BodyKind::Json, "{\n  \"a\": 1\n}", "application/json"};
+    item.request.body = {BodyKind::Json, "{\n  \"a\": 1\n}", "application/json", {}, {}};
     return item;
 }
 } // namespace
@@ -29,7 +29,7 @@ TEST(Format, BodyTextRoundTripsVerbatim) {
          {"line1\nline2", "no newline at end", "ends\n", "  leading spaces\n\ttab",
           "---\n# not a comment\n...", "unicode ✓ é", "", "\r\nwindows"}) {
         auto item = sample();
-        item.request.body = {BodyKind::Raw, text, "text/plain"};
+        item.request.body = {BodyKind::Raw, text, "text/plain", {}, {}};
         item.name = text;
         item.request.headers[0].value = text;
         const auto yaml = storage::writeRequestYaml(item);
@@ -130,7 +130,7 @@ TEST(Format, RefusesNewerCollectionVersion) {
 
 TEST(Format, JsonBodyIsWrittenAsLiteralBlock) {
     auto item = sample();
-    item.request.body = {BodyKind::Json, "{\n  \"id\": 1\n}", "application/json"};
+    item.request.body = {BodyKind::Json, "{\n  \"id\": 1\n}", "application/json", {}, {}};
     const auto yaml = storage::writeRequestYaml(item);
     EXPECT_NE(yaml.find("  text: |-\n"), std::string::npos) << yaml;
     EXPECT_NE(yaml.find("\n      \"id\": 1\n"), std::string::npos) << yaml;
@@ -171,7 +171,7 @@ TEST(Format, KeywordLikeValuesRoundTrip) {
         item.request.url = v;
         item.request.headers[0].name = v;
         item.request.headers[0].value = v;
-        item.request.body = {BodyKind::Raw, v, v};
+        item.request.body = {BodyKind::Raw, v, v, {}, {}};
         const auto yaml = storage::writeRequestYaml(item);
         const auto parsed = storage::parseRequestYaml(yaml, item.slug);
         ASSERT_TRUE(parsed.value) << parsed.error << "\n" << yaml;

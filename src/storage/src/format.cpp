@@ -184,6 +184,9 @@ const char* kindName(BodyKind kind) {
     case BodyKind::Raw:
         return "raw";
     case BodyKind::None:
+    case BodyKind::Form:
+    case BodyKind::Multipart:
+    case BodyKind::File:
         break;
     }
     return "none";

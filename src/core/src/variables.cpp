@@ -87,6 +87,21 @@ Request resolveRequest(const Request& request, const VariableScopes& scopes,
     }
     if (request.body.kind != BodyKind::None) {
         out.body.text = resolveInto(request.body.text, scopes, unresolved);
+        out.body.filePath = resolveInto(request.body.filePath, scopes, unresolved);
+        for (auto& field : out.body.fields) {
+            if (!field.enabled) {
+                continue;
+            }
+            field.name = resolveInto(field.name, scopes, unresolved);
+            field.value = resolveInto(field.value, scopes, unresolved);
+        }
+    }
+    for (auto* text : {&out.auth.username, &out.auth.password, &out.auth.token, &out.auth.keyName,
+                       &out.auth.keyValue}) {
+        *text = resolveInto(*text, scopes, unresolved);
+    }
+    if (out.options.proxyUrl) {
+        out.options.proxyUrl = resolveInto(*out.options.proxyUrl, scopes, unresolved);
     }
     return out;
 }
