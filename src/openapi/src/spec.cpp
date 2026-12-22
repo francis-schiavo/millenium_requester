@@ -1,0 +1,428 @@
+#include "yaml_json.h"
+
+#include <algorithm>
+#include <cctype>
+#include <deque>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <mr/openapi/spec.h>
+#include <set>
+#include <string_view>
+#include <system_error>
+#include <yaml-cpp/yaml.h>
+
+namespace mr::openapi {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr int kMaxHops = 64;
+
+/// Path from UTF-8 text on every platform.
+fs::path pathFromUtf8(std::string_view text) { return {std::u8string(text.begin(), text.end())}; }
+
+/// UTF-8, `/`-separated text of a path on every platform.
+std::string utf8(const fs::path& p) {
+    const auto u8 = p.generic_u8string();
+    return {u8.begin(), u8.end()};
+}
+
+/// Concatenation of @p parts.
+std::string cat(std::initializer_list<std::string_view> parts) {
+    std::string out;
+    for (const auto part : parts) {
+        out.append(part);
+    }
+    return out;
+}
+
+/// A `$ref` split into its file and fragment parts.
+struct RefParts {
+    std::string file;    ///< empty: the same file
+    std::string pointer; ///< without the leading `#`; percent-decoded
+};
+
+int hexValue(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+std::string percentDecode(std::string_view s) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size() && hexValue(s[i + 1]) >= 0 && hexValue(s[i + 2]) >= 0) {
+            out += static_cast<char>(hexValue(s[i + 1]) * 16 + hexValue(s[i + 2]));
+            i += 2;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+RefParts splitRef(const std::string& ref) {
+    RefParts parts;
+    const auto hash = ref.find('#');
+    parts.file = ref.substr(0, hash);
+    if (hash != std::string::npos) {
+        parts.pointer = percentDecode(std::string_view(ref).substr(hash + 1));
+    }
+    return parts;
+}
+
+/// True for `scheme:...` with a scheme of two or more characters (a single letter is a drive).
+bool isUrl(const std::string& file) {
+    if (file.starts_with("//")) {
+        return true;
+    }
+    const auto colon = file.find(':');
+    if (colon == std::string::npos || colon < 2) {
+        return false;
+    }
+    if (std::isalpha(static_cast<unsigned char>(file[0])) == 0) {
+        return false;
+    }
+    return std::all_of(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(colon), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '+' || c == '-' || c == '.';
+    });
+}
+
+bool startsWithDotDot(const fs::path& rel) { return !rel.empty() && *rel.begin() == ".."; }
+
+/// The key in `Spec::files` for @p refFile written in @p fromFile, or nullopt when it is absolute,
+/// leaves the spec folder, or passes through a symlink.
+std::optional<std::string> safeKey(const fs::path& folder, const std::string& fromFile,
+                                   const std::string& refFile) {
+    const fs::path ref = pathFromUtf8(refFile);
+    if (ref.empty() || ref.is_absolute() || ref.has_root_name() || ref.has_root_directory()) {
+        return std::nullopt;
+    }
+    const fs::path rel = (pathFromUtf8(fromFile).parent_path() / ref).lexically_normal();
+    if (rel.empty() || rel.is_absolute() || rel.has_root_name() || startsWithDotDot(rel) ||
+        rel.filename().empty() || rel.filename() == "." || rel.filename() == "..") {
+        return std::nullopt;
+    }
+    std::error_code ec;
+    fs::path current = folder;
+    for (const auto& part : rel) {
+        current /= part;
+        const fs::file_status status = fs::symlink_status(current, ec);
+        if (ec || status.type() == fs::file_type::not_found) {
+            break; // does not exist (reported later as "not found"): nothing below can be a symlink
+        }
+        if (status.type() == fs::file_type::symlink) {
+            return std::nullopt;
+        }
+    }
+    const fs::path canonicalFolder = fs::weakly_canonical(folder, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const fs::path canonicalTarget = fs::weakly_canonical(folder / rel, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const fs::path inside = canonicalTarget.lexically_relative(canonicalFolder);
+    if (inside.empty() || startsWithDotDot(inside) || inside.is_absolute()) {
+        return std::nullopt;
+    }
+    return utf8(rel);
+}
+
+/// Parses YAML or JSON text; false with @p error set on invalid input or when too large.
+bool parseText(const std::string& text, Json& out, detail::NodeBudget& budget, std::string& error) {
+    YAML::Node root;
+    try {
+        root = YAML::Load(text);
+    } catch (const YAML::Exception& e) {
+        error = std::string("Not valid YAML or JSON: ") + e.what();
+        return false;
+    }
+    if (!detail::yamlToJson(root, out, budget)) {
+        error = "The document is too large or too deeply nested (more than 2,000,000 values)";
+        return false;
+    }
+    return true;
+}
+
+/// True for a short decimal array index without a leading zero.
+bool allDigitsNoLead(const std::string& token) {
+    return !token.empty() && token.size() < 10 && (token == "0" || token[0] != '0') &&
+           std::ranges::all_of(token, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+/// The node @p pointer (RFC 6901, already percent-decoded) names inside @p root, or nullptr.
+const Json* followPointer(const Json& root, const std::string& pointer) {
+    if (pointer.empty()) {
+        return &root;
+    }
+    if (pointer[0] != '/') {
+        return nullptr;
+    }
+    const Json* node = &root;
+    std::size_t start = 1;
+    while (start <= pointer.size()) {
+        std::size_t end = pointer.find('/', start);
+        if (end == std::string::npos) {
+            end = pointer.size();
+        }
+        std::string token = pointer.substr(start, end - start);
+        for (std::size_t at = 0; (at = token.find('~', at)) != std::string::npos; ++at) {
+            if (at + 1 < token.size() && token[at + 1] == '1') {
+                token.replace(at, 2, "/");
+            } else if (at + 1 < token.size() && token[at + 1] == '0') {
+                token.replace(at, 2, "~");
+            }
+        }
+        if (node->is_object()) {
+            const auto it = node->find(token);
+            if (it == node->end()) {
+                return nullptr;
+            }
+            node = &*it;
+        } else if (node->is_array() && allDigitsNoLead(token) &&
+                   std::stoull(token) < node->size()) {
+            node = &(*node)[static_cast<std::size_t>(std::stoull(token))];
+        } else {
+            return nullptr;
+        }
+        start = end + 1;
+    }
+    return node;
+}
+
+/// Reads a whole regular file within @p maxBytes; sets @p tooLarge when it is bigger.
+bool readFile(const fs::path& file, std::uintmax_t maxBytes, std::string& out, bool& tooLarge) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        return false;
+    }
+    const auto size = fs::file_size(file, ec);
+    if (ec) {
+        return false;
+    }
+    if (size > maxBytes) {
+        tooLarge = true;
+        return false;
+    }
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+/// Every string value of a `$ref` member, with the pointer of the member's parent.
+void collectRefs(const Json& node, std::string& pointer,
+                 std::vector<std::pair<std::string, std::string>>& out) {
+    if (node.is_object()) {
+        for (const auto& [key, value] : node.items()) {
+            if (key == "$ref" && value.is_string()) {
+                out.emplace_back(pointer, value.get<std::string>());
+            } else if (value.is_structured()) {
+                const auto size = pointer.size();
+                std::string escaped = key;
+                for (std::size_t at = 0; (at = escaped.find('~', at)) != std::string::npos;
+                     at += 2) {
+                    escaped.replace(at, 1, "~0");
+                }
+                for (std::size_t at = 0; (at = escaped.find('/', at)) != std::string::npos;
+                     at += 2) {
+                    escaped.replace(at, 1, "~1");
+                }
+                pointer += "/" + escaped;
+                collectRefs(value, pointer, out);
+                pointer.resize(size);
+            }
+        }
+    } else if (node.is_array()) {
+        for (std::size_t i = 0; i < node.size(); ++i) {
+            if (node[i].is_structured()) {
+                const auto size = pointer.size();
+                pointer += "/" + std::to_string(i);
+                collectRefs(node[i], pointer, out);
+                pointer.resize(size);
+            }
+        }
+    }
+}
+
+/// Text of the `openapi` value, or empty when it has none.
+std::string versionText(const Json& value) {
+    if (value.is_string()) {
+        return value.get<std::string>();
+    }
+    if (value.is_number()) {
+        return value.dump();
+    }
+    return {};
+}
+
+bool supportedVersion(const std::string& v) {
+    for (const char* prefix : {"3.0", "3.1"}) {
+        const std::string_view p = prefix;
+        if (v.starts_with(p) && (v.size() == p.size() || v[p.size()] == '.')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
+    LoadResult result;
+    std::error_code ec;
+    const fs::path absolute = fs::absolute(file, ec);
+    std::string text;
+    bool tooLarge = false;
+    if (ec || !readFile(absolute, limits.maxFileBytes, text, tooLarge)) {
+        result.error = tooLarge ? "The file is larger than 64 MB" : "The file cannot be read";
+        return result;
+    }
+    detail::NodeBudget budget{.used = 0, .max = limits.maxNodes};
+    Json root;
+    if (!parseText(text, root, budget, result.error)) {
+        return result;
+    }
+    if (!root.is_object()) {
+        result.error = "Not an OpenAPI 3.0 or 3.1 document (no \"openapi\" field)";
+        return result;
+    }
+    if (root.contains("swagger")) {
+        result.error = "Swagger 2.0 is not supported; convert the file to OpenAPI 3 first";
+        return result;
+    }
+    if (!root.contains("openapi")) {
+        result.error = "Not an OpenAPI 3.0 or 3.1 document (no \"openapi\" field)";
+        return result;
+    }
+    const std::string version = versionText(root["openapi"]);
+    if (!supportedVersion(version)) {
+        result.error = "OpenAPI " + version + " is not supported (only 3.0 and 3.1)";
+        return result;
+    }
+
+    Spec spec;
+    spec.folder = absolute.parent_path();
+    spec.mainFile = utf8(absolute.filename());
+    spec.version = version;
+    spec.files.emplace(spec.mainFile, std::move(root));
+
+    std::deque<std::string> pending{spec.mainFile};
+    std::set<std::string> failed; // files already reported; not read again
+    while (!pending.empty()) {
+        const std::string current = pending.front();
+        pending.pop_front();
+        std::vector<std::pair<std::string, std::string>> refs;
+        std::string pointer;
+        collectRefs(spec.files.find(current)->second, pointer, refs);
+        for (const auto& [at, ref] : refs) {
+            const RefParts parts = splitRef(ref);
+            if (parts.file.empty() || isUrl(parts.file)) {
+                continue;
+            }
+            const auto key = safeKey(spec.folder, current, parts.file);
+            if (!key || spec.files.find(*key) != spec.files.end() || failed.count(*key) == 1) {
+                continue; // unsafe refs are reported by resolve; loaded files are not reloaded
+            }
+            if (spec.files.size() >= limits.maxFiles) {
+                result.warnings.push_back(
+                    {cat({current, "#", at}),
+                     cat({"More than ", std::to_string(limits.maxFiles),
+                          " files are referenced; the rest are not loaded"})});
+                pending.clear();
+                break;
+            }
+            std::string body;
+            bool big = false;
+            if (!readFile(spec.folder / pathFromUtf8(*key), limits.maxFileBytes, body, big)) {
+                if (big) {
+                    result.warnings.push_back(
+                        {cat({current, "#", at}),
+                         cat({"\"", *key, "\": The file is larger than 64 MB"})});
+                }
+                failed.insert(*key);
+                continue; // missing: resolve reports "not found"
+            }
+            Json parsed;
+            std::string error;
+            if (!parseText(body, parsed, budget, error)) {
+                result.warnings.push_back(
+                    {cat({current, "#", at}), cat({"\"", *key, "\": ", error})});
+                failed.insert(*key);
+                if (budget.used > budget.max) {
+                    break;
+                }
+                continue;
+            }
+            spec.files.emplace(*key, std::move(parsed));
+            pending.push_back(*key);
+        }
+    }
+    result.spec = std::move(spec);
+    return result;
+}
+
+Resolved resolve(const Spec& spec, const Json& node, const std::string& file,
+                 std::vector<Problem>& warnings) {
+    const Json* current = &node;
+    std::string currentFile = file;
+    std::set<const Json*> seen;
+    for (int hop = 0; hop <= kMaxHops; ++hop) {
+        if (!current->is_object()) {
+            return {.node = current, .file = currentFile};
+        }
+        const auto refIt = current->find("$ref");
+        if (refIt == current->end() || !refIt->is_string()) {
+            return {.node = current, .file = currentFile};
+        }
+        const std::string ref = refIt->get<std::string>();
+        auto fail = [&](const std::string& message) {
+            warnings.push_back({currentFile, message});
+            return Resolved{.node = nullptr, .file = {}};
+        };
+        if (!seen.insert(current).second || hop == kMaxHops) {
+            return fail("$ref \"" + ref + "\" is part of a cycle");
+        }
+        const RefParts parts = splitRef(ref);
+        if (isUrl(parts.file)) {
+            return fail("$ref \"" + ref + "\" is a URL; only local files are followed");
+        }
+        std::string targetFile = currentFile;
+        if (!parts.file.empty()) {
+            const auto key = safeKey(spec.folder, currentFile, parts.file);
+            if (!key) {
+                return fail("$ref \"" + ref +
+                            "\" points outside the folder of the spec; not followed");
+            }
+            targetFile = *key;
+        }
+        const auto fileIt = spec.files.find(targetFile);
+        if (fileIt == spec.files.end()) {
+            return fail("$ref \"" + ref + "\" not found");
+        }
+        const Json* target = &fileIt->second;
+        if (!parts.pointer.empty()) {
+            target = followPointer(*target, parts.pointer);
+            if (target == nullptr) {
+                return fail(cat({"$ref \"", ref, "\" not found"}));
+            }
+        }
+        current = target;
+        currentFile = targetFile;
+    }
+    return {.node = nullptr, .file = {}}; // unreachable: the loop ends in fail()
+}
+
+} // namespace mr::openapi

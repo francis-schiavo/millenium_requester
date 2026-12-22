@@ -1,0 +1,7 @@
+Pet:
+  type: object
+  properties:
+    id:
+      $ref: ../main.yaml#/components/schemas/Id
+    name:
+      type: string

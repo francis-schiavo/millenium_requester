@@ -1,0 +1,18 @@
+openapi: 3.0.0
+info: {title: Scalars, version: "1"}
+paths: {}
+x-values:
+  quoted: "012"
+  single: '12'
+  octalish: 012
+  yes: true
+  no: false
+  nothing: null
+  tilde: ~
+  float: 1.5
+  neg: -7
+  hex: 0x1F
+  text: hello
+  tagged: !!str 12
+  block: |
+    42
