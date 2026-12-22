@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Guide for AI coding agents and people. `CLAUDE.md` points here.
+
+## Build and test
+
+```sh
+cmake --preset dev && cmake --build --preset dev && ctest --preset dev
+```
+
+The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. The app binary is
+`build/dev/src/app/millenium_requester`.
+
+## Module map
+
+| Module | Path | Owns | Depends on |
+|---|---|---|---|
+| `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing | std, nlohmann/json |
+| `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
+| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller, main window | core, http, Qt 6, KSyntaxHighlighting |
+| `millenium_requester` | `src/app` | `main()` | ui |
+
+Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
+`tests/<module>/`. Each module folder has a `README.md`.
+
+## Rules that bite
+
+- No Qt (header or library) in `mr_core` or `mr_http`; `mr_core` uses only std and nlohmann/json.
+- No network access outside `mr_http`, and none except the user's own requests.
+- Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
+- The UI never blocks: network calls run off the UI thread.
+- Every public class and function has a `///` doc comment.
+- Namespaces `mr::core`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
+- Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
+- Response bodies above 2 MB are shown without highlighting or pretty printing.
+- Commit with `git commit -s` (DCO).
+
+## Where things live
+
+- [README.md](README.md): what it is, how to build.
+- [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
+- [docs/architecture.md](docs/architecture.md): layers, request flow, threading.
+- [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
+- `docs/superpowers/plans/`: implementation plans.
+- `.github/`: CI workflow, issue and PR templates.

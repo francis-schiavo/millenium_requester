@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format
+        run: find src tests -name '*.cpp' -o -name '*.h' | xargs clang-format --dry-run --Werror
+
+  linux:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates g++ cmake git ninja-build \
+            qt6-base-dev libkf6syntaxhighlighting-dev libcurl4-openssl-dev clang-tidy \
+            libgl1-mesa-dev
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset ci
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        run: ctest --preset ci
+      - name: clang-tidy
+        run: find src -name '*.cpp' | xargs clang-tidy -p build/ci --warnings-as-errors='*'
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.*
+          cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install curl
+        run: vcpkg install curl[ssl]:x64-windows
+      - name: Configure
+        run: >
+          cmake --preset ci
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        run: ctest --preset ci
+
+  macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: brew install qt curl ninja
+      - name: Configure
+        run: >
+          cmake --preset ci
+          -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix curl)"
+          -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+      - name: Build
+        run: cmake --build --preset ci
+      - name: Test
+        run: ctest --preset ci
