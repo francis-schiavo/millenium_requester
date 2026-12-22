@@ -3,6 +3,7 @@
 #include "mr/scripting/script.h"
 
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <string>
 
@@ -21,5 +22,11 @@ ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
 /// Seconds for the timeout message, locale independent: 5000 ms is "5", 200 ms "0.2", 1500 ms
 /// "1.5".
 std::string formatSeconds(std::chrono::milliseconds ms);
+
+/// Sets the bytes the host holds for the run of @p ctx (variables, edits, the request, test
+/// results: whatever the script made the host keep). They count with the JavaScript heap against
+/// `ScriptLimits::memoryBytes`. Returns false, and marks the run out of memory, when they do not
+/// fit; the count is then unchanged.
+bool setHostBytes(JSContext* ctx, std::size_t bytes);
 
 } // namespace mr::scripting::detail

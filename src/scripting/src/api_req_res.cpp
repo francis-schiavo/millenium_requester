@@ -76,10 +76,15 @@ JSValue requestHeader(JSContext* ctx, ApiState& st, int fn, const std::string& n
         return JS_UNDEFINED;
     }
     std::size_t firstAt = headers.size();
+    std::int64_t delta = fn == HeaderSet ? entryBytes(name.size(), value.size()) : 0;
     for (std::size_t i = 0; i < headers.size(); ++i) {
         if (iequals(headers[i].name, name)) {
             firstAt = std::min(firstAt, i);
+            delta -= entryBytes(headers[i].name.size(), headers[i].value.size());
         }
+    }
+    if (!chargeHost(ctx, st, delta)) {
+        return throwOutOfMemory(ctx);
     }
     const auto removed =
         std::erase_if(headers, [&](const core::Header& h) { return iequals(h.name, name); });
@@ -117,6 +122,17 @@ JSValue requestBody(JSContext* ctx, ApiState& st, int fn, const std::string& tex
         default:
             return JS_NULL;
         }
+    }
+    // What the host keeps for the body before and after the change.
+    std::int64_t delta =
+        static_cast<std::int64_t>(text.size()) - static_cast<std::int64_t>(body.text.size());
+    if (body.kind != core::BodyKind::Json) {
+        for (const auto& f : body.fields) {
+            delta -= entryBytes(f.name.size() + f.contentType.size(), f.value.size());
+        }
+    }
+    if (!chargeHost(ctx, st, delta)) {
+        return throwOutOfMemory(ctx);
     }
     if (body.kind != core::BodyKind::Json) {
         if (body.kind == core::BodyKind::None) {
@@ -183,7 +199,18 @@ JSValue responseValue(JSContext* ctx, ApiState& st, int fn, const std::string& n
     }
 }
 
-JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+/// Charges the host for replacing @p old with @p text, then replaces it.
+JSValue replaceText(JSContext* ctx, ApiState& st, std::string& old, const std::string& text) {
+    if (!chargeHost(ctx, st,
+                    static_cast<std::int64_t>(text.size()) -
+                        static_cast<std::int64_t>(old.size()))) {
+        return throwOutOfMemory(ctx);
+    }
+    old = text;
+    return JS_UNDEFINED;
+}
+
+JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     ApiState& st = apiState();
     std::string a;
     std::string b;
@@ -197,13 +224,11 @@ JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst*
     case GetMethod:
         return newString(ctx, st.request.method);
     case SetMethod:
-        st.request.method = a;
-        return JS_UNDEFINED;
+        return replaceText(ctx, st, st.request.method, a);
     case GetUrl:
         return newString(ctx, st.request.url);
     case SetUrl:
-        st.request.url = a;
-        return JS_UNDEFINED;
+        return replaceText(ctx, st, st.request.url, a);
     case HeaderGet:
     case HeaderSet:
     case HeaderRemove:
@@ -224,6 +249,10 @@ JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst*
     default:
         return responseValue(ctx, st, magic, a);
     }
+}
+
+JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+    return guardHost(ctx, [&] { return hostFnImpl(ctx, argc, argv, magic); });
 }
 
 } // namespace

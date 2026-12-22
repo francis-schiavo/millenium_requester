@@ -144,9 +144,14 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
 
 `mr_scripting` embeds QuickJS-ng v0.18.0 (library only: no `quickjs-libc`, so no file system,
 process or timer API). `cmake/patch_quickjs.cmake` patches it at configure time so the interrupt
-handler runs every 1,000 operations instead of 10,000; the wall-time limit and Cancel hold at that
-granularity. Every script run gets a fresh runtime and context with a heap limit enforced by the
-allocator (QuickJS's own limit is off). `scripting::runPreRequest` and `runTests` install `req`,
+handler runs every 100 operations instead of 10,000 (a steady-clock read and an atomic cancel
+load); the wall-time limit and Cancel then hold to within a few dozen long built-in calls (with a
+1 s limit a loop of `indexOf` over a 3 MB string stops after 1.1 s, over 30 MB after 2.7 s, over
+60 MB after 6 s, RelWithDebInfo build; it took 19 s for 3 MB with the old check every 1,000).
+Every script run gets a fresh runtime and context with a memory limit enforced by the allocator
+(QuickJS's own limit is off); what the API makes the host keep (variables, coalesced edits, the
+request, test results) is charged against the same limit, and host functions turn C++
+exceptions into JavaScript errors. `scripting::runPreRequest` and `runTests` install `req`,
 `res`, `env`, `collection`, `globals` and `vars` as host functions plus a small JavaScript glue
 and prelude (`test`, `expect`), and work on copies: a `core::ScopeValues` snapshot goes in, the
 changed request and a list of `core::VariableEdit`s come out. The module never sees Qt or a file.

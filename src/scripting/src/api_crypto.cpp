@@ -74,11 +74,7 @@ JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
 }
 
 JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
-    try {
-        return hostFnImpl(ctx, argc, argv, magic);
-    } catch (...) {
-        return JS_ThrowInternalError(ctx, "host function failed");
-    }
+    return guardHost(ctx, [&] { return hostFnImpl(ctx, argc, argv, magic); });
 }
 
 } // namespace

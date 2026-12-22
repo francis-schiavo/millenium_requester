@@ -1,8 +1,8 @@
 # Scripting API
 
 Requests, folders and collections can have a **pre-request script** (runs before the request is
-sent) and **tests** (run after a response arrived). Both are plain JavaScript (QuickJS-ng,
-ECMAScript 2023 as QuickJS supports it) in the *Pre-request Script* and *Tests* tabs of a request,
+sent) and **tests** (run after a response arrived). Both are plain JavaScript (QuickJS-ng
+v0.18.0: modern ECMAScript as that version implements it) in the *Pre-request Script* and *Tests* tabs of a request,
 in a folder's or the collection's properties, or in the files described in
 [file-format.md](file-format.md#scripts-and-gitignore). The results appear in the response's
 *Test Results* and *Console* tabs. The API is the app's own: it is not compatible with Postman's.
@@ -189,7 +189,9 @@ those of QuickJS. There is no `setTimeout`, so a script cannot wait.
 ## Limits
 
 Every script run (one script, not a whole send) is limited to **5 seconds** of wall time and
-**64 MB** of JavaScript heap. Change them in **Tools › Preferences** (1–300 s, 8–1024 MB).
+**64 MB** of memory: the JavaScript heap plus what the script makes the app keep (variables set
+with `env`/`collection`/`globals`/`vars`, the request it changed, test results, also from the
+earlier scripts of the same send). Repeated `set`s of one name keep only the last value. Change them in **Tools › Preferences** (1–300 s, 8–1024 MB).
 
 | What happened | Message |
 |---|---|
@@ -201,8 +203,10 @@ Every script run (one script, not a whole send) is limited to **5 seconds** of w
 
 - A timeout or a cancel **cannot be caught** by `try`/`catch`; the script just stops.
 - After the memory limit is hit the run ends **even if the script caught the error**.
-- Residual limit: one long built-in call that allocates nothing (a huge regular expression match
-  or sort) can run past the time limit or Cancel until it returns. `crypto` and `base64` work
+- Residual limit: the time limit and Cancel are checked every few built-in calls, so a loop of
+  long calls that allocate nothing stops a few dozen calls late (with a 1 s limit,
+  `for(;;) s.indexOf('y')` stops after about 1.1 s over a 3 MB string, 2.7 s over 30 MB and 6 s
+  over 60 MB), and one single call (a huge regular expression match or sort) runs until it returns. `crypto` and `base64` work
   natively: a digest or base64 of a very large string is not counted against the memory limit.
 - The response body is also refused above half the memory limit (see `res.body`).
 

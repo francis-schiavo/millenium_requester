@@ -1,8 +1,14 @@
+#include "host_guard.h"
 #include "mr/core/variables.h"
 #include "mr/scripting/api.h"
 #include "script_detail.h"
 
+#include <chrono>
+#include <cstddef>
 #include <gtest/gtest.h>
+#include <new>
+#include <quickjs.h>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -189,11 +195,11 @@ TEST(Api, EnvSetRecordsEdits) {
                              preInput(), {}, {});
     ASSERT_FALSE(out.run.error) << out.run.error->message;
     using core::EditScope;
-    const std::vector<core::VariableEdit> expected{
-        {EditScope::Environment, "token", "new"},        {EditScope::Environment, "n", "5"},
-        {EditScope::Environment, "token", std::nullopt}, {EditScope::Collection, "base", "b2"},
-        {EditScope::Collection, "base", std::nullopt},   {EditScope::Globals, "g", "x"},
-        {EditScope::Globals, "g", std::nullopt}};
+    // Only the last edit per (scope, name) is kept, in the order of the last writes.
+    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "n", "5"},
+                                                   {EditScope::Environment, "token", std::nullopt},
+                                                   {EditScope::Collection, "base", std::nullopt},
+                                                   {EditScope::Globals, "g", std::nullopt}};
     EXPECT_EQ(out.edits, expected);
     // unset falls back to the stored value (token abc, base http://stored, g 1)
     EXPECT_EQ(out.run.console.at(0).text, "abc 5 http://stored 1 local undefined");
@@ -276,9 +282,8 @@ TEST(Api, EnvSetOnSecretSetsCurrentValueAndUnsetWithoutStoredIsUndefined) {
     EXPECT_EQ(out.run.console.at(0).text, "undefined");
     EXPECT_EQ(out.run.console.at(1).text, "s3");
     EXPECT_EQ(out.run.console.at(2).text, "undefined");
-    ASSERT_EQ(out.edits.size(), 2U);
-    EXPECT_EQ(out.edits[0].value, "s3");
-    EXPECT_EQ(out.edits[1].value, std::nullopt);
+    ASSERT_EQ(out.edits.size(), 1U); // the unset replaces the set
+    EXPECT_EQ(out.edits[0].value, std::nullopt);
 }
 
 TEST(Api, FailedApiSetupIsAClearError) {
@@ -291,4 +296,143 @@ TEST(Api, FailedApiSetupIsAClearError) {
     ASSERT_TRUE(run.error);
     EXPECT_EQ(run.error->message, "Could not set up the script API");
     EXPECT_TRUE(run.console.empty());
+}
+
+namespace {
+
+using namespace std::chrono_literals;
+
+constexpr std::size_t kMiB = std::size_t{1024} * 1024;
+
+ScriptLimits smallLimits(std::size_t mib = 16, std::chrono::milliseconds time = 20s) {
+    return {time, mib * kMiB};
+}
+
+} // namespace
+
+// Host-side state (variables, edits, the request, test results) counts against the memory limit:
+// without it these loops grew the app by gigabytes.
+TEST(Api, HostSideGrowthHitsMemoryLimit) {
+    auto out = runPreRequest(
+        {src("const v = 'x'.repeat(1e6); for (let i = 0;; i++) vars.set('k' + i, v);")}, preInput(),
+        smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_LT(out.scopes.local.size(), 16U);
+}
+
+TEST(Api, ManyEditsHitMemoryLimit) {
+    auto out = runPreRequest(
+        {src("const n = 'n'.repeat(1000); for (let i = 0;; i++) env.set(n + i, 'v');")}, preInput(),
+        smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    // Each edit holds its 1 KB name twice and the environment once more.
+    EXPECT_LT(out.edits.size(), 16 * kMiB / 3000);
+    EXPECT_GT(out.edits.size(), 1000U);
+}
+
+TEST(Api, RequestGrowthHitsMemoryLimit) {
+    for (const char* code :
+         {"const v = 'x'.repeat(1e6); for (let i = 0;; i++) req.headers.set('k' + i, v);",
+          "let v = ''; for (;;) { v += 'x'.repeat(1e6); req.url = v; req.body.set(v); "
+          "req.method = v; }"}) {
+        auto out = runPreRequest({src(code)}, preInput(), smallLimits(), {});
+        ASSERT_TRUE(out.run.error) << code;
+        EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)") << code;
+        EXPECT_LT(out.request.headers.size(), 20U);
+        EXPECT_LT(out.request.url.size(), 16 * kMiB);
+    }
+}
+
+TEST(Api, TestResultsCountAgainstMemoryLimit) {
+    auto out = runTests({src("for (let i = 0;; i++) test('t'.repeat(1000) + i, () => {});")},
+                        testsInput(), smallLimits(4), {});
+    ASSERT_FALSE(out.errors.empty());
+    EXPECT_EQ(out.errors.front().message, "Script ran out of memory (4 MB limit)");
+    EXPECT_LT(out.results.size(), 4 * kMiB / 1000);
+}
+
+TEST(Api, CaughtHostOutOfMemoryStillEndsTheRun) {
+    auto out = runPreRequest({src("const v = 'x'.repeat(1e6);"
+                                  "try { for (let i = 0;; i++) vars.set('k' + i, v); } catch (e) {}"
+                                  "console.log('after');")},
+                             preInput(), smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_TRUE(out.run.console.empty());
+}
+
+TEST(Api, HostBytesCarryToLaterScripts) {
+    // The first script leaves 10 MB with the host; the second may then only use what is left.
+    auto out =
+        runPreRequest({src("vars.set('big', 'x'.repeat(10e6));"),
+                       src("const a = []; for (let i = 0; i < 8; i++) a.push('y'.repeat(1e6) + i);"
+                           "console.log('fits');")},
+                      preInput(), smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_TRUE(out.run.console.empty());
+}
+
+TEST(Api, RepeatedSetKeepsOneEdit) {
+    const auto start = std::chrono::steady_clock::now();
+    auto out =
+        runPreRequest({src("for (;;) env.set('a', 'b');")}, preInput(), smallLimits(64, 200ms), {});
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 2s);
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message,
+              "Script stopped after 0.2 s (limit in Tools \xE2\x80\xBA Preferences)");
+    ASSERT_EQ(out.edits.size(), 1U);
+    EXPECT_EQ(out.edits[0], (core::VariableEdit{core::EditScope::Environment, "a", "b"}));
+}
+
+TEST(Api, EditsKeepTheOrderOfLastWrites) {
+    auto out = runPreRequest({src("env.set('a', '1'); env.set('b', '2'); env.set('a', '3');"
+                                  "globals.set('a', 'g');")},
+                             preInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    using core::EditScope;
+    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "b", "2"},
+                                                   {EditScope::Environment, "a", "3"},
+                                                   {EditScope::Globals, "a", "g"}};
+    EXPECT_EQ(out.edits, expected);
+}
+
+namespace {
+
+JSValue throwsBadAlloc(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/,
+                       JSValueConst* /*argv*/) {
+    return detail::guardHost(ctx, []() -> JSValue { throw std::bad_alloc(); });
+}
+
+JSValue throwsOther(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/,
+                    JSValueConst* /*argv*/) {
+    return detail::guardHost(ctx, []() -> JSValue { throw std::runtime_error("boom"); });
+}
+
+ScriptRun runWithThrowingHost(const std::string& code) {
+    return detail::runScript({"o", "s.js", code}, smallLimits(), {}, [](JSContext* ctx) {
+        JSValue global = JS_GetGlobalObject(ctx);
+        JS_SetPropertyStr(ctx, global, "badAlloc",
+                          JS_NewCFunction(ctx, throwsBadAlloc, "badAlloc", 0));
+        JS_SetPropertyStr(ctx, global, "other", JS_NewCFunction(ctx, throwsOther, "other", 0));
+        JS_FreeValue(ctx, global);
+        return true;
+    });
+}
+
+} // namespace
+
+TEST(Api, HostExceptionsNeverCrossTheEngine) {
+    auto r = runWithThrowingHost("try { badAlloc(); } catch (e) {} console.log('after');");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_TRUE(r.console.empty());
+
+    // QuickJS-ng makes an InternalError uncatchable: the run ends with it.
+    r = runWithThrowingHost("try { other(); } catch (e) {} console.log('after');");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "InternalError: host function failed");
+    EXPECT_TRUE(r.console.empty());
 }

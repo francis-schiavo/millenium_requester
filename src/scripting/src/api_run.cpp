@@ -2,6 +2,7 @@
 #include "mr/scripting/api.h"
 #include "script_detail.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -100,8 +101,10 @@ ScriptRun runOne(const ScriptSource& script, ApiState& state, const ScriptLimits
                  const CancelCheck& cancelled, bool inTests, std::vector<TestResult>& tests) {
     const ApiScope scope(state);
     state.origin = script.origin;
-    ScriptRun run = runScript(script, limits, cancelled,
-                              [inTests](JSContext* ctx) { return install(ctx, inTests); });
+    ScriptRun run = runScript(script, limits, cancelled, [inTests, &state](JSContext* ctx) {
+        // What earlier scripts made the host keep counts against this run too.
+        return chargeHost(ctx, state, 0) && install(ctx, inTests);
+    });
     for (std::size_t i = 0; i < state.tests.size(); ++i) {
         if (!state.testDone.at(i)) {
             state.tests[i].passed = false;
@@ -129,6 +132,34 @@ void prepareScopes(ApiState& state, core::ScopeValues scopes, const core::ScopeV
 } // namespace
 
 ApiState& apiState() { return *currentState; }
+
+std::vector<core::VariableEdit> takeEdits(ApiState& state) {
+    std::vector<std::pair<std::uint64_t, core::VariableEdit>> ordered;
+    ordered.reserve(state.edits.size());
+    while (!state.edits.empty()) {
+        auto node = state.edits.extract(state.edits.begin());
+        ordered.emplace_back(node.mapped().order,
+                             core::VariableEdit{.scope = node.key().first,
+                                                .name = std::move(node.key().second),
+                                                .value = std::move(node.mapped().value)});
+    }
+    std::ranges::sort(ordered, {}, &std::pair<std::uint64_t, core::VariableEdit>::first);
+    std::vector<core::VariableEdit> out;
+    out.reserve(ordered.size());
+    for (auto& entry : ordered) {
+        out.push_back(std::move(entry.second));
+    }
+    return out;
+}
+
+bool chargeHost(JSContext* ctx, ApiState& state, std::int64_t delta) {
+    const std::int64_t next = state.hostBytes + delta;
+    if (!setHostBytes(ctx, static_cast<std::size_t>(std::max<std::int64_t>(next, 0)))) {
+        return false;
+    }
+    state.hostBytes = next;
+    return true;
+}
 
 ApiScope::ApiScope(ApiState& state) { currentState = &state; }
 ApiScope::~ApiScope() { currentState = nullptr; }
@@ -204,7 +235,7 @@ PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequ
     }
     out.request = std::move(state.request);
     out.scopes = std::move(state.scopes);
-    out.edits = std::move(state.edits);
+    out.edits = detail::takeEdits(state);
     return out;
 }
 
@@ -226,7 +257,7 @@ TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
             out.errors.push_back(std::move(*run.error));
         }
     }
-    out.edits = std::move(state.edits);
+    out.edits = detail::takeEdits(state);
     out.scopes = std::move(state.scopes);
     return out;
 }

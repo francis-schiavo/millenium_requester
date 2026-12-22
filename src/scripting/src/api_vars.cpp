@@ -6,6 +6,7 @@
 #include <optional>
 #include <quickjs.h>
 #include <string>
+#include <utility>
 
 namespace mr::scripting::detail {
 namespace {
@@ -42,7 +43,55 @@ const core::VariableMap* storedMapOf(const ApiState& st, int scope) {
     }
 }
 
-JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+/// Host bytes of an optional entry: none when @p value is null.
+std::int64_t bytesOf(const std::string& name, const std::string* value) {
+    return value != nullptr ? entryBytes(name.size(), value->size()) : 0;
+}
+
+/// Sets (or, with a null @p value, unsets) @p name in @p map, its edit when @p scope is tracked,
+/// and charges the host bytes first. @p shown is what the map holds afterwards.
+JSValue change(JSContext* ctx, ApiState& st, int scope, core::VariableMap& map,
+               const std::string& name, const std::optional<std::string>& value,
+               const std::string* shown) {
+    const auto it = map.find(name);
+    std::int64_t delta =
+        bytesOf(name, shown) - bytesOf(name, it != map.end() ? &it->second : nullptr);
+    const bool tracked = scope != 3;
+    const core::EditScope editScope = scope == 0   ? core::EditScope::Environment
+                                      : scope == 1 ? core::EditScope::Collection
+                                                   : core::EditScope::Globals;
+    std::pair<core::EditScope, std::string> key{editScope, name};
+    const auto edit = tracked ? st.edits.find(key) : st.edits.end();
+    if (tracked) {
+        const std::size_t newBytes = value ? value->size() : 0;
+        if (edit != st.edits.end()) {
+            const std::optional<std::string>& old = edit->second.value;
+            const std::size_t oldBytes = old.has_value() ? old->size() : 0;
+            delta += static_cast<std::int64_t>(newBytes) - static_cast<std::int64_t>(oldBytes);
+        } else {
+            delta += entryBytes(2 * name.size(), newBytes); // the key and the edit hold the name
+        }
+    }
+    if (!chargeHost(ctx, st, delta)) {
+        return throwOutOfMemory(ctx);
+    }
+    if (shown != nullptr) {
+        map.insert_or_assign(name, *shown);
+    } else if (it != map.end()) {
+        map.erase(it);
+    }
+    if (tracked) {
+        const std::uint64_t order = st.nextEditOrder++;
+        if (edit != st.edits.end()) {
+            edit->second = EditSlot{.order = order, .value = value};
+        } else {
+            st.edits.emplace(std::move(key), EditSlot{.order = order, .value = value});
+        }
+    }
+    return JS_UNDEFINED;
+}
+
+JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     ApiState& st = apiState();
     if (magic == HasEnv) {
         return JS_NewBool(ctx, st.hasEnvironment);
@@ -62,27 +111,21 @@ JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst*
         const auto it = map->find(name);
         return it == map->end() ? JS_UNDEFINED : newString(ctx, it->second);
     }
-    const core::EditScope editScope = scope == 0   ? core::EditScope::Environment
-                                      : scope == 1 ? core::EditScope::Collection
-                                                   : core::EditScope::Globals;
     if (magic == VarSet) {
-        (*map)[name] = value;
-        if (scope != 3) {
-            st.edits.push_back({editScope, name, value});
-        }
-        return JS_UNDEFINED;
+        return change(ctx, st, scope, *map, name, value, &value);
     }
     // Unset: the stored value (if any) shows again.
-    map->erase(name);
+    const std::string* fallback = nullptr;
     if (const auto* stored = storedMapOf(st, scope)) {
         if (const auto it = stored->find(name); it != stored->end()) {
-            (*map)[name] = it->second;
+            fallback = &it->second;
         }
     }
-    if (scope != 3) {
-        st.edits.push_back({editScope, name, std::nullopt});
-    }
-    return JS_UNDEFINED;
+    return change(ctx, st, scope, *map, name, std::nullopt, fallback);
+}
+
+JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
+    return guardHost(ctx, [&] { return hostFnImpl(ctx, argc, argv, magic); });
 }
 
 } // namespace

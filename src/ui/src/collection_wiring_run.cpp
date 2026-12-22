@@ -8,8 +8,10 @@
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
 
+#include <iterator>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace mr::ui {
 

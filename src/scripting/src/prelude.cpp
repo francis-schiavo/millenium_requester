@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <quickjs.h>
 #include <string>
+#include <utility>
 
 namespace mr::scripting::detail {
 namespace {
@@ -39,6 +40,9 @@ JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
             return JS_ThrowRangeError(ctx, "too many tests in one script run");
         }
         cutUtf8(name, kMaxNameBytes);
+        if (!chargeHost(ctx, st, entryBytes(name.size(), st.origin.size()))) {
+            return throwOutOfMemory(ctx);
+        }
         st.tests.push_back({name, false, "", st.origin});
         st.testDone.push_back(false);
         return JS_NewInt64(ctx, static_cast<int64_t>(st.tests.size() - 1));
@@ -55,17 +59,18 @@ JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     auto& result = st.tests.at(static_cast<std::size_t>(index));
     result.passed = JS_ToBool(ctx, argv[1]) > 0;
     cutUtf8(message, kMaxMessageBytes);
-    result.message = result.passed ? "" : message;
+    if (!result.passed) {
+        if (!chargeHost(ctx, st, static_cast<std::int64_t>(message.size()))) {
+            return throwOutOfMemory(ctx);
+        }
+        result.message = std::move(message);
+    }
     st.testDone.at(static_cast<std::size_t>(index)) = true;
     return JS_UNDEFINED;
 }
 
 JSValue hostFn(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv, int magic) {
-    try {
-        return hostFnImpl(ctx, argc, argv, magic);
-    } catch (...) {
-        return JS_ThrowInternalError(ctx, "host function failed");
-    }
+    return guardHost(ctx, [&] { return hostFnImpl(ctx, argc, argv, magic); });
 }
 
 } // namespace

@@ -11,7 +11,8 @@ gtest_discover_tests(mr_core_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_scripting_tests scripting/script_test.cpp scripting/api_test.cpp
     scripting/expect_test.cpp scripting/digest_test.cpp)
-target_link_libraries(mr_scripting_tests PRIVATE mr_scripting GTest::gtest_main)
+# qjs: host_guard.h tests register their own host functions.
+target_link_libraries(mr_scripting_tests PRIVATE mr_scripting qjs GTest::gtest_main)
 target_include_directories(mr_scripting_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/scripting/src)
 gtest_discover_tests(mr_scripting_tests DISCOVERY_TIMEOUT 60)
 

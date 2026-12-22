@@ -1,5 +1,6 @@
 #include "mr/scripting/script.h"
 
+#include "host_guard.h"
 #include "script_detail.h"
 
 #include <algorithm>
@@ -38,6 +39,8 @@ struct RunState {
     std::size_t heapLimit = 0;
     std::size_t heapUsed = 0;
     std::size_t allocCount = 0;
+    /// Bytes the host holds for the script (`detail::setHostBytes`), counted with the heap.
+    std::size_t hostBytes = 0;
     /// An allocation was refused because of the memory limit.
     bool outOfMemory = false;
     /// Set while the error is described: the allocator then no longer refuses for time or cancel.
@@ -96,7 +99,8 @@ bool admit(RunState& state, std::size_t extra) {
         state.headroomGiven = true;
         state.heapLimit += std::size_t{1024} * 1024;
     }
-    if (extra > state.heapLimit || state.heapUsed > state.heapLimit - extra) {
+    const std::size_t used = state.heapUsed + state.hostBytes;
+    if (extra > state.heapLimit || used > state.heapLimit - extra) {
         state.outOfMemory = true;
         return false;
     }
@@ -271,8 +275,7 @@ std::string describe(JSContext* ctx, JSValueConst value) {
     return out;
 }
 
-JSValue consoleWrite(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv,
-                     int magic) {
+JSValue consoleWriteImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     RunState& state = *stateOf(ctx);
     if (state.consoleTruncated) {
         return JS_UNDEFINED;
@@ -308,6 +311,11 @@ JSValue consoleWrite(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValue
     state.result.console.push_back(
         {static_cast<LogLevel>(magic), std::move(text), state.source->origin});
     return JS_UNDEFINED;
+}
+
+JSValue consoleWrite(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv,
+                     int magic) {
+    return detail::guardHost(ctx, [&] { return consoleWriteImpl(ctx, argc, argv, magic); });
 }
 
 void installConsole(JSContext* ctx) {
@@ -526,6 +534,22 @@ ScriptError takeError(JSContext* ctx, RunState& state, const ScriptLimits& limit
 } // namespace
 
 namespace detail {
+
+bool setHostBytes(JSContext* ctx, std::size_t bytes) {
+    RunState& state = *stateOf(ctx);
+    if (bytes > state.hostBytes &&
+        (bytes > state.heapLimit || state.heapUsed > state.heapLimit - bytes)) {
+        state.outOfMemory = true;
+        return false;
+    }
+    state.hostBytes = bytes;
+    return true;
+}
+
+JSValue throwOutOfMemory(JSContext* ctx) {
+    stateOf(ctx)->outOfMemory = true;
+    return JS_ThrowOutOfMemory(ctx);
+}
 
 std::string formatSeconds(std::chrono::milliseconds ms) {
     const long long tenths = (ms.count() + 50) / 100;

@@ -14,7 +14,8 @@ namespace mr::scripting {
 struct ScriptLimits {
     /// Wall-clock time after which the script is stopped.
     std::chrono::milliseconds wallTime{5000};
-    /// Memory the script's JavaScript heap may use.
+    /// Memory the script may use: its JavaScript heap plus what the API makes the host keep
+    /// (variables, edits, the request, test results). Console output has its own cap.
     std::size_t memoryBytes = std::size_t{64} * 1024 * 1024;
 };
 
@@ -65,10 +66,12 @@ using CancelCheck = std::function<bool()>;
 /// Runs @p source in a fresh sandbox (new JavaScript runtime and context: no file system, no
 /// network, no process access, no modules, no timers) as a global script, then runs pending
 /// promise jobs. Stops at the wall-time or memory limit or when @p cancelled returns true.
-/// The limits are enforced at QuickJS's interrupt checks (every 1,000 operations or calls) and at
-/// every 64th allocation. Residual limit: one single built-in call that neither allocates nor
-/// returns for a long time (e.g. a huge regular expression match or sort) can overrun the wall
-/// time and Cancel until it returns.
+/// The limits are enforced at QuickJS's interrupt checks (every 100 operations or calls, see
+/// cmake/patch_quickjs.cmake) and at every 64th allocation. Residual limit: a loop of long
+/// built-in calls that allocate nothing overruns the wall time and Cancel by up to a few dozen of
+/// those calls (measured with a 1 s limit, `for(;;) s.indexOf('y')` stops after 1.1 s over a 3 MB
+/// string, 2.7 s over 30 MB and 6 s over 60 MB in a RelWithDebInfo build; 1.9 s and 18.7 s for
+/// 3 and 30 MB in Debug); one single such call is never interrupted.
 /// Must be called on a thread with at least 4 MiB of stack. Thread-safe: runs are independent.
 ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
                     const CancelCheck& cancelled);

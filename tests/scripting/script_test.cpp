@@ -329,3 +329,16 @@ TEST(Script, SyntaxErrorReportsItsLine) {
     EXPECT_EQ(r.error->message.rfind("SyntaxError", 0), 0U);
     EXPECT_EQ(r.error->line, 3);
 }
+
+TEST(Script, LongBuiltInCallLoopStopsSoonAfterTheLimit) {
+    // Each indexOf scans 3 MB without allocating; the interrupt check (every 100 operations, see
+    // cmake/patch_quickjs.cmake) must come round within a few dozen calls. It took 19 s with a
+    // check every 1,000 operations.
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = run("const s = 'x'.repeat(3e6); for (;;) s.indexOf('y');",
+                       {1s, std::size_t{64} * 1024 * 1024});
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 5s);
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message,
+              "Script stopped after 1 s (limit in Tools \xE2\x80\xBA Preferences)");
+}

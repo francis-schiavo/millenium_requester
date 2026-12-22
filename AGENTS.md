@@ -33,7 +33,7 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
 - Every public class and function has a `///` doc comment.
-- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
+- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
 - The app never deletes or overwrites a file it did not write: files it cannot parse, stray scripts,
   plain directories and unknown files are kept. New slugs avoid every name in use on disk
