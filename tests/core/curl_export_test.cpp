@@ -206,12 +206,19 @@ TEST(CurlExport, SpecialMultipartTextWithTypeIsQuotedAsText) {
     EXPECT_EQ(command, "curl 'http://h/m' \\\n"
                        "--globoff \\\n"
                        "--form 'a=\"@secret;x\\\"y\";type=text/plain' \\\n"
-                       "--form 'b=plain;type=\"text/plain; charset=utf-8\"' \\\n"
-                       "--form 'f=@/tmp/x.txt;type=\"text/a,b\"'");
+                       "--form 'b=plain;headers=\"Content-Type: text/plain; charset=utf-8\"' \\\n"
+                       "--form 'f=@/tmp/x.txt;headers=\"Content-Type: text/a,b\"'");
     std::vector<std::string> args;
     if (shArguments(command, args)) {
         ASSERT_EQ(args.size(), 8U);
+        EXPECT_EQ(args[0], "http://h/m");
+        EXPECT_EQ(args[1], "--globoff");
+        EXPECT_EQ(args[2], "--form");
         EXPECT_EQ(args[3], "a=\"@secret;x\\\"y\";type=text/plain");
+        EXPECT_EQ(args[4], "--form");
+        EXPECT_EQ(args[5], "b=plain;headers=\"Content-Type: text/plain; charset=utf-8\"");
+        EXPECT_EQ(args[6], "--form");
+        EXPECT_EQ(args[7], "f=@/tmp/x.txt;headers=\"Content-Type: text/a,b\"");
     }
 }
 

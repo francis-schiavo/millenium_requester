@@ -86,12 +86,16 @@ std::string formPath(const std::string& path) {
     return path.find_first_of(";,\"") == std::string::npos ? path : doubleQuoted(path);
 }
 
-/// `;type=...` suffix; a type holding `;` or `,` must be double-quoted for curl.
+/// Content type suffix of a --form part. curl's `;type=` cannot carry `;`, `,` or `"` (quoting
+/// it is ignored or breaks filename lists), so those go through `;headers="Content-Type: ..."`.
 std::string formType(const std::string& type) {
     if (type.empty()) {
         return {};
     }
-    return ";type=" + (type.find_first_of(";,") == std::string::npos ? type : doubleQuoted(type));
+    if (type.find_first_of(";,\"") == std::string::npos) {
+        return ";type=" + type;
+    }
+    return ";headers=" + doubleQuoted("Content-Type: " + type);
 }
 
 /// curl splits `--form` at the first `=` and has no name quoting, so the characters it
