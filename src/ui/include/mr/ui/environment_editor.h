@@ -65,6 +65,7 @@ class EnvironmentEditor : public QDialog {
     void commitShown();
     void showDraft();
     void select(const std::string& key);
+    [[nodiscard]] QString listName(const std::string& key) const;
     void updateButtons();
     void setError(const QString& text);
     void askNew();

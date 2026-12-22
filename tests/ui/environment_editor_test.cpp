@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
@@ -267,6 +268,100 @@ TEST_F(EnvironmentEditorTest, ExternalChangeReplacesAStaleDraft) {
     // A new environment appears in the list.
     ASSERT_TRUE(session->addEnvironment("Prod").has_value());
     EXPECT_EQ(list->count(), 3);
+}
+
+TEST_F(EnvironmentEditorTest, NoopApplyKeepsOrphanLocalValues) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("a", "x")}));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "orphanC", "1"));
+    ASSERT_TRUE(session->setCurrentValue("dev", "orphanE", "2"));
+    ASSERT_TRUE(session->setCurrentValue("dev", "a", "cur"));
+    openEditor("");
+    select("dev"); // visit both lists, change nothing
+    select("");
+    ASSERT_TRUE(editor->apply());
+    EXPECT_EQ(session->localState().collection.count("orphanC"), 1U);
+    ASSERT_NE(localOf("dev"), nullptr);
+    EXPECT_EQ(localOf("dev")->count("orphanE"), 1U);
+    EXPECT_EQ(localOf("dev")->at("a"), "cur");
+    // The same through OK, with only the collection list visited.
+    openEditor("");
+    editor->accept();
+    EXPECT_EQ(session->localState().collection.count("orphanC"), 1U);
+    EXPECT_EQ(localOf("dev")->count("orphanE"), 1U);
+    // A deliberate row delete clears that variable's value, and only that.
+    openEditor("dev");
+    table->deleteRow(0);
+    ASSERT_TRUE(editor->apply());
+    EXPECT_EQ(localOf("dev")->count("a"), 0U);
+    EXPECT_EQ(localOf("dev")->count("orphanE"), 1U);
+}
+
+TEST_F(EnvironmentEditorTest, CancelWritesNothing) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->setCurrentValue("dev", "o", "1"));
+    const QString trackedBefore = readText(dir + "/environments/dev.yaml");
+    const QString localBefore = readText(dir + "/environments/dev.local.yaml");
+    openEditor("dev");
+    setCell(0, VariableTable::Name, "n");
+    setCell(0, VariableTable::Stored, "s");
+    editor->reject();
+    EXPECT_EQ(readText(dir + "/environments/dev.yaml"), trackedBefore);
+    EXPECT_EQ(readText(dir + "/environments/dev.local.yaml"), localBefore);
+    EXPECT_TRUE(session->collection().environments[0].variables.empty());
+}
+
+TEST_F(EnvironmentEditorTest, SecretMarkWithBrokenLocalFileKeepsValue) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("token", "keep-me-123")}));
+    {
+        QFile broken(dir + "/environments/dev.local.yaml");
+        ASSERT_TRUE(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        broken.write("key: [unclosed\n  : : :\n");
+    }
+    openEditor("dev");
+    table->setSecret(0, true);
+    EXPECT_FALSE(editor->apply());
+    EXPECT_TRUE(readText(dir + "/environments/dev.yaml").contains("keep-me-123"));
+    EXPECT_FALSE(editor->findChild<QLabel*>("editorError")->text().isEmpty());
+    // The draft still holds the value.
+    EXPECT_EQ(table->currentValues().at("token"), "keep-me-123");
+}
+
+TEST_F(EnvironmentEditorTest, ExternalChangeToEditedListReportsDiscard) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    openEditor("dev");
+    setCell(0, VariableTable::Name, "mine");
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("theirs", "1")}));
+    EXPECT_EQ(table->variables().at(0).name, "theirs");
+    const QString text = editor->findChild<QLabel*>("editorError")->text();
+    EXPECT_TRUE(text.contains("Dev changed on disk")) << text.toStdString();
+    EXPECT_TRUE(text.contains("discarded"));
+}
+
+TEST_F(EnvironmentEditorTest, ExternalChangeToUneditedListIsSilent) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    openEditor("dev");
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("theirs", "1")}));
+    EXPECT_EQ(table->variables().at(0).name, "theirs");
+    EXPECT_TRUE(editor->findChild<QLabel*>("editorError")->text().isEmpty());
+}
+
+TEST_F(EnvironmentEditorTest, DraftOfUnchangedListSurvivesChangeElsewhere) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    openEditor("dev");
+    setCell(0, VariableTable::Name, "mine");
+    ASSERT_TRUE(session->updateCollectionVariables({var("c", "1")}));
+    ASSERT_EQ(table->variables().size(), 1U);
+    EXPECT_EQ(table->variables()[0].name, "mine");
+    EXPECT_TRUE(editor->findChild<QLabel*>("editorError")->text().isEmpty());
+}
+
+TEST_F(EnvironmentEditorTest, ClosesWhenTheCollectionGoesAway) {
+    openEditor("");
+    ASSERT_TRUE(editor->isVisible());
+    session.reset();
+    EXPECT_FALSE(editor->isVisible());
 }
 
 TEST(GlobalsDialogTest, GlobalsDialogSaves) {

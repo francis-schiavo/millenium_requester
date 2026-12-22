@@ -91,6 +91,8 @@ EnvironmentEditor::EnvironmentEditor(CollectionSession* session, QWidget* parent
     connect(table_, &VariableTable::edited, this, [this] { setError({}); });
     connect(session, &CollectionSession::environmentsChanged, this,
             &EnvironmentEditor::onSessionChanged);
+    // The collection was closed: nothing left to edit.
+    connect(session, &QObject::destroyed, this, [this] { reject(); });
     refresh();
 }
 
@@ -129,10 +131,25 @@ EnvironmentEditor::Draft EnvironmentEditor::sessionDraft(const std::string& key)
 
 void EnvironmentEditor::commitShown() {
     const auto it = drafts_.find(shown_);
-    if (it != drafts_.end()) {
-        it->second.variables = table_->variables();
-        it->second.current = table_->currentValues();
+    if (it == drafts_.end()) {
+        return;
     }
+    // The table shows declared names only: values of other names (orphans) stay as they are.
+    std::set<std::string> declared;
+    for (const core::Variable& v : it->second.variables) {
+        declared.insert(v.name);
+    }
+    core::LocalValues merged;
+    for (const auto& [name, value] : it->second.current) {
+        if (!declared.contains(name)) {
+            merged[name] = value;
+        }
+    }
+    for (const auto& [name, value] : table_->currentValues()) {
+        merged[name] = value;
+    }
+    it->second.variables = table_->variables();
+    it->second.current = std::move(merged);
 }
 
 void EnvironmentEditor::showDraft() {
@@ -153,6 +170,7 @@ void EnvironmentEditor::refresh() {
     // A list whose content on disk changed is replaced as a whole; an unchanged one keeps its
     // draft.
     std::map<std::string, Draft> next;
+    QStringList discarded;
     for (const std::string& key : all) {
         Draft fresh = sessionDraft(key);
         const auto old = drafts_.find(key);
@@ -160,6 +178,10 @@ void EnvironmentEditor::refresh() {
             old->second.baseCurrent == fresh.baseCurrent) {
             next[key] = std::move(old->second);
         } else {
+            if (old != drafts_.end() && (old->second.variables != old->second.baseVariables ||
+                                         old->second.current != old->second.baseCurrent)) {
+                discarded << listName(key);
+            }
             next[key] = std::move(fresh);
         }
     }
@@ -186,6 +208,22 @@ void EnvironmentEditor::refresh() {
     showDraft();
     refreshing_ = false;
     updateButtons();
+    if (!discarded.isEmpty()) {
+        setError(discarded.join(", ") +
+                 " changed on disk; your unsaved edits to it were discarded");
+    }
+}
+
+QString EnvironmentEditor::listName(const std::string& key) const {
+    if (key.empty()) {
+        return "Collection variables";
+    }
+    for (const core::Environment& env : session_->collection().environments) {
+        if (env.slug == key) {
+            return QString::fromStdString(env.name);
+        }
+    }
+    return QString::fromStdString(key);
 }
 
 void EnvironmentEditor::select(const std::string& key) {
@@ -229,13 +267,6 @@ void EnvironmentEditor::setError(const QString& text) { error_->setText(text); }
 bool EnvironmentEditor::applyList(const std::string& key, const Draft& draft) {
     const std::optional<std::string> env =
         key.empty() ? std::nullopt : std::optional<std::string>(key);
-    if (draft.variables != draft.baseVariables) {
-        const bool ok = key.empty() ? session_->updateCollectionVariables(draft.variables)
-                                    : session_->updateEnvironmentVariables(key, draft.variables);
-        if (!ok) {
-            return false;
-        }
-    }
     const auto have = [&]() -> const core::LocalValues* {
         const core::LocalState& local = session_->localState();
         if (key.empty()) {
@@ -259,6 +290,13 @@ bool EnvironmentEditor::applyList(const std::string& key, const Draft& draft) {
             return false;
         }
     }
+    if (draft.variables != draft.baseVariables) {
+        const bool ok = key.empty() ? session_->updateCollectionVariables(draft.variables)
+                                    : session_->updateEnvironmentVariables(key, draft.variables);
+        if (!ok) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -279,6 +317,7 @@ bool EnvironmentEditor::apply() {
     }
     setError({});
     const std::map<std::string, Draft> work = drafts_;
+    std::set<std::string> done;
     bool ok = true;
     applying_ = true;
     for (const auto& [key, draft] : work) {
@@ -286,8 +325,20 @@ bool EnvironmentEditor::apply() {
             ok = false;
             break;
         }
+        done.insert(key);
     }
     applying_ = false;
+    // Written lists now equal the session; the others keep their edits, measured against what
+    // the session holds now (so they are not mistaken for external changes).
+    for (const std::string& key : keys()) {
+        Draft fresh = sessionDraft(key);
+        if (done.contains(key) || !drafts_.contains(key)) {
+            drafts_[key] = std::move(fresh);
+        } else {
+            drafts_[key].baseVariables = std::move(fresh.baseVariables);
+            drafts_[key].baseCurrent = std::move(fresh.baseCurrent);
+        }
+    }
     refresh();
     if (!ok) {
         setError("Could not save the variables (see the status bar of the main window)");

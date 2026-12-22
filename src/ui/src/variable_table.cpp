@@ -119,6 +119,9 @@ VariableTable::VariableTable(QWidget* parent) : QTableWidget(0, 4, parent) {
     setSelectionBehavior(QAbstractItemView::SelectItems);
     setItemDelegateForColumn(Current, new CurrentDelegate(this));
     setProperty("showSecrets", false);
+    // Values (masked ones included) never leave the table as dragged mime data.
+    setDragEnabled(false);
+    setAcceptDrops(false);
     connect(this, &QTableWidget::itemChanged, this, &VariableTable::onItemChanged);
     ensureTrailingRow();
 }
