@@ -256,3 +256,131 @@ TEST_F(EnvironmentStore, SaveCollectionNeverTouchesLocalFiles) {
     EXPECT_EQ(slurp(dir / "collection.local.yaml"), "# mine\nvalues:\n  z: 1\n");
     EXPECT_EQ(slurp(dir / "environments" / "dev.local.yaml"), "version: 1\nvalues:\n  k: v\n");
 }
+
+TEST_F(EnvironmentStore, StrayLocalYamlDoesNotBlockSaves) {
+    spit(dir / "environments" / ".local.yaml", "version: 1\nvalues:\n  k: v\n");
+    spit(dir / "environments" / "dev.yaml", "name: Dev\n");
+    auto loaded = load();
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    ASSERT_EQ(loaded.collection->environments.size(), 1U);
+    EXPECT_EQ(loaded.collection->environments[0].slug, "dev");
+    EXPECT_FALSE(loaded.warnings.empty());
+    EXPECT_NE(loaded.warnings[0].find("environments/.local.yaml"), std::string::npos);
+    EXPECT_TRUE(contains(
+        [&] {
+            std::vector<std::string> v;
+            for (const auto& p : loaded.unreadable) {
+                v.push_back(p.generic_string());
+            }
+            return v;
+        }(),
+        "environments/.local.yaml"));
+    loaded.collection->environments.push_back(env("prod", "Prod", {var("a", "1")}));
+    const auto saved = storage::saveCollection(dir, *loaded.collection);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_TRUE(fs::exists(dir / "environments" / "prod.yaml"));
+    EXPECT_EQ(slurp(dir / "environments" / ".local.yaml"), "version: 1\nvalues:\n  k: v\n");
+}
+
+TEST_F(EnvironmentStore, CaseClashSkipsOnlyClashingEnvironments) {
+    spit(dir / "environments" / "Dev.yaml", "name: Big\n");
+    spit(dir / "environments" / "dev.yaml", "name: Small\n");
+    spit(dir / "environments" / "prod.yaml", "name: Prod\n");
+    std::size_t files = 0;
+    for ([[maybe_unused]] const auto& e : fs::directory_iterator(dir / "environments")) {
+        ++files;
+    }
+    if (files != 3) {
+        GTEST_SKIP() << "case-insensitive file system";
+    }
+    auto loaded = load();
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    ASSERT_EQ(loaded.collection->environments.size(), 1U);
+    EXPECT_EQ(loaded.collection->environments[0].slug, "prod");
+    EXPECT_EQ(loaded.unreadable.size(), 2U);
+    EXPECT_EQ(loaded.warnings.size(), 2U);
+    loaded.collection->environments[0].variables = {var("a", "1")};
+    const auto saved = storage::saveCollection(dir, *loaded.collection);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_NE(slurp(dir / "environments" / "prod.yaml").find("a"), std::string::npos);
+    EXPECT_EQ(slurp(dir / "environments" / "Dev.yaml"), "name: Big\n");
+    EXPECT_EQ(slurp(dir / "environments" / "dev.yaml"), "name: Small\n");
+}
+
+TEST_F(EnvironmentStore, SaveSkipsClashingEnvironmentsOfTheModel) {
+    core::Collection c;
+    c.name = "x";
+    c.environments = {env("A", "A", {}), env("a", "a", {}), env("ok", "Ok", {})};
+    const auto saved = storage::saveCollection(dir, c);
+    EXPECT_FALSE(saved.ok);
+    EXPECT_NE(saved.error.find("clash"), std::string::npos);
+    EXPECT_TRUE(fs::exists(dir / "environments" / "ok.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "A.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "a.yaml"));
+}
+
+TEST_F(EnvironmentStore, SaveLocalRefusesCaseClashingStems) {
+    core::LocalState local;
+    local.environments["Dev"] = {{"k", "1"}};
+    local.environments["dev"] = {{"k", "2"}};
+    local.environments["prod"] = {{"k", "3"}};
+    const auto saved = storage::saveLocal(dir, local);
+    EXPECT_FALSE(saved.ok);
+    EXPECT_NE(saved.error.find("clash"), std::string::npos);
+    EXPECT_TRUE(fs::exists(dir / "environments" / "prod.local.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "Dev.local.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.local.yaml"));
+}
+
+TEST_F(EnvironmentStore, RemoveEnvironmentFilesKeepsEverythingElse) {
+    spit(dir / "environments" / "dev.yaml", "name: Dev\n");
+    spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  k: v\n");
+    spit(dir / "environments" / "dev.txt", "notes");
+    spit(dir / "environments" / "prod.yaml", "name: Prod\n");
+    const auto r = storage::removeEnvironmentFiles(dir, "dev");
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.local.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "environments" / "dev.txt"));
+    EXPECT_TRUE(fs::exists(dir / "environments" / "prod.yaml"));
+}
+
+TEST_F(EnvironmentStore, RemoveEnvironmentFilesKeepsUnparseableFiles) {
+    spit(dir / "environments" / "dev.yaml", "name: [broken\n");
+    spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  k: v\n");
+    const auto r = storage::removeEnvironmentFiles(dir, "dev");
+    EXPECT_TRUE(fs::exists(dir / "environments" / "dev.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.local.yaml"));
+    ASSERT_EQ(r.skipped.size(), 1U);
+    EXPECT_EQ(r.skipped[0].generic_string(), "environments/dev.yaml");
+    EXPECT_FALSE(storage::removeEnvironmentFiles(dir, "../x").ok);
+}
+
+TEST_F(EnvironmentStore, RenameEnvironmentOnDiskMovesBothFiles) {
+    spit(dir / "environments" / "dev.yaml", "name: Dev\n");
+    spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  k: v\n");
+    const auto r = storage::renameEnvironmentOnDisk(dir, "dev", "staging");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "environments" / "dev.local.yaml"));
+    EXPECT_EQ(slurp(dir / "environments" / "staging.yaml"), "name: Dev\n");
+    EXPECT_EQ(slurp(dir / "environments" / "staging.local.yaml"), "version: 1\nvalues:\n  k: v\n");
+}
+
+TEST_F(EnvironmentStore, RenameEnvironmentOnDiskRefusesNamesInUse) {
+    spit(dir / "environments" / "dev.yaml", "name: Dev\n");
+    spit(dir / "environments" / "Notes.txt", "mine");
+    spit(dir / "environments" / "prod.local.yaml", "version: 1\n");
+    EXPECT_FALSE(storage::renameEnvironmentOnDisk(dir, "dev", "notes.txt").ok);
+    EXPECT_FALSE(storage::renameEnvironmentOnDisk(dir, "dev", "PROD").ok);
+    EXPECT_FALSE(storage::renameEnvironmentOnDisk(dir, "dev", "folder").ok);
+    EXPECT_FALSE(storage::renameEnvironmentOnDisk(dir, "dev", "a/b").ok);
+    EXPECT_TRUE(fs::exists(dir / "environments" / "dev.yaml"));
+}
+
+TEST_F(EnvironmentStore, RenameEnvironmentOnDiskAllowsCaseChange) {
+    spit(dir / "environments" / "dev.yaml", "name: Dev\n");
+    const auto r = storage::renameEnvironmentOnDisk(dir, "dev", "Dev");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_TRUE(fs::exists(dir / "environments" / "Dev.yaml"));
+}

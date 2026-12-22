@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <thread>
 
 namespace mr::storage::detail {
 
@@ -153,6 +155,46 @@ void writeIfChanged(
 }
 
 /// Returns the clash message if two names differ only in ASCII case, else empty.
+bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
+    const auto renameOnce = [](const fs::path& a, const fs::path& b) {
+        std::error_code ec;
+        fs::rename(a, b, ec);
+#ifdef _WIN32
+        // Another process (a virus scanner, the indexer, a file watcher) may briefly hold the file
+        // open without sharing delete; that is transient, so retry with a short backoff.
+        constexpr int kRetries = 5;
+        constexpr std::chrono::milliseconds kBackoff{20};
+        for (int attempt = 1; ec && attempt <= kRetries; ++attempt) {
+            std::this_thread::sleep_for(kBackoff * attempt);
+            ec.clear();
+            fs::rename(a, b, ec);
+        }
+#endif
+        return ec;
+    };
+    std::error_code ec;
+    if (asciiLower(utf8(from.filename())) == asciiLower(utf8(to.filename()))) {
+        fs::path temp = from;
+        temp += pathFromUtf8(".rename-tmp");
+        ec = renameOnce(from, temp);
+        if (!ec) {
+            ec = renameOnce(temp, to);
+            if (ec) {
+                std::error_code ignored;
+                fs::rename(temp, from, ignored);
+            }
+        }
+    } else {
+        ec = renameOnce(from, to);
+    }
+    if (ec) {
+        error = "Cannot rename " + utf8(from.filename()) + " to " + utf8(to.filename()) + ": " +
+                ec.message();
+        return false;
+    }
+    return true;
+}
+
 std::string findClash(const std::vector<std::string>& names) {
     std::map<std::string, std::string> seen;
     for (const auto& name : names) {

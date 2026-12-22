@@ -326,31 +326,6 @@ void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
     }
 }
 
-/// Renames `from` to `to`; a change of ASCII case only goes through a temporary name.
-bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
-    std::error_code ec;
-    if (asciiLower(utf8(from.filename())) == asciiLower(utf8(to.filename()))) {
-        fs::path temp = from;
-        temp += pathFromUtf8(".rename-tmp");
-        fs::rename(from, temp, ec);
-        if (!ec) {
-            fs::rename(temp, to, ec);
-            if (ec) {
-                std::error_code ignored;
-                fs::rename(temp, from, ignored);
-            }
-        }
-    } else {
-        fs::rename(from, to, ec);
-    }
-    if (ec) {
-        error = "Cannot rename " + utf8(from.filename()) + " to " + utf8(to.filename()) + ": " +
-                ec.message();
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 bool writeFileAtomically(const fs::path& file, std::string_view contents, std::string& error) {

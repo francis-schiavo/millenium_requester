@@ -36,6 +36,10 @@ bool safeSlug(const std::string& slug);
 std::vector<fs::directory_entry> listDir(const fs::path& dir);
 /// The sub-directories of `dir` that hold a `folder.yaml`, keyed by ASCII lower-cased name.
 std::map<std::string, std::string> folderDirsOf(const fs::path& dir);
+/// Renames `from` to `to`; a change of ASCII case only goes through a temporary name. On Windows
+/// a failed rename is retried a few times (another process may briefly hold the file open).
+/// False with `error` set on failure.
+bool renamePath(const fs::path& from, const fs::path& to, std::string& error);
 /// Marks `r` failed with `message` unless it already failed.
 void fail(SaveResult& r, std::string message);
 

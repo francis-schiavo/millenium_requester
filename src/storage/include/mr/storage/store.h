@@ -88,6 +88,20 @@ SaveResult saveLocal(const std::filesystem::path& dir, const core::LocalState& l
 /// (`folder.yaml` is not an environment). A new environment slug must avoid all of these.
 std::vector<std::string> environmentNamesInUse(const std::filesystem::path& dir);
 
+/// Deletes `environments/<slug>.yaml` and `environments/<slug>.local.yaml`, nothing else (notes,
+/// other environments and unknown files stay). A file is deleted only if it parses; one that
+/// does not, or is not a regular file, is kept and listed in `skipped` (not an error). A missing
+/// file is fine. Fails for a slug that cannot name an environment file.
+SaveResult removeEnvironmentFiles(const std::filesystem::path& dir, const std::string& slug);
+
+/// Renames `environments/<oldSlug>.yaml` and `environments/<oldSlug>.local.yaml` (when present)
+/// to `<newSlug>`. Refused when `newSlug` is in use in `environments` (see
+/// `environmentNamesInUse`) unless it differs from `oldSlug` only in ASCII case; such a rename
+/// goes through a temporary name. If the second file cannot be renamed the first is renamed
+/// back. Contents are not rewritten.
+SaveResult renameEnvironmentOnDisk(const std::filesystem::path& dir, const std::string& oldSlug,
+                                   const std::string& newSlug);
+
 /// Creates a new collection named `name` in `dir` (which must not exist or be empty): writes
 /// `collection.yaml` and a `.gitignore` containing `*.local.yaml`.
 SaveResult createCollection(const std::filesystem::path& dir, const std::string& name);
