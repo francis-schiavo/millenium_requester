@@ -31,6 +31,12 @@ struct Folder {
     Auth auth;
     /// Option defaults for requests below.
     Options defaults;
+    /// Pre-request script run before the requests below (`_folder.pre.js`); for the root
+    /// folder this is the collection's (`_collection.pre.js`).
+    std::string preRequestScript;
+    /// Test script run after the requests below (`_folder.test.js`); for the root folder this
+    /// is the collection's (`_collection.test.js`).
+    std::string testScript;
     bool operator==(const Folder&) const = default;
 };
 

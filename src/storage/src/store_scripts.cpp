@@ -1,0 +1,103 @@
+#include "store_internal.h"
+
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace mr::storage::detail {
+
+fs::path withSuffix(const fs::path& dir, const std::string& slug, std::string_view suffix) {
+    fs::path p = dir / pathFromUtf8(slug);
+    p += pathFromUtf8(suffix);
+    return p;
+}
+
+bool readScript(const fs::path& file, std::string& out) {
+    if (!pathExists(file)) {
+        return true;
+    }
+    return isRegularFile(file) && readFile(file, out);
+}
+
+void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, bool ownerExisted) {
+    if (!script.empty()) {
+        writeIfChanged(ctx, file, script);
+        return;
+    }
+    if (!ownerExisted || !pathExists(file)) {
+        return;
+    }
+    if (existsButUnreadable(file)) {
+        markSkipped(ctx, file);
+        return;
+    }
+    std::error_code ec;
+    fs::remove(file, ec);
+    if (ec) {
+        fail(ctx.result, "Cannot delete " + relPath(ctx.root, file) + ": " + ec.message());
+    }
+}
+
+bool isReservedScriptStem(std::string_view stem) {
+    return stem == kFolderScriptStem || stem == kCollectionScriptStem;
+}
+
+bool isFolderScriptName(std::string_view fileName) {
+    for (const auto stem : {kFolderScriptStem, kCollectionScriptStem}) {
+        for (const auto suffix : {kPreSuffix, kTestSuffix}) {
+            if (fileName.size() == stem.size() + suffix.size() &&
+                fileName.substr(0, stem.size()) == stem && fileName.substr(stem.size()) == suffix) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::vector<std::string_view> requestFileSuffixes(std::string_view slug) {
+    if (isReservedScriptStem(slug)) {
+        return {kRequestSuffix};
+    }
+    return {kRequestSuffix, kPreSuffix, kTestSuffix};
+}
+
+namespace {
+/// The script stem of the folder in `dir`: the collection's at the collection root.
+std::string scriptStem(const fs::path& root, const fs::path& dir) {
+    return std::string(dir == root ? kCollectionScriptStem : kFolderScriptStem);
+}
+} // namespace
+
+void loadFolderScripts(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
+    const auto stem = scriptStem(ctx.root, dir);
+    for (const auto& [suffix, target] : {std::pair{kPreSuffix, &folder.preRequestScript},
+                                         std::pair{kTestSuffix, &folder.testScript}}) {
+        const auto file = withSuffix(dir, stem, suffix);
+        if (!readScript(file, *target)) {
+            target->clear();
+            skip(ctx, file, "cannot read file; it is kept as it is");
+        }
+    }
+}
+
+void saveFolderScripts(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder,
+                       bool folderExisted) {
+    const auto stem = scriptStem(ctx.root, dir);
+    for (const auto& [suffix, script] : {std::pair{kPreSuffix, &folder.preRequestScript},
+                                         std::pair{kTestSuffix, &folder.testScript}}) {
+        const auto file = withSuffix(dir, stem, suffix);
+        if (existsButUnreadable(file)) {
+            // Loading left the script empty and reported it. Only a script typed since
+            // would have to overwrite the file: refuse that.
+            if (!script->empty()) {
+                markSkipped(ctx, file);
+            }
+            continue;
+        }
+        syncScript(ctx, file, *script, folderExisted);
+    }
+}
+
+} // namespace mr::storage::detail

@@ -92,4 +92,35 @@ void loadEnvironments(LoadCtx& ctx);
 /// Writes `environments/<slug>.yaml` for every environment of `c`.
 void saveEnvironments(SaveCtx& ctx, const core::Collection& c);
 
+inline constexpr std::string_view kRequestSuffix = ".request.yaml";
+inline constexpr std::string_view kPreSuffix = ".pre.js";
+inline constexpr std::string_view kTestSuffix = ".test.js";
+/// Stem of a folder's scripts (`_folder.pre.js`, `_folder.test.js`).
+inline constexpr std::string_view kFolderScriptStem = "_folder";
+/// Stem of the collection's scripts (`_collection.pre.js`, `_collection.test.js`).
+inline constexpr std::string_view kCollectionScriptStem = "_collection";
+
+/// `<slug><suffix>` as a path.
+fs::path withSuffix(const fs::path& dir, const std::string& slug, std::string_view suffix);
+/// Reads a script file as raw bytes. True when it is absent or was read; false when it exists
+/// but cannot be read.
+bool readScript(const fs::path& file, std::string& out);
+/// Writes or removes a script file. An empty script deletes the file only when its owner
+/// (request file, folder.yaml) existed before this save; a file that cannot be read is never
+/// written or deleted.
+void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, bool ownerExisted);
+/// True for `_folder` and `_collection`: a request with that stem owns no `.pre.js`/`.test.js`.
+bool isReservedScriptStem(std::string_view stem);
+/// True for `_folder.pre.js`, `_folder.test.js`, `_collection.pre.js`, `_collection.test.js`.
+bool isFolderScriptName(std::string_view fileName);
+/// The file suffixes a request owns: all three, or only the request file for a reserved stem.
+std::vector<std::string_view> requestFileSuffixes(std::string_view slug);
+/// Reads `dir`'s folder scripts into `folder` (`_collection.*` for the collection root, which
+/// is `ctx.root`). One that cannot be read is reported and left empty.
+void loadFolderScripts(LoadCtx& ctx, const fs::path& dir, core::Folder& folder);
+/// Writes or removes the folder scripts of `folder` in `dir`. `folderExisted`: its
+/// `folder.yaml` (or the collection) existed before this save.
+void saveFolderScripts(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder,
+                       bool folderExisted);
+
 } // namespace mr::storage::detail
