@@ -625,7 +625,8 @@ TEST_F(Store, NamesInUseListsEverythingInTheFolder) {
     auto except = storage::namesInUse(dir, "health");
     EXPECT_EQ(std::ranges::find(except, std::string("health")), except.end());
     EXPECT_NE(std::ranges::find(except, std::string("pets")), except.end());
-    EXPECT_TRUE(storage::namesInUse(dir / "missing").empty());
+    EXPECT_TRUE(
+        std::ranges::binary_search(storage::namesInUse(dir / "missing"), std::string("_folder")));
 }
 
 TEST_F(Store, SaveDoesNotAdoptPlainDirectory) {
@@ -827,4 +828,55 @@ TEST_F(Store, Plan4CollectionLoadsUnchanged) {
     }
     EXPECT_EQ(before, after);
     EXPECT_FALSE(fs::exists(dir / "_collection.pre.js"));
+}
+
+TEST_F(Store, DeletingFolderKeepsStrayCollectionScriptsAndUnreadableFolderScripts) {
+    auto model = sampleCollection();
+    model.root.folders[0].testScript = "t";
+    ASSERT_TRUE(save(model).ok);
+    spit(dir / "pets" / "_collection.pre.js", "stray");
+    spit(dir / "pets" / "_collection.request.yaml", "name: Odd\nmethod: GET\nurl: http://x\n");
+    spit(dir / "pets" / "_collection.test.js", "stray2");
+    const auto r = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_EQ(slurp(dir / "pets" / "_collection.pre.js"), "stray");
+    EXPECT_EQ(slurp(dir / "pets" / "_collection.test.js"), "stray2");
+    EXPECT_FALSE(fs::exists(dir / "pets" / "_folder.test.js"));
+    EXPECT_TRUE(fs::is_directory(dir / "pets"));
+    EXPECT_FALSE(r.skipped.empty());
+}
+
+TEST_F(Store, DeletingFolderKeepsUnreadableFolderScript) {
+#ifdef _WIN32
+    GTEST_SKIP() << "permissions";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root ignores file permissions";
+    }
+    auto model = sampleCollection();
+    model.root.folders[0].preRequestScript = "keep me";
+    ASSERT_TRUE(save(model).ok);
+    const auto script = dir / "pets" / "_folder.pre.js";
+    fs::permissions(script, fs::perms::none);
+    const auto r = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_TRUE(fs::exists(script));
+    EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/_folder.pre.js")), r.skipped.end());
+    fs::permissions(script, fs::perms::owner_read | fs::perms::owner_write);
+    EXPECT_EQ(slurp(script), "keep me");
+#endif
+}
+
+TEST_F(Store, ReservedStemsIgnoreAsciiCase) {
+    auto model = sampleCollection();
+    model.root.folders[0].preRequestScript = "folder script";
+    ASSERT_TRUE(save(model).ok);
+    spit(dir / "pets" / "_FOLDER.request.yaml", "name: Odd\nmethod: GET\nurl: http://x\n");
+    spit(dir / "pets" / "_FOLDER.pre.js", "not the request's");
+    auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    const auto* odd = core::findRequest(*loaded.collection, {"pets", "_FOLDER"});
+    ASSERT_NE(odd, nullptr);
+    EXPECT_TRUE(odd->preRequestScript.empty());
+    ASSERT_TRUE(storage::removeItemFiles(dir, {"pets", "_FOLDER"}, false).ok);
+    EXPECT_FALSE(fs::exists(dir / "pets" / "_FOLDER.request.yaml"));
+    EXPECT_EQ(slurp(dir / "pets" / "_FOLDER.pre.js"), "not the request's");
 }

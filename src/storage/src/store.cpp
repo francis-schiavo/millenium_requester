@@ -72,16 +72,16 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
             auto item = std::move(*parsed.value);
             item.slug = slug;
             bool scriptsOk = true;
-            for (const auto& [suffix, target] : {std::pair{kPreSuffix, &item.preRequestScript},
-                                                 std::pair{kTestSuffix, &item.testScript}}) {
-                if (isReservedScriptStem(slug)) {
-                    break; // `_folder.pre.js` is the folder's script, not this request's
-                }
-                const auto script = withSuffix(dir, slug, suffix);
-                if (!readScript(script, *target)) {
-                    skip(ctx, path, "could not read " + relPath(ctx.root, script));
-                    scriptsOk = false;
-                    break;
+            // `_folder.pre.js` is the folder's script, not that of a request called `_folder`.
+            if (!isReservedScriptStem(slug)) {
+                for (const auto& [suffix, target] : {std::pair{kPreSuffix, &item.preRequestScript},
+                                                     std::pair{kTestSuffix, &item.testScript}}) {
+                    const auto script = withSuffix(dir, slug, suffix);
+                    if (!readScript(script, *target)) {
+                        skip(ctx, path, "could not read " + relPath(ctx.root, script));
+                        scriptsOk = false;
+                        break;
+                    }
                 }
             }
             if (scriptsOk) {
@@ -210,8 +210,11 @@ bool isOurRequest(const fs::path& dir, const std::string& slug,
     if (!readFile(file, text) || !parseRequestYaml(text, slug).value) {
         return false;
     }
-    return isReservedScriptStem(slug) || (!existsButUnreadable(withSuffix(dir, slug, kPreSuffix)) &&
-                                          !existsButUnreadable(withSuffix(dir, slug, kTestSuffix)));
+    if (isReservedScriptStem(slug)) {
+        return true; // it owns no scripts
+    }
+    return !existsButUnreadable(withSuffix(dir, slug, kPreSuffix)) &&
+           !existsButUnreadable(withSuffix(dir, slug, kTestSuffix));
 }
 
 /// True when `dir/folder.yaml` is a regular file that parses.
@@ -259,10 +262,12 @@ void planRemoval(const fs::path& dir, RemovalPlan& plan) {
         const auto name = utf8(path.filename());
         const bool plainFile = !isSymlink(path) && isRegularFile(path);
         const bool plainDir = !isSymlink(path) && isDirectory(path);
-        const bool ours =
-            plainFile && (name == "folder.yaml" || isFolderScriptName(name) ||
-                          isOurRequest(dir, stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix}),
-                                       folderDirs));
+        const auto stem = stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix});
+        // `_collection.pre.js` and friends belong to no request (and, below the root, to nobody).
+        const bool reservedScript = isReservedScriptStem(stem) && !endsWith(name, kRequestSuffix);
+        const bool ours = plainFile && (name == "folder.yaml" ||
+                                        (isFolderScriptName(name) && !existsButUnreadable(path)) ||
+                                        (!reservedScript && isOurRequest(dir, stem, folderDirs)));
         if (plainDir && isRegularFile(path / "folder.yaml") && hasReadableFolderYaml(path)) {
             planRemoval(path, plan);
         } else if (ours) {
@@ -502,10 +507,8 @@ std::vector<std::string> namesInUse(const fs::path& folderDir, std::string_view 
     if (isRegularFile(folderDir / "collection.yaml")) {
         names.emplace_back("environments");
     }
-    if (isDirectory(folderDir)) {
-        names.emplace_back(kFolderScriptStem);
-        names.emplace_back(kCollectionScriptStem);
-    }
+    names.emplace_back(kFolderScriptStem);
+    names.emplace_back(kCollectionScriptStem);
     std::ranges::sort(names);
     const auto [first, last] = std::ranges::unique(names);
     names.erase(first, last);

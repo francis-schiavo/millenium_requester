@@ -109,9 +109,10 @@ bool readScript(const fs::path& file, std::string& out);
 /// (request file, folder.yaml) existed before this save; a file that cannot be read is never
 /// written or deleted.
 void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, bool ownerExisted);
-/// True for `_folder` and `_collection`: a request with that stem owns no `.pre.js`/`.test.js`.
+/// True for `_folder` and `_collection` (ASCII case ignored): a request with that stem owns no
+/// `.pre.js`/`.test.js`.
 bool isReservedScriptStem(std::string_view stem);
-/// True for `_folder.pre.js`, `_folder.test.js`, `_collection.pre.js`, `_collection.test.js`.
+/// True for `_folder.pre.js` and `_folder.test.js`: the scripts of a non-root folder.
 bool isFolderScriptName(std::string_view fileName);
 /// The file suffixes a request owns: all three, or only the request file for a reserved stem.
 std::vector<std::string_view> requestFileSuffixes(std::string_view slug);

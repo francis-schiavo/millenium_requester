@@ -41,16 +41,18 @@ void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, b
 }
 
 bool isReservedScriptStem(std::string_view stem) {
-    return stem == kFolderScriptStem || stem == kCollectionScriptStem;
+    // Case-insensitive: on Windows and macOS `_Folder.pre.js` is the folder's script file too.
+    const auto lower = asciiLower(std::string(stem));
+    return lower == kFolderScriptStem || lower == kCollectionScriptStem;
 }
 
 bool isFolderScriptName(std::string_view fileName) {
-    for (const auto stem : {kFolderScriptStem, kCollectionScriptStem}) {
-        for (const auto suffix : {kPreSuffix, kTestSuffix}) {
-            if (fileName.size() == stem.size() + suffix.size() &&
-                fileName.substr(0, stem.size()) == stem && fileName.substr(stem.size()) == suffix) {
-                return true;
-            }
+    // Exactly what loading reads from a non-root folder; `_collection.*` there is not ours.
+    for (const auto suffix : {kPreSuffix, kTestSuffix}) {
+        if (fileName.size() == kFolderScriptStem.size() + suffix.size() &&
+            fileName.substr(0, kFolderScriptStem.size()) == kFolderScriptStem &&
+            fileName.substr(kFolderScriptStem.size()) == suffix) {
+            return true;
         }
     }
     return false;
@@ -77,7 +79,7 @@ void loadFolderScripts(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) 
         const auto file = withSuffix(dir, stem, suffix);
         if (!readScript(file, *target)) {
             target->clear();
-            skip(ctx, file, "cannot read file; it is kept as it is");
+            skip(ctx, file, "could not read it; the folder loads without it and the file is kept");
         }
     }
 }
