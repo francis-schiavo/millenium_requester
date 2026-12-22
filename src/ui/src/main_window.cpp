@@ -251,6 +251,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
+    wiring_->closeRunners(); // before the flushes: a run writes local values and cookies
     saveState();
     cookieJars_->flush();
     history_->flush();

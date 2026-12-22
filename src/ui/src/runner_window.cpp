@@ -112,6 +112,13 @@ QString RunnerWindow::environmentName() const {
     return QString::fromStdString(*env_);
 }
 
+void RunnerWindow::runFolder(core::ItemPath folder) {
+    if (!running_) {
+        folder_ = std::move(folder);
+        start();
+    }
+}
+
 void RunnerWindow::start() {
     if (running_ || session_ == nullptr) {
         return;
@@ -190,20 +197,7 @@ void RunnerWindow::settle(RowState state) {
     QTimer::singleShot(0, this, &RunnerWindow::step);
 }
 
-void RunnerWindow::onFinished(const core::Response& response) {
-    QTreeWidgetItem* row = rows_[index_];
-    bool scriptCancelled = false;
-    if (stopped_) {
-        // A script stopped by Stop comes back as a failed `Script error` result.
-        for (const scripting::TestResult& t : tests_) {
-            scriptCancelled = scriptCancelled || (!t.passed && t.name == "Script error");
-        }
-    }
-    if (scriptCancelled) {
-        finishRow("Cancelled", kDash, "");
-        settle(RowState::Cancelled);
-        return;
-    }
+int RunnerWindow::addTests(QTreeWidgetItem* row) {
     int passed = 0;
     for (const scripting::TestResult& t : tests_) {
         auto* child = new QTreeWidgetItem(row);
@@ -214,6 +208,25 @@ void RunnerWindow::onFinished(const core::Response& response) {
     }
     passed_ += passed;
     total_ += static_cast<int>(tests_.size());
+    return passed;
+}
+
+void RunnerWindow::onFinished(const core::Response& response) {
+    QTreeWidgetItem* row = rows_[index_];
+    bool scriptCancelled = false;
+    if (stopped_) {
+        // A script stopped by Stop comes back as a failed `Script error` result.
+        for (const scripting::TestResult& t : tests_) {
+            scriptCancelled = scriptCancelled ||
+                              (!t.passed && t.name == "Script error" && t.message == "Cancelled");
+        }
+    }
+    if (scriptCancelled) {
+        finishRow("Cancelled", kDash, "");
+        settle(RowState::Cancelled);
+        return;
+    }
+    const int passed = addTests(row);
     finishRow(QString("%1 %2")
                   .arg(response.status)
                   .arg(QString::fromStdString(response.reason))
@@ -236,16 +249,7 @@ void RunnerWindow::onFailed(const QString& message) {
     }
     finishRow("Error", kDash, text);
     // Tests of a pre-request script that ran before the failure still count.
-    int passed = 0;
-    for (const scripting::TestResult& t : tests_) {
-        auto* child = new QTreeWidgetItem(rows_[index_]);
-        child->setText(ColRequest, QString::fromUtf8(t.passed ? "\xE2\x9C\x93 " : "\xE2\x9C\x97 ") +
-                                       QString::fromStdString(t.name));
-        child->setText(ColMessage, QString::fromStdString(t.message));
-        passed += t.passed ? 1 : 0;
-    }
-    passed_ += passed;
-    total_ += static_cast<int>(tests_.size());
+    addTests(rows_[index_]);
     ++errors_;
     settle(RowState::Done);
 }
@@ -270,11 +274,13 @@ void RunnerWindow::endRun() {
 }
 
 void RunnerWindow::updateSummary() {
-    QString text = QString("%1 requests, %2/%3 tests passed, %4 errors")
+    QString text = QString("%1 %5, %2/%3 tests passed, %4 %6")
                        .arg(plan_.size())
                        .arg(passed_)
                        .arg(total_)
-                       .arg(errors_);
+                       .arg(errors_)
+                       .arg(plan_.size() == 1 ? "request" : "requests")
+                       .arg(errors_ == 1 ? "error" : "errors");
     int notRun = 0;
     for (const RowState s : states_) {
         notRun += s == RowState::NotRun ? 1 : 0;

@@ -7,11 +7,6 @@ namespace mr::ui::detail {
 
 namespace {
 
-bool hasFolder(const core::Folder& folder, const std::string& slug) {
-    return std::ranges::any_of(folder.folders,
-                               [&](const core::Folder& f) { return f.slug == slug; });
-}
-
 const core::Folder* childFolder(const core::Folder& folder, const std::string& slug) {
     const auto it =
         std::ranges::find_if(folder.folders, [&](const core::Folder& f) { return f.slug == slug; });
@@ -20,19 +15,13 @@ const core::Folder* childFolder(const core::Folder& folder, const std::string& s
 
 void collect(const core::Folder& folder, const core::ItemPath& base,
              std::vector<core::ItemPath>& out) {
-    const std::vector<std::string> order = core::displayOrder(folder);
-    for (const std::string& slug : order) {
-        if (!hasFolder(folder, slug)) {
-            core::ItemPath path = base;
-            path.push_back(slug);
-            out.push_back(std::move(path));
-        }
-    }
-    for (const std::string& slug : order) {
+    for (const std::string& slug : core::displayOrder(folder)) {
+        core::ItemPath path = base;
+        path.push_back(slug);
         if (const core::Folder* child = childFolder(folder, slug)) {
-            core::ItemPath path = base;
-            path.push_back(slug);
             collect(*child, path, out);
+        } else {
+            out.push_back(std::move(path));
         }
     }
 }

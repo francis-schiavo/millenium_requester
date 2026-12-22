@@ -31,6 +31,19 @@ class RequestTabs;
 class RunnerWindow;
 struct SendContext;
 
+namespace detail {
+/// Fills the scope values (effective and stored only), `hasEnvironment` and `secretNames` of
+/// `context` from the model, its local values, the environment `active` (when `collection` is
+/// not null) and `globals`.
+void fillScopes(SendContext& context, const core::Collection* collection,
+                const core::LocalState* local, const std::optional<std::string>& active,
+                const core::Globals* globals);
+/// Captures the jar of (`collectionKey`, `envSlug`) into `context`: its cookies now, and where
+/// the cookies of the response go when it arrives.
+void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
+                 const QString& collectionKey, const QString& envSlug);
+} // namespace detail
+
 /// Owns the open sessions and keeps the tree and the tabs in step with them: tree activation
 /// opens a tab, edits go to `CollectionSession::updateRequest`, saves clear the unsaved markers,
 /// renames retarget tabs, removals close them and changes on disk refresh unmodified tabs.
@@ -115,9 +128,12 @@ class CollectionWiring : public QObject {
                                          const std::optional<std::string>& env);
 
     /// Opens the runner window for the folder at `folder` of `session` (empty: the whole
-    /// collection) and starts the run; with a runner already open for `session` it is focused and
-    /// nothing new starts.
+    /// collection) and starts the run; with a runner already open for `session`: focused when it is
+    /// running, else pointed at `folder` and started again.
     void runFolder(CollectionSession* session, const core::ItemPath& folder);
+
+    /// Stops and deletes every runner window (a request in flight is cancelled and waited for).
+    void closeRunners();
 
   signals:
     /// A one-line message for the status bar.

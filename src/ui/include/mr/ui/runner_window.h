@@ -56,6 +56,9 @@ class RunnerWindow : public QWidget {
     /// Starts a new run with the active environment of the collection now; ignored while running.
     void start();
 
+    /// Points the window at `folder` and starts a run; ignored while running.
+    void runFolder(core::ItemPath folder);
+
     /// True from the start of a run until its last row is settled.
     [[nodiscard]] bool isRunning() const { return running_; }
 
@@ -68,6 +71,7 @@ class RunnerWindow : public QWidget {
 
     void step();
     void finishRow(const QString& status, const QString& time, const QString& message);
+    int addTests(QTreeWidgetItem* row);
     void onFinished(const core::Response& response);
     void onFailed(const QString& message);
     void settle(RowState state);

@@ -26,6 +26,29 @@ bool startsWith(const core::ItemPath& path, const core::ItemPath& prefix) {
     return path.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), path.begin());
 }
 
+/// Makes the editor hand its finished send to `history` with the origin filled in.
+void fillHistory(SendContext& context, const QPointer<HistoryStore>& history,
+                 const QString& collectionKey, const core::ItemPath& path, const QString& envSlug,
+                 std::string name) {
+    if (history == nullptr) {
+        return;
+    }
+    context.recordHistory = [history, collectionKey, path, envSlug,
+                             name = std::move(name)](core::HistoryEntry entry) {
+        if (history == nullptr) {
+            return;
+        }
+        entry.collectionDir = collectionKey.toStdString();
+        entry.name = name;
+        entry.itemPath = path;
+        entry.environment = envSlug.toStdString();
+        history->add(std::move(entry));
+    };
+}
+
+} // namespace
+
+namespace detail {
 /// Fills the scope values (effective and stored only), `hasEnvironment` and `secretNames` of
 /// `context` from the model, its local values, the active environment (when `collection` is not
 /// null) and `globals`.
@@ -82,28 +105,7 @@ void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
         }
     };
 }
-
-/// Makes the editor hand its finished send to `history` with the origin filled in.
-void fillHistory(SendContext& context, const QPointer<HistoryStore>& history,
-                 const QString& collectionKey, const core::ItemPath& path, const QString& envSlug,
-                 std::string name) {
-    if (history == nullptr) {
-        return;
-    }
-    context.recordHistory = [history, collectionKey, path, envSlug,
-                             name = std::move(name)](core::HistoryEntry entry) {
-        if (history == nullptr) {
-            return;
-        }
-        entry.collectionDir = collectionKey.toStdString();
-        entry.name = name;
-        entry.itemPath = path;
-        entry.environment = envSlug.toStdString();
-        history->add(std::move(entry));
-    };
-}
-
-} // namespace
+} // namespace detail
 
 CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
     : QObject(parent), tabs_(tabs), tree_(tree) {
@@ -115,9 +117,9 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             // A scratch tab: globals only.
             const core::RequestItem own = editor->item();
             SendContext scratch = detail::ownSendContext(own.request);
-            fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
+            detail::fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
             fillScripts(scratch, nullptr, {}, own, std::nullopt);
-            fillCookies(scratch, cookieJars_, QString(), QString());
+            detail::fillCookies(scratch, cookieJars_, QString(), QString());
             fillHistory(scratch, history_, QString(), {}, QString(), {});
             return scratch;
         }
@@ -172,27 +174,10 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     });
 }
 
-SendContext CollectionWiring::contextFor(CollectionSession* session, const core::ItemPath& path,
-                                         const core::RequestItem& ownItem,
-                                         const std::optional<std::string>& env) {
-    SendContext context;
-    const core::Request& own = ownItem.request;
-    context.auth = core::effectiveAuth(session->collection(), path, own.auth);
-    context.options = core::effectiveOptions(session->collection(), path, own.options);
-    fillScripts(context, session, path, ownItem, env);
-    context.collectionDir = session->directory();
-    fillScopes(context, &session->collection(), &session->localState(), env, globals_);
-    fillCookies(context, cookieJars_, keyOf(session), QString::fromStdString(env.value_or("")));
-    return context;
-}
-
 CollectionWiring::~CollectionWiring() {
     tabs_->setSendContextProvider({});
     globalsEditor_ = {};
-    for (const QPointer<RunnerWindow>& runner : runners_) {
-        delete runner.data();
-    }
-    runners_.clear();
+    closeRunners();
     tabs_->setVariableDescriber({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
@@ -301,25 +286,6 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
     }
     emit sessionsChanged();
     return session;
-}
-
-void CollectionWiring::runFolder(CollectionSession* session, const core::ItemPath& folder) {
-    if (const QPointer<RunnerWindow> open = runners_.value(session); open != nullptr) {
-        open->show();
-        open->raise();
-        open->activateWindow();
-        return;
-    }
-    auto* runner = new RunnerWindow(session, folder,
-                                    [this, session = QPointer<CollectionSession>(session)](
-                                        const core::ItemPath& path, const core::RequestItem& item,
-                                        const std::optional<std::string>& env) {
-                                        return session != nullptr
-                                                   ? contextFor(session, path, item, env)
-                                                   : SendContext{};
-                                    });
-    runners_.insert(session, runner);
-    runner->show();
 }
 
 void CollectionWiring::close(CollectionSession* session) {

@@ -43,6 +43,7 @@ add_library(mr_ui STATIC
     src/collection_wiring.cpp
     src/collection_wiring.h
     src/collection_wiring_scripts.cpp
+    src/collection_wiring_run.cpp
     src/collection_wiring_scripts.h
     src/run_plan.cpp
     src/run_plan.h

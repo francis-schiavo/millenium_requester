@@ -192,18 +192,16 @@ TEST(RunPlan, RunOrderIsDisplayOrder) {
         return r;
     };
     core::Folder root;
-    root.folders.push_back(folder("b", "B"));
-    root.folders.push_back(folder("a", "A"));
-    root.requests.push_back(request("z", "Z"));
-    root.requests.push_back(request("y", "Y"));
-    root.folders[1].requests.push_back(request("inner", "Inner"));
-    root.order = {"z", "b", "y"}; // then "a" by name
-    const auto order = mr::ui::detail::runOrder(root, {});
-    const std::vector<core::ItemPath> expected{{"z"}, {"y"}, {"a", "inner"}};
-    // Own requests first in display order, then sub-folders in display order.
-    EXPECT_EQ(order, expected);
-    const auto below = mr::ui::detail::runOrder(root.folders[1], {"a"});
-    EXPECT_EQ(below, (std::vector<core::ItemPath>{{"a", "inner"}}));
+    root.folders.push_back(folder("sub", "Sub"));
+    root.requests.push_back(request("a", "A"));
+    root.requests.push_back(request("b", "B"));
+    root.folders[0].requests.push_back(request("x", "X"));
+    root.folders[0].requests.push_back(request("y", "Y"));
+    root.order = {"a", "sub", "b"};
+    const std::vector<core::ItemPath> expected{{"a"}, {"sub", "x"}, {"sub", "y"}, {"b"}};
+    EXPECT_EQ(mr::ui::detail::runOrder(root, {}), expected);
+    EXPECT_EQ(mr::ui::detail::runOrder(root.folders[0], {"sub"}),
+              (std::vector<core::ItemPath>{{"sub", "x"}, {"sub", "y"}}));
 }
 
 TEST_F(Runner, RunShowsResultsPerTest) {
@@ -276,14 +274,16 @@ TEST_F(Runner, ErrorsDoNotStopTheRun) {
     EXPECT_TRUE(results->topLevelItem(2)->text(1).startsWith("200"));
     EXPECT_EQ(seen.ok.load(), 2);
     FIND(summary, QLabel, *runner, "runSummary");
-    EXPECT_EQ(summary->text(), "3 requests, 0/0 tests passed, 1 errors");
+    EXPECT_EQ(summary->text(), "3 requests, 0/0 tests passed, 1 error");
 }
 
 TEST_F(Runner, StopMarksRestNotRun) {
     TestServer server;
     Seen seen;
     seen.attach(server);
-    open({{.name = "a", .url = server.url("/ok"), .tests = R"(test("a ok", () => {}))"},
+    open({{.name = "a",
+           .url = server.url("/ok"),
+           .tests = R"(test("a ok", () => {}); env.set("token", "kept");)"},
           {.name = "b", .url = server.url("/slow"), .tests = R"(test("b ok", () => {}))"},
           {.name = "c", .url = server.url("/ok")},
           {.name = "d", .url = server.url("/ok")}});
@@ -300,12 +300,87 @@ TEST_F(Runner, StopMarksRestNotRun) {
     EXPECT_EQ(results->topLevelItem(2)->text(1), "Not run");
     EXPECT_EQ(results->topLevelItem(3)->text(1), "Not run");
     EXPECT_EQ(seen.ok.load(), 1);
+    EXPECT_EQ(session->localState().environments.at("dev").at("token"), "kept");
     FIND(summary, QLabel, *runner, "runSummary");
     EXPECT_TRUE(summary->text().startsWith("4 requests, 1/1 tests passed, 0 errors"))
         << summary->text().toStdString();
     FIND(again, QPushButton, *runner, "runAgainButton");
     EXPECT_TRUE(again->isEnabled());
     EXPECT_FALSE(stop->isEnabled());
+}
+
+TEST_F(Runner, StopDuringTestsScriptMarksCancelled) {
+    TestServer server;
+    Seen seen;
+    seen.attach(server);
+    open({{.name = "a",
+           .url = server.url("/ok"),
+           .tests = R"(test("t", () => {}); while (true) {})"},
+          {.name = "b", .url = server.url("/ok")}});
+    RunnerWindow* runner = run(pets);
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitFor([&] { return seen.ok.load() == 1; },
+                        [] { return QString("first request not reached"); }));
+    FIND(stop, QPushButton, *runner, "stopButton");
+    QTest::mouseClick(stop, Qt::LeftButton);
+    ASSERT_TRUE(waitDone(runner));
+    FIND(results, QTreeWidget, *runner, "runResults");
+    EXPECT_EQ(results->topLevelItem(0)->text(1), "Cancelled");
+    EXPECT_EQ(results->topLevelItem(0)->childCount(), 0);
+    EXPECT_EQ(results->topLevelItem(1)->text(1), "Not run");
+    FIND(summary, QLabel, *runner, "runSummary");
+    EXPECT_EQ(summary->text(), "2 requests, 0/0 tests passed, 0 errors, 1 not run");
+}
+
+TEST_F(Runner, RealScriptFailureIsNotCancelled) {
+    TestServer server;
+    Seen seen;
+    seen.attach(server);
+    open({{.name = "a", .url = server.url("/ok"), .tests = "null.x;"}});
+    RunnerWindow* runner = run(pets);
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitDone(runner));
+    FIND(results, QTreeWidget, *runner, "runResults");
+    EXPECT_TRUE(results->topLevelItem(0)->text(1).startsWith("200"));
+    EXPECT_EQ(results->topLevelItem(0)->childCount(), 1);
+}
+
+TEST_F(Runner, ClosingMainWindowStopsRunAndWritesNothing) {
+    TestServer server;
+    Seen seen;
+    seen.attach(server);
+    open({{.name = "a", .url = server.url("/slow")},
+          {.name = "b", .url = server.url("/ok"), .tests = R"(env.set("token", "late");)"}});
+    RunnerWindow* runner = run(pets);
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitFor([&] { return seen.slow.load() == 1; },
+                        [] { return QString("slow request not reached"); }));
+    const QString local = dir + "/environments/dev.local.yaml";
+    const QDateTime before = QFileInfo(local).lastModified();
+    const bool existed = QFile::exists(local);
+    window->close();
+    EXPECT_TRUE(runners().empty());
+    QTest::qWait(300);
+    EXPECT_EQ(QFile::exists(local), existed);
+    if (existed) {
+        EXPECT_EQ(QFileInfo(local).lastModified(), before);
+    }
+    EXPECT_EQ(seen.ok.load(), 0);
+}
+
+TEST_F(Runner, SecondRunOfIdleRunnerRetargets) {
+    TestServer server;
+    Seen seen;
+    seen.attach(server);
+    open({{.name = "a", .url = server.url("/ok")}});
+    RunnerWindow* first = run(pets);
+    ASSERT_NE(first, nullptr);
+    ASSERT_TRUE(waitDone(first));
+    emit tree->runRequested(session, {});
+    EXPECT_EQ(runners().size(), 1U);
+    EXPECT_EQ(first->windowTitle(), QString::fromUtf8("Run: Pets API \xE2\x80\x94 Dev"));
+    ASSERT_TRUE(waitFor([&] { return seen.ok.load() == 2 && !first->isRunning(); },
+                        [] { return QString("second run not done"); }));
 }
 
 TEST_F(Runner, RunNeverTouchesTrackedFiles) {
