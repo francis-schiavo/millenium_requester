@@ -25,6 +25,7 @@ namespace mr::ui {
 
 class AuthEditor;
 class BodyTab;
+class CodeEditor;
 class FieldTable;
 struct InheritedSettings;
 class OptionsEditor;
@@ -49,8 +50,9 @@ class RequestEditor : public QWidget {
     /// response. Does not emit `edited`.
     void setIdentity(const std::string& slug, const std::string& name);
 
-    /// The stored item with its request fields read back from the widgets; name, slug and scripts
-    /// are carried through unchanged. Normalisations: method and URL are
+    /// The stored item with its request fields read back from the widgets; name and slug
+    /// are carried through unchanged; the scripts are those of the Pre-request Script and Tests
+    /// tabs. Normalisations: method and URL are
     /// trimmed, header names are trimmed and headers with an empty name are dropped; form and
     /// multipart rows without a name are dropped. Disabled params live only in the open editor.
     [[nodiscard]] core::RequestItem item() const;
@@ -146,6 +148,9 @@ class RequestEditor : public QWidget {
     std::vector<scripting::TestResult> testResults_;
     /// True from `started` until the request ends: only requests that were really sent count.
     bool sentForHistory_ = false;
+    /// Why the variables a script set could not be saved (from the last send); shown instead of
+    /// "Ready".
+    QString variablesProblem_;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
     UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;
@@ -157,6 +162,8 @@ class RequestEditor : public QWidget {
     BodyTab* bodyTab_ = nullptr;
     AuthEditor* authEditor_ = nullptr;
     OptionsEditor* optionsEditor_ = nullptr;
+    CodeEditor* preScriptEditor_ = nullptr;
+    CodeEditor* testScriptEditor_ = nullptr;
     ResponseView* responseView_ = nullptr;
 };
 

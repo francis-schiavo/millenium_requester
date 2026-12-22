@@ -75,7 +75,11 @@ void RequestController::onFinished() {
     lastWasSent_ = result.wasSent;
     // Edits first, so whatever reacts to the result already sees the new values.
     if (const auto apply = std::exchange(applyEdits_, {}); apply) {
-        apply(std::move(result.edits));
+        if (std::string problem = apply(std::move(result.edits)); !problem.empty()) {
+            result.console.push_back({.level = scripting::LogLevel::Error,
+                                      .text = std::move(problem),
+                                      .origin = "Variables"});
+        }
     }
     emit testsFinished(std::move(result.tests));
     emit consoleOutput(std::move(result.console));

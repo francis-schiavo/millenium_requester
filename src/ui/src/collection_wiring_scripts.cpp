@@ -110,7 +110,7 @@ scripting::ScriptLimits scriptLimits(const QSettings* settings) {
 } // namespace detail
 
 void CollectionWiring::setGlobalsEditor(
-    std::function<void(const std::vector<core::VariableEdit>&)> editor) {
+    std::function<std::string(const std::vector<core::VariableEdit>&)> editor) {
     globalsEditor_ = std::move(editor);
 }
 
@@ -127,16 +127,31 @@ void CollectionWiring::fillScripts(SendContext& context, CollectionSession* sess
     const std::optional<std::string> env =
         session != nullptr ? session->activeEnvironment() : std::nullopt;
     context.applyEdits = [self, target, scratch,
-                          env](const std::vector<core::VariableEdit>& edits) {
+                          env](const std::vector<core::VariableEdit>& edits) -> std::string {
         if (self == nullptr || edits.empty()) {
-            return;
+            return {};
         }
+        std::string problem;
         if (!scratch && target != nullptr) {
-            target->applyVariableEdits(env, edits);
+            // The session reports a failed save through `problem`; keep its text for the Console.
+            QString text;
+            const QMetaObject::Connection capture =
+                QObject::connect(target.data(), &CollectionSession::problem,
+                                 [&text](const QString& m) { text = m; });
+            const bool saved = target->applyVariableEdits(env, edits);
+            QObject::disconnect(capture);
+            if (!saved) {
+                problem = text.isEmpty() ? "Could not save the variables set by scripts"
+                                         : text.toStdString();
+            }
         }
         if (self->globalsEditor_) {
-            self->globalsEditor_(edits);
+            if (std::string globalsProblem = self->globalsEditor_(edits); !globalsProblem.empty()) {
+                problem += problem.empty() ? "" : "; ";
+                problem += globalsProblem;
+            }
         }
+        return problem;
     };
 }
 

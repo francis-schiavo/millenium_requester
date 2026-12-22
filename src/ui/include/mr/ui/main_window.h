@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 #include <memory>
+#include <string>
 #include <vector>
 
 class QAction;
@@ -97,7 +98,8 @@ class MainWindow : public QMainWindow {
     void openGlobalsDialog();
     /// Applies the `Globals` edits of a script run to the current values and saves
     /// `globals.yaml` (once); a failed save is reported on the status bar and undone.
-    void applyGlobalEdits(const std::vector<core::VariableEdit>& edits);
+    /// Returns the reason when it failed, empty otherwise.
+    std::string applyGlobalEdits(const std::vector<core::VariableEdit>& edits);
     void openCookiesDialog();
     void updateSendAction();
     void updateLocation();
@@ -146,6 +148,7 @@ class MainWindow : public QMainWindow {
     QAction* manageEnvironmentsAction_ = nullptr;
     QAction* globalsAction_ = nullptr;
     QAction* cookiesAction_ = nullptr;
+    QAction* preferencesAction_ = nullptr;
     /// The per-environment items at the end of the Environment menu.
     QList<QAction*> environmentItems_;
     bool refreshingEnvironments_ = false;

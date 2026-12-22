@@ -134,20 +134,8 @@ void EnvironmentEditor::commitShown() {
     if (it == drafts_.end()) {
         return;
     }
-    // The table shows declared names only: values of other names (orphans) stay as they are.
-    std::set<std::string> declared;
-    for (const core::Variable& v : it->second.variables) {
-        declared.insert(v.name);
-    }
-    core::LocalValues merged;
-    for (const auto& [name, value] : it->second.current) {
-        if (!declared.contains(name)) {
-            merged[name] = value;
-        }
-    }
-    for (const auto& [name, value] : table_->currentValues()) {
-        merged[name] = value;
-    }
+    // The table shows every current value (undeclared ones as local-only rows).
+    core::LocalValues merged = table_->currentValues();
     it->second.variables = table_->variables();
     it->second.current = std::move(merged);
 }

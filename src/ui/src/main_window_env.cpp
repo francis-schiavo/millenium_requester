@@ -78,7 +78,8 @@ void MainWindow::openEnvironmentEditor() {
 }
 
 void MainWindow::openGlobalsDialog() {
-    auto* dialog = new GlobalsDialog(globals_, paths_.configDir / "globals.yaml", this);
+    auto* dialog = new GlobalsDialog(globals_, paths_.configDir / "globals.yaml", this,
+                                     [this] { return globals_; });
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     // The wiring reads `globals_` at send time, so the next Send already uses the saved values.
     connect(dialog, &GlobalsDialog::saved, this, [this](core::Globals saved) {
@@ -88,7 +89,7 @@ void MainWindow::openGlobalsDialog() {
     dialog->open();
 }
 
-void MainWindow::applyGlobalEdits(const std::vector<core::VariableEdit>& edits) {
+std::string MainWindow::applyGlobalEdits(const std::vector<core::VariableEdit>& edits) {
     const core::Globals before = globals_;
     for (const core::VariableEdit& edit : edits) {
         if (edit.scope != core::EditScope::Globals || edit.name.empty()) {
@@ -101,16 +102,19 @@ void MainWindow::applyGlobalEdits(const std::vector<core::VariableEdit>& edits) 
         }
     }
     if (globals_ == before) {
-        return;
+        return {};
     }
     std::string error;
     if (!storage::saveGlobals(paths_.configDir / "globals.yaml", globals_, error)) {
         globals_ = before;
-        statusMessage_->setText(
-            QString::fromStdString(error.empty() ? "Could not save the globals" : error));
-        return;
+        if (error.empty()) {
+            error = "Could not save the globals";
+        }
+        statusMessage_->setText(QString::fromStdString(error));
+        return error;
     }
     tabs_->refreshVariables();
+    return {};
 }
 
 void MainWindow::refreshEnvironmentUi() {

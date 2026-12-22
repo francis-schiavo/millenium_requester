@@ -10,6 +10,8 @@ add_library(mr_ui STATIC
     src/send_pipeline.h
     src/request_editor.cpp
     src/response_view.cpp
+    src/test_results_view.cpp
+    src/preferences_dialog.cpp
     src/response_format.cpp
     src/response_format.h
     src/field_table.cpp
@@ -63,6 +65,8 @@ add_library(mr_ui STATIC
     include/mr/ui/app_state.h
     include/mr/ui/app_paths.h
     include/mr/ui/properties_dialog.h
+    include/mr/ui/preferences_dialog.h
+    src/test_results_view.h
     include/mr/ui/environment_editor.h
     include/mr/ui/cookie_jars.h
     include/mr/ui/cookies_dialog.h

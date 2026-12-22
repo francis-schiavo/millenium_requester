@@ -75,9 +75,11 @@ InheritedSettings inheritedBearer(const std::string& token, const QString& sourc
 TEST(AuthTab, TabsAreAddedAfterBody) {
     RequestEditor editor;
     FIND(tabs, QTabWidget, editor, "requestPartTabs");
-    ASSERT_EQ(tabs->count(), 5);
+    ASSERT_EQ(tabs->count(), 7);
     EXPECT_EQ(tabs->tabText(3), "Auth");
     EXPECT_EQ(tabs->tabText(4), "Options");
+    EXPECT_EQ(tabs->tabText(5), "Pre-request Script");
+    EXPECT_EQ(tabs->tabText(6), "Tests");
 }
 
 TEST(AuthTab, AuthTabEditsRoundTrip) {

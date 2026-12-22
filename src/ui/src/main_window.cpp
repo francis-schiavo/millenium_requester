@@ -8,6 +8,7 @@
 #include "mr/ui/cookie_jars.h"
 #include "mr/ui/history_dock.h"
 #include "mr/ui/history_store.h"
+#include "mr/ui/preferences_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
@@ -131,7 +132,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     wiring_->setSettings(settings_);
     wiring_->setGlobals(&globals_);
     wiring_->setGlobalsEditor(
-        [this](const std::vector<core::VariableEdit>& edits) { applyGlobalEdits(edits); });
+        [this](const std::vector<core::VariableEdit>& edits) { return applyGlobalEdits(edits); });
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
@@ -447,6 +448,14 @@ void MainWindow::buildMenus() {
     cookiesAction_ = tools->addAction("&Cookies…");
     cookiesAction_->setObjectName("cookiesAction");
     connect(cookiesAction_, &QAction::triggered, this, [this] { openCookiesDialog(); });
+    tools->addSeparator();
+    preferencesAction_ = tools->addAction("&Preferences…");
+    preferencesAction_->setObjectName("preferencesAction");
+    connect(preferencesAction_, &QAction::triggered, this, [this] {
+        auto* dialog = new PreferencesDialog(settings_, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->open();
+    });
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");
     connect(about, &QAction::triggered, this, [this] {

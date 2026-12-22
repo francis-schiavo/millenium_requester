@@ -5,6 +5,7 @@
 #include "field_table.h"
 #include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
+#include "mr/ui/code_editor.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/response_view.h"
 #include "options_editor.h"
@@ -88,7 +89,17 @@ QWidget* RequestEditor::buildRequestPane() {
         [this] { return sendContext_ ? sendContext_().collectionDir : QString(); });
     optionsEditor_->setObjectName("optionsTab");
     tabs->addTab(optionsEditor_, "Options");
+    preScriptEditor_ = new CodeEditor;
+    preScriptEditor_->setObjectName("preScriptEditor");
+    preScriptEditor_->setLanguage("JavaScript");
+    tabs->addTab(preScriptEditor_, "Pre-request Script");
+    testScriptEditor_ = new CodeEditor;
+    testScriptEditor_->setObjectName("testScriptEditor");
+    testScriptEditor_->setLanguage("JavaScript");
+    tabs->addTab(testScriptEditor_, "Tests");
     requestTabs_ = tabs;
+    connect(preScriptEditor_, &QPlainTextEdit::textChanged, this, [this] { markEdited(); });
+    connect(testScriptEditor_, &QPlainTextEdit::textChanged, this, [this] { markEdited(); });
     headersTable_->setWarnNamelessRows(true);
 
     bodyTab_->setVariableLookup(lookup);
@@ -127,13 +138,24 @@ RequestEditor::RequestEditor(QWidget* parent)
         responseView_->clear();
         consoleLines_.clear();
         testResults_.clear();
+        variablesProblem_.clear();
     });
-    connect(
-        controller_, &RequestController::testsFinished, this,
-        [this](std::vector<scripting::TestResult> results) { testResults_ = std::move(results); });
-    connect(
-        controller_, &RequestController::consoleOutput, this,
-        [this](std::vector<scripting::ConsoleLine> lines) { consoleLines_ = std::move(lines); });
+    connect(controller_, &RequestController::testsFinished, this,
+            [this](std::vector<scripting::TestResult> results) {
+                testResults_ = std::move(results);
+                responseView_->showTests(testResults_);
+            });
+    connect(controller_, &RequestController::consoleOutput, this,
+            [this](std::vector<scripting::ConsoleLine> lines) {
+                consoleLines_ = std::move(lines);
+                responseView_->showConsole(consoleLines_);
+                // A failed save of the variables a script set must not vanish behind "Ready".
+                for (const scripting::ConsoleLine& line : consoleLines_) {
+                    if (line.origin == "Variables" && line.level == scripting::LogLevel::Error) {
+                        variablesProblem_ = QString::fromStdString(line.text);
+                    }
+                }
+            });
     connect(responseView_, &ResponseView::statusMessage, this, &RequestEditor::emitStatus);
     connect(controller_, &RequestController::cookiesReceived, this,
             [this](const std::vector<core::Cookie>& cookies) {
@@ -215,6 +237,8 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     bodyTab_->setBody(request.body);
     authEditor_->setAuth(request.auth);
     optionsEditor_->setOptions(request.options);
+    preScriptEditor_->setContent(QString::fromStdString(item.preRequestScript));
+    testScriptEditor_->setContent(QString::fromStdString(item.testScript));
     responseView_->clear();
     loading_ = false;
 }
@@ -247,6 +271,8 @@ void RequestEditor::setSendContextProvider(std::function<SendContext()> provider
 core::RequestItem RequestEditor::item() const {
     core::RequestItem result = item_;
     result.request = currentRequest();
+    result.preRequestScript = preScriptEditor_->toPlainText().toStdString();
+    result.testScript = testScriptEditor_->toPlainText().toStdString();
     return result;
 }
 
@@ -323,7 +349,11 @@ void RequestEditor::showHistoryEntry(const core::RequestItem& item,
 
 void RequestEditor::setBusy(bool busy) {
     sendButton_->setText(busy ? "Cancel" : "Send");
-    emitStatus(busy ? "Sending…" : "Ready");
+    if (busy) {
+        emitStatus("Sending…");
+    } else {
+        emitStatus(variablesProblem_.isEmpty() ? QString("Ready") : variablesProblem_);
+    }
     emit busyChanged(busy);
 }
 

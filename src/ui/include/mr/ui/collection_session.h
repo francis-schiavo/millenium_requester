@@ -105,6 +105,14 @@ class CollectionSession : public QObject {
                               const core::Options& defaults);
     /// The same for the collection itself (`collection.yaml`).
     bool updateCollectionSettings(const core::Auth& auth, const core::Options& defaults);
+    /// Sets the pre-request and test script of the folder at `path` (`_folder.pre.js`,
+    /// `_folder.test.js`), or of the collection when `path` is empty (`_collection.*.js`), with
+    /// the same take-in, save-at-once and roll-back behaviour as `updateFolderSettings`. A
+    /// nullopt script keeps what is on disk now (so an untouched editor never overwrites a
+    /// script changed outside). False if there is no such folder or the save failed (after
+    /// `problem`).
+    bool updateFolderScripts(const core::ItemPath& path, const std::optional<std::string>& pre,
+                             const std::optional<std::string>& test);
 
     /// Structural changes first take in changes made on disk, then apply and save at once.
     /// Adds an empty GET request named `name` to `folder` and saves; nullopt if no such folder.

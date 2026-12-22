@@ -66,8 +66,10 @@ class CollectionWiring : public QObject {
     void setHistoryStore(HistoryStore* history);
 
     /// Where the globals edits of scripts go (called on the UI thread when a send ends, with every
-    /// edit of the send; the function picks the `Globals` ones); empty drops them.
-    void setGlobalsEditor(std::function<void(const std::vector<core::VariableEdit>&)> editor);
+    /// edit of the send; the function picks the `Globals` ones and returns why saving them failed,
+    /// empty when it worked); empty drops them.
+    void
+    setGlobalsEditor(std::function<std::string(const std::vector<core::VariableEdit>&)> editor);
 
     /// The key of a collection directory: its canonical path (symbolic links resolved) when it
     /// exists, else `dir` made absolute and clean.
@@ -134,7 +136,7 @@ class CollectionWiring : public QObject {
     const core::Globals* globals_ = nullptr;
     QPointer<CookieJars> cookieJars_;
     QPointer<HistoryStore> history_;
-    std::function<void(const std::vector<core::VariableEdit>&)> globalsEditor_;
+    std::function<std::string(const std::vector<core::VariableEdit>&)> globalsEditor_;
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;

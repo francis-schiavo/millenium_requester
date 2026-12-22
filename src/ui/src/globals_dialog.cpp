@@ -12,9 +12,9 @@
 namespace mr::ui {
 
 GlobalsDialog::GlobalsDialog(const core::Globals& globals, std::filesystem::path file,
-                             QWidget* parent)
-    : QDialog(parent), file_(std::move(file)), original_(globals), table_(new VariableTable),
-      error_(new QLabel) {
+                             QWidget* parent, std::function<core::Globals()> live)
+    : QDialog(parent), file_(std::move(file)), original_(globals), live_(std::move(live)),
+      table_(new VariableTable), error_(new QLabel) {
     setObjectName("globalsDialog");
     setWindowTitle("Globals");
     table_->setObjectName("variableTable");
@@ -48,15 +48,23 @@ bool GlobalsDialog::apply() {
         error_->setText(p);
         return false;
     }
-    core::Globals result;
+    // Start from the globals as they are now and apply only what the user changed in the table
+    // (against the copy it was loaded from): a value a script set meanwhile survives.
+    core::Globals result = live_ ? live_() : original_;
     result.variables = table_->variables();
-    // Values of names no longer on the screen stay as they were (orphans are kept, unused).
-    result.current = original_.current;
-    for (const core::Variable& v : original_.variables) {
-        result.current.erase(v.name);
+    const core::LocalValues shown = table_->currentValues();
+    for (const auto& [name, before] : original_.current) {
+        const auto now = shown.find(name);
+        if (now == shown.end()) {
+            result.current.erase(name); // the user cleared or deleted it
+        } else if (now->second != before) {
+            result.current[name] = now->second;
+        }
     }
-    for (auto& [name, value] : table_->currentValues()) {
-        result.current[name] = value;
+    for (const auto& [name, value] : shown) {
+        if (!original_.current.contains(name)) {
+            result.current[name] = value; // the user typed a new value
+        }
     }
     std::string error;
     if (!storage::saveGlobals(file_, result, error)) {
@@ -66,6 +74,7 @@ bool GlobalsDialog::apply() {
     }
     error_->clear();
     original_ = result;
+    table_->load(result.variables, result.current);
     emit saved(result);
     return true;
 }

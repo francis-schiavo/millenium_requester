@@ -3,6 +3,7 @@
 #include "mr/core/json_format.h"
 #include "mr/ui/code_editor.h"
 #include "response_format.h"
+#include "test_results_view.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -90,6 +91,12 @@ ResponseView::ResponseView(QWidget* parent) : QWidget(parent) {
     headersTable_->verticalHeader()->hide();
     headersTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     tabs_->addTab(headersTable_, "Headers (0)");
+    testsView_ = new TestResultsView;
+    testsView_->setObjectName("testResultsView");
+    tabs_->addTab(testsView_, "Test Results");
+    consoleView_ = new ConsoleView;
+    consoleView_->setObjectName("consoleView");
+    tabs_->addTab(consoleView_, "Console");
     layout->addWidget(tabs_);
 
     connect(modeCombo_, &QComboBox::currentIndexChanged, this, &ResponseView::onModeChanged);
@@ -117,7 +124,20 @@ void ResponseView::resetLabels() {
     headersTable_->setRowCount(0);
 }
 
-void ResponseView::clear() { showError({}); }
+void ResponseView::clear() {
+    showError({});
+    showTests({});
+    showConsole({});
+}
+
+void ResponseView::showTests(const std::vector<scripting::TestResult>& results) {
+    testsView_->setResults(results);
+    tabs_->setTabText(tabs_->indexOf(testsView_), TestResultsView::title(results));
+}
+
+void ResponseView::showConsole(const std::vector<scripting::ConsoleLine>& lines) {
+    consoleView_->setLines(lines);
+}
 
 void ResponseView::showError(const QString& message) {
     imageWatcher_.setFuture({});

@@ -68,8 +68,10 @@ struct SendContext {
     std::function<void(core::HistoryEntry)> recordHistory;
     /// Called once on the UI thread when a send that started ends (response, error or cancel),
     /// before the result signals, with every variable edit the scripts made, in order. Bound when
-    /// Send is pressed to that moment's collection and environment. Empty: edits are dropped.
-    std::function<void(std::vector<core::VariableEdit>)> applyEdits;
+    /// Send is pressed to that moment's collection and environment. Returns why saving failed
+    /// (empty when it worked): the controller adds it to the console as an `[error]` line with
+    /// origin `Variables`. Empty function: edits are dropped.
+    std::function<std::string(std::vector<core::VariableEdit>)> applyEdits;
 };
 
 /// Runs scripts, resolves variables and sends one request at a time on a worker thread and delivers
@@ -129,7 +131,7 @@ class RequestController : public QObject {
     /// Held by pointer: `detail::PipelineResult` is internal (complete in the source only).
     std::unique_ptr<QFutureWatcher<detail::PipelineResult>> watcher_;
     std::shared_ptr<http::CancelToken> token_;
-    std::function<void(std::vector<core::VariableEdit>)> applyEdits_;
+    std::function<std::string(std::vector<core::VariableEdit>)> applyEdits_;
     bool busy_ = false;
     bool lastWasSent_ = false;
 };
