@@ -1,13 +1,15 @@
 /// @file
 /// Application entry point.
-#include <QApplication>
-#include <QMainWindow>
+#include "mr/ui/main_window.h"
+#include "mr/ui/skin.h"
 
-/// Starts the Qt event loop with an empty main window.
+#include <QApplication>
+
+/// Applies the Win2000 skin and starts the Qt event loop with the main window.
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
-    QMainWindow window;
-    window.setWindowTitle("Millenium Requester");
+    mr::ui::applyWin2000Skin(app);
+    mr::ui::MainWindow window;
     window.show();
     return QApplication::exec();
 }
