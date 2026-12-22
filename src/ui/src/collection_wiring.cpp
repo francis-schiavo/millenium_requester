@@ -1,5 +1,6 @@
 #include "collection_wiring.h"
 
+#include "inherit_info.h"
 #include "mr/core/inherit.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
@@ -29,8 +30,11 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         const CollectionSession* session = sessionOf(editor);
         if (session != nullptr) {
             const core::ItemPath path = tabs_->pathOf(editor);
-            context.auth = core::effectiveAuth(session->collection(), path);
-            context.options = core::effectiveOptions(session->collection(), path);
+            // The editor's own settings count, saved or not, even when its request is gone from
+            // the collection (an orphaned tab); only the folders above come from the model.
+            const core::Request own = editor->item().request;
+            context.auth = core::effectiveAuth(session->collection(), path, own.auth);
+            context.options = core::effectiveOptions(session->collection(), path, own.options);
             context.collectionDir = session->directory();
         }
         return context;
@@ -185,8 +189,18 @@ void CollectionWiring::openRequest(CollectionSession* session, const core::ItemP
         emit statusMessage("That request no longer exists");
         return;
     }
-    tabs_->openItem(keyOf(session), path, *item);
+    refreshInherited(session, tabs_->openItem(keyOf(session), path, *item));
     emit locationsChanged();
+}
+
+void CollectionWiring::refreshInherited(CollectionSession* session, RequestEditor* only) {
+    if (only != nullptr) {
+        only->setInheritedSettings(inheritedAbove(session->collection(), tabs_->pathOf(only)));
+        return;
+    }
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
+        refreshInherited(session, editor);
+    }
 }
 
 void CollectionWiring::onEdited(RequestEditor* editor) {
@@ -251,6 +265,7 @@ void CollectionWiring::onMoved(CollectionSession* session, const core::ItemPath&
         }
         tabs_->refreshTitle(editor);
     }
+    refreshInherited(session);
     emit locationsChanged();
 }
 
@@ -309,7 +324,8 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
             }
         }
     }
-    emit locationsChanged(); // the collection's name may have changed on disk
+    refreshInherited(session); // a folder's auth or defaults may have changed
+    emit locationsChanged();   // the collection's name may have changed on disk
 }
 
 } // namespace mr::ui

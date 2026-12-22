@@ -41,9 +41,15 @@ class BodyTab : public QWidget {
     /// Uses `absolutePath` as the file of multipart row `row` and turns the row into a file part.
     void chooseMultipartFile(int row, const QString& absolutePath);
 
+    /// Ends the "File…" dialog of multipart row `row`: a chosen `absolutePath` becomes the row's
+    /// file; an empty one (cancelled) turns the row back into a text part.
+    void finishMultipartBrowse(int row, const QString& absolutePath);
+
   signals:
     /// The user changed the kind or any content of the body.
     void changed();
+    /// A hint for the status bar (rows without a name are not saved).
+    void hint(const QString& message);
 
   private:
     void showKind();

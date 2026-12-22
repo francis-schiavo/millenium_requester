@@ -94,6 +94,16 @@ class CollectionSession : public QObject {
     /// name of `item` are ignored) and restarts the autosave timer.
     void updateRequest(const core::ItemPath& path, const core::RequestItem& item);
 
+    /// Sets the auth and the option defaults of the folder at `path` (not the root: see
+    /// `updateCollectionSettings`). Takes in changes on disk first, then saves at once and emits
+    /// `structureChanged` so inherited values shown elsewhere refresh. False if there is no such
+    /// folder or the save failed (the settings then stay in the model and are retried like any
+    /// edit).
+    bool updateFolderSettings(const core::ItemPath& path, const core::Auth& auth,
+                              const core::Options& defaults);
+    /// The same for the collection itself (`collection.yaml`).
+    bool updateCollectionSettings(const core::Auth& auth, const core::Options& defaults);
+
     /// Structural changes first take in changes made on disk, then apply and save at once.
     /// Adds an empty GET request named `name` to `folder` and saves; nullopt if no such folder.
     std::optional<core::ItemPath> addRequest(const core::ItemPath& folder, const QString& name);

@@ -44,7 +44,8 @@ inline core::Folder normalized(core::Folder f) {
 }
 
 inline bool sameCollection(const core::Collection& a, const core::Collection& b) {
-    return a.name == b.name && normalized(a.root) == normalized(b.root);
+    return a.name == b.name && a.auth == b.auth && a.defaults == b.defaults &&
+           normalized(a.root) == normalized(b.root);
 }
 
 using RequestMap = std::map<core::ItemPath, const core::RequestItem*>;

@@ -19,9 +19,12 @@ class QTabWidget;
 
 namespace mr::ui {
 
+class AuthEditor;
 class BodyTab;
 class CodeEditor;
 class FieldTable;
+struct InheritedSettings;
+class OptionsEditor;
 class RequestController;
 
 /// Editor and response viewer for a single request. Hosted by `RequestTabs`.
@@ -41,11 +44,15 @@ class RequestEditor : public QWidget {
     /// response. Does not emit `edited`.
     void setIdentity(const std::string& slug, const std::string& name);
 
-    /// The stored item with its request fields read back from the widgets; name, slug, scripts,
-    /// auth and options are carried through unchanged. Normalisations: method and URL are
+    /// The stored item with its request fields read back from the widgets; name, slug and scripts
+    /// are carried through unchanged. Normalisations: method and URL are
     /// trimmed, header names are trimmed and headers with an empty name are dropped; form and
     /// multipart rows without a name are dropped. Disabled params live only in the open editor.
     [[nodiscard]] core::RequestItem item() const;
+
+    /// Tells the Auth and Options tabs what the request inherits and from where (shown as "Using
+    /// ... from ..." and as the greyed defaults). Does not emit `edited`.
+    void setInheritedSettings(const InheritedSettings& inherited);
 
     /// Sets the function asked, at each send, for the inherited auth and options and the
     /// collection folder; without one (scratch tabs) nothing is inherited.
@@ -95,6 +102,8 @@ class RequestEditor : public QWidget {
     FieldTable* paramsTable_ = nullptr;
     FieldTable* headersTable_ = nullptr;
     BodyTab* bodyTab_ = nullptr;
+    AuthEditor* authEditor_ = nullptr;
+    OptionsEditor* optionsEditor_ = nullptr;
     CodeEditor* responseEditor_ = nullptr;
     QTableWidget* responseHeadersTable_ = nullptr;
     QLabel* statusLabel_ = nullptr;

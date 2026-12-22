@@ -13,6 +13,13 @@ add_library(mr_ui STATIC
     src/params_tab.h
     src/body_tab.cpp
     src/body_tab.h
+    src/auth_tab.cpp
+    src/auth_editor.h
+    src/options_tab.cpp
+    src/options_editor.h
+    src/inherit_info.cpp
+    src/inherit_info.h
+    src/properties_dialog.cpp
     src/request_tabs.cpp
     src/collection_session.cpp
     src/collection_session_watch.cpp
@@ -31,6 +38,7 @@ add_library(mr_ui STATIC
     include/mr/ui/collection_session.h
     include/mr/ui/collection_tree.h
     include/mr/ui/app_state.h
+    include/mr/ui/properties_dialog.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
 target_link_libraries(mr_ui PUBLIC mr_core mr_http Qt6::Widgets Qt6::Concurrent

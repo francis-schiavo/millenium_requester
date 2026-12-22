@@ -14,6 +14,7 @@
 #include <QRadioButton>
 #include <QStackedWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -73,6 +74,9 @@ std::vector<core::FormField> toFields(const FieldTable& table, bool multipart) {
         field.enabled = row.enabled;
         if (multipart) {
             field.isFile = row.isFile;
+            if (field.isFile) {
+                std::ranges::replace(field.value, '\\', '/');
+            }
             field.contentType = row.cells.at(2).trimmed().toStdString();
         }
         fields.push_back(field);
@@ -161,6 +165,10 @@ BodyTab::BodyTab(std::function<QString()> collectionDir, QWidget* parent)
         }
     });
     connect(editor_, &QPlainTextEdit::textChanged, this, [this] { onBodyTextChanged(); });
+    formTable_->setWarnNamelessRows(true);
+    multipartTable_->setWarnNamelessRows(true);
+    connect(formTable_, &FieldTable::nameHint, this, &BodyTab::hint);
+    connect(multipartTable_, &FieldTable::nameHint, this, &BodyTab::hint);
     connect(formTable_, &FieldTable::changed, this, &BodyTab::changed);
     connect(multipartTable_, &FieldTable::changed, this, &BodyTab::changed);
     connect(multipartTable_, &FieldTable::fileBrowseRequested, this, &BodyTab::browseMultipartFile);
@@ -251,6 +259,7 @@ core::Body BodyTab::body() const {
         break;
     case core::BodyKind::File:
         result.filePath = filePath_->text().toUtf8().toStdString();
+        std::ranges::replace(result.filePath, '\\', '/'); // stored paths always use '/'
         result.contentType = fileContentType_->currentText().trimmed().toStdString();
         break;
     }
@@ -280,9 +289,14 @@ void BodyTab::browseBodyFile() {
 
 void BodyTab::browseMultipartFile(int row) {
     const QString dir = collectionDir_ ? collectionDir_() : QString();
-    const QString path = QFileDialog::getOpenFileName(this, "Choose file part", dir);
-    if (!path.isEmpty()) {
-        chooseMultipartFile(row, path);
+    finishMultipartBrowse(row, QFileDialog::getOpenFileName(this, "Choose file part", dir));
+}
+
+void BodyTab::finishMultipartBrowse(int row, const QString& absolutePath) {
+    if (!absolutePath.isEmpty()) {
+        chooseMultipartFile(row, absolutePath);
+    } else if (QPushButton* button = multipartTable_->fileButton(row); button != nullptr) {
+        button->setChecked(false); // cancelled: the row stays a text part
     }
 }
 

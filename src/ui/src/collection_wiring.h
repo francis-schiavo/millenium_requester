@@ -87,6 +87,8 @@ class CollectionWiring : public QObject {
     void onChangedOnDisk(CollectionSession* session, const core::ItemPath& path);
     void onStructureChanged(CollectionSession* session);
     void onSaved(CollectionSession* session);
+    /// Tells `only` (every editor of `session` when null) what it inherits now.
+    void refreshInherited(CollectionSession* session, RequestEditor* only = nullptr);
 
     RequestTabs* tabs_;
     CollectionTree* tree_;

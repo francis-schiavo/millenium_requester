@@ -16,9 +16,16 @@ std::string base64Encode(std::string_view bytes);
 /// sets one). A path that names no request still uses the folders along it.
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath);
 
+/// Like `effectiveAuth`, but `own` stands in for the stored request's auth (unsaved edits, or a
+/// request that is not in `c` any more); the folders above `requestPath` are still read from `c`.
+Auth effectiveAuth(const Collection& c, const ItemPath& requestPath, const Auth& own);
+
 /// The options that apply to the request at `requestPath`: field by field, the request's value,
 /// else the nearest folder's default, else the collection's. A field set nowhere stays unset.
 Options effectiveOptions(const Collection& c, const ItemPath& requestPath);
+
+/// Like `effectiveOptions`, but `own` stands in for the stored request's options.
+Options effectiveOptions(const Collection& c, const ItemPath& requestPath, const Options& own);
 
 /// Adds the credentials of `auth` to `resolved`. Call it after the variables of both the request
 /// and `auth` were resolved (`resolveRequest`, `resolveAuth`), so `{{var}}` in a token works:

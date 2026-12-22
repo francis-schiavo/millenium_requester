@@ -90,6 +90,29 @@ void CollectionSession::updateRequest(const core::ItemPath& path, const core::Re
     }
 }
 
+bool CollectionSession::updateFolderSettings(const core::ItemPath& path, const core::Auth& auth,
+                                             const core::Options& defaults) {
+    if (path.empty() || core::findFolder(model_, path) == nullptr) {
+        return false;
+    }
+    syncWithDisk();
+    core::Folder* folder = core::findFolder(model_, path);
+    if (folder == nullptr) {
+        return false;
+    }
+    folder->auth = auth;
+    folder->defaults = defaults;
+    return afterStructuralChange();
+}
+
+bool CollectionSession::updateCollectionSettings(const core::Auth& auth,
+                                                 const core::Options& defaults) {
+    syncWithDisk();
+    model_.auth = auth;
+    model_.defaults = defaults;
+    return afterStructuralChange();
+}
+
 fs::path CollectionSession::dirOf(const core::ItemPath& folder) const {
     fs::path dir = root_;
     for (const auto& slug : folder) {

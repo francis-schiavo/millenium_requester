@@ -205,3 +205,25 @@ TEST(Inherit, EffectiveOptionsMergeFieldByField) {
     findRequest(c, kGet)->request.options.timeoutMs.reset();
     EXPECT_EQ(effectiveOptions(c, kGet).timeoutMs, 2000);
 }
+
+TEST(Inherit, OwnSettingsStandInForTheStoredRequest) {
+    auto c = tree();
+    c.auth = bearer("collection");
+    c.defaults.timeoutMs = 5000;
+    c.defaults.verifyTls = true;
+    findFolder(c, {"api"})->defaults.verifyTls = false;
+    // Unsaved edits of the open editor win over what is stored.
+    Auth own = bearer("own");
+    EXPECT_EQ(effectiveAuth(c, kGet, own).token, "own");
+    Auth inherit;
+    EXPECT_EQ(effectiveAuth(c, kGet, inherit).token, "collection");
+    Options mine;
+    mine.timeoutMs = 7;
+    const Options merged = effectiveOptions(c, kGet, mine);
+    EXPECT_EQ(merged.timeoutMs, 7);
+    EXPECT_EQ(merged.verifyTls, false);
+    // A request that is gone from the collection still gets its folders and its own settings.
+    const ItemPath gone{"api", "v1", "missing"};
+    EXPECT_EQ(effectiveAuth(c, gone, inherit).token, "collection");
+    EXPECT_EQ(effectiveOptions(c, gone, mine).timeoutMs, 7);
+}

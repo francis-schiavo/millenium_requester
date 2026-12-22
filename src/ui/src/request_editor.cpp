@@ -1,10 +1,12 @@
 #include "mr/ui/request_editor.h"
 
+#include "auth_editor.h"
 #include "body_tab.h"
 #include "field_table.h"
 #include "mr/core/json_format.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/request_controller.h"
+#include "options_editor.h"
 #include "params_tab.h"
 
 #include <QButtonGroup>
@@ -134,7 +136,15 @@ QWidget* RequestEditor::buildRequestPane() {
         new BodyTab([this] { return sendContext_ ? sendContext_().collectionDir : QString(); });
     bodyTab_->setObjectName("bodyTab");
     tabs->addTab(bodyTab_, "Body");
+    authEditor_ = new AuthEditor;
+    authEditor_->setObjectName("authTab");
+    tabs->addTab(authEditor_, "Auth");
+    optionsEditor_ = new OptionsEditor(
+        [this] { return sendContext_ ? sendContext_().collectionDir : QString(); });
+    optionsEditor_->setObjectName("optionsTab");
+    tabs->addTab(optionsEditor_, "Options");
     requestTabs_ = tabs;
+    headersTable_->setWarnNamelessRows(true);
 
     connect(paramsTable_, &FieldTable::changed, this, &RequestEditor::onParamsEdited);
     connect(headersTable_, &FieldTable::changed, this, [this] {
@@ -142,6 +152,10 @@ QWidget* RequestEditor::buildRequestPane() {
         markEdited();
     });
     connect(bodyTab_, &BodyTab::changed, this, [this] { markEdited(); });
+    connect(authEditor_, &AuthEditor::changed, this, [this] { markEdited(); });
+    connect(optionsEditor_, &OptionsEditor::changed, this, [this] { markEdited(); });
+    connect(headersTable_, &FieldTable::nameHint, this, &RequestEditor::emitStatus);
+    connect(bodyTab_, &BodyTab::hint, this, &RequestEditor::emitStatus);
 
     layout->addWidget(tabs, 1);
     return pane;
@@ -253,6 +267,8 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     fillHeaders(request.headers);
     showParams(*paramsTable_, core::splitQuery(request.url));
     bodyTab_->setBody(request.body);
+    authEditor_->setAuth(request.auth);
+    optionsEditor_->setOptions(request.options);
     statusLabel_->clear();
     responseEditor_->setLanguage("");
     responseEditor_->setContent({});
@@ -263,6 +279,11 @@ void RequestEditor::setItem(const core::RequestItem& item) {
 void RequestEditor::setIdentity(const std::string& slug, const std::string& name) {
     item_.slug = slug;
     item_.name = name;
+}
+
+void RequestEditor::setInheritedSettings(const InheritedSettings& inherited) {
+    authEditor_->setInherited(inherited);
+    optionsEditor_->setInherited(inherited);
 }
 
 void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {
@@ -276,8 +297,7 @@ core::RequestItem RequestEditor::item() const {
 }
 
 core::Request RequestEditor::currentRequest() const {
-    // Start from the stored request: auth and options have no widgets here yet and must survive.
-    core::Request request = item_.request;
+    core::Request request;
     request.headers.clear();
     request.method = methodCombo_->currentText().trimmed().toStdString();
     request.url = urlEdit_->text().trimmed().toStdString();
@@ -289,6 +309,8 @@ core::Request RequestEditor::currentRequest() const {
         }
     }
     request.body = bodyTab_->body();
+    request.auth = authEditor_->auth();
+    request.options = optionsEditor_->options();
     return request;
 }
 

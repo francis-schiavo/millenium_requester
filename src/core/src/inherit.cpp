@@ -82,9 +82,13 @@ std::string base64Encode(std::string_view bytes) {
 }
 
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath) {
-    if (const RequestItem* item = findRequest(c, requestPath);
-        item != nullptr && item->request.auth.kind != AuthKind::Inherit) {
-        return item->request.auth;
+    const RequestItem* item = findRequest(c, requestPath);
+    return effectiveAuth(c, requestPath, item != nullptr ? item->request.auth : Auth{});
+}
+
+Auth effectiveAuth(const Collection& c, const ItemPath& requestPath, const Auth& own) {
+    if (own.kind != AuthKind::Inherit) {
+        return own;
     }
     for (const Folder* folder : foldersAbove(c, requestPath)) {
         if (folder->auth.kind != AuthKind::Inherit) {
@@ -95,10 +99,12 @@ Auth effectiveAuth(const Collection& c, const ItemPath& requestPath) {
 }
 
 Options effectiveOptions(const Collection& c, const ItemPath& requestPath) {
-    Options merged;
-    if (const RequestItem* item = findRequest(c, requestPath); item != nullptr) {
-        merged = item->request.options;
-    }
+    const RequestItem* item = findRequest(c, requestPath);
+    return effectiveOptions(c, requestPath, item != nullptr ? item->request.options : Options{});
+}
+
+Options effectiveOptions(const Collection& c, const ItemPath& requestPath, const Options& own) {
+    Options merged = own;
     for (const Folder* folder : foldersAbove(c, requestPath)) {
         fillUnset(merged, folder->defaults);
     }

@@ -1,5 +1,7 @@
 #include "field_table.h"
 
+#include <QBrush>
+#include <QColor>
 #include <QHeaderView>
 #include <QPushButton>
 
@@ -59,6 +61,7 @@ void FieldTable::appendRow(const Row& row) {
         setCellWidget(index, textColumns_, button);
         connect(button, &QPushButton::toggled, this, [this] {
             if (!populating_) {
+                markNamelessRows();
                 emit changed();
             }
         });
@@ -85,6 +88,7 @@ void FieldTable::setRows(const std::vector<Row>& rows) {
     }
     appendRow({});
     populating_ = false;
+    markNamelessRows();
 }
 
 std::vector<FieldTable::Row> FieldTable::rows() const {
@@ -122,7 +126,38 @@ void FieldTable::onItemChanged() {
         return;
     }
     ensureTrailingRow();
+    markNamelessRows();
     emit changed();
+}
+
+QString FieldTable::namelessHint() { return "Rows without a name are not saved"; }
+
+void FieldTable::setWarnNamelessRows(bool on) {
+    warnNameless_ = on;
+    markNamelessRows();
+}
+
+void FieldTable::markNamelessRows() {
+    if (!warnNameless_) {
+        return;
+    }
+    const bool wasPopulating = populating_;
+    populating_ = true; // painting a cell is not an edit
+    bool any = false;
+    for (int r = 0; r < rowCount(); ++r) {
+        QTableWidgetItem* name = item(r, 0);
+        if (name == nullptr) {
+            continue;
+        }
+        const bool nameless = !isEmptyRow(r) && name->text().trimmed().isEmpty();
+        any = any || nameless;
+        name->setBackground(nameless ? QBrush(QColor(255, 160, 160)) : QBrush());
+        name->setToolTip(nameless ? namelessHint() : QString());
+    }
+    populating_ = wasPopulating;
+    if (any && !populating_) {
+        emit nameHint(namelessHint());
+    }
 }
 
 } // namespace mr::ui
