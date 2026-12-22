@@ -126,3 +126,61 @@ TEST(Format, RefusesNewerCollectionVersion) {
     const auto old = storage::parseCollectionYaml("name: x\n");
     ASSERT_TRUE(old.value) << old.error;
 }
+
+TEST(Format, JsonBodyIsWrittenAsLiteralBlock) {
+    auto item = sample();
+    item.request.body = {BodyKind::Json, "{\n  \"id\": 1\n}", "application/json"};
+    const auto yaml = storage::writeRequestYaml(item);
+    EXPECT_NE(yaml.find("  text: |-\n"), std::string::npos) << yaml;
+    EXPECT_NE(yaml.find("\n      \"id\": 1\n"), std::string::npos) << yaml;
+    const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(parsed.value->request.body.text, item.request.body.text);
+}
+
+TEST(Format, KeywordLikeValuesRoundTrip) {
+    for (std::string v : {"true",
+                          "null",
+                          "123",
+                          "- x",
+                          "a: b",
+                          "#x",
+                          " lead",
+                          "trail ",
+                          "",
+                          "~",
+                          "1.5",
+                          "0x1F",
+                          "yes",
+                          "x #y",
+                          "ends:",
+                          "\"q\"",
+                          "{{baseUrl}}/p",
+                          "a\tb",
+                          "\xEF\xBB\xBF"
+                          "bom",
+                          "x\ny\n\n\n",
+                          "\n\nlead",
+                          "a\n  \n",
+                          "  a\n b",
+                          "\n",
+                          "tab\n\tx"}) {
+        auto item = sample();
+        item.name = v;
+        item.request.url = v;
+        item.request.headers[0].name = v;
+        item.request.headers[0].value = v;
+        item.request.body = {BodyKind::Raw, v, v};
+        const auto yaml = storage::writeRequestYaml(item);
+        const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+        ASSERT_TRUE(parsed.value) << parsed.error << "\n" << yaml;
+        EXPECT_EQ(*parsed.value, item) << "value: [" << v << "]\n" << yaml;
+    }
+    core::Folder f;
+    f.name = "true";
+    f.order = {"123", "a b", "x: y"};
+    const auto pf = storage::parseFolderYaml(storage::writeFolderYaml(f), "");
+    ASSERT_TRUE(pf.value) << pf.error;
+    EXPECT_EQ(pf.value->name, f.name);
+    EXPECT_EQ(pf.value->order, f.order);
+}

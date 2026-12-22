@@ -57,10 +57,14 @@ order:
 | `headers` | List of `{name, value, enabled}`. `enabled` is written always and defaults to `true` when absent. Omitted when there are no headers. | none |
 | `body` | `{kind, contentType, text}`. `kind` is `none`, `json` or `raw` (anything else is an error). `contentType` and `text` are omitted when empty. The whole key is omitted for an empty `none` body. | no body |
 
-Keys are written in the order shown. Unknown keys are ignored when reading. Multi-line text is
-written as a literal block (`|`) when that reproduces it exactly (in practice: text ending in a
-single newline), otherwise as a double-quoted string with escapes, so text always round-trips byte
-for byte. You may write a body as a literal block by hand; the app reads either form.
+Keys are written in the order shown. Unknown keys are ignored when reading. Text containing a
+newline is written as a literal block scalar: `|` when it ends in exactly one newline, `|-` when it
+ends in none, `|+` for two or more, with an indentation indicator (`|2-`) when the first line starts
+with a space. Text that a block cannot hold exactly (carriage returns, other control characters, a
+byte-order mark) is written double-quoted with escapes. Single-line text is plain unless that would
+change its meaning (empty, `true`, `null`, numbers, leading `-`, `{`, `#`, `: `, edge spaces, ...),
+in which case it is double-quoted. Either way text round-trips byte for byte, and you may use any
+valid YAML form when editing by hand.
 
 ```yaml
 name: Create pet
@@ -76,7 +80,10 @@ headers:
 body:
   kind: json
   contentType: application/json
-  text: "{\n  \"name\": \"Rex\"\n}"
+  text: |-
+    {
+      "name": "Rex"
+    }
 ```
 
 A file with a syntax error or a field of the wrong type (for example `headers: 5`) is reported as
