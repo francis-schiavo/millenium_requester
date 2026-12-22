@@ -135,6 +135,12 @@ TEST_F(EnvironmentStore, OrphanLocalValuesAreKept) {
     ASSERT_EQ(loaded.collection->environments.size(), 1U);
     EXPECT_EQ(loaded.local.environments.at("dev").at("old"), "1");
     EXPECT_EQ(loaded.local.environments.at("gone").at("k"), "v");
+    // The orphan resolves as a local-only variable (Plan 5).
+    const std::string devSlug = "dev";
+    const core::Globals noGlobals;
+    EXPECT_EQ(
+        core::buildScopes(*loaded.collection, &devSlug, loaded.local, noGlobals).lookup("old"),
+        "1");
     loaded.local.environments["dev"]["a"] = "changed";
     ASSERT_TRUE(storage::saveLocal(dir, loaded.local).ok);
     const auto again = load();

@@ -2,6 +2,8 @@
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
 #include <ranges>
+#include <set>
+#include <string_view>
 #include <utility>
 
 namespace mr::core {
@@ -47,25 +49,118 @@ std::optional<std::string> valueOf(const Variable& v, const ScopeView& view) {
     return v.value;
 }
 
+/// One resolvable name of a scope.
+struct ScopeEntry {
+    std::string name;
+    std::string value;
+    bool secret;
+    /// A current value for a name the scope does not declare.
+    bool localOnly;
+};
+
+/// The single place that decides what a scope provides: declared variables first (first
+/// declaration of a name wins), then current values nobody declares (local-only).
+std::vector<ScopeEntry> entriesOf(const ScopeView& view) {
+    std::vector<ScopeEntry> entries;
+    std::set<std::string, std::less<>> declared;
+    for (const auto& variable : *view.variables) {
+        declared.insert(variable.name);
+        if (auto value = valueOf(variable, view)) {
+            const bool seen = std::ranges::any_of(
+                entries, [&](const ScopeEntry& e) { return e.name == variable.name; });
+            if (!seen) {
+                entries.push_back({variable.name, std::move(*value), variable.secret, false});
+            }
+        }
+    }
+    for (const auto& [name, value] : *view.current) {
+        if (!declared.contains(name)) {
+            entries.push_back({name, value, false, true});
+        }
+    }
+    return entries;
+}
+
+VariableMap mapOf(const ScopeView& view) {
+    VariableMap map;
+    for (auto& entry : entriesOf(view)) {
+        map.emplace(entry.name, std::move(entry.value));
+    }
+    return map;
+}
+
 } // namespace
+
+ScopeValues scopeValues(const Collection& c, const std::string* activeEnvSlug,
+                        const LocalState& local, const Globals& globals) {
+    ScopeValues values;
+    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
+        if (view.label == "Collection") {
+            values.collection = mapOf(view);
+        } else if (view.label == "Globals") {
+            values.globals = mapOf(view);
+        } else {
+            values.environment = mapOf(view);
+        }
+    }
+    return values;
+}
+
+VariableScopes toScopes(const ScopeValues& values) {
+    // VariableScopes: the scope pushed last wins, so push lowest precedence first.
+    VariableScopes scopes;
+    scopes.push(values.globals);
+    scopes.push(values.collection);
+    if (values.environment) {
+        scopes.push(*values.environment);
+    }
+    scopes.push(values.local);
+    return scopes;
+}
 
 VariableScopes buildScopes(const Collection& c, const std::string* activeEnvSlug,
                            const LocalState& local, const Globals& globals,
                            VariableMap scriptLocal) {
-    // VariableScopes: the scope pushed last wins, so push lowest precedence first.
-    const auto views = scopeViews(c, activeEnvSlug, local, globals);
-    VariableScopes scopes;
-    for (const auto& view : std::views::reverse(views)) {
-        VariableMap map;
-        for (const auto& variable : *view.variables) {
-            if (auto value = valueOf(variable, view)) {
-                map.emplace(variable.name, std::move(*value));
-            }
+    auto values = scopeValues(c, activeEnvSlug, local, globals);
+    values.local = std::move(scriptLocal);
+    return toScopes(values);
+}
+
+void applyEdit(ScopeValues& values, const VariableEdit& edit, const Collection& c,
+               const std::string* activeEnvSlug, const LocalState& /*local*/,
+               const Globals& globals) {
+    VariableMap* map = nullptr;
+    const std::vector<Variable>* declared = nullptr;
+    switch (edit.scope) {
+    case EditScope::Environment: {
+        if (!values.environment || activeEnvSlug == nullptr) {
+            return;
         }
-        scopes.push(std::move(map));
+        map = &*values.environment;
+        const auto env = std::ranges::find(c.environments, *activeEnvSlug, &Environment::slug);
+        declared = env != c.environments.end() ? &env->variables : nullptr;
+        break;
     }
-    scopes.push(std::move(scriptLocal));
-    return scopes;
+    case EditScope::Collection:
+        map = &values.collection;
+        declared = &c.variables;
+        break;
+    case EditScope::Globals:
+        map = &values.globals;
+        declared = &globals.variables;
+        break;
+    }
+    if (edit.value) {
+        (*map)[edit.name] = *edit.value;
+        return;
+    }
+    map->erase(edit.name);
+    if (declared != nullptr) {
+        const auto v = std::ranges::find(*declared, edit.name, &Variable::name);
+        if (v != declared->end() && !v->secret) {
+            (*map)[edit.name] = v->value;
+        }
+    }
 }
 
 std::vector<std::string> missingSecrets(const Collection& c, const std::string* activeEnvSlug,
@@ -90,13 +185,12 @@ std::optional<VariableSource> describeVariable(std::string_view name, const Coll
                                                const std::string* activeEnvSlug,
                                                const LocalState& local, const Globals& globals) {
     for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
-        for (const auto& variable : *view.variables) {
-            if (variable.name != name) {
-                continue;
-            }
-            if (auto value = valueOf(variable, view)) {
-                return VariableSource{
-                    .value = std::move(*value), .scope = view.label, .secret = variable.secret};
+        for (auto& entry : entriesOf(view)) {
+            if (entry.name == name) {
+                return VariableSource{.value = std::move(entry.value),
+                                      .scope =
+                                          view.label + (entry.localOnly ? " (local only)" : ""),
+                                      .secret = entry.secret};
             }
         }
     }

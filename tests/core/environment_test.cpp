@@ -63,11 +63,11 @@ TEST(Environment, EmptyCurrentValueWins) {
     EXPECT_EQ(source->value, "");
 }
 
-TEST(Environment, OrphanLocalValuesAreUnused) {
+TEST(Environment, OrphanLocalValuesResolve) {
     const auto c = sample();
     LocalState local;
     local.collection["ghost"] = "boo";
-    EXPECT_FALSE(buildScopes(c, nullptr, local, {}).lookup("ghost"));
+    EXPECT_EQ(buildScopes(c, nullptr, local, {}).lookup("ghost"), "boo");
 }
 
 TEST(Environment, SecretWithoutCurrentIsAbsent) {
@@ -190,4 +190,95 @@ TEST(Environment, DescribeVariableMarksSecret) {
     ASSERT_TRUE(source);
     EXPECT_TRUE(source->secret);
     EXPECT_EQ(source->value, "shh");
+}
+
+namespace {
+
+Collection fullSample() {
+    Collection c;
+    c.name = "c";
+    c.variables = {{"a", "ca", false}, {"s", "", true}, {"e", "ce", false}};
+    c.environments = {{"dev", "Dev", {{"a", "ea", false}, {"tok", "", true}, {"b", "eb", false}}}};
+    return c;
+}
+
+} // namespace
+
+TEST(Environment, ScopeValuesMatchBuildScopes) {
+    const auto c = fullSample();
+    const std::string dev = "dev";
+    LocalState local;
+    local.collection = {{"e", ""}, {"s", "sec"}};
+    local.environments["dev"] = {{"b", ""}, {"extra", "x"}};
+    Globals g;
+    g.variables = {{"a", "ga", false}, {"gs", "", true}, {"g", "gv", false}};
+    g.current = {{"g", "gcur"}};
+    for (const std::string* env : {&dev, static_cast<const std::string*>(nullptr)}) {
+        const auto scopes = buildScopes(c, env, local, g, {{"a", "loc"}});
+        auto values = scopeValues(c, env, local, g);
+        EXPECT_EQ(values.environment.has_value(), env != nullptr);
+        values.local = {{"a", "loc"}};
+        const auto viaValues = toScopes(values);
+        for (const char* name : {"a", "s", "e", "tok", "b", "extra", "gs", "g", "nope"}) {
+            EXPECT_EQ(scopes.lookup(name), viaValues.lookup(name)) << name;
+        }
+    }
+    const auto values = scopeValues(c, &dev, local, g);
+    EXPECT_EQ(values.collection.at("e"), "");
+    EXPECT_EQ(values.collection.at("s"), "sec");
+    EXPECT_FALSE(values.environment->contains("tok"));
+    EXPECT_EQ(values.environment->at("b"), "");
+    EXPECT_EQ(values.globals.at("g"), "gcur");
+    EXPECT_FALSE(values.globals.contains("gs"));
+}
+
+TEST(Environment, LocalOnlyValuesResolve) {
+    auto c = sample();
+    const std::string dev = "dev";
+    LocalState local;
+    local.collection = {{"onlyc", "1"}};
+    local.environments["dev"] = {{"onlye", "2"}};
+    Globals g;
+    g.current = {{"onlyg", "3"}};
+    const auto scopes = buildScopes(c, &dev, local, g);
+    EXPECT_EQ(scopes.lookup("onlyc"), "1");
+    EXPECT_EQ(scopes.lookup("onlye"), "2");
+    EXPECT_EQ(scopes.lookup("onlyg"), "3");
+    EXPECT_EQ(describeVariable("onlyc", c, &dev, local, g)->scope, "Collection (local only)");
+    EXPECT_EQ(describeVariable("onlye", c, &dev, local, g)->scope, "Environment: Dev (local only)");
+    EXPECT_EQ(describeVariable("onlyg", c, &dev, local, g)->scope, "Globals (local only)");
+    EXPECT_EQ(describeVariable("onlyg", c, &dev, local, g)->value, "3");
+    EXPECT_TRUE(missingSecrets(c, &dev, local, g, {"onlyc"}).empty());
+    // A declared name is not local-only.
+    local.collection["x"] = "cur";
+    EXPECT_EQ(describeVariable("x", c, nullptr, local, g)->scope, "Collection");
+}
+
+TEST(Environment, ApplyEditSetAndUnset) {
+    auto c = fullSample();
+    const std::string dev = "dev";
+    LocalState local;
+    Globals g;
+    g.variables = {{"a", "ga", false}};
+    auto values = scopeValues(c, &dev, local, g);
+    applyEdit(values, {EditScope::Environment, "b", "new"}, c, &dev, local, g);
+    EXPECT_EQ(toScopes(values).lookup("b"), "new");
+    applyEdit(values, {EditScope::Environment, "b", std::nullopt}, c, &dev, local, g);
+    EXPECT_EQ(toScopes(values).lookup("b"), "eb");
+    applyEdit(values, {EditScope::Environment, "tok", "t"}, c, &dev, local, g);
+    EXPECT_EQ(toScopes(values).lookup("tok"), "t");
+    applyEdit(values, {EditScope::Environment, "tok", std::nullopt}, c, &dev, local, g);
+    EXPECT_FALSE(toScopes(values).lookup("tok"));
+    applyEdit(values, {EditScope::Collection, "undeclared", "u"}, c, &dev, local, g);
+    EXPECT_EQ(toScopes(values).lookup("undeclared"), "u");
+    applyEdit(values, {EditScope::Collection, "undeclared", std::nullopt}, c, &dev, local, g);
+    EXPECT_FALSE(toScopes(values).lookup("undeclared"));
+    applyEdit(values, {EditScope::Globals, "a", ""}, c, &dev, local, g);
+    EXPECT_EQ(values.globals.at("a"), "");
+    applyEdit(values, {EditScope::Globals, "a", std::nullopt}, c, &dev, local, g);
+    EXPECT_EQ(values.globals.at("a"), "ga");
+    // No active environment: environment edits are ignored.
+    auto none = scopeValues(c, nullptr, local, g);
+    applyEdit(none, {EditScope::Environment, "b", "z"}, c, nullptr, local, g);
+    EXPECT_FALSE(none.environment);
 }
