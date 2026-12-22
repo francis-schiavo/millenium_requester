@@ -8,6 +8,7 @@
 #include "mr/ui/cookie_jars.h"
 #include "mr/ui/history_dock.h"
 #include "mr/ui/history_store.h"
+#include "mr/ui/preferences_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
@@ -83,7 +84,9 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
         }
     });
     copyCurlAction_ = new QAction("Copy as &curl", this);
+    copyCurlAction_->setObjectName("copyCurlAction");
     copyCurlAction_->setShortcut(QKeySequence("Ctrl+Shift+C"));
+    copyCurlAction_->setToolTip("Scripts do not run for Copy as curl");
     connect(copyCurlAction_, &QAction::triggered, this, [this] {
         if (RequestEditor* editor = tabs_->currentEditor()) {
             editor->copyAsCurl();
@@ -128,6 +131,12 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     wiring_->setHistoryStore(history_);
     wiring_->setSettings(settings_);
     wiring_->setGlobals(&globals_);
+    wiring_->setGlobalsEditor(
+        [this](const std::vector<core::VariableEdit>& edits) { return applyGlobalEdits(edits); });
+    connect(tree_, &CollectionTree::runRequested, this,
+            [this](CollectionSession* session, const core::ItemPath& folder) {
+                wiring_->runFolder(session, folder);
+            });
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
     connect(wiring_.get(), &CollectionWiring::statusMessage, statusMessage_, &QLabel::setText);
@@ -159,6 +168,11 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
+    // of this window: those handlers use the wiring.
+    tree_->disconnect(this);
+    tabs_->disconnect(this);
+    wiring_->disconnect(this);
     // Sessions go first (each saves what is pending), while the tabs and the tree still exist.
     wiring_.reset();
     // Save the jars while the status bar still exists; nothing may report into a dead label.
@@ -242,6 +256,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
+    wiring_->closeRunners(); // before the flushes: a run writes local values and cookies
     saveState();
     cookieJars_->flush();
     history_->flush();
@@ -424,6 +439,7 @@ void MainWindow::buildMenus() {
     menuBar()->addMenu("&Edit");
     viewMenu_ = menuBar()->addMenu("&View");
     QMenu* request = menuBar()->addMenu("&Request");
+    request->setToolTipsVisible(true); // "Scripts do not run for Copy as curl"
     request->addAction(sendAction_);
     request->addAction(copyCurlAction_);
     tree_->addCollectionActions(menuBar()->addMenu("&Collection"));
@@ -442,6 +458,14 @@ void MainWindow::buildMenus() {
     cookiesAction_ = tools->addAction("&Cookies…");
     cookiesAction_->setObjectName("cookiesAction");
     connect(cookiesAction_, &QAction::triggered, this, [this] { openCookiesDialog(); });
+    tools->addSeparator();
+    preferencesAction_ = tools->addAction("&Preferences…");
+    preferencesAction_->setObjectName("preferencesAction");
+    connect(preferencesAction_, &QAction::triggered, this, [this] {
+        auto* dialog = new PreferencesDialog(settings_, this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->open();
+    });
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");
     connect(about, &QAction::triggered, this, [this] {

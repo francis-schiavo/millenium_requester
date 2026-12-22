@@ -105,6 +105,14 @@ class CollectionSession : public QObject {
                               const core::Options& defaults);
     /// The same for the collection itself (`collection.yaml`).
     bool updateCollectionSettings(const core::Auth& auth, const core::Options& defaults);
+    /// Sets the pre-request and test script of the folder at `path` (`_folder.pre.js`,
+    /// `_folder.test.js`), or of the collection when `path` is empty (`_collection.*.js`), with
+    /// the same take-in, save-at-once and roll-back behaviour as `updateFolderSettings`. A
+    /// nullopt script keeps what is on disk now (so an untouched editor never overwrites a
+    /// script changed outside). False if there is no such folder or the save failed (after
+    /// `problem`).
+    bool updateFolderScripts(const core::ItemPath& path, const std::optional<std::string>& pre,
+                             const std::optional<std::string>& test);
 
     /// Structural changes first take in changes made on disk, then apply and save at once.
     /// Adds an empty GET request named `name` to `folder` and saves; nullopt if no such folder.
@@ -154,6 +162,14 @@ class CollectionSession : public QObject {
     /// environment, an empty name or a failed save.
     bool setCurrentValue(const std::optional<std::string>& envSlug, const std::string& name,
                          std::optional<std::string> value);
+    /// Applies the `Environment` and `Collection` edits of a script run (in order; `Globals` ones
+    /// are not the session's and are skipped) to the current values, with one write of the local
+    /// files. Environment edits go to `envSlug`, the environment active when Send was pressed;
+    /// they are dropped when it is null or no longer exists. True when nothing needed writing or
+    /// the write succeeded; false after `problem` when it failed (the values are then those on
+    /// disk) or the collection folder is gone.
+    bool applyVariableEdits(const std::optional<std::string>& envSlug,
+                            const std::vector<core::VariableEdit>& edits);
     /// Adds an empty environment named `name` under a new unique slug and returns the slug.
     std::optional<std::string> addEnvironment(const std::string& name);
     /// Gives the environment `slug` the display name `name`. If its slug would change, its file
@@ -238,6 +254,9 @@ class CollectionSession : public QObject {
     /// only then emits `environmentsChanged`.
     bool commitEnvironments(const EnvSnapshot& before, const std::function<void()>& undoDisk = {});
     bool environmentsWritable();
+    /// Writes the local files after `local_` changed from `before`; on failure takes the values
+    /// from disk and emits `problem`. Emits `environmentsChanged` either way.
+    bool saveLocalChange(const core::LocalState& before);
     void sortEnvironments();
     /// Takes in the local values and the environments from a reload; emits what changed.
     void takeInEnvironments(const EnvSnapshot& before, const core::LocalState& disk);

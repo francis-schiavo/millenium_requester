@@ -7,16 +7,21 @@
 
 #include <QDialog>
 #include <QPointer>
+#include <QString>
 
 namespace mr::ui {
 
 class AuthEditor;
+class CodeEditor;
 class CollectionSession;
 class OptionsEditor;
 
-/// Edits the auth and the option defaults of the folder at `path`, or of the collection when
-/// `path` is empty (the collection has no Inherit choice). The name is shown read-only: renaming
-/// stays in the tree. OK saves through the session at once.
+/// Edits the auth, the option defaults and the pre-request and test scripts (tabs `Pre-request
+/// Script` and `Tests`, editors `propertiesPreScript` and `propertiesTestScript`) of the folder at
+/// `path`, or of the collection when `path` is empty (the collection has no Inherit choice). The
+/// name is shown read-only: renaming stays in the tree. OK saves through the session at once.
+/// Changes made on disk while the dialog is open are taken in first; a script the user did not
+/// touch is not written, so it never undoes such a change.
 class PropertiesDialog : public QDialog {
     Q_OBJECT
   public:
@@ -26,8 +31,8 @@ class PropertiesDialog : public QDialog {
     /// Destroys the dialog.
     ~PropertiesDialog() override;
 
-    /// Saves the edited auth and options through the session. False when the folder vanished or
-    /// the save failed (the session reports why through its `problem` signal).
+    /// Saves the edited auth, options and scripts through the session. False when the folder
+    /// vanished or the save failed (the session reports why through its `problem` signal).
     bool apply();
 
     /// Applies, then closes the dialog when that worked.
@@ -42,6 +47,10 @@ class PropertiesDialog : public QDialog {
     bool authTouched_ = false;
     AuthEditor* auth_;
     OptionsEditor* options_;
+    CodeEditor* preScript_;
+    CodeEditor* testScript_;
+    QString shownPre_;
+    QString shownTest_;
 };
 
 } // namespace mr::ui

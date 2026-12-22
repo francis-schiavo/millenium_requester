@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class QComboBox;
 class QLabel;
@@ -24,6 +25,7 @@ namespace mr::ui {
 
 class AuthEditor;
 class BodyTab;
+class CodeEditor;
 class FieldTable;
 struct InheritedSettings;
 class OptionsEditor;
@@ -48,8 +50,9 @@ class RequestEditor : public QWidget {
     /// response. Does not emit `edited`.
     void setIdentity(const std::string& slug, const std::string& name);
 
-    /// The stored item with its request fields read back from the widgets; name, slug and scripts
-    /// are carried through unchanged. Normalisations: method and URL are
+    /// The stored item with its request fields read back from the widgets; name and slug
+    /// are carried through unchanged; the scripts are those of the Pre-request Script and Tests
+    /// tabs. Normalisations: method and URL are
     /// trimmed, header names are trimmed and headers with an empty name are dropped; form and
     /// multipart rows without a name are dropped. Disabled params live only in the open editor.
     [[nodiscard]] core::RequestItem item() const;
@@ -77,7 +80,8 @@ class RequestEditor : public QWidget {
     void sendOrCancel();
 
     /// Puts the request as a `curl` command on the clipboard. It is prepared exactly as Send does
-    /// it (inherited auth and options, variables, file paths); variables that cannot be resolved
+    /// it (inherited auth and options, variables, file paths) except that scripts never run;
+    /// variables that cannot be resolved
     /// stay as `{{name}}` and are named in the status message. The command uses the same defaults
     /// as Send (redirects followed, TLS verified). The client key's passphrase is not exported:
     /// curl would ask for it (`--pass`) and it is a secret.
@@ -95,6 +99,17 @@ class RequestEditor : public QWidget {
 
     /// True while a request is in flight.
     [[nodiscard]] bool isBusy() const;
+
+    /// The console lines of the scripts of the last send (empty until one ends, and cleared when
+    /// the next starts).
+    [[nodiscard]] const std::vector<scripting::ConsoleLine>& consoleLines() const {
+        return consoleLines_;
+    }
+
+    /// The `test()` results of the last send (same lifetime as `consoleLines`).
+    [[nodiscard]] const std::vector<scripting::TestResult>& testResults() const {
+        return testResults_;
+    }
 
   signals:
     /// The user changed the method, URL, params, headers or anything in the body.
@@ -129,8 +144,13 @@ class RequestEditor : public QWidget {
     /// Where the history entry of the request in flight goes, and what it was sent as.
     std::function<void(core::HistoryEntry)> recordHistory_;
     core::HistoryEntry pending_;
+    std::vector<scripting::ConsoleLine> consoleLines_;
+    std::vector<scripting::TestResult> testResults_;
     /// True from `started` until the request ends: only requests that were really sent count.
     bool sentForHistory_ = false;
+    /// Why the variables a script set could not be saved (from the last send); shown instead of
+    /// "Ready".
+    QString variablesProblem_;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
     UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;
@@ -142,6 +162,17 @@ class RequestEditor : public QWidget {
     BodyTab* bodyTab_ = nullptr;
     AuthEditor* authEditor_ = nullptr;
     OptionsEditor* optionsEditor_ = nullptr;
+    void onScriptTextChanged(const CodeEditor* editor);
+    /// The text the script editors showed right after `setItem` (CRLF and anything that does not
+    /// round-trip through QString is normalised there): while it is unchanged the stored script
+    /// bytes are kept.
+    QString loadedPre_;
+    QString loadedTest_;
+    /// The last text seen by `textChanged` (re-highlighting fires it too, format-only).
+    QString lastPre_;
+    QString lastTest_;
+    CodeEditor* preScriptEditor_ = nullptr;
+    CodeEditor* testScriptEditor_ = nullptr;
     ResponseView* responseView_ = nullptr;
 };
 

@@ -11,7 +11,10 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 class QSettings;
@@ -25,6 +28,21 @@ class HistoryStore;
 
 class RequestEditor;
 class RequestTabs;
+class RunnerWindow;
+struct SendContext;
+
+namespace detail {
+/// Fills the scope values (effective and stored only), `hasEnvironment` and `secretNames` of
+/// `context` from the model, its local values, the environment `active` (when `collection` is
+/// not null) and `globals`.
+void fillScopes(SendContext& context, const core::Collection* collection,
+                const core::LocalState* local, const std::optional<std::string>& active,
+                const core::Globals* globals);
+/// Captures the jar of (`collectionKey`, `envSlug`) into `context`: its cookies now, and where
+/// the cookies of the response go when it arrives.
+void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
+                 const QString& collectionKey, const QString& envSlug);
+} // namespace detail
 
 /// Owns the open sessions and keeps the tree and the tabs in step with them: tree activation
 /// opens a tab, edits go to `CollectionSession::updateRequest`, saves clear the unsaved markers,
@@ -63,6 +81,12 @@ class CollectionWiring : public QObject {
     /// were sent from; scratch tabs with none); null records nothing. Must outlive this object.
     void setHistoryStore(HistoryStore* history);
 
+    /// Where the globals edits of scripts go (called on the UI thread when a send ends, with every
+    /// edit of the send; the function picks the `Globals` ones and returns why saving them failed,
+    /// empty when it worked); empty drops them.
+    void
+    setGlobalsEditor(std::function<std::string(const std::vector<core::VariableEdit>&)> editor);
+
     /// The key of a collection directory: its canonical path (symbolic links resolved) when it
     /// exists, else `dir` made absolute and clean.
     [[nodiscard]] static QString key(const QString& dir);
@@ -96,6 +120,21 @@ class CollectionWiring : public QObject {
     /// Opens (or focuses) the tab of the request at `path` in `session`.
     void openRequest(CollectionSession* session, const core::ItemPath& path);
 
+    /// What sending `own` (the request at `path` in `session`) needs now with the environment
+    /// `env` (not necessarily the active one): auth, options, scripts, scopes of `env`, the jar of
+    /// (collection, `env`) and where edits and cookies go. No history callback.
+    [[nodiscard]] SendContext contextFor(CollectionSession* session, const core::ItemPath& path,
+                                         const core::RequestItem& own,
+                                         const std::optional<std::string>& env);
+
+    /// Opens the runner window for the folder at `folder` of `session` (empty: the whole
+    /// collection) and starts the run; with a runner already open for `session`: focused when it is
+    /// running, else pointed at `folder` and started again.
+    void runFolder(CollectionSession* session, const core::ItemPath& folder);
+
+    /// Stops and deletes every runner window (a request in flight is cancelled and waited for).
+    void closeRunners();
+
   signals:
     /// A one-line message for the status bar.
     void statusMessage(QString message);
@@ -113,6 +152,12 @@ class CollectionWiring : public QObject {
     void onChangedOnDisk(CollectionSession* session, const core::ItemPath& path);
     void onStructureChanged(CollectionSession* session);
     void onSaved(CollectionSession* session);
+    /// Fills the scripts of `context` (collection, folders and `own`, for the request at `path`
+    /// in `session`; null for a scratch tab), the limits from the settings, and `applyEdits`,
+    /// bound to `session` and the environment `env` (defined in
+    /// collection_wiring_scripts.cpp).
+    void fillScripts(SendContext& context, CollectionSession* session, const core::ItemPath& path,
+                     const core::RequestItem& own, const std::optional<std::string>& env);
     /// Tells `only` (every editor of `session` when null) what it inherits now.
     void refreshInherited(CollectionSession* session, RequestEditor* only = nullptr);
 
@@ -122,6 +167,7 @@ class CollectionWiring : public QObject {
     const core::Globals* globals_ = nullptr;
     QPointer<CookieJars> cookieJars_;
     QPointer<HistoryStore> history_;
+    std::function<std::string(const std::vector<core::VariableEdit>&)> globalsEditor_;
     std::vector<std::unique_ptr<CollectionSession>> sessions_;
     /// Tabs whose request vanished on disk while they were open.
     QSet<RequestEditor*> orphans_;
@@ -130,6 +176,8 @@ class CollectionWiring : public QObject {
     /// Orphans whose last attempt to put the request back failed; cleared by the next
     /// `structureChanged`, so a failure is not retried (and reported) on every keystroke.
     QSet<RequestEditor*> failedRestores_;
+    /// The open runner window of each session.
+    QHash<const CollectionSession*, QPointer<RunnerWindow>> runners_;
     /// The key of each session, fixed when it was adopted.
     QHash<const CollectionSession*, QString> keys_;
     /// The editor whose tab is being closed (flushing on close may reload from disk).

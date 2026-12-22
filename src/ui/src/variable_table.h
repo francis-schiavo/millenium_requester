@@ -24,9 +24,22 @@ class VariableTable : public QTableWidget {
     /// Builds an empty table (one blank row).
     explicit VariableTable(QWidget* parent = nullptr);
 
-    /// Replaces the content: `variables` and the current values of those names (other entries of
-    /// `current` are ignored).
+    /// Replaces the content: `variables` and their current values. A current value whose name no
+    /// variable declares becomes a local-only row (name in italics, tooltip "Set on this machine
+    /// only (not declared in the collection)"); `variables()` leaves those rows out and
+    /// `currentValues()` includes them.
     void load(const std::vector<core::Variable>& variables, const core::LocalValues& current);
+
+    /// Names the scope the table edits in the local-only tooltip ("the collection" by default,
+    /// "Globals" for the globals dialog). Set before `load`.
+    void setScopeName(const QString& name);
+
+    /// True when `row` is a local-only row (a current value with no declaration).
+    [[nodiscard]] bool isLocalOnly(int row) const;
+
+    /// Declares the local-only row `row`: a non-secret variable with an empty stored value; its
+    /// current value stays. Does nothing for other rows.
+    void declare(int row);
 
     /// The declared variables (rows with a name; secrets have an empty stored value).
     [[nodiscard]] std::vector<core::Variable> variables() const;
@@ -73,7 +86,9 @@ class VariableTable : public QTableWidget {
     [[nodiscard]] bool rowBlank(int row) const;
     void onItemChanged(QTableWidgetItem* item);
     void applySecret(int row);
+    void markLocalOnly(int row, bool localOnly);
 
+    QString scopeName_ = "the collection";
     bool loading_ = false;
     bool busy_ = false;
 };

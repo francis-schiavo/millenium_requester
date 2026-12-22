@@ -144,6 +144,39 @@ bool CollectionSession::updateCollectionSettings(const core::Auth& auth,
     return false;
 }
 
+bool CollectionSession::updateFolderScripts(const core::ItemPath& path,
+                                            const std::optional<std::string>& pre,
+                                            const std::optional<std::string>& test) {
+    syncWithDisk();
+    core::Folder* folder = core::findFolder(model_, path); // the root for an empty path
+    if (folder == nullptr) {
+        emit problem("The folder no longer exists, its scripts were not saved");
+        return false;
+    }
+    const std::string newPre = pre.value_or(folder->preRequestScript);
+    const std::string newTest = test.value_or(folder->testScript);
+    if (folder->preRequestScript == newPre && folder->testScript == newTest) {
+        return true; // nothing to write
+    }
+    const std::string oldPre = folder->preRequestScript;
+    const std::string oldTest = folder->testScript;
+    const bool wasDirty = dirty_;
+    folder->preRequestScript = newPre;
+    folder->testScript = newTest;
+    if (afterStructuralChange()) {
+        return true;
+    }
+    // Nothing unsaved may stay in the model: it would be used for sending.
+    core::Folder* again = core::findFolder(model_, path);
+    if (again != nullptr) {
+        again->preRequestScript = oldPre;
+        again->testScript = oldTest;
+    }
+    dirty_ = wasDirty;
+    emit structureChanged();
+    return false;
+}
+
 fs::path CollectionSession::dirOf(const core::ItemPath& folder) const {
     fs::path dir = root_;
     for (const auto& slug : folder) {

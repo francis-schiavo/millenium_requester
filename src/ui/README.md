@@ -13,7 +13,10 @@ clearable from Tools › Cookies…), `HistoryStore` / `HistoryDock` (View › H
 response; written by one background thread, flushed on close), `EnvironmentEditor` and `GlobalsDialog`
 (Environment › Manage Environments, Globals), variable highlighting in the URL and body editors
 (`variable_highlight.h`), `AppState` (open collections and tabs, active environments and the recent
-collections list kept in `QSettings` across runs) and `MainWindow` (owns the
+collections list kept in `QSettings` across runs), the send pipeline (`send_pipeline.h`: pre-request
+scripts, send, tests on a worker thread, shared by the request editor and the runner),
+`RunnerWindow` (Run Folder / Run Collection and its results list), `PreferencesDialog` (script
+limits) and the script editors, Test Results and Console views and `MainWindow` (owns the
 sessions; the internal `CollectionWiring` in `src/collection_wiring.*` ties sessions, tree and
 tabs together).
 
@@ -23,7 +26,7 @@ first, about 0.1 s per save for 1,000 requests (planned improvement).
 
 **Public entry points** (`include/mr/ui/`, namespace `mr::ui`): `applyWin2000Skin`, `MainWindow`,
 `RequestController`, `CodeEditor`, `RequestEditor`, `ResponseView`, `RequestTabs`, `CollectionSession`,
-`CollectionTree`, `PropertiesDialog`, `AppState`, `AppPaths`, `EnvironmentEditor`, `GlobalsDialog`, `CookieJars`, `CookiesDialog`, `HistoryStore`, `HistoryDock`.
+`CollectionTree`, `PropertiesDialog`, `AppState`, `AppPaths`, `EnvironmentEditor`, `GlobalsDialog`, `CookieJars`, `CookiesDialog`, `HistoryStore`, `HistoryDock`, `RunnerWindow`, `PreferencesDialog`.
 
 **Test:** `build/dev/tests/mr_ui_tests` (sources in `tests/ui`); `ctest --preset dev` sets
 `QT_QPA_PLATFORM=offscreen`. Wait for async results with the `waitFor` helper; never use `QTRY_*`

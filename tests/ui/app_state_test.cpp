@@ -327,6 +327,14 @@ TEST_F(AppStateTest, RecentListOrderAndCap) {
             expected << QFileInfo(made[i]).canonicalFilePath();
         }
         EXPECT_EQ(state.recentCollections(), expected);
+        // The read side cuts a longer stored list (an older or hand-edited file) to 10.
+        QStringList longList;
+        for (int i = 0; i < 14; ++i) {
+            longList << tmp.path() + "/stored" + QString::number(i);
+        }
+        ini.setValue("recent/collections", longList);
+        EXPECT_EQ(state.recentCollections(), longList.mid(0, AppState::kMaxRecentCollections));
+        ini.setValue("recent/collections", expected);
         // Reopening an older one, spelled differently, moves it to the front once.
         state.addRecentCollection(tmp.path() + "/c5/../c5/");
         ASSERT_EQ(state.recentCollections().size(), 10);
@@ -361,6 +369,24 @@ TEST_F(AppStateTest, RecentListOrderAndCap) {
     QSettings check(iniPath, QSettings::IniFormat);
     EXPECT_TRUE(AppState(check).recentCollections().isEmpty());
 }
+
+#ifndef Q_OS_WIN
+TEST_F(AppStateTest, RecentListShowsThePathTheUserOpened) {
+    const QString real = tmp.path() + "/real";
+    const QString link = tmp.path() + "/link";
+    ASSERT_TRUE(QDir().mkpath(real));
+    ASSERT_TRUE(QFile::link(real, link));
+    QSettings ini(iniPath, QSettings::IniFormat);
+    AppState state(ini);
+    state.addRecentCollection(link + "/./");
+    EXPECT_EQ(state.recentCollections(), QStringList{link});
+    // The same folder by its real path is the same entry: it moves, and shows the new spelling.
+    state.addRecentCollection(real);
+    EXPECT_EQ(state.recentCollections(), QStringList{real});
+    state.forgetRecentCollections({link});
+    EXPECT_TRUE(state.recentCollections().isEmpty());
+}
+#endif
 
 TEST_F(AppStateTest, MissingCollectionCanBeForgotten) {
     {

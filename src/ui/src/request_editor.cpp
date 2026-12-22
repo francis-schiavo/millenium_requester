@@ -5,6 +5,7 @@
 #include "field_table.h"
 #include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
+#include "mr/ui/code_editor.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/response_view.h"
 #include "options_editor.h"
@@ -31,6 +32,8 @@
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 
@@ -86,7 +89,19 @@ QWidget* RequestEditor::buildRequestPane() {
         [this] { return sendContext_ ? sendContext_().collectionDir : QString(); });
     optionsEditor_->setObjectName("optionsTab");
     tabs->addTab(optionsEditor_, "Options");
+    preScriptEditor_ = new CodeEditor;
+    preScriptEditor_->setObjectName("preScriptEditor");
+    preScriptEditor_->setLanguage("JavaScript");
+    tabs->addTab(preScriptEditor_, "Pre-request Script");
+    testScriptEditor_ = new CodeEditor;
+    testScriptEditor_->setObjectName("testScriptEditor");
+    testScriptEditor_->setLanguage("JavaScript");
+    tabs->addTab(testScriptEditor_, "Tests");
     requestTabs_ = tabs;
+    connect(preScriptEditor_, &QPlainTextEdit::textChanged, this,
+            [this] { onScriptTextChanged(preScriptEditor_); });
+    connect(testScriptEditor_, &QPlainTextEdit::textChanged, this,
+            [this] { onScriptTextChanged(testScriptEditor_); });
     headersTable_->setWarnNamelessRows(true);
 
     bodyTab_->setVariableLookup(lookup);
@@ -123,7 +138,26 @@ RequestEditor::RequestEditor(QWidget* parent)
         sentForHistory_ = true;
         setBusy(true);
         responseView_->clear();
+        consoleLines_.clear();
+        testResults_.clear();
+        variablesProblem_.clear();
     });
+    connect(controller_, &RequestController::testsFinished, this,
+            [this](std::vector<scripting::TestResult> results) {
+                testResults_ = std::move(results);
+                responseView_->showTests(testResults_);
+            });
+    connect(controller_, &RequestController::consoleOutput, this,
+            [this](std::vector<scripting::ConsoleLine> lines) {
+                consoleLines_ = std::move(lines);
+                responseView_->showConsole(consoleLines_);
+                // A failed save of the variables a script set must not vanish behind "Ready".
+                for (const scripting::ConsoleLine& line : consoleLines_) {
+                    if (line.origin == "Variables" && line.level == scripting::LogLevel::Error) {
+                        variablesProblem_ = QString::fromStdString(line.text);
+                    }
+                }
+            });
     connect(responseView_, &ResponseView::statusMessage, this, &RequestEditor::emitStatus);
     connect(controller_, &RequestController::cookiesReceived, this,
             [this](const std::vector<core::Cookie>& cookies) {
@@ -142,6 +176,15 @@ RequestEditor::RequestEditor(QWidget* parent)
 RequestEditor::~RequestEditor() = default;
 
 bool RequestEditor::isBusy() const { return controller_->isBusy(); }
+
+void RequestEditor::onScriptTextChanged(const CodeEditor* editor) {
+    QString& last = editor == preScriptEditor_ ? lastPre_ : lastTest_;
+    const QString text = editor->toPlainText();
+    if (text != last) { // re-highlighting also fires textChanged; only a text change is an edit
+        last = text;
+        markEdited();
+    }
+}
 
 void RequestEditor::emitStatus(const QString& message) {
     status_ = message;
@@ -205,6 +248,10 @@ void RequestEditor::setItem(const core::RequestItem& item) {
     bodyTab_->setBody(request.body);
     authEditor_->setAuth(request.auth);
     optionsEditor_->setOptions(request.options);
+    preScriptEditor_->setContent(QString::fromStdString(item.preRequestScript));
+    testScriptEditor_->setContent(QString::fromStdString(item.testScript));
+    loadedPre_ = lastPre_ = preScriptEditor_->toPlainText();
+    loadedTest_ = lastTest_ = testScriptEditor_->toPlainText();
     responseView_->clear();
     loading_ = false;
 }
@@ -237,6 +284,15 @@ void RequestEditor::setSendContextProvider(std::function<SendContext()> provider
 core::RequestItem RequestEditor::item() const {
     core::RequestItem result = item_;
     result.request = currentRequest();
+    // The stored bytes stay unless the user really edited the text.
+    const QString pre = preScriptEditor_->toPlainText();
+    const QString test = testScriptEditor_->toPlainText();
+    if (pre != loadedPre_) {
+        result.preRequestScript = pre.toStdString();
+    }
+    if (test != loadedTest_) {
+        result.testScript = test.toStdString();
+    }
     return result;
 }
 
@@ -276,16 +332,17 @@ void RequestEditor::sendOrCancel() {
                             std::chrono::system_clock::now().time_since_epoch())
                             .count();
     pending_.request = currentRequest(); // as typed: variables stay unresolved
-    controller_->send(currentRequest(), context.scopes, context.auth, context.options,
-                      context.collectionDir, context.secretNames, context.cookies);
+    controller_->send(currentRequest(), context);
 }
 
 void RequestEditor::recordEnd(std::optional<core::Response> response, const std::string& error) {
-    // A send refused before it started (unresolved variable, missing secret) is not history.
-    if (!sentForHistory_) {
+    // A send refused before it went out (unresolved variable, missing secret, pre-request script
+    // error, cancelled during the scripts) is not history.
+    const bool started = std::exchange(sentForHistory_, false);
+    if (!started || !controller_->lastWasSent()) {
+        pending_ = {};
         return;
     }
-    sentForHistory_ = false;
     if (!recordHistory_) {
         return;
     }
@@ -312,7 +369,11 @@ void RequestEditor::showHistoryEntry(const core::RequestItem& item,
 
 void RequestEditor::setBusy(bool busy) {
     sendButton_->setText(busy ? "Cancel" : "Send");
-    emitStatus(busy ? "Sending…" : "Ready");
+    if (busy) {
+        emitStatus("Sending…");
+    } else {
+        emitStatus(variablesProblem_.isEmpty() ? QString("Ready") : variablesProblem_);
+    }
     emit busyChanged(busy);
 }
 
@@ -323,16 +384,17 @@ void RequestEditor::showResponse(const core::Response& response) {
 
 void RequestEditor::showFailure(const QString& message) {
     setBusy(false);
-    emitStatus(message);
+    emitStatus(variablesProblem_.isEmpty() ? message : message + " — " + variablesProblem_);
     responseView_->showError(message);
 }
 
 void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
-    // `{{name}}` in the command.
+    // `{{name}}` in the command. Scripts never run here: the values are those stored and current.
     const SendContext context = currentSendContext();
-    detail::PreparedRequest prepared = detail::prepareRequest(
-        currentRequest(), context.scopes, context.auth, context.options, context.collectionDir);
+    detail::PreparedRequest prepared =
+        detail::prepareRequest(currentRequest(), core::toScopes(context.scopeValues), context.auth,
+                               context.options, context.collectionDir);
     prepared.request.options = prepared.options;
     detail::addJarCookies(prepared.request, context.cookies, QDateTime::currentSecsSinceEpoch());
     // What Send does when an option is unset, so the command behaves like the app.

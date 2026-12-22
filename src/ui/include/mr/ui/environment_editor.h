@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QString>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -98,9 +99,12 @@ class EnvironmentEditor : public QDialog {
 class GlobalsDialog : public QDialog {
     Q_OBJECT
   public:
-    /// Shows `globals`; `file` is where `apply` writes them.
+    /// Shows `globals`; `file` is where `apply` writes them. `live`, when given, returns the
+    /// globals as they are now: `apply` merges only the rows the user changed (against the
+    /// globals shown when the dialog opened, or when it last applied) into them, so values a
+    /// script set meanwhile survive.
     GlobalsDialog(const core::Globals& globals, std::filesystem::path file,
-                  QWidget* parent = nullptr);
+                  QWidget* parent = nullptr, std::function<core::Globals()> live = {});
 
     /// Destroys the dialog.
     ~GlobalsDialog() override;
@@ -119,6 +123,7 @@ class GlobalsDialog : public QDialog {
   private:
     std::filesystem::path file_;
     core::Globals original_;
+    std::function<core::Globals()> live_;
     VariableTable* table_;
     QLabel* error_;
 };

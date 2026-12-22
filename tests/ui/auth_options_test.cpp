@@ -75,9 +75,11 @@ InheritedSettings inheritedBearer(const std::string& token, const QString& sourc
 TEST(AuthTab, TabsAreAddedAfterBody) {
     RequestEditor editor;
     FIND(tabs, QTabWidget, editor, "requestPartTabs");
-    ASSERT_EQ(tabs->count(), 5);
+    ASSERT_EQ(tabs->count(), 7);
     EXPECT_EQ(tabs->tabText(3), "Auth");
     EXPECT_EQ(tabs->tabText(4), "Options");
+    EXPECT_EQ(tabs->tabText(5), "Pre-request Script");
+    EXPECT_EQ(tabs->tabText(6), "Tests");
 }
 
 TEST(AuthTab, AuthTabEditsRoundTrip) {
@@ -358,6 +360,19 @@ TEST_F(AuthWindow, SendUsesFolderAuthBeforeCollectionAuth) {
     ASSERT_NE(editor, nullptr);
     ASSERT_TRUE(sendAndWait(editor));
     EXPECT_EQ(seenAuth(), "Bearer folder");
+}
+
+TEST_F(AuthWindow, ExplicitNoneOnAFolderStopsCollectionAuth) {
+    ASSERT_TRUE(session->updateCollectionSettings(bearer("collection"), {}));
+    ASSERT_TRUE(session->updateFolderSettings({"pets"}, core::noAuth(), {}));
+    EXPECT_EQ(core::findFolder(session->collection(), {"pets"})->auth.kind, core::AuthKind::None);
+    RequestEditor* editor = open();
+    ASSERT_NE(editor, nullptr);
+    ASSERT_TRUE(sendAndWait(editor));
+    EXPECT_EQ(seenAuth(), "");
+    // The folder's `none` is saved as such, not dropped as if it were "inherit".
+    EXPECT_TRUE(readText(dir + "/pets/folder.yaml").contains("kind: none"))
+        << readText(dir + "/pets/folder.yaml").toStdString();
 }
 
 TEST_F(AuthWindow, SendUsesUnsavedEditsOfTheEditor) {

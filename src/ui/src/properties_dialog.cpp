@@ -2,6 +2,7 @@
 
 #include "auth_editor.h"
 #include "inherit_info.h"
+#include "mr/ui/code_editor.h"
 #include "mr/ui/collection_session.h"
 #include "options_editor.h"
 
@@ -10,6 +11,8 @@
 #include <QLineEdit>
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace mr::ui {
@@ -17,7 +20,8 @@ namespace mr::ui {
 PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath path, QWidget* parent)
     : QDialog(parent), session_(session), path_(std::move(path)),
       auth_(new AuthEditor(!path_.empty())),
-      options_(new OptionsEditor([session] { return session->directory(); })) {
+      options_(new OptionsEditor([session] { return session->directory(); })),
+      preScript_(new CodeEditor), testScript_(new CodeEditor) {
     const core::Collection& collection = session->collection();
     const core::Folder* folder = path_.empty() ? nullptr : core::findFolder(collection, path_);
     setWindowTitle(path_.empty() ? "Collection Properties" : "Folder Properties");
@@ -41,9 +45,24 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     options_->setInherited(inherited);
     options_->setOptions(folder != nullptr ? folder->defaults : collection.defaults);
 
+    preScript_->setObjectName("propertiesPreScript");
+    testScript_->setObjectName("propertiesTestScript");
+    preScript_->setLanguage("JavaScript");
+    testScript_->setLanguage("JavaScript");
+    const core::Folder& scripted = folder != nullptr ? *folder : collection.root;
+    shownPre_ = QString::fromStdString(scripted.preRequestScript);
+    shownTest_ = QString::fromStdString(scripted.testScript);
+    preScript_->setContent(shownPre_);
+    testScript_->setContent(shownTest_);
+    // Compare with what the editors show (CRLF becomes LF there), not with the stored bytes.
+    shownPre_ = preScript_->toPlainText();
+    shownTest_ = testScript_->toPlainText();
+
     auto* tabs = new QTabWidget;
     tabs->addTab(auth_, "Auth");
     tabs->addTab(options_, "Options");
+    tabs->addTab(preScript_, "Pre-request Script");
+    tabs->addTab(testScript_, "Tests");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &PropertiesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -67,8 +86,32 @@ bool PropertiesDialog::apply() {
     // so choosing "No auth" over such an "inherit" stores `none`.
     const core::Auth auth =
         !authTouched_ && auth_->auth() == shownAuth_ ? storedAuth_ : auth_->auth();
-    return path_.empty() ? session_->updateCollectionSettings(auth, options_->options())
-                         : session_->updateFolderSettings(path_, auth, options_->options());
+    const bool settingsSaved =
+        path_.empty() ? session_->updateCollectionSettings(auth, options_->options())
+                      : session_->updateFolderSettings(path_, auth, options_->options());
+    if (!settingsSaved) {
+        return false;
+    }
+    // A script the user did not touch is left as it is on disk now (nullopt).
+    const QString pre = preScript_->toPlainText();
+    const QString test = testScript_->toPlainText();
+    std::optional<std::string> newPre;
+    std::optional<std::string> newTest;
+    if (pre != shownPre_) {
+        newPre = pre.toStdString();
+    }
+    if (test != shownTest_) {
+        newTest = test.toStdString();
+    }
+    if (!newPre && !newTest) {
+        return true;
+    }
+    if (!session_->updateFolderScripts(path_, newPre, newTest)) {
+        return false;
+    }
+    shownPre_ = pre;
+    shownTest_ = test;
+    return true;
 }
 
 void PropertiesDialog::accept() {

@@ -1,0 +1,438 @@
+#include "host_guard.h"
+#include "mr/core/variables.h"
+#include "mr/scripting/api.h"
+#include "script_detail.h"
+
+#include <chrono>
+#include <cstddef>
+#include <gtest/gtest.h>
+#include <new>
+#include <quickjs.h>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace mr::scripting;
+namespace core = mr::core;
+
+namespace {
+
+ScriptSource src(const std::string& code, const std::string& origin = "Request pre-request") {
+    return {origin, "script.js", code};
+}
+
+core::Request sampleRequest() {
+    core::Request r;
+    r.method = "POST";
+    r.url = "{{base}}/pets";
+    r.headers = {{"Accept", "text/plain", true},
+                 {"X-Old", "1", true},
+                 {"x-old", "2", false},
+                 {"X-Keep", "k", true}};
+    r.body.kind = core::BodyKind::Json;
+    r.body.text = R"({"a":1})";
+    return r;
+}
+
+PreRequestInput preInput() {
+    PreRequestInput in;
+    in.request = sampleRequest();
+    in.hasEnvironment = true;
+    in.scopes.environment = core::VariableMap{{"token", "abc"}};
+    in.scopes.collection = {{"base", "http://x"}};
+    in.scopes.globals = {{"g", "1"}};
+    in.stored = in.scopes;
+    in.stored.collection = {{"base", "http://stored"}};
+    return in;
+}
+
+TestsInput testsInput() {
+    TestsInput in;
+    in.sentRequest = sampleRequest();
+    in.hasEnvironment = true;
+    in.scopes.environment = core::VariableMap{};
+    in.response.status = 201;
+    in.response.reason = "Created";
+    in.response.headers = {{"Set-Cookie", "a=1", true},
+                           {"set-cookie", "b=2", true},
+                           {"Content-Type", "application/json", true}};
+    in.response.body = R"({"id":7,"name":"Rex"})";
+    in.response.timings.total = std::chrono::microseconds(12500);
+    in.response.timings.dns = std::chrono::microseconds(1500);
+    return in;
+}
+
+} // namespace
+
+TEST(Api, PreRequestCanEditRequest) {
+    auto out = runPreRequest({src(R"(
+        req.method = 'PUT';
+        req.url = req.url + '/1';
+        req.headers.set('x-old', 'new');
+        req.headers.set('X-New', 'n');
+        req.headers.remove('X-Keep');
+        console.log(req.headers.get('ACCEPT'), req.headers.get('nope'), req.headers.all().length);
+        console.log(req.body.get());
+        req.body.set('{"b":2}');
+    )")},
+                             preInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.request.method, "PUT");
+    EXPECT_EQ(out.request.url, "{{base}}/pets/1");
+    ASSERT_EQ(out.request.headers.size(), 3U);
+    EXPECT_EQ(out.request.headers[1].name, "x-old");
+    EXPECT_EQ(out.request.headers[1].value, "new");
+    EXPECT_TRUE(out.request.headers[1].enabled);
+    EXPECT_EQ(out.request.headers[2].name, "X-New");
+    EXPECT_EQ(out.request.body.kind, core::BodyKind::Json);
+    EXPECT_EQ(out.request.body.text, R"({"b":2})");
+    EXPECT_EQ(out.run.console.at(0).text, "text/plain undefined 3");
+    EXPECT_EQ(out.run.console.at(1).text, R"({"a":1})");
+}
+
+TEST(Api, BodyOfOtherKinds) {
+    auto in = preInput();
+    in.request.body = {};
+    in.request.body.kind = core::BodyKind::Form;
+    in.request.body.fields = {{"a b", "c&d", true, false, ""},
+                              {"off", "x", false, false, ""},
+                              {"e", "é", true, false, ""}};
+    auto out =
+        runPreRequest({src("console.log(req.body.get()); req.body.set('x=1');")}, in, {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "a%20b=c%26d&e=%C3%A9");
+    EXPECT_EQ(out.request.body.kind, core::BodyKind::Raw);
+    EXPECT_EQ(out.request.body.contentType, "application/x-www-form-urlencoded");
+    EXPECT_EQ(out.request.body.text, "x=1");
+
+    in.request.body = {};
+    out = runPreRequest({src("console.log(req.body.get()); req.body.set('hi');")}, in, {}, {});
+    EXPECT_EQ(out.run.console.at(0).text, "null");
+    EXPECT_EQ(out.request.body.kind, core::BodyKind::Raw);
+    EXPECT_EQ(out.request.body.contentType, "text/plain");
+}
+
+TEST(Api, TestsSeeReadOnlyReq) {
+    auto out = runTests({src(R"(
+        console.log(req.method, req.url);
+        for (const f of [() => { req.method = 'GET'; }, () => { req.url = 'x'; },
+                         () => req.headers.set('a', 'b'), () => req.headers.remove('a'),
+                         () => req.body.set('x')]) {
+            try { f(); console.log('no throw'); } catch (e) { console.log(String(e)); }
+        }
+        console.log(typeof res);
+    )",
+                             "Request tests")},
+                        testsInput(), {}, {});
+    EXPECT_TRUE(out.errors.empty());
+    ASSERT_EQ(out.console.size(), 7U);
+    EXPECT_EQ(out.console[0].text, "POST {{base}}/pets");
+    for (std::size_t i = 1; i <= 5; ++i) {
+        EXPECT_EQ(out.console[i].text, "TypeError: req is read-only in tests");
+    }
+    EXPECT_EQ(out.console[6].text, "object");
+}
+
+TEST(Api, UrlIsAsTyped) {
+    auto out = runPreRequest({src("console.log(req.url, typeof res);")}, preInput(), {}, {});
+    EXPECT_EQ(out.run.console.at(0).text, "{{base}}/pets undefined");
+}
+
+TEST(Api, ResponseAccessors) {
+    auto out = runTests({src(R"(
+        console.log(res.status, res.statusText);
+        console.log(res.headers.get('SET-COOKIE'), res.headers.get('x'), res.headers.all().length);
+        console.log(res.json().name, res.body.length);
+        console.log(res.time, JSON.stringify(res.timings));
+    )",
+                             "Request tests")},
+                        testsInput(), {}, {});
+    ASSERT_TRUE(out.errors.empty()) << out.errors[0].message;
+    EXPECT_EQ(out.console.at(0).text, "201 Created");
+    EXPECT_EQ(out.console.at(1).text, "a=1, b=2 undefined 3");
+    EXPECT_EQ(out.console.at(2).text, "Rex 21");
+    EXPECT_EQ(out.console.at(3).text,
+              R"(12.5 {"dns":1.5,"connect":0,"tls":0,"firstByte":0,"total":12.5})");
+}
+
+TEST(Api, ResponseBodyEdgeCases) {
+    auto in = testsInput();
+    in.response.body = "ab\xFF\xFE"
+                       "c";
+    auto out = runTests({src("console.log(res.body.length, res.body.charCodeAt(2));")}, in, {}, {});
+    EXPECT_EQ(out.console.at(0).text, "5 65533");
+
+    in.response.body = "<html></html>";
+    out = runTests({src("try { res.json(); } catch (e) { console.log(e.name); }")}, in, {}, {});
+    EXPECT_EQ(out.console.at(0).text, "SyntaxError");
+    EXPECT_TRUE(out.errors.empty());
+
+    in.response.body = std::string(32U * 1024U * 1024U, 'x');
+    ScriptLimits limits;
+    limits.memoryBytes = 8U * 1024U * 1024U;
+    out =
+        runTests({src("try { res.body; } catch (e) { console.log(String(e)); }")}, in, limits, {});
+    EXPECT_TRUE(out.errors.empty());
+    EXPECT_EQ(out.console.at(0).text,
+              "Error: response body is too large for the script memory limit");
+
+    in.response.body = std::string(50U * 1024U * 1024U, '\x89');
+    out = runTests({src("console.log(res.body.length);")}, in, {}, {});
+    ASSERT_EQ(out.errors.size(), 1U);
+    EXPECT_EQ(out.errors[0].message,
+              "Error: response body is too large for the script memory limit");
+}
+
+TEST(Api, EnvSetRecordsEdits) {
+    auto out = runPreRequest({src(R"(
+        env.set('token', 'new'); env.set('n', 5); env.unset('token');
+        collection.set('base', 'b2'); collection.unset('base');
+        globals.set('g', 'x'); globals.unset('g');
+        vars.set('v', 'local');
+        console.log(env.get('token'), env.get('n'), collection.get('base'), globals.get('g'),
+                    vars.get('v'), vars.get('none'));
+    )")},
+                             preInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    using core::EditScope;
+    // Only the last edit per (scope, name) is kept, in the order of the last writes.
+    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "n", "5"},
+                                                   {EditScope::Environment, "token", std::nullopt},
+                                                   {EditScope::Collection, "base", std::nullopt},
+                                                   {EditScope::Globals, "g", std::nullopt}};
+    EXPECT_EQ(out.edits, expected);
+    // unset falls back to the stored value (token abc, base http://stored, g 1)
+    EXPECT_EQ(out.run.console.at(0).text, "abc 5 http://stored 1 local undefined");
+    EXPECT_EQ(out.scopes.local.at("v"), "local");
+    EXPECT_EQ(core::toScopes(out.scopes).lookup("v").value_or(""), "local");
+}
+
+TEST(Api, EditsCarryToLaterScripts) {
+    auto out = runPreRequest({src("env.set('a', '1');"), src("console.log(env.get('a'));")},
+                             preInput(), {}, {});
+    EXPECT_EQ(out.run.console.at(0).text, "1");
+}
+
+TEST(Api, EnvSetWithoutEnvironmentThrows) {
+    auto in = preInput();
+    in.hasEnvironment = false;
+    in.scopes.environment.reset();
+    auto out = runPreRequest({src(R"(
+        console.log(env.get('token'));
+        try { env.set('a', 'b'); } catch (e) { console.log(String(e)); }
+        try { env.unset('a'); } catch (e) { console.log(String(e)); }
+    )")},
+                             in, {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "undefined");
+    EXPECT_EQ(out.run.console.at(1).text, "Error: no environment is active");
+    EXPECT_EQ(out.run.console.at(2).text, "Error: no environment is active");
+    EXPECT_TRUE(out.edits.empty());
+}
+
+TEST(Api, FirstPreRequestErrorStopsTheChain) {
+    auto out = runPreRequest(
+        {src("env.set('a', '1'); console.log('one'); null.x;"), src("console.log('two');")},
+        preInput(), {}, {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_NE(out.run.error->message.find("TypeError"), std::string::npos);
+    ASSERT_EQ(out.run.console.size(), 1U);
+    ASSERT_EQ(out.edits.size(), 1U);
+    EXPECT_EQ(out.edits[0].name, "a");
+}
+
+TEST(Api, TestScriptErrorBecomesFailedResult) {
+    auto out = runTests({src("throw new Error('boom');", "Collection tests"),
+                         src("console.log('second ran');", "Request tests")},
+                        testsInput(), {}, {});
+    ASSERT_EQ(out.results.size(), 1U);
+    EXPECT_EQ(out.results[0].name, "Script error");
+    EXPECT_FALSE(out.results[0].passed);
+    EXPECT_EQ(out.results[0].message, "Error: boom");
+    EXPECT_EQ(out.results[0].origin, "Collection tests");
+    ASSERT_EQ(out.errors.size(), 1U);
+    EXPECT_EQ(out.console.at(0).text, "second ran");
+}
+
+TEST(Api, VarsUnsetDoesNotPickUpOtherScopes) {
+    auto in = preInput();
+    in.scopes.environment = core::VariableMap{{"g", "envval"}};
+    in.scopes.globals = {{"g", "1"}};
+    in.stored = in.scopes;
+    in.request.url = "{{g}}";
+    auto out = runPreRequest(
+        {src("vars.set('g', 'x'); vars.unset('g'); console.log(vars.get('g'));")}, in, {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "undefined");
+    EXPECT_EQ(core::toScopes(out.scopes).lookup("g").value_or(""), "envval");
+    EXPECT_TRUE(out.edits.empty());
+}
+
+TEST(Api, EnvSetOnSecretSetsCurrentValueAndUnsetWithoutStoredIsUndefined) {
+    auto in = preInput(); // `secret` is declared secret: absent from both snapshots
+    auto out = runPreRequest({src(R"(
+        console.log(env.get('secret'));
+        env.set('secret', 's3');
+        console.log(env.get('secret'));
+        env.unset('secret');
+        console.log(env.get('secret'));
+    )")},
+                             in, {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "undefined");
+    EXPECT_EQ(out.run.console.at(1).text, "s3");
+    EXPECT_EQ(out.run.console.at(2).text, "undefined");
+    ASSERT_EQ(out.edits.size(), 1U); // the unset replaces the set
+    EXPECT_EQ(out.edits[0].value, std::nullopt);
+}
+
+TEST(Api, FailedApiSetupIsAClearError) {
+    bool ran = false;
+    auto run = detail::runScript({"o", "s.js", "console.log('x');"}, {}, {}, [&](JSContext*) {
+        ran = true;
+        return false;
+    });
+    EXPECT_TRUE(ran);
+    ASSERT_TRUE(run.error);
+    EXPECT_EQ(run.error->message, "Could not set up the script API");
+    EXPECT_TRUE(run.console.empty());
+}
+
+namespace {
+
+using namespace std::chrono_literals;
+
+constexpr std::size_t kMiB = std::size_t{1024} * 1024;
+
+ScriptLimits smallLimits(std::size_t mib = 16, std::chrono::milliseconds time = 20s) {
+    return {time, mib * kMiB};
+}
+
+} // namespace
+
+// Host-side state (variables, edits, the request, test results) counts against the memory limit:
+// without it these loops grew the app by gigabytes.
+TEST(Api, HostSideGrowthHitsMemoryLimit) {
+    auto out = runPreRequest(
+        {src("const v = 'x'.repeat(1e6); for (let i = 0;; i++) vars.set('k' + i, v);")}, preInput(),
+        smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_LT(out.scopes.local.size(), 16U);
+}
+
+TEST(Api, ManyEditsHitMemoryLimit) {
+    auto out = runPreRequest(
+        {src("const n = 'n'.repeat(1000); for (let i = 0;; i++) env.set(n + i, 'v');")}, preInput(),
+        smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    // Each edit holds its 1 KB name twice and the environment once more.
+    EXPECT_LT(out.edits.size(), 16 * kMiB / 3000);
+    EXPECT_GT(out.edits.size(), 1000U);
+}
+
+TEST(Api, RequestGrowthHitsMemoryLimit) {
+    for (const char* code :
+         {"const v = 'x'.repeat(1e6); for (let i = 0;; i++) req.headers.set('k' + i, v);",
+          "let v = ''; for (;;) { v += 'x'.repeat(1e6); req.url = v; req.body.set(v); "
+          "req.method = v; }"}) {
+        auto out = runPreRequest({src(code)}, preInput(), smallLimits(), {});
+        ASSERT_TRUE(out.run.error) << code;
+        EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)") << code;
+        EXPECT_LT(out.request.headers.size(), 20U);
+        EXPECT_LT(out.request.url.size(), 16 * kMiB);
+    }
+}
+
+TEST(Api, TestResultsCountAgainstMemoryLimit) {
+    auto out = runTests({src("for (let i = 0;; i++) test('t'.repeat(1000) + i, () => {});")},
+                        testsInput(), smallLimits(4), {});
+    ASSERT_FALSE(out.errors.empty());
+    EXPECT_EQ(out.errors.front().message, "Script ran out of memory (4 MB limit)");
+    EXPECT_LT(out.results.size(), 4 * kMiB / 1000);
+}
+
+TEST(Api, CaughtHostOutOfMemoryStillEndsTheRun) {
+    auto out = runPreRequest({src("const v = 'x'.repeat(1e6);"
+                                  "try { for (let i = 0;; i++) vars.set('k' + i, v); } catch (e) {}"
+                                  "console.log('after');")},
+                             preInput(), smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_TRUE(out.run.console.empty());
+}
+
+TEST(Api, HostBytesCarryToLaterScripts) {
+    // The first script leaves 10 MB with the host; the second may then only use what is left.
+    auto out =
+        runPreRequest({src("vars.set('big', 'x'.repeat(10e6));"),
+                       src("const a = []; for (let i = 0; i < 8; i++) a.push('y'.repeat(1e6) + i);"
+                           "console.log('fits');")},
+                      preInput(), smallLimits(), {});
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_TRUE(out.run.console.empty());
+}
+
+TEST(Api, RepeatedSetKeepsOneEdit) {
+    const auto start = std::chrono::steady_clock::now();
+    auto out =
+        runPreRequest({src("for (;;) env.set('a', 'b');")}, preInput(), smallLimits(64, 200ms), {});
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 2s);
+    ASSERT_TRUE(out.run.error);
+    EXPECT_EQ(out.run.error->message,
+              "Script stopped after 0.2 s (limit in Tools \xE2\x80\xBA Preferences)");
+    ASSERT_EQ(out.edits.size(), 1U);
+    EXPECT_EQ(out.edits[0], (core::VariableEdit{core::EditScope::Environment, "a", "b"}));
+}
+
+TEST(Api, EditsKeepTheOrderOfLastWrites) {
+    auto out = runPreRequest({src("env.set('a', '1'); env.set('b', '2'); env.set('a', '3');"
+                                  "globals.set('a', 'g');")},
+                             preInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    using core::EditScope;
+    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "b", "2"},
+                                                   {EditScope::Environment, "a", "3"},
+                                                   {EditScope::Globals, "a", "g"}};
+    EXPECT_EQ(out.edits, expected);
+}
+
+namespace {
+
+JSValue throwsBadAlloc(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/,
+                       JSValueConst* /*argv*/) {
+    return detail::guardHost(ctx, []() -> JSValue { throw std::bad_alloc(); });
+}
+
+JSValue throwsOther(JSContext* ctx, JSValueConst /*thisVal*/, int /*argc*/,
+                    JSValueConst* /*argv*/) {
+    return detail::guardHost(ctx, []() -> JSValue { throw std::runtime_error("boom"); });
+}
+
+ScriptRun runWithThrowingHost(const std::string& code) {
+    return detail::runScript({"o", "s.js", code}, smallLimits(), {}, [](JSContext* ctx) {
+        JSValue global = JS_GetGlobalObject(ctx);
+        JS_SetPropertyStr(ctx, global, "badAlloc",
+                          JS_NewCFunction(ctx, throwsBadAlloc, "badAlloc", 0));
+        JS_SetPropertyStr(ctx, global, "other", JS_NewCFunction(ctx, throwsOther, "other", 0));
+        JS_FreeValue(ctx, global);
+        return true;
+    });
+}
+
+} // namespace
+
+TEST(Api, HostExceptionsNeverCrossTheEngine) {
+    auto r = runWithThrowingHost("try { badAlloc(); } catch (e) {} console.log('after');");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "Script ran out of memory (16 MB limit)");
+    EXPECT_TRUE(r.console.empty());
+
+    // QuickJS-ng makes an InternalError uncatchable: the run ends with it.
+    r = runWithThrowingHost("try { other(); } catch (e) {} console.log('after');");
+    ASSERT_TRUE(r.error);
+    EXPECT_EQ(r.error->message, "InternalError: host function failed");
+    EXPECT_TRUE(r.console.empty());
+}

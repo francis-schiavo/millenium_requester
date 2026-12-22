@@ -3,6 +3,8 @@
 #pragma once
 
 #include "mr/core/model.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 
 #include <QFutureWatcher>
 #include <QImage>
@@ -11,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 class QComboBox;
 class QLabel;
@@ -22,6 +25,8 @@ class QTabWidget;
 namespace mr::ui {
 
 class CodeEditor;
+class ConsoleView;
+class TestResultsView;
 
 /// Shows one response. Tabs `Response` (body) and `Headers (n)`; at the right of the tab row the
 /// coloured status (`statusLabel`), the total time with the phases in its tooltip (`timeLabel`),
@@ -49,7 +54,14 @@ class ResponseView : public QWidget {
     /// headers.
     void showError(const QString& message);
 
-    /// Back to the empty state.
+    /// Shows the `test()` results in the Test Results tab (`testResultsView`; its label counts
+    /// passed/total). Independent of the response: the results of a send that failed show too.
+    void showTests(const std::vector<scripting::TestResult>& results);
+
+    /// Shows the script console lines in the Console tab (`consoleView`).
+    void showConsole(const std::vector<scripting::ConsoleLine>& lines);
+
+    /// Back to the empty state (the test results and the console too).
     void clear();
 
   signals:
@@ -91,6 +103,8 @@ class ResponseView : public QWidget {
     CodeEditor* editor_;
     QLabel* imageLabel_;
     QTableWidget* headersTable_;
+    TestResultsView* testsView_;
+    ConsoleView* consoleView_;
     QFutureWatcher<QImage> imageWatcher_;
     QFutureWatcher<std::optional<std::string>> prettyWatcher_;
 };

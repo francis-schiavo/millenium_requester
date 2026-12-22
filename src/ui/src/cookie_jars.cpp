@@ -129,10 +129,13 @@ void CookieJars::rename(const QString& collectionKey, const QString& oldSlug,
     const auto oldFile = fileFor(collectionKey, oldSlug);
     const auto newFile = fileFor(collectionKey, newSlug);
     std::error_code ec;
-    if (oldFile == newFile || std::filesystem::exists(newFile, ec)) {
-        return; // never overwrite a jar
+    if (oldFile == newFile) {
+        return;
     }
-    flush(); // the old jar's pending changes go to its file first
+    flush(); // pending changes of both jars go to their files first
+    if (std::filesystem::exists(newFile, ec)) {
+        return; // never overwrite a jar (checked after the flush, which may have written it)
+    }
     if (!std::filesystem::exists(oldFile, ec)) {
         return; // nothing saved under the old name
     }
@@ -150,7 +153,12 @@ void CookieJars::rename(const QString& collectionKey, const QString& oldSlug,
         emit problem(QString::fromStdString(error));
         return;
     }
-    std::filesystem::remove(oldFile, ec); // the file the app wrote itself
+    // The file the app wrote itself; when it stays, the old name would show these cookies again.
+    std::filesystem::remove(oldFile, ec);
+    if (ec || std::filesystem::exists(oldFile, ec)) {
+        emit problem("The old cookie file " + QString::fromStdU16String(oldFile.u16string()) +
+                     " could not be removed; delete it by hand");
+    }
     // The jar moves as it is in memory, so cookies that are not saved to disk (session cookies)
     // stay too.
     Jar moved = std::move(old);

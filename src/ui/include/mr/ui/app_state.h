@@ -49,8 +49,9 @@ class AppState {
     /// Remembers `slug` as the active environment of `collectionKey`; an empty slug forgets it.
     void setActiveEnvironment(const QString& collectionKey, const QString& slug);
 
-    /// The folders opened most recently, newest first (at most `kMaxRecentCollections`), as
-    /// `CollectionWiring::key` spells them. Kept in the settings key `recent/collections`.
+    /// The folders opened most recently, newest first (at most `kMaxRecentCollections`), as the
+    /// user opened them (cleaned absolute path, not resolved). Kept in the settings key
+    /// `recent/collections`.
     [[nodiscard]] QStringList recentCollections() const;
 
     /// Puts `dir` at the front of the recent list; an entry for the same folder (by canonical

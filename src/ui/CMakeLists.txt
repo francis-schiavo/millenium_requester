@@ -6,8 +6,12 @@ add_library(mr_ui STATIC
     src/request_controller.cpp
     src/send_prepare.cpp
     src/send_prepare.h
+    src/send_pipeline.cpp
+    src/send_pipeline.h
     src/request_editor.cpp
     src/response_view.cpp
+    src/test_results_view.cpp
+    src/preferences_dialog.cpp
     src/response_format.cpp
     src/response_format.h
     src/field_table.cpp
@@ -38,6 +42,12 @@ add_library(mr_ui STATIC
     src/collection_tree_menu.cpp
     src/collection_wiring.cpp
     src/collection_wiring.h
+    src/collection_wiring_scripts.cpp
+    src/collection_wiring_run.cpp
+    src/collection_wiring_scripts.h
+    src/run_plan.cpp
+    src/run_plan.h
+    src/runner_window.cpp
     src/app_state.cpp
     src/app_paths.cpp
     src/main_window.cpp
@@ -59,14 +69,17 @@ add_library(mr_ui STATIC
     include/mr/ui/app_state.h
     include/mr/ui/app_paths.h
     include/mr/ui/properties_dialog.h
+    include/mr/ui/preferences_dialog.h
+    src/test_results_view.h
     include/mr/ui/environment_editor.h
     include/mr/ui/cookie_jars.h
     include/mr/ui/cookies_dialog.h
     include/mr/ui/history_store.h
     include/mr/ui/history_dock.h
+    include/mr/ui/runner_window.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
-target_link_libraries(mr_ui PUBLIC mr_core mr_http Qt6::Widgets Qt6::Concurrent
+target_link_libraries(mr_ui PUBLIC mr_core mr_http mr_scripting Qt6::Widgets Qt6::Concurrent
                                    KF6::SyntaxHighlighting)
 target_link_libraries(mr_ui PRIVATE mr_storage)
 mr_target_defaults(mr_ui)

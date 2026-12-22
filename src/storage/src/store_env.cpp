@@ -117,20 +117,30 @@ bool prepareEnvironmentsDir(SaveCtx& ctx, fs::path& dir) {
     return true;
 }
 
-/// True when a `.gitignore` line excludes the local file `rel` (`/` separators).
+/// True when @p line (trimmed) is a pattern that matches the local file @p rel (`/` separators).
+bool lineMatchesLocal(std::string_view line, std::string_view rel) {
+    return line == "*.local.yaml" || line == "**/*.local.yaml" || line == rel ||
+           (!line.empty() && line.front() == '/' && line.substr(1) == rel);
+}
+
+/// True when the `.gitignore` text excludes the local file `rel` (`/` separators): the last line
+/// that matches decides, so a later `!` negation of the same pattern cancels an earlier cover.
 bool gitignoreCovers(const std::string& text, std::string_view rel) {
     std::istringstream in(text);
     std::string line;
+    bool covered = false;
     while (std::getline(in, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
             line.pop_back();
         }
-        if (line == "*.local.yaml" || line == "**/*.local.yaml" || line == rel ||
-            (!line.empty() && line.front() == '/' && std::string_view(line).substr(1) == rel)) {
-            return true;
+        if (lineMatchesLocal(line, rel)) {
+            covered = true;
+        } else if (!line.empty() && line.front() == '!' &&
+                   lineMatchesLocal(std::string_view(line).substr(1), rel)) {
+            covered = false;
         }
     }
-    return false;
+    return covered;
 }
 
 /// Before a local file is created: writes `.gitignore` when there is none, otherwise leaves it
@@ -145,7 +155,7 @@ bool ensureLocalIgnored(SaveCtx& ctx, const fs::path& file) {
     std::string text;
     const auto rel = relPath(ctx.root, file);
     if (!isRegularFile(ignore) || !readFile(ignore, text) || !gitignoreCovers(text, rel)) {
-        ctx.result.warning = utf8(ignore) +
+        ctx.result.warning = relPath(ctx.root, ignore) +
                              ": .gitignore does not exclude *.local.yaml; current and secret "
                              "values may be committed";
     }

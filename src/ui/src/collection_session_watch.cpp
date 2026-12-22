@@ -6,6 +6,7 @@
 #include <QSet>
 #include <algorithm>
 #include <mr/storage/store.h>
+#include <string>
 #include <utility>
 
 namespace mr::ui {
@@ -291,6 +292,12 @@ void CollectionSession::rearmWatcher() {
                           const fs::path& dir) -> void {
         dirs << toQString(dir);
         addFile(dir / (folder.slug.empty() ? "collection.yaml" : "folder.yaml"));
+        // The folder's (or, at the root, the collection's) scripts: an edit in place changes no
+        // directory entry, so only a watch on the file sees it.
+        const char* scriptStem = folder.slug.empty() ? "_collection" : "_folder";
+        for (const char* suffix : {".pre.js", ".test.js"}) {
+            addFile(dir / fromUtf8(std::string(scriptStem) + suffix));
+        }
         for (const auto& r : folder.requests) {
             for (const char* suffix : {".request.yaml", ".pre.js", ".test.js"}) {
                 addFile(dir / fromUtf8(r.slug + suffix));

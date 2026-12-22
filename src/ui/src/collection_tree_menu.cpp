@@ -118,6 +118,10 @@ void CollectionTree::createActions() {
     duplicateAction_ = new QAction("D&uplicate", this);
     deleteAction_ = new QAction("&Delete...\tDel", this);
     propertiesAction_ = new QAction("&Properties...", this);
+    runFolderAction_ = new QAction("Run Fol&der...", this);
+    runFolderAction_->setObjectName("runFolderAction");
+    runCollectionAction_ = new QAction("Run Collec&tion...", this);
+    runCollectionAction_->setObjectName("runCollectionAction");
     closeAction_ = new QAction("&Close Collection", this);
 
     // Each handler copies what the current item says before any dialog: a reload may rebuild
@@ -148,6 +152,10 @@ void CollectionTree::createActions() {
     onCurrent(deleteAction_, [this](CollectionSession* s, Path path, Path) { askDelete(s, path); });
     onCurrent(propertiesAction_,
               [this](CollectionSession* s, Path path, Path) { askProperties(s, path); });
+    onCurrent(runFolderAction_,
+              [this](CollectionSession* s, Path path, Path) { emit runRequested(s, path); });
+    onCurrent(runCollectionAction_,
+              [this](CollectionSession* s, Path, Path) { emit runRequested(s, {}); });
     onCurrent(closeAction_, [this](CollectionSession* s, Path, Path) { emit closeRequested(s); });
     updateActions();
 }
@@ -162,6 +170,8 @@ void CollectionTree::updateActions() {
     duplicateAction_->setEnabled(any && kind == Kind::Request);
     deleteAction_->setEnabled(any && kind != Kind::Root);
     propertiesAction_->setEnabled(any && kind != Kind::Request);
+    runFolderAction_->setEnabled(any && kind == Kind::Folder);
+    runCollectionAction_->setEnabled(any);
     closeAction_->setEnabled(any);
 }
 
@@ -174,6 +184,9 @@ void CollectionTree::addCollectionActions(QMenu* menu) const {
     menu->addAction(deleteAction_);
     menu->addSeparator();
     menu->addAction(propertiesAction_);
+    menu->addSeparator();
+    menu->addAction(runFolderAction_);
+    menu->addAction(runCollectionAction_);
     menu->addSeparator();
     menu->addAction(closeAction_);
 }
@@ -195,7 +208,13 @@ void CollectionTree::showMenu(const QPoint& pos) {
         menu.addSeparator();
         menu.addAction(propertiesAction_);
     }
+    if (kindOf(item) == Kind::Folder) {
+        menu.addSeparator();
+        menu.addAction(runFolderAction_);
+    }
     if (kindOf(item) == Kind::Root) {
+        menu.addSeparator();
+        menu.addAction(runCollectionAction_);
         menu.addSeparator();
         menu.addAction(closeAction_);
     }

@@ -18,7 +18,8 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing | std, nlohmann/json |
 | `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
-| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, Qt 6, KSyntaxHighlighting |
+| `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
+| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, scripting, Qt 6, KSyntaxHighlighting |
 | `millenium_requester` | `src/app` | `main()` | ui |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
@@ -26,13 +27,13 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 ## Rules that bite
 
-- No Qt (header or library) in `mr_core`, `mr_storage` or `mr_http`; `mr_core` uses only std and nlohmann/json.
+- No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http` or `mr_scripting`; `mr_core` uses only std and nlohmann/json.
 - No network access outside `mr_http`, and none except the user's own requests.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
 - Every public class and function has a `///` doc comment.
-- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::ui`; naming per `.clang-tidy`.
+- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
 - The app never deletes or overwrites a file it did not write: files it cannot parse, stray scripts,
   plain directories and unknown files are kept. New slugs avoid every name in use on disk
@@ -46,8 +47,14 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - Current values and secret values live only in `*.local.yaml` (never `collection.yaml` or
   `environments/<slug>.yaml`); a secret variable has no stored value. Sending, typing a current value
   and switching environments must leave every tracked file byte-identical.
+- Scripts never run on open, import, edit or Copy as curl; only when the user sends a request or
+  runs a folder or collection. Scripts have no host access: no file system, network, process,
+  modules or timers (`docs/scripting-api.md`, `SandboxHasNoHostAccess`). Do not add a host function
+  that reaches outside the script's own data.
 - Variable precedence is script-local, environment, collection, global; a current value (even `""`)
-  beats the stored one. The active environment is per collection and lives in `QSettings`, not in the collection.
+  beats the stored one. Current values of names no scope declares (local-only values, e.g. set by
+  a script) resolve too and show as italic rows with Declare; they are not unused leftovers. The
+  active environment is per collection and lives in `QSettings`, not in the collection.
 - App-level data (globals, history, cookie jars) lives in `AppPaths` directories, never in a
   collection. Cookie jars are per collection and environment; session cookies are not saved.
 - History stores requests as typed, with typed credentials emptied (`docs/history.md`); do not add a
@@ -58,7 +65,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 - [README.md](README.md): what it is, how to build.
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
-- [docs/architecture.md](docs/architecture.md): layers, request flow, threading.
+- [docs/architecture.md](docs/architecture.md): layers, request flow, scripting, threading.
+- [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
 - `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).
 - `.github/`: CI workflow, issue and PR templates.

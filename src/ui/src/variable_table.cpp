@@ -6,6 +6,7 @@
 #include <QMenu>
 #include <QSet>
 #include <QStyledItemDelegate>
+#include <algorithm>
 #include <utility>
 
 namespace mr::ui {
@@ -17,6 +18,9 @@ const QString kMask = QString::fromUtf8("\u2022\u2022\u2022\u2022\u2022\u2022");
 
 /// Role used only to make the table repaint a cell (bold depends on the stored cell).
 constexpr int kRefreshRole = Qt::UserRole + 9;
+
+/// Role on a Name cell that marks a local-only row (a current value with no declaration).
+constexpr int kLocalOnlyRole = Qt::UserRole + 10;
 
 /// The Current column's cell: remembers whether a value is set (so `""` differs from unset).
 class CurrentItem : public QTableWidgetItem {
@@ -172,6 +176,20 @@ void VariableTable::load(const std::vector<core::Variable>& variables,
             item(row, Stored)->setFlags(Qt::ItemIsSelectable);
         }
     }
+    // Current values of names nothing declares: shown as local-only rows so they can be seen,
+    // declared or deleted.
+    for (const auto& [name, value] : current) {
+        const bool declared = std::ranges::any_of(
+            variables, [&name](const core::Variable& v) { return v.name == name; });
+        if (declared) {
+            continue;
+        }
+        const int row = rowCount();
+        makeRow(row);
+        item(row, Name)->setText(QString::fromStdString(name));
+        static_cast<CurrentItem*>(item(row, Current))->assign(QString::fromStdString(value), true);
+        markLocalOnly(row, true);
+    }
     loading_ = false;
     ensureTrailingRow();
 }
@@ -180,7 +198,7 @@ std::vector<core::Variable> VariableTable::variables() const {
     std::vector<core::Variable> out;
     for (int row = 0; row < rowCount(); ++row) {
         const QString name = item(row, Name)->text();
-        if (name.isEmpty()) {
+        if (name.isEmpty() || isLocalOnly(row)) {
             continue;
         }
         const bool secret = item(row, Secret)->checkState() == Qt::Checked;
@@ -202,6 +220,39 @@ core::LocalValues VariableTable::currentValues() const {
         }
     }
     return out;
+}
+
+void VariableTable::setScopeName(const QString& name) { scopeName_ = name; }
+
+bool VariableTable::isLocalOnly(int row) const {
+    return row >= 0 && row < rowCount() && item(row, Name)->data(kLocalOnlyRole).toBool();
+}
+
+void VariableTable::markLocalOnly(int row, bool localOnly) {
+    QTableWidgetItem* name = item(row, Name);
+    const bool was = loading_;
+    loading_ = true;
+    QFont font = name->font();
+    font.setItalic(localOnly);
+    name->setFont(font);
+    name->setToolTip(localOnly ? "Set on this machine only (not declared in " + scopeName_ + ")"
+                               : QString());
+    // Nothing but the current value counts on an undeclared row, until it is declared.
+    item(row, Stored)
+        ->setFlags(localOnly ? Qt::ItemIsSelectable
+                             : Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
+    item(row, Secret)
+        ->setFlags(localOnly ? Qt::ItemIsSelectable
+                             : Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
+    name->setData(kLocalOnlyRole, localOnly);
+    loading_ = was;
+}
+
+void VariableTable::declare(int row) {
+    if (isLocalOnly(row)) {
+        markLocalOnly(row, false);
+        emit edited();
+    }
 }
 
 QString VariableTable::problem() const {
@@ -313,8 +364,9 @@ void VariableTable::contextMenuEvent(QContextMenuEvent* event) {
         const bool shown = static_cast<CurrentItem*>(item(row, Current))->revealed();
         reveal = menu.addAction(shown ? "Hide value" : "Reveal value");
     }
+    QAction* declareAction = isLocalOnly(row) ? menu.addAction("Declare") : nullptr;
     menu.addSeparator();
-    QAction* remove = menu.addAction("Delete row");
+    QAction* remove = menu.addAction(isLocalOnly(row) ? "Delete (clear the value)" : "Delete row");
     QAction* chosen = menu.exec(event->globalPos());
     if (chosen == nullptr) {
         return;
@@ -325,6 +377,8 @@ void VariableTable::contextMenuEvent(QContextMenuEvent* event) {
         resetCurrent(row);
     } else if (chosen == reveal) {
         toggleReveal(row);
+    } else if (chosen == declareAction) {
+        declare(row);
     } else if (chosen == remove) {
         deleteRow(row);
     }

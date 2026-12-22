@@ -17,6 +17,8 @@ my-collection/
   create-pet.request.yaml  one request
   create-pet.pre.js        optional pre-request script (plain text)
   create-pet.test.js       optional test script (plain text)
+  _collection.pre.js       optional pre-request script of the whole collection
+  _collection.test.js      optional test script of the whole collection
   pets/                    a folder
     folder.yaml            the folder (required for it to count as a folder)
     list-pets.request.yaml
@@ -236,7 +238,7 @@ the slug is the file name without `.yaml`. They are listed sorted by name, ignor
 directory `environments` that contains a `folder.yaml` is an ordinary folder of requests, as before.
 The name `environments` is reserved: new folders never take it.
 
-Names are looked up in this order, first match wins: script-local (empty until scripting exists),
+Names are looked up in this order, first match wins: script-local (`vars` in scripts; never stored),
 the active environment, the collection, the globals. Within a variable the current value wins over
 the stored one, and an empty current value (`""`) still wins. A secret that has no current value on
 this machine does not stop the lookup: the next scope down that has a usable (non-secret) value
@@ -253,8 +255,11 @@ values:
 ```
 
 `values` is a map from variable name to current value, written sorted by name; `""` is a value. A
-current value wins over the stored one. Values of variables that no longer exist, and local files of
-environments that no longer exist, are kept as they are. Typing a current value, switching
+current value wins over the stored one. A value whose name no variable declares (a *local-only*
+value, for example one a script set) is kept and resolves like any other; the environment editor
+shows it as an italic row with Declare. Local files of environments that no longer exist are kept
+as they are. Scripts (`env.set`, `collection.set`, `globals.set`) write current values here, never to
+a tracked file. Typing a current value, switching
 environments or sending never changes a tracked file. Global variables are not in a collection:
 they live in the app's configuration directory (`globals.yaml`: `version`, `variables`, `values`).
 Files that cannot be parsed are reported, never overwritten, and the other environments keep working.
@@ -262,11 +267,16 @@ Files that cannot be parsed are reported, never overwritten, and the other envir
 ## Scripts and .gitignore
 
 `<slug>.pre.js` and `<slug>.test.js` hold the scripts as plain text next to the request file; they
-are not part of the YAML. `*.local.yaml` files (machine-specific values) are kept out of git by the
+are not part of the YAML. A folder's own scripts are `_folder.pre.js` and `_folder.test.js` in its
+directory; the collection's are `_collection.pre.js` and `_collection.test.js` next to
+`collection.yaml`. They run for every request below (collection first, then folders outermost
+first). The app never creates a request or folder named `_folder` or `_collection`; a hand-made
+request with that name keeps its `.request.yaml`, but those `.js` files are the folder's or
+collection's, not the request's. `*.local.yaml` files (machine-specific values) are kept out of git by the
 `.gitignore` the app creates with a new collection. A collection without a `.gitignore` gets one
 (`*.local.yaml`) just before the app writes its first local file. An existing `.gitignore` is never
 edited: if none of its lines covers `*.local.yaml` (the pattern, `**/*.local.yaml`, or the exact
-path of the file), the app warns once per session that current and secret values may be committed.
+path of the file), or a later `!` line undoes the cover, the app warns once per session that current and secret values may be committed.
 
 ## How the app treats your files
 
@@ -286,13 +296,15 @@ path of the file), the app warns once per session that current and secret values
   Two names that differ only in ASCII case in one folder (`Health` and `health`) are refused.
 - Deleting is an explicit action and removes only what loading takes in. A request removes its
   `<slug>.request.yaml`, `.pre.js`, `.test.js`. A folder (whose `folder.yaml` must parse) removes
-  its `folder.yaml`, the requests it loads with their scripts, and sub-folders under the same
+  its `folder.yaml`, its `_folder.pre.js` / `_folder.test.js`, the requests it loads with their scripts, and sub-folders under the same
   rule, then each directory that is empty. Everything else stays and is reported: files that do
   not parse, scripts without a readable request ("stray" scripts), notes, `*.local.yaml`, plain
   directories, sub-folders whose `folder.yaml` does not parse.
 - Renaming a folder renames its directory, so everything in it moves along; renaming a request
   writes it under the new slug with its scripts, then deletes the old files.
 - An empty script deletes its `.pre.js` / `.test.js`, but only for a request whose file existed
-  before the save (a script next to a new request is yours). Script files are read and written
+  before the save (a script next to a new request is yours); the same holds for a folder whose
+  `folder.yaml` existed (the collection always counts as existing). A folder or collection script
+  that cannot be read is reported when loading, kept as it is, and never overwritten. Script files are read and written
   byte for byte.
 - A save keeps the permissions of the file it replaces.

@@ -20,30 +20,12 @@ using namespace detail;
 namespace fs = std::filesystem;
 namespace {
 
-constexpr std::string_view kRequestSuffix = ".request.yaml";
-constexpr std::string_view kPreSuffix = ".pre.js";
-constexpr std::string_view kTestSuffix = ".test.js";
-
-/// `<slug><suffix>` as a path.
-fs::path withSuffix(const fs::path& dir, const std::string& slug, std::string_view suffix) {
-    fs::path p = dir / pathFromUtf8(slug);
-    p += pathFromUtf8(suffix);
-    return p;
-}
-
 // ---- loading ----------------------------------------------------------------------------
-
-/// Reads a script next to a request. Returns false when it exists but cannot be read.
-bool readScript(const fs::path& file, std::string& out) {
-    if (!pathExists(file)) {
-        return true;
-    }
-    return isRegularFile(file) && readFile(file, out);
-}
 
 /// Fills `folder` (name/order already set) from the directory `dir`.
 void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
     const auto folderDirs = folderDirsOf(dir);
+    loadFolderScripts(ctx, dir, folder);
     for (const auto& entry : listDir(dir)) {
         const auto& path = entry.path();
         const auto fname = utf8(path.filename());
@@ -90,13 +72,16 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
             auto item = std::move(*parsed.value);
             item.slug = slug;
             bool scriptsOk = true;
-            for (const auto& [suffix, target] : {std::pair{kPreSuffix, &item.preRequestScript},
-                                                 std::pair{kTestSuffix, &item.testScript}}) {
-                const auto script = withSuffix(dir, slug, suffix);
-                if (!readScript(script, *target)) {
-                    skip(ctx, path, "could not read " + relPath(ctx.root, script));
-                    scriptsOk = false;
-                    break;
+            // `_folder.pre.js` is the folder's script, not that of a request called `_folder`.
+            if (!isReservedScriptStem(slug)) {
+                for (const auto& [suffix, target] : {std::pair{kPreSuffix, &item.preRequestScript},
+                                                     std::pair{kTestSuffix, &item.testScript}}) {
+                    const auto script = withSuffix(dir, slug, suffix);
+                    if (!readScript(script, *target)) {
+                        skip(ctx, path, "could not read " + relPath(ctx.root, script));
+                        scriptsOk = false;
+                        break;
+                    }
                 }
             }
             if (scriptsOk) {
@@ -108,30 +93,8 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
 
 // ---- saving -----------------------------------------------------------------------------
 
-/// Writes or removes a script file next to its request. An empty script deletes the file only
-/// when the request file existed before this save: a script next to a request we have not
-/// written yet is the user's own file.
-void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script,
-                bool requestExisted) {
-    if (!script.empty()) {
-        writeIfChanged(ctx, file, script);
-        return;
-    }
-    if (!requestExisted || !pathExists(file)) {
-        return;
-    }
-    if (existsButUnreadable(file)) {
-        markSkipped(ctx, file);
-        return;
-    }
-    std::error_code ec;
-    fs::remove(file, ec);
-    if (ec) {
-        fail(ctx.result, "Cannot delete " + relPath(ctx.root, file) + ": " + ec.message());
-    }
-}
-
-void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
+void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, bool folderExisted) {
+    saveFolderScripts(ctx, dir, folder, folderExisted);
     std::vector<std::string> requestFiles;
     std::vector<std::string> folderNames;
     requestFiles.reserve(folder.requests.size());
@@ -157,7 +120,8 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
         const auto file = withSuffix(dir, item.slug, kRequestSuffix);
         const auto pre = withSuffix(dir, item.slug, kPreSuffix);
         const auto test = withSuffix(dir, item.slug, kTestSuffix);
-        if (existsButUnreadable(pre) || existsButUnreadable(test)) {
+        const bool ownScripts = !isReservedScriptStem(item.slug);
+        if (ownScripts && (existsButUnreadable(pre) || existsButUnreadable(test))) {
             markSkipped(ctx, existsButUnreadable(pre) ? pre : test);
             continue;
         }
@@ -176,8 +140,10 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
                            }
                            return writeRequestYaml(*parsed.value);
                        });
-        syncScript(ctx, withSuffix(dir, item.slug, kPreSuffix), item.preRequestScript, existed);
-        syncScript(ctx, withSuffix(dir, item.slug, kTestSuffix), item.testScript, existed);
+        if (ownScripts) {
+            syncScript(ctx, pre, item.preRequestScript, existed);
+            syncScript(ctx, test, item.testScript, existed);
+        }
     }
     for (const auto& child : folder.folders) {
         if (!safeSlug(child.slug)) {
@@ -201,6 +167,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
             markSkipped(ctx, childDir);
             continue;
         }
+        const bool childExisted = pathExists(yamlPath);
         std::error_code ec;
         fs::create_directories(childDir, ec);
         if (ec) {
@@ -215,7 +182,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder) {
                            }
                            return writeFolderYaml(*parsed.value);
                        });
-        saveFolder(ctx, childDir, child);
+        saveFolder(ctx, childDir, child, childExisted);
     }
 }
 
@@ -242,6 +209,9 @@ bool isOurRequest(const fs::path& dir, const std::string& slug,
     std::string text;
     if (!readFile(file, text) || !parseRequestYaml(text, slug).value) {
         return false;
+    }
+    if (isReservedScriptStem(slug)) {
+        return true; // it owns no scripts
     }
     return !existsButUnreadable(withSuffix(dir, slug, kPreSuffix)) &&
            !existsButUnreadable(withSuffix(dir, slug, kTestSuffix));
@@ -292,10 +262,12 @@ void planRemoval(const fs::path& dir, RemovalPlan& plan) {
         const auto name = utf8(path.filename());
         const bool plainFile = !isSymlink(path) && isRegularFile(path);
         const bool plainDir = !isSymlink(path) && isDirectory(path);
-        const bool ours =
-            plainFile && (name == "folder.yaml" ||
-                          isOurRequest(dir, stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix}),
-                                       folderDirs));
+        const auto stem = stemOf(name, {kRequestSuffix, kPreSuffix, kTestSuffix});
+        // `_collection.pre.js` and friends belong to no request (and, below the root, to nobody).
+        const bool reservedScript = isReservedScriptStem(stem) && !endsWith(name, kRequestSuffix);
+        const bool ours = plainFile && (name == "folder.yaml" ||
+                                        (isFolderScriptName(name) && !existsButUnreadable(path)) ||
+                                        (!reservedScript && isOurRequest(dir, stem, folderDirs)));
         if (plainDir && isRegularFile(path / "folder.yaml") && hasReadableFolderYaml(path)) {
             planRemoval(path, plan);
         } else if (ours) {
@@ -432,7 +404,7 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
                        }
                        return writeCollectionYaml(*parsed.value);
                    });
-    saveFolder(ctx, dir, c.root);
+    saveFolder(ctx, dir, c.root, true);
     saveEnvironments(ctx, c);
     if (!r.skipped.empty()) {
         fail(r, "Not saved: " + utf8(r.skipped.front()) + " could not be read on disk");
@@ -502,14 +474,14 @@ SaveResult removeItemFiles(const fs::path& dir, const core::ItemPath& path, bool
     const std::string& slug = path.back();
     if (!isOurRequest(parent, slug, folderDirsOf(parent))) {
         // Missing, broken or clashing: its files (and any stray scripts) are not ours to delete.
-        for (const auto suffix : {kRequestSuffix, kPreSuffix, kTestSuffix}) {
+        for (const auto suffix : requestFileSuffixes(slug)) {
             if (const auto file = withSuffix(parent, slug, suffix); pathExists(file)) {
                 markSkipped(ctx, file);
             }
         }
         return r;
     }
-    for (const auto suffix : {kRequestSuffix, kPreSuffix, kTestSuffix}) {
+    for (const auto suffix : requestFileSuffixes(slug)) {
         if (const auto file = withSuffix(parent, slug, suffix);
             !isSymlink(file) && isRegularFile(file)) {
             removeFile(ctx, file);
@@ -535,6 +507,8 @@ std::vector<std::string> namesInUse(const fs::path& folderDir, std::string_view 
     if (isRegularFile(folderDir / "collection.yaml")) {
         names.emplace_back("environments");
     }
+    names.emplace_back(kFolderScriptStem);
+    names.emplace_back(kCollectionScriptStem);
     std::ranges::sort(names);
     const auto [first, last] = std::ranges::unique(names);
     names.erase(first, last);
@@ -582,7 +556,7 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         }
         return r;
     }
-    for (const auto suffix : {kRequestSuffix, kPreSuffix, kTestSuffix}) {
+    for (const auto suffix : requestFileSuffixes(oldSlug)) {
         const auto from = withSuffix(parent, oldSlug, suffix);
         if (!pathExists(from)) {
             continue;

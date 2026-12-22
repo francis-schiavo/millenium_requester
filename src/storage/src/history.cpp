@@ -37,6 +37,15 @@ constexpr std::array<const char*, 5> kAuthKinds = {"inherit", "none", "basic", "
 constexpr std::array<const char*, 3> kProxyModes = {"system", "none", "manual"};
 constexpr std::array<const char*, 2> kApiKeyIn = {"header", "query"};
 
+static_assert(kBodyKinds.size() == static_cast<std::size_t>(core::BodyKind::File) + 1,
+              "kBodyKinds must list every BodyKind");
+static_assert(kAuthKinds.size() == static_cast<std::size_t>(core::AuthKind::ApiKey) + 1,
+              "kAuthKinds must list every AuthKind");
+static_assert(kProxyModes.size() == static_cast<std::size_t>(core::ProxyMode::Manual) + 1,
+              "kProxyModes must list every ProxyMode");
+static_assert(kApiKeyIn.size() == static_cast<std::size_t>(core::ApiKeyIn::Query) + 1,
+              "kApiKeyIn must list every ApiKeyIn");
+
 template <std::size_t N>
 const char* nameOf(const std::array<const char*, N>& names, std::uint8_t value) {
     return value < N ? names[value] : names[0];
