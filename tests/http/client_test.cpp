@@ -172,3 +172,53 @@ TEST(HttpClient, GetWithBodyStaysGet) {
     EXPECT_EQ(seenMethod, "GET");
     EXPECT_EQ(seenLength, "7");
 }
+
+TEST(HttpClient, RejectsNonHttpSchemes) {
+    const auto result = mr::http::send(get("file:///etc/hostname"), {}, CancelToken{});
+    EXPECT_EQ(result.error, ErrorKind::InvalidUrl);
+    EXPECT_FALSE(result.response.has_value());
+    EXPECT_EQ(result.message, "Only http:// and https:// URLs are supported");
+}
+
+TEST(HttpClient, RefusesRedirectToOtherProtocol) {
+    TestServer s;
+    s.server().Get("/r", [](const httplib::Request&, httplib::Response& res) {
+        res.set_redirect("ftp://127.0.0.1/x", 302);
+    });
+    SendOptions on;
+    on.followRedirects = true;
+    const auto result = mr::http::send(get(s.url("/r")), on, CancelToken{});
+    EXPECT_EQ(result.error, ErrorKind::InvalidUrl) << result.message;
+    EXPECT_FALSE(result.response.has_value());
+}
+
+TEST(HttpClient, SchemeLessUrlWithLaterSchemeInQueryIsHttp) {
+    TestServer s;
+    addHello(s);
+    const auto result = mr::http::send(
+        get("127.0.0.1:" + std::to_string(s.port()) + "/hello?u=http://x"), {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->status, 200);
+}
+
+TEST(HttpClient, PostRedirectedWith303BecomesGet) {
+    TestServer s;
+    std::string seenMethod;
+    s.server().Post("/login", [](const httplib::Request&, httplib::Response& res) {
+        res.set_redirect("/hello", 303);
+    });
+    s.server().Get("/hello", [&](const httplib::Request& req, httplib::Response& res) {
+        seenMethod = req.method;
+        res.set_content("hi", "text/plain");
+    });
+    Request r = get(s.url("/login"));
+    r.method = "POST";
+    r.body = Body{BodyKind::Raw, "user=a", ""};
+    SendOptions on;
+    on.followRedirects = true;
+    const auto result = mr::http::send(r, on, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->status, 200);
+    EXPECT_EQ(result.response->body, "hi");
+    EXPECT_EQ(seenMethod, "GET");
+}

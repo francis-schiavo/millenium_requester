@@ -91,9 +91,22 @@ void initCurlOnce() {
     std::call_once(flag, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
 }
 
+/// True when `url` starts with `scheme://` (RFC 3986 scheme syntax), not merely contains "://".
+bool hasScheme(const std::string& url) {
+    if (url.empty() || std::isalpha(static_cast<unsigned char>(url[0])) == 0) {
+        return false;
+    }
+    std::size_t i = 1;
+    while (i < url.size() && (std::isalnum(static_cast<unsigned char>(url[i])) != 0 ||
+                              url[i] == '+' || url[i] == '.' || url[i] == '-')) {
+        ++i;
+    }
+    return url.compare(i, 3, "://") == 0;
+}
+
 std::string withScheme(const std::string& url) {
     const auto trimmed = std::string(trim(url));
-    return trimmed.find("://") == std::string::npos ? "http://" + trimmed : trimmed;
+    return hasScheme(trimmed) ? trimmed : "http://" + trimmed;
 }
 
 /// "host:port" of `url` for error messages, falling back to the URL itself.
@@ -159,6 +172,9 @@ std::string describe(ErrorKind kind, CURLcode code, const std::string& host, con
     case ErrorKind::Tls:
         return "TLS error talking to " + host + ": " + curlText;
     case ErrorKind::InvalidUrl:
+        if (code == CURLE_UNSUPPORTED_PROTOCOL) {
+            return "Only http:// and https:// URLs are supported";
+        }
         return "Invalid URL: " + curlText;
     default:
         return curlText;
@@ -243,11 +259,25 @@ SendResult send(const core::Request& request, const SendOptions& options,
     std::array<char, CURL_ERROR_SIZE> errorBuffer{};
 
     const std::string url = withScheme(request.url);
+    // A silently failing security control is worse than none: refuse to send if these fail.
+    if (curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https") != CURLE_OK ||
+        curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") != CURLE_OK) {
+        return {.response = std::nullopt,
+                .error = ErrorKind::InvalidUrl,
+                .message = "Could not restrict libcurl to http and https"};
+    }
+    curl_easy_setopt(h, CURLOPT_DEFAULT_PROTOCOL, "http");
     curl_easy_setopt(h, CURLOPT_URL, url.c_str());
     curl_easy_setopt(h, CURLOPT_ERRORBUFFER, errorBuffer.data());
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
+#if LIBCURL_VERSION_NUM >= 0x080D00
+    // OBEYCODE lets libcurl turn a redirected POST into GET on 301/302/303 like curl -L.
+    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION,
+                     options.followRedirects ? static_cast<long>(CURLFOLLOW_OBEYCODE) : 0L);
+#else
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, options.followRedirects ? 1L : 0L);
+#endif
     curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(options.timeout.count()));
     curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, options.verifyTls ? 1L : 0L);
     curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, options.verifyTls ? 2L : 0L);
@@ -263,11 +293,13 @@ SendResult send(const core::Request& request, const SendOptions& options,
     if (isHead) {
         curl_easy_setopt(h, CURLOPT_NOBODY, 1L);
     }
-    // Always name the method: POSTFIELDS would otherwise turn a GET with a body into a POST.
-    if (!request.method.empty()) {
+    const bool hasBody = !isHead && request.body.kind != core::BodyKind::None;
+    // Naming GET/POST/HEAD would stop libcurl changing the method on redirects, so only name
+    // other methods, and GET with a body (POSTFIELDS would otherwise turn it into a POST).
+    const bool isPlain = request.method == "GET" || request.method == "POST" || isHead;
+    if (!request.method.empty() && (!isPlain || (request.method == "GET" && hasBody))) {
         curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, request.method.c_str());
     }
-    const bool hasBody = !isHead && request.body.kind != core::BodyKind::None;
     if (hasBody || request.method == "POST" || request.method == "PUT" ||
         request.method == "PATCH") {
         curl_easy_setopt(h, CURLOPT_POSTFIELDS, request.body.text.c_str());

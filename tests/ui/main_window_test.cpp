@@ -108,10 +108,10 @@ TEST(MainWindow, RefusesToSendWithUnresolvedVariable) {
     FIND(url, QLineEdit, window, "urlEdit");
     FIND(send, QPushButton, window, "sendButton");
     FIND(message, QLabel, window, "statusMessage");
-    url->setText("{{baseUrl}}/pets");
+    url->setText(QString::fromStdString(server.url("/pets") + "?k={{missing}}"));
     clickSend(send);
 
-    ASSERT_TRUE(waitFor([&] { return message->text() == "Unresolved variable: baseUrl"; },
+    ASSERT_TRUE(waitFor([&] { return message->text() == "Unresolved variable: missing"; },
                         [&] { return message->text(); }));
     QTest::qWait(200);
     EXPECT_EQ(received.load(), 0);

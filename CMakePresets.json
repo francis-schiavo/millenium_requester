@@ -28,13 +28,21 @@
     {
       "name": "dev",
       "configurePreset": "dev",
-      "environment": { "QT_QPA_PLATFORM": "offscreen" },
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen",
+        "no_proxy": "127.0.0.1,localhost",
+        "NO_PROXY": "127.0.0.1,localhost"
+      },
       "output": { "outputOnFailure": true }
     },
     {
       "name": "ci",
       "configurePreset": "ci",
-      "environment": { "QT_QPA_PLATFORM": "offscreen" },
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen",
+        "no_proxy": "127.0.0.1,localhost",
+        "NO_PROXY": "127.0.0.1,localhost"
+      },
       "output": { "outputOnFailure": true }
     }
   ]

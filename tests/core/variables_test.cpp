@@ -56,3 +56,32 @@ TEST(Variables, ResolveRequestCoversUrlHeadersBodyWithoutDuplicates) {
     EXPECT_EQ(out.url, "http://h/x");
     EXPECT_EQ(missing, std::vector<std::string>{"token"});
 }
+
+TEST(Variables, ResolveRequestSubstitutesEnabledHeaderAndBody) {
+    Request req{
+        .method = "POST",
+        .url = "http://h/x",
+        .headers = {{.name = "Authorization", .value = "Bearer {{token}}"}},
+        .body = {.kind = BodyKind::Json, .text = R"({"t":"{{token}}"})", .contentType = ""}};
+    VariableScopes s;
+    s.push({{"token", "abc"}});
+    std::vector<std::string> missing;
+    auto out = resolveRequest(req, s, missing);
+    EXPECT_TRUE(missing.empty());
+    EXPECT_EQ(out.headers[0].value, "Bearer abc");
+    EXPECT_EQ(out.body.text, R"({"t":"abc"})");
+}
+
+TEST(Variables, ResolveRequestIgnoresDisabledHeadersAndUnusedBody) {
+    Request req{
+        .method = "GET",
+        .url = "http://h/x",
+        .headers = {{.name = "Authorization", .value = "Bearer {{token}}", .enabled = false}},
+        .body = {.kind = BodyKind::None, .text = "{{ghost}}", .contentType = ""}};
+    VariableScopes s;
+    std::vector<std::string> missing;
+    auto out = resolveRequest(req, s, missing);
+    EXPECT_TRUE(missing.empty());
+    EXPECT_EQ(out.headers[0].value, "Bearer {{token}}");
+    EXPECT_EQ(out.body.text, "{{ghost}}");
+}

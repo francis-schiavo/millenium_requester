@@ -33,7 +33,8 @@ CMake at configure time, so the first configure needs network access.
 
 ### Debian / Ubuntu
 
-Tested on Debian 13 (trixie). The package list is the one CI uses:
+Tested on Debian 13 (trixie). The list below is the build and runtime packages CI installs; CI also adds
+`ca-certificates` and `clang-tidy`:
 
 ```sh
 sudo apt-get install g++ cmake git ninja-build qt6-base-dev libkf6syntaxhighlighting-dev \

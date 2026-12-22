@@ -75,10 +75,15 @@ Request resolveRequest(const Request& request, const VariableScopes& scopes,
     Request out = request;
     out.url = resolveInto(request.url, scopes, unresolved);
     for (auto& header : out.headers) {
+        if (!header.enabled) {
+            continue;
+        }
         header.name = resolveInto(header.name, scopes, unresolved);
         header.value = resolveInto(header.value, scopes, unresolved);
     }
-    out.body.text = resolveInto(request.body.text, scopes, unresolved);
+    if (request.body.kind != BodyKind::None) {
+        out.body.text = resolveInto(request.body.text, scopes, unresolved);
+    }
     return out;
 }
 
