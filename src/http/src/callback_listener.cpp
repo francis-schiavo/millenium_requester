@@ -11,6 +11,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -85,6 +87,21 @@ void prepareListener(NativeSocket s) {
 
 void prepareAccepted(NativeSocket /*s*/) {}
 
+/// The error code of the last failed socket call.
+int lastSocketError() { return WSAGetLastError(); }
+
+/// Whether the last failed `accept` only means no connection is waiting.
+bool noPendingConnection() {
+    const int e = WSAGetLastError();
+    return e == WSAEWOULDBLOCK || e == WSAEINTR || e == WSAECONNRESET;
+}
+
+/// A new IPv4 TCP socket.
+NativeSocket newTcpSocket() { return ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); }
+
+/// The next pending connection on @p listener, or `kInvalidSocket`.
+NativeSocket acceptOne(NativeSocket listener) { return ::accept(listener, nullptr, nullptr); }
+
 int pollSockets(std::vector<pollfd>& fds, int timeoutMs) {
     return WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), timeoutMs);
 }
@@ -125,15 +142,36 @@ void prepareAccepted(NativeSocket s) {
 #endif
 }
 
-/// On Linux, SO_REUSEADDR only lets the port be bound again while old connections are in
-/// TIME_WAIT; a port another socket listens on still fails. (No SO_REUSEPORT anywhere; other
-/// systems keep the default because their SO_REUSEADDR is looser.)
+/// SO_REUSEADDR lets the port be bound again while old connections on it are in TIME_WAIT; a
+/// port another socket listens on still fails (Linux and BSD alike). Never SO_REUSEPORT.
 void prepareListener(NativeSocket s) {
-#ifdef __linux__
     const int on = 1;
     ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+}
+
+/// The error code of the last failed socket call.
+int lastSocketError() { return errno; }
+
+/// Whether the last failed `accept` only means no connection is waiting.
+bool noPendingConnection() {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNABORTED;
+}
+
+/// A new IPv4 TCP socket, close-on-exec where the system can set it atomically.
+NativeSocket newTcpSocket() {
+#ifdef SOCK_CLOEXEC
+    return ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
 #else
-    (void)s;
+    return ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#endif
+}
+
+/// The next pending connection on @p listener, or `kInvalidSocket`.
+NativeSocket acceptOne(NativeSocket listener) {
+#ifdef __linux__
+    return ::accept4(listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+#else
+    return ::accept(listener, nullptr, nullptr);
 #endif
 }
 
@@ -153,6 +191,15 @@ long long sendSome(NativeSocket s, const char* data, std::size_t size) {
 #endif
 }
 #endif
+
+/// Makes closing @p s abortive (`SO_LINGER {1, 0}`: a reset, no TIME_WAIT left on the port), for
+/// connections the listener drops while the client still has them open.
+void makeCloseAbortive(NativeSocket s) {
+    linger option{};
+    option.l_onoff = 1;
+    option.l_linger = 0;
+    setsockopt(s, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&option), sizeof(option));
+}
 
 /// Owns one socket; closes it on destruction.
 class Socket {
@@ -190,7 +237,7 @@ std::optional<std::pair<Socket, int>> listenOnLoopback(int port) {
     if (port < 0 || port > 65535) {
         return std::nullopt;
     }
-    Socket s(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    Socket s(newTcpSocket());
     if (!s.valid()) {
         return std::nullopt;
     }
@@ -391,6 +438,22 @@ void continueWriting(Connection& c, Clock::time_point now, std::chrono::millisec
     c.deadline = now + drain;
 }
 
+/// Closes every connection abortively, so none leaves TIME_WAIT on the port.
+void dropAll(std::vector<Connection>& connections) {
+    for (const auto& c : connections) {
+        makeCloseAbortive(c.socket.get());
+    }
+    connections.clear();
+}
+
+/// The message when waiting fails after the port was bound.
+std::string cannotListenMessage(int error) {
+    return "Cannot listen for the login reply: " + std::system_category().message(error);
+}
+
+/// Consecutive failed waits after which the listener gives up instead of spinning.
+constexpr int kMaxPollFailures = 10;
+
 /// The message for a port that cannot be bound.
 std::string portInUseMessage(int port) {
     return "Port " + std::to_string(port) + " is in use; change the Callback URL";
@@ -419,23 +482,34 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
     std::vector<Connection> connections;
     std::vector<pollfd> fds;
     std::vector<char> buffer(4096);
+    int pollFailures = 0;
+    Clock::time_point acceptPausedUntil{};
 
     for (;;) {
         auto now = Clock::now();
         if (!outcome) {
             if (cancel.isCancelled()) {
+                dropAll(connections);
                 CallbackResult cancelled;
                 cancelled.message = std::string(kCancelledMessage);
                 return cancelled;
             }
             if (now >= giveUpAt) {
+                dropAll(connections);
                 CallbackResult timedOut;
                 timedOut.message = std::string(kLoginTimedOutMessage);
                 return timedOut;
             }
         }
         std::erase_if(connections, [&](const Connection& c) {
-            return c.closed || now >= c.deadline || (outcome && !c.ending);
+            if (c.closed) {
+                return true; // the client closed first, or the socket failed
+            }
+            if (now >= c.deadline || (outcome && !c.ending)) {
+                makeCloseAbortive(c.socket.get());
+                return true;
+            }
+            return false;
         });
         if (outcome && connections.empty()) {
             return *outcome;
@@ -446,7 +520,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
             wakeAt = std::min(wakeAt, giveUpAt);
         }
         fds.clear();
-        if (!outcome) {
+        const bool watchListener = !outcome && now >= acceptPausedUntil;
+        if (watchListener) {
             fds.push_back(pollfd{.fd = listener.get(), .events = POLLIN, .revents = 0});
         }
         for (const auto& c : connections) {
@@ -457,24 +532,49 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
         }
         const auto waitMs =
             std::chrono::duration_cast<std::chrono::milliseconds>(wakeAt - now).count() + 1;
-        const int ready = pollSockets(
-            fds, static_cast<int>(std::clamp<long long>(waitMs, 0, kPollSlice.count())));
-        if (ready <= 0) {
+        const int waitFor = static_cast<int>(std::clamp<long long>(waitMs, 0, kPollSlice.count()));
+        if (fds.empty()) {
+            // Nothing to watch (accepting paused): WSAPoll refuses an empty set, so just wait.
+            std::this_thread::sleep_for(std::chrono::milliseconds(waitFor));
+            continue;
+        }
+        const int ready = pollSockets(fds, waitFor);
+        if (ready < 0) {
+            if (!wouldBlock() && ++pollFailures >= kMaxPollFailures) {
+                const int error = lastSocketError();
+                dropAll(connections);
+                if (outcome) {
+                    return *outcome;
+                }
+                CallbackResult failed;
+                failed.message = cannotListenMessage(error);
+                return failed;
+            }
+            continue;
+        }
+        pollFailures = 0;
+        if (ready == 0) {
             continue;
         }
         now = Clock::now();
 
         std::size_t index = 0;
         std::vector<Connection> accepted;
-        if (!outcome) {
+        if (watchListener) {
             if ((fds[0].revents & POLLIN) != 0) {
                 for (;;) {
-                    Socket client(::accept(listener.get(), nullptr, nullptr));
+                    Socket client(acceptOne(listener.get()));
                     if (!client.valid()) {
+                        if (!noPendingConnection()) {
+                            // Out of descriptors or similar: skip the listener for one slice
+                            // instead of spinning on it while it stays readable.
+                            acceptPausedUntil = now + kPollSlice;
+                        }
                         break;
                     }
                     if (connections.size() + accepted.size() >= kMaxConnections ||
                         !makeNonBlocking(client.get())) {
+                        makeCloseAbortive(client.get());
                         continue; // closed by `client`'s destructor
                     }
                     prepareAccepted(client.get());

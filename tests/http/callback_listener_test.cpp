@@ -337,6 +337,69 @@ TEST(Listener, FixedPortIsUsed) {
     EXPECT_EQ(l.port(), port);
 }
 
+/// A port that was free a moment ago on 127.0.0.1.
+int freePort() {
+    const TcpSocket probe;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (::bind(probe.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
+        return -1;
+    }
+    socklen_t length = sizeof(addr);
+    if (::getsockname(probe.get(), reinterpret_cast<sockaddr*>(&addr), &length) != 0) {
+        return -1;
+    }
+    return ntohs(addr.sin_port);
+}
+
+/// Whether the client end @p s was reset (an abortive close by the listener) rather than closed.
+bool wasReset(const TcpSocket& s) {
+    char byte = 0;
+    return ::recv(s.get(), &byte, 1, 0) < 0;
+}
+
+TEST(Listener, FixedPortRebindsAfterDroppedConnection) {
+    const int port = freePort();
+    ASSERT_GT(port, 0);
+    auto o = options();
+    o.port = port;
+    const TcpSocket idle;
+    {
+        Listening l(o);
+        ASSERT_EQ(l.port(), port);
+        ASSERT_TRUE(idle.connectTo("127.0.0.1", port));
+        std::this_thread::sleep_for(50ms);
+        EXPECT_EQ(status(get(l.url("/callback?code=abc&state=S"))), 200);
+        ASSERT_TRUE(l.finishedWithin(2s));
+        EXPECT_EQ(l.result().code, "abc");
+    }
+    // The listener dropped the idle connection abortively: no TIME_WAIT is left on its side.
+    EXPECT_TRUE(wasReset(idle));
+    Listening again(o);
+    EXPECT_EQ(again.port(), port);
+}
+
+TEST(Listener, FixedPortRebindsAfterCancelWithOpenConnection) {
+    const int port = freePort();
+    ASSERT_GT(port, 0);
+    auto o = options();
+    o.port = port;
+    const TcpSocket open;
+    {
+        Listening l(o);
+        ASSERT_EQ(l.port(), port);
+        ASSERT_TRUE(open.connectTo("127.0.0.1", port));
+        std::this_thread::sleep_for(50ms);
+        l.cancel();
+        ASSERT_TRUE(l.finishedWithin(500ms));
+        EXPECT_EQ(l.result().message, mr::http::kCancelledMessage);
+    }
+    EXPECT_TRUE(wasReset(open));
+    Listening again(o);
+    EXPECT_EQ(again.port(), port);
+}
+
 TEST(Listener, HeadCap) {
     Listening l(options());
     const auto big =

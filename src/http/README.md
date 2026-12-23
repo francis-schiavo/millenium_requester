@@ -22,9 +22,14 @@ no cookies) and `parseTokenResponse`; the OAuth 2.0 callback listener
 browser's redirect after an Authorization Code login. It uses plain sockets (Winsock, `ws2_32`, on
 Windows) and binds `127.0.0.1` only, on the callback URL's port or a free one (0); a port that
 cannot be bound gives `Port <port> is in use; change the Callback URL` (Windows binds with
-`SO_EXCLUSIVEADDRUSE`, Linux with `SO_REUSEADDR` only for `TIME_WAIT`, never `SO_REUSEPORT`). One poll
-loop serves up to 16 connections at once, so an idle preconnect or a `/favicon.ico` request never
-delays the real reply. Each connection may send at most 8 KB of request line and headers
+`SO_EXCLUSIVEADDRUSE`, POSIX with `SO_REUSEADDR`, which only allows ports with `TIME_WAIT`
+connections, never `SO_REUSEPORT`). One poll loop serves up to 16 connections at once, so an idle
+preconnect or a `/favicon.ico` request never delays the real reply; a local process holding 16 idle
+connections can still delay it by up to 5 seconds at a time. Connections the listener drops while
+the client keeps them open (idle ones after the reply, all of them on cancel or timeout, a slow
+one) are closed abortively (`SO_LINGER` 0), so a fixed port can be bound again at once. If waiting
+itself keeps failing after the port was bound, it stops with `Cannot listen for the login reply:
+<reason>`. Each connection may send at most 8 KB of request line and headers
 (`431` and close) within 5 seconds (else it is closed); every response closes the connection.
 `GET <path>` with the expected `state` and a `code` answers a built-in page (`Login complete. You
 can close this tab and return to Millenium Requester.`; no external resources, no script,

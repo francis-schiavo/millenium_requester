@@ -28,6 +28,10 @@ gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp http/cookies_test.cpp http/oauth2_test.cpp http/callback_listener_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
+if(WIN32)
+    # The callback listener tests open raw Winsock sockets.
+    target_link_libraries(mr_http_tests PRIVATE ws2_32)
+endif()
 target_include_directories(mr_http_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/http/src)
 gtest_discover_tests(mr_http_tests DISCOVERY_TIMEOUT 60)
 
