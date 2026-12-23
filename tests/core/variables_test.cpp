@@ -165,3 +165,12 @@ TEST(Variables, ProxyUrlResolvedOnlyForManual) {
     EXPECT_EQ(unresolved, std::vector<std::string>{"port"});
     EXPECT_EQ(out.options.proxyUrl, "http://proxy.test:{{port}}");
 }
+
+TEST(Variables, NameRule) {
+    for (const char* ok : {"a", "base_url", "api_key_2", "x9"}) {
+        EXPECT_TRUE(isValidVariableName(ok)) << ok;
+    }
+    for (const char* bad : {"", "Base", "baseUrl", "_x", "9a", "a-b", "a.b", "a b", "\xc3\xa9"}) {
+        EXPECT_FALSE(isValidVariableName(bad)) << bad;
+    }
+}

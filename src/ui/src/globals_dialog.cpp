@@ -40,6 +40,11 @@ GlobalsDialog::GlobalsDialog(const core::Globals& globals, std::filesystem::path
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this,
             [this] { apply(); });
     connect(table_, &VariableTable::edited, this, [this] { error_->clear(); });
+    // Globals refused at load (unparseable, or a name that is not snake_case) are never saved
+    // over: say why up front; saveGlobals refuses the write.
+    std::string loadError;
+    storage::loadGlobals(file_, loadError);
+    error_->setText(QString::fromStdString(loadError));
 }
 
 GlobalsDialog::~GlobalsDialog() = default;

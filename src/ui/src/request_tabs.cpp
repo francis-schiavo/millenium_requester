@@ -51,6 +51,11 @@ void RequestTabs::setVariableDescriber(
     refreshVariables();
 }
 
+void RequestTabs::setVariableLister(
+    std::function<std::vector<core::NamedVariable>(RequestEditor*)> lister) {
+    lister_ = std::move(lister);
+}
+
 void RequestTabs::refreshVariables() {
     for (auto it = infos_.cbegin(); it != infos_.cend(); ++it) {
         it.key()->refreshVariables();
@@ -65,6 +70,8 @@ RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabIn
     editor->setVariableDescriber([this, editor](std::string_view name) {
         return describer_ ? describer_(editor, name) : std::optional<core::VariableSource>();
     });
+    editor->setVariableLister(
+        [this, editor] { return lister_ ? lister_(editor) : std::vector<core::NamedVariable>(); });
     infos_.insert(editor, info);
     const int index = addTab(editor, QString());
     refreshTitle(editor);

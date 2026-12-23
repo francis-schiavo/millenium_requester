@@ -99,6 +99,10 @@ real variable) and a delete command. A secret variable can be set too (its value
 local). In a **scratch tab** (no collection) `collection.set` applies only for the rest of that
 send and is not saved.
 
+Variable names are snake_case: `^[a-z][a-z0-9_]*$`. `set` and `unset` on `env`, `collection`,
+`globals` and `vars` throw `Error: Variable name "<name>" is not snake_case` for any other name,
+before changing anything; `get` of such a name returns `undefined`.
+
 When a name exists in several stores, `{{name}}` takes: script-local (`vars`), environment,
 collection, globals. A script sees its own edits at once; they are saved when the send ends, and
 the edits of a script that threw are kept up to the error.
@@ -106,7 +110,7 @@ the edits of a script that threw are kept up to the error.
 ```js
 const login = req.url.includes('/login');
 if (!login && !env.get('token')) throw new Error('log in first');
-env.set('lastRun', new Date().toISOString());
+env.set('last_run', new Date().toISOString());
 vars.set('attempt', '1');
 ```
 

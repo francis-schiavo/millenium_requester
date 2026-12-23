@@ -121,6 +121,13 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   them as italic rows with **Declare**. `detail::prepareRequest` is the only place that resolves
   them for Send and Copy as curl; the editors' highlighting asks the same scopes.
   A request in flight keeps the scopes captured when it was sent.
+- **Names are snake_case.** `core::isValidVariableName` (`^[a-z][a-z0-9_]*$`) is the one rule:
+  a collection with another name in any of its files is not opened and globals with one are not
+  loaded (nothing is written; `docs/file-format.md`), the variable editors refuse it on Apply,
+  scripts' `set`/`unset` throw, and OpenAPI import converts names.
+- **Completion.** `core::listVariables` lists every name in scope once with its winning scope
+  (secret values blanked at the source). Typing `{{` or Ctrl+Space in any field that resolves
+  variables opens a popup of them (`variable_completer.h`); it never writes a file.
 - **Stored vs current vs secret.** Stored values live in tracked YAML (`collection.yaml`,
   `environments/<slug>.yaml`). Current values and the values of secret variables live only in
   `collection.local.yaml` and `environments/<slug>.local.yaml`. `saveLocal` creates a missing

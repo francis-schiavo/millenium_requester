@@ -3,7 +3,7 @@
 **Owns:** reading OpenAPI 3.0/3.1 files (`spec.h`): `loadSpec` parses a YAML or JSON file into an
 order-preserving `nlohmann::ordered_json` tree, loads the relative files its `$ref`s name, and
 `resolve` follows `$ref` chains. `importSpec` (`import.h`) maps a loaded spec to a `core::Collection` (folders per first tag, requests per
-operation, `{{var}}` placeholders, `servers` as `baseUrl` + environments, `security` as auth with secret
+operation, `{{var}}` placeholders, `servers` as `base_url` + environments, `security` as auth with secret
 variables); no scripts. `exportSpec` (`export.h`) maps a collection or one folder to an OpenAPI 3.1 document (YAML or JSON): folders as tags, servers from `{{var}}` prefixes and literal origins, path/query/header parameters, example bodies, auth as `securitySchemes`; it never writes credentials, secret values or URL user info (values of credential-looking header, query and form names and JSON body members are not used as examples; raw bodies are exported as typed).
 
 User-facing rules, warnings and limits are in [docs/openapi.md](../../docs/openapi.md).

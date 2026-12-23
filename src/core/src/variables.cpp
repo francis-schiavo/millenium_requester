@@ -5,6 +5,13 @@
 
 namespace mr::core {
 
+bool isValidVariableName(std::string_view name) {
+    const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    return !name.empty() && lower(name.front()) &&
+           std::ranges::all_of(name, [&](char c) { return lower(c) || digit(c) || c == '_'; });
+}
+
 void VariableScopes::push(VariableMap scope) { scopes_.push_back(std::move(scope)); }
 
 std::optional<std::string> VariableScopes::lookup(std::string_view name) const {

@@ -14,6 +14,7 @@
 #include <functional>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace mr::ui {
 
@@ -38,6 +39,10 @@ class RequestTabs : public QTabWidget {
     void setVariableDescriber(
         std::function<std::optional<core::VariableSource>(RequestEditor*, std::string_view)>
             describer);
+
+    /// Sets the function that lists the variables in scope in the tab of `editor` (see
+    /// `RequestEditor::setVariableLister`); applies to every open and future tab.
+    void setVariableLister(std::function<std::vector<core::NamedVariable>(RequestEditor*)> lister);
 
     /// Recolours the placeholders of every tab (variables, environments or globals changed).
     void refreshVariables();
@@ -118,6 +123,7 @@ class RequestTabs : public QTabWidget {
     QHash<RequestEditor*, TabInfo> infos_;
     std::function<SendContext(RequestEditor*)> sendContext_;
     std::function<std::optional<core::VariableSource>(RequestEditor*, std::string_view)> describer_;
+    std::function<std::vector<core::NamedVariable>(RequestEditor*)> lister_;
 };
 
 } // namespace mr::ui

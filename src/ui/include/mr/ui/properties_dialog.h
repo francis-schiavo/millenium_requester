@@ -3,11 +3,16 @@
 #pragma once
 
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "mr/core/model.h"
 
 #include <QDialog>
 #include <QPointer>
 #include <QString>
+#include <functional>
+#include <optional>
+#include <string_view>
+#include <vector>
 
 namespace mr::ui {
 
@@ -21,7 +26,8 @@ class OptionsEditor;
 /// `path`, or of the collection when `path` is empty (the collection has no Inherit choice). The
 /// name is shown read-only: renaming stays in the tree. OK saves through the session at once.
 /// Changes made on disk while the dialog is open are taken in first; a script the user did not
-/// touch is not written, so it never undoes such a change.
+/// touch is not written, so it never undoes such a change. The dialog closes (as Cancel) when its
+/// session is destroyed.
 class PropertiesDialog : public QDialog {
     Q_OBJECT
   public:
@@ -39,6 +45,13 @@ class PropertiesDialog : public QDialog {
 
     /// Applies, then closes the dialog when that worked.
     void accept() override;
+
+    /// Colours, explains and completes the `{{variables}}` of the auth and options fields with
+    /// `lookup` (what a name resolves to) and `lister` (every variable in scope), as in the
+    /// request editor. Neither is called once the session is gone.
+    void
+    setVariableSupport(std::function<std::optional<core::VariableSource>(std::string_view)> lookup,
+                       std::function<std::vector<core::NamedVariable>()> lister);
 
   private:
     QPointer<CollectionSession> session_;

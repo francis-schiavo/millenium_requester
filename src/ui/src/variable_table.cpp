@@ -1,5 +1,9 @@
 #include "variable_table.h"
 
+#include "mr/core/variables.h"
+
+#include <QBrush>
+#include <QColor>
 #include <QContextMenuEvent>
 #include <QHeaderView>
 #include <QLineEdit>
@@ -192,6 +196,9 @@ void VariableTable::load(const std::vector<core::Variable>& variables,
     }
     loading_ = false;
     ensureTrailingRow();
+    for (int row = 0; row < rowCount(); ++row) {
+        refreshNameCell(row);
+    }
 }
 
 std::vector<core::Variable> VariableTable::variables() const {
@@ -246,6 +253,25 @@ void VariableTable::markLocalOnly(int row, bool localOnly) {
                              : Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
     name->setData(kLocalOnlyRole, localOnly);
     loading_ = was;
+    refreshNameCell(row);
+}
+
+void VariableTable::refreshNameCell(int row) {
+    QTableWidgetItem* name = item(row, Name);
+    const bool was = loading_;
+    loading_ = true;
+    const QString text = name->text();
+    const bool bad = !text.isEmpty() && !core::isValidVariableName(text.toStdString());
+    name->setForeground(bad ? QBrush(QColor(Qt::red)) : QBrush());
+    if (bad) {
+        name->setToolTip(QString::fromUtf8(core::kVariableNameRule.data(),
+                                           static_cast<qsizetype>(core::kVariableNameRule.size())));
+    } else {
+        name->setToolTip(isLocalOnly(row)
+                             ? "Set on this machine only (not declared in " + scopeName_ + ")"
+                             : QString());
+    }
+    loading_ = was;
 }
 
 void VariableTable::declare(int row) {
@@ -269,6 +295,14 @@ QString VariableTable::problem() const {
             return "The variable \"" + name + "\" is listed twice";
         }
         seen.insert(name);
+    }
+    for (int row = 0; row < rowCount(); ++row) {
+        const QString name = item(row, Name)->text();
+        if (!name.isEmpty() && !core::isValidVariableName(name.toStdString())) {
+            return "Variable \"" + name + "\": " +
+                   QString::fromUtf8(core::kVariableNameRule.data(),
+                                     static_cast<qsizetype>(core::kVariableNameRule.size()));
+        }
     }
     return {};
 }
@@ -341,6 +375,9 @@ void VariableTable::onItemChanged(QTableWidgetItem* changed) {
     }
     busy_ = true;
     const int row = changed->row();
+    if (changed->column() == Name) {
+        refreshNameCell(row);
+    }
     if (changed->column() == Secret) {
         applySecret(row);
     } else if (changed->column() == Stored) {

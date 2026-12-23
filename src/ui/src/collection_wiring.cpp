@@ -7,6 +7,7 @@
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
 #include "mr/ui/history_store.h"
+#include "mr/ui/properties_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
@@ -112,6 +113,10 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     : QObject(parent), tabs_(tabs), tree_(tree) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
+    connect(tree_, &CollectionTree::propertiesDialogOpening, this,
+            [this](PropertiesDialog* dialog, CollectionSession* session) {
+                dialog->setVariableSupport(lookupFor(session), listerFor(session));
+            });
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         CollectionSession* session = sessionOf(editor);
         if (session == nullptr) {
@@ -135,28 +140,10 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         return context;
     });
     tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {
-        static const core::Collection kNoCollection;
-        static const core::LocalState kNoLocal;
-        static const core::Globals kNoGlobals;
-        const CollectionSession* session = sessionOf(editor);
-        const core::Globals& g = globals_ != nullptr ? *globals_ : kNoGlobals;
-        const core::Collection& c = session != nullptr ? session->collection() : kNoCollection;
-        const core::LocalState& l = session != nullptr ? session->localState() : kNoLocal;
-        const std::optional<std::string> active =
-            session != nullptr ? session->activeEnvironment() : std::nullopt;
-        const std::string* env = active ? &*active : nullptr;
-        std::optional<core::VariableSource> source = core::describeVariable(name, c, env, l, g);
-        if (!source) {
-            // A secret declared here without a value on this machine: told apart from an unknown
-            // name (see `isMissingSecret`).
-            const std::vector<std::string> missing =
-                core::missingSecrets(c, env, l, g, {std::string(name)});
-            if (!missing.empty()) {
-                source = core::VariableSource{.value = {}, .scope = {}, .secret = true};
-            }
-        }
-        return source;
+        return lookupFor(sessionOf(editor))(name);
     });
+    tabs_->setVariableLister(
+        [this](RequestEditor* editor) { return listerFor(sessionOf(editor))(); });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
@@ -180,6 +167,7 @@ CollectionWiring::~CollectionWiring() {
     globalsEditor_ = {};
     closeRunners();
     tabs_->setVariableDescriber({});
+    tabs_->setVariableLister({});
     tabs_->disconnect(this);
     tree_->disconnect(this);
     for (const auto& session : sessions_) {
@@ -187,6 +175,56 @@ CollectionWiring::~CollectionWiring() {
         tree_->removeSession(session.get());
     }
     sessions_.clear();
+}
+
+namespace {
+
+/// The data variables resolve against in `session` (null: no collection) with `globals` (null:
+/// none); the references stay valid while both do.
+struct VariableData {
+    const core::Collection& collection;
+    const core::LocalState& local;
+    const core::Globals& globals;
+    std::optional<std::string> active;
+};
+
+VariableData variableData(const CollectionSession* session, const core::Globals* globals) {
+    static const core::Collection kNoCollection;
+    static const core::LocalState kNoLocal;
+    static const core::Globals kNoGlobals;
+    return VariableData{.collection = session != nullptr ? session->collection() : kNoCollection,
+                        .local = session != nullptr ? session->localState() : kNoLocal,
+                        .globals = globals != nullptr ? *globals : kNoGlobals,
+                        .active = session != nullptr ? session->activeEnvironment() : std::nullopt};
+}
+
+} // namespace
+
+VariableLookup CollectionWiring::lookupFor(const CollectionSession* session) const {
+    return [this, session](std::string_view name) {
+        const VariableData data = variableData(session, globals_);
+        const std::string* env = data.active ? &*data.active : nullptr;
+        std::optional<core::VariableSource> source =
+            core::describeVariable(name, data.collection, env, data.local, data.globals);
+        if (!source) {
+            // A secret declared here without a value on this machine: told apart from an unknown
+            // name (see `isMissingSecret`).
+            const std::vector<std::string> missing = core::missingSecrets(
+                data.collection, env, data.local, data.globals, {std::string(name)});
+            if (!missing.empty()) {
+                source = core::VariableSource{.value = {}, .scope = {}, .secret = true};
+            }
+        }
+        return source;
+    };
+}
+
+VariableLister CollectionWiring::listerFor(const CollectionSession* session) const {
+    return [this, session] {
+        const VariableData data = variableData(session, globals_);
+        const std::string* env = data.active ? &*data.active : nullptr;
+        return core::listVariables(data.collection, env, data.local, data.globals);
+    };
 }
 
 void CollectionWiring::setSettings(QSettings* settings) { settings_ = settings; }

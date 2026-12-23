@@ -15,6 +15,8 @@ add_library(mr_ui STATIC
     src/preferences_dialog.cpp
     src/response_format.cpp
     src/response_format.h
+    src/elided_label.cpp
+    src/elided_label.h
     src/field_table.cpp
     src/field_table.h
     src/params_tab.cpp
@@ -23,6 +25,8 @@ add_library(mr_ui STATIC
     src/body_tab.h
     src/variable_highlight.cpp
     src/variable_highlight.h
+    src/variable_completer.cpp
+    src/variable_completer.h
     src/auth_tab.cpp
     src/auth_editor.h
     src/options_tab.cpp

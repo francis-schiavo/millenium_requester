@@ -87,7 +87,7 @@ valid YAML form when editing by hand.
 ```yaml
 name: Create pet
 method: POST
-url: "{{baseUrl}}/pets"
+url: "{{base_url}}/pets"
 headers:
   - name: Accept
     value: application/json
@@ -158,11 +158,11 @@ A request with auth and options, all keys shown:
 ```yaml
 name: Create pet
 method: POST
-url: '{{baseUrl}}/pets'
+url: '{{base_url}}/pets'
 auth:
   kind: apikey
   key: X-Api-Key
-  value: '{{apiKey}}'
+  value: '{{api_key}}'
   in: header
 options:
   followRedirects: false
@@ -170,7 +170,7 @@ options:
   verifyTls: true
   clientCert: certs/client.pem
   clientKey: certs/client.key
-  clientKeyPassphrase: '{{keyPassphrase}}'
+  clientKeyPassphrase: '{{key_passphrase}}'
   proxy: manual
   proxyUrl: http://127.0.0.1:8080
 ```
@@ -222,11 +222,27 @@ empty; `secret: true` is omitted when false. A secret variable has **no stored v
 on one is ignored when read (reported once in the load warnings: `<file>: secret variable "<name>"
 has a value in a tracked file; it was ignored`) and dropped the next time the file is rewritten.
 
+A variable name is snake_case: lowercase letters, digits and `_`, starting with a letter
+(`^[a-z][a-z0-9_]*$`). This holds for every name in `collection.yaml`, `environments/<slug>.yaml`,
+the local files (`collection.local.yaml`, `environments/<slug>.local.yaml`, including values of
+undeclared names and local files of environments that no longer exist) and `globals.yaml`. A
+collection with a name that breaks the rule is not opened, and its files are never written, deleted
+or rewritten; the error names each bad name once per file, files relative to the collection folder:
+
+```text
+Variable names must be snake_case (lowercase letters, digits and _, starting with a letter): baseUrl (collection.yaml), apiKey (environments/dev.yaml)
+```
+
+The files are listed in this order: `collection.yaml`, `collection.local.yaml`, then each environment
+by slug (its `.yaml` before its `.local.yaml`). Globals with such a name are not loaded (the app
+starts with no globals and shows the same message, naming `globals.yaml`), and `globals.yaml` is
+never written over until it is fixed by hand. There is no automatic renaming.
+
 ```yaml
 version: 1
 name: Production
 variables:
-  - name: baseUrl
+  - name: base_url
     value: https://api.example.com
   - name: token
     secret: true
@@ -250,7 +266,7 @@ Current values live only in local files, which `.gitignore` keeps out of git:
 ```yaml
 version: 1
 values:
-  baseUrl: http://localhost:8080
+  base_url: http://localhost:8080
   token: s3cret
 ```
 

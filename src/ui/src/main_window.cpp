@@ -1,6 +1,7 @@
 #include "mr/ui/main_window.h"
 
 #include "collection_wiring.h"
+#include "elided_label.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/appearance.h"
@@ -145,7 +146,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     toolbar->addAction(exportAction_);
     buildEnvironmentToolbar(toolbar);
 
-    statusMessage_ = new QLabel("Ready");
+    statusMessage_ = new ElidedLabel("Ready");
     statusMessage_->setObjectName("statusMessage");
     fileLabel_ = new QLabel;
     fileLabel_->setObjectName("fileLabel");

@@ -1,4 +1,5 @@
 #include "api_internal.h"
+#include "mr/core/variables.h"
 
 #include <array>
 #include <cstddef>
@@ -102,6 +103,10 @@ JSValue hostFnImpl(JSContext* ctx, int argc, JSValueConst* argv, int magic) {
     if (argc < 2 || JS_ToInt32(ctx, &scope, argv[0]) < 0 || !argString(ctx, argv[1], name) ||
         (argc > 2 && !argString(ctx, argv[2], value))) {
         return JS_EXCEPTION;
+    }
+    if (magic != VarGet && !core::isValidVariableName(name)) {
+        // Checked before any change; the glue has already refused env without an environment.
+        return JS_ThrowPlainError(ctx, "Variable name \"%s\" is not snake_case", name.c_str());
     }
     core::VariableMap* map = mapOf(st, scope);
     if (map == nullptr) {

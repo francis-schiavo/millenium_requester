@@ -1,3 +1,5 @@
+#include "import_internal.h"
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -74,7 +76,7 @@ TEST(Import, PetstoreMapsToFoldersAndRequests) {
     const auto& list = c.root.folders[0].requests[0];
     EXPECT_EQ(list.name, "List pets");
     EXPECT_EQ(list.request.method, "GET");
-    EXPECT_EQ(list.request.url, "{{baseUrl}}/pets");
+    EXPECT_EQ(list.request.url, "{{base_url}}/pets");
     EXPECT_EQ(list.request.body.kind, BodyKind::None);
     EXPECT_TRUE(list.request.headers.empty());
     const auto& create = c.root.folders[0].requests[1];
@@ -84,8 +86,8 @@ TEST(Import, PetstoreMapsToFoldersAndRequests) {
     EXPECT_EQ(create.request.body.text, "{\n  \"name\": \"string\",\n  \"tag\": \"string\"\n}");
     EXPECT_TRUE(create.preRequestScript.empty());
     EXPECT_TRUE(create.testScript.empty());
-    ASSERT_NE(findVar(c, "baseUrl"), nullptr);
-    EXPECT_EQ(findVar(c, "baseUrl")->value, "https://pets.example.com/v1");
+    ASSERT_NE(findVar(c, "base_url"), nullptr);
+    EXPECT_EQ(findVar(c, "base_url")->value, "https://pets.example.com/v1");
     ASSERT_EQ(c.environments.size(), 1U);
     EXPECT_EQ(c.environments[0].name, "https://pets.example.com/v1");
 }
@@ -104,17 +106,17 @@ TEST(Import, ParamsBecomePlaceholdersAndVariables) {
         {"name":"sid","in":"cookie"}
       ]}}}})");
     const auto& req = r.collection.root.requests.at(0).request;
-    EXPECT_EQ(req.url, "{{baseUrl}}/pets/{{id}}?q={{q}}&limit=10");
+    EXPECT_EQ(req.url, "{{base_url}}/pets/{{id}}?q={{q}}&limit=10");
     ASSERT_EQ(req.headers.size(), 2U);
     EXPECT_EQ(req.headers[0].name, "X-Trace");
-    EXPECT_EQ(req.headers[0].value, "{{X-Trace}}");
+    EXPECT_EQ(req.headers[0].value, "{{x_trace}}");
     EXPECT_TRUE(req.headers[0].enabled);
     EXPECT_EQ(req.headers[1].name, "X-Opt");
     EXPECT_EQ(req.headers[1].value, "o");
     EXPECT_FALSE(req.headers[1].enabled);
     EXPECT_EQ(findVar(r.collection, "id")->value, "7");
     EXPECT_EQ(findVar(r.collection, "q")->value, "cat");
-    EXPECT_EQ(findVar(r.collection, "X-Trace")->value, "abc");
+    EXPECT_EQ(findVar(r.collection, "x_trace")->value, "abc");
     EXPECT_EQ(findVar(r.collection, "limit"), nullptr);
     ASSERT_EQ(r.warnings.size(), 1U);
     EXPECT_EQ(r.warnings[0].message, "Cookie parameter \"sid\" is not imported");
@@ -125,7 +127,7 @@ TEST(Import, OptionalQueryParamsNeverUnresolved) {
       "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
       "paths":{"/a":{"get":{"parameters":[
         {"name":"opt","in":"query","schema":{"type":"string"}}]}}}})");
-    EXPECT_EQ(r.collection.root.requests.at(0).request.url, "{{baseUrl}}/a");
+    EXPECT_EQ(r.collection.root.requests.at(0).request.url, "{{base_url}}/a");
 }
 
 void collectRequests(const mr::core::Folder& folder,
@@ -184,7 +186,7 @@ TEST(Import, ImportedRequestsHaveNoUnresolvedPlaceholders) {
         "post":{"requestBody":{"content":{"application/json":{"schema":{"type":"object",
           "properties":{"a":{"type":"string"}}}}}}}}}})");
     expectNoUnresolved(r, "inline");
-    EXPECT_EQ(findVar(r.collection, "baseUrl")->value, "https://h.example/v1");
+    EXPECT_EQ(findVar(r.collection, "base_url")->value, "https://h.example/v1");
     expectNoUnresolved(importFixture("petstore-30.yaml"), "petstore-30");
     expectNoUnresolved(importFixture("petstore-31.json"), "petstore-31");
     expectNoUnresolved(importFixture("braces-30.yaml"), "braces");
@@ -198,7 +200,7 @@ TEST(Import, ServersBecomeEnvironments) {
         {"url":"https://stage.example","description":"Production"},
         {"url":"https://dev.example"}],"paths":{}})");
     const auto& c = r.collection;
-    EXPECT_EQ(findVar(c, "baseUrl")->value, "https://prod.example");
+    EXPECT_EQ(findVar(c, "base_url")->value, "https://prod.example");
     ASSERT_EQ(c.environments.size(), 3U);
     EXPECT_EQ(c.environments[0].name, "Production");
     EXPECT_EQ(c.environments[0].slug, "production");
@@ -208,10 +210,10 @@ TEST(Import, ServersBecomeEnvironments) {
     EXPECT_TRUE(r.warnings.empty());
 
     r = importJson(R"({"openapi":"3.1.0","info":{"title":"T"},"paths":{}})");
-    EXPECT_EQ(findVar(r.collection, "baseUrl")->value, "");
+    EXPECT_EQ(findVar(r.collection, "base_url")->value, "");
     EXPECT_TRUE(r.collection.environments.empty());
     ASSERT_EQ(r.warnings.size(), 1U);
-    EXPECT_EQ(r.warnings[0].message, "No servers; set baseUrl");
+    EXPECT_EQ(r.warnings[0].message, "No servers; set base_url");
 }
 
 TEST(Import, SecuritySchemesMapToAuth) {
@@ -236,7 +238,7 @@ TEST(Import, SecuritySchemesMapToAuth) {
         "trace":{"summary":"oa","security":[{"oa":[]}]}}}})");
     const auto& c = r.collection;
     EXPECT_EQ(c.auth.kind, AuthKind::Bearer);
-    EXPECT_EQ(c.auth.token, "{{bearerToken}}");
+    EXPECT_EQ(c.auth.token, "{{bearer_token}}");
     const auto at = [&](std::size_t i) -> const mr::core::Auth& {
         return c.root.requests.at(i).request.auth;
     };
@@ -248,13 +250,13 @@ TEST(Import, SecuritySchemesMapToAuth) {
     EXPECT_EQ(at(3).password, "{{password}}");
     EXPECT_EQ(at(4).kind, AuthKind::ApiKey);
     EXPECT_EQ(at(4).keyName, "X-Key");
-    EXPECT_EQ(at(4).keyValue, "{{apiKey}}");
+    EXPECT_EQ(at(4).keyValue, "{{api_key}}");
     EXPECT_EQ(at(4).in, mr::core::ApiKeyIn::Header);
-    EXPECT_EQ(at(5).keyValue, "{{apiKey2}}");
+    EXPECT_EQ(at(5).keyValue, "{{api_key_2}}");
     EXPECT_EQ(at(5).in, mr::core::ApiKeyIn::Query);
     EXPECT_EQ(at(6).kind, AuthKind::None);
     EXPECT_EQ(at(7).kind, AuthKind::None);
-    for (const char* name : {"bearerToken", "password", "apiKey", "apiKey2"}) {
+    for (const char* name : {"bearer_token", "password", "api_key", "api_key_2"}) {
         ASSERT_NE(findVar(c, name), nullptr) << name;
         EXPECT_TRUE(findVar(c, name)->secret) << name;
         EXPECT_TRUE(findVar(c, name)->value.empty()) << name;
@@ -304,8 +306,8 @@ TEST(Import, PathLevelParamsMerge) {
                       {"name":"v","in":"query","required":true,"schema":{"type":"string","example":"1"}}],
         "get":{"parameters":[{"name":"v","in":"query","required":false,"schema":{"type":"string","example":"2"}}]},
         "post":{}}}})");
-    EXPECT_EQ(r.collection.root.requests.at(0).request.url, "{{baseUrl}}/p/{{id}}?v=2");
-    EXPECT_EQ(r.collection.root.requests.at(1).request.url, "{{baseUrl}}/p/{{id}}?v={{v}}");
+    EXPECT_EQ(r.collection.root.requests.at(0).request.url, "{{base_url}}/p/{{id}}?v=2");
+    EXPECT_EQ(r.collection.root.requests.at(1).request.url, "{{base_url}}/p/{{id}}?v={{v}}");
     EXPECT_EQ(findVar(r.collection, "id")->value, "a");
 }
 
@@ -386,7 +388,7 @@ TEST(Import, SplitPathItemResolvesRefsInItsOwnFile) {
     EXPECT_TRUE(r.warnings.empty()) << (r.warnings.empty() ? "" : r.warnings[0].message);
     ASSERT_EQ(r.collection.root.requests.size(), 1U);
     const auto& req = r.collection.root.requests[0].request;
-    EXPECT_EQ(req.url, "{{baseUrl}}/pets/{{id}}?q={{q}}");
+    EXPECT_EQ(req.url, "{{base_url}}/pets/{{id}}?q={{q}}");
     EXPECT_EQ(req.body.kind, BodyKind::Json);
     EXPECT_EQ(req.body.text, "{\n  \"name\": \"Rex\"\n}");
     EXPECT_EQ(findVar(r.collection, "id")->value, "7");
@@ -413,7 +415,7 @@ TEST(Import, SharedHugeParamExampleIsNotCopied) {
     EXPECT_LT(elapsed, std::chrono::seconds(5));
     EXPECT_EQ(r.operations, 1000U);
     for (const auto& item : r.collection.root.requests) {
-        EXPECT_EQ(item.request.url.rfind("{{baseUrl}}/p", 0), 0U);
+        EXPECT_EQ(item.request.url.rfind("{{base_url}}/p", 0), 0U);
         EXPECT_EQ(item.request.url.find('?'), std::string::npos);
         EXPECT_LT(item.request.url.size(), 4096U);
     }
@@ -476,7 +478,7 @@ TEST(Import, DoubleBracesInExamplesNeverBecomePlaceholders) {
     const auto r = importFixture("braces-30.yaml");
     const auto& c = r.collection;
     const auto& search = c.root.requests.at(0).request;
-    EXPECT_EQ(search.url, "{{baseUrl}}/search");
+    EXPECT_EQ(search.url, "{{base_url}}/search");
     ASSERT_EQ(search.headers.size(), 1U);
     EXPECT_EQ(search.headers[0].value, "");
     const auto& post = c.root.requests.at(1).request;
@@ -504,7 +506,7 @@ TEST(Import, HeaderParametersAreChecked) {
     const auto& req = r.collection.root.requests.at(0).request;
     ASSERT_EQ(req.headers.size(), 2U);
     EXPECT_EQ(req.headers[0].name, "X-Ok");
-    EXPECT_EQ(findVar(r.collection, "X-Ok")->value, "");
+    EXPECT_EQ(findVar(r.collection, "x_ok")->value, "");
     EXPECT_EQ(req.headers[1].value, "");
     ASSERT_GE(r.warnings.size(), 1U);
     EXPECT_EQ(r.warnings[0].message,
@@ -522,12 +524,12 @@ TEST(Import, ParameterNamesNeverShadowReservedVariables) {
     const auto& c = r.collection;
     EXPECT_EQ(
         c.root.requests.at(0).request.url,
-        "{{baseUrl}}/a/{{param_baseUrl}}/{{param_bearerToken}}?%20pad%20={{pad}}&a%20b={{a_b}}");
-    EXPECT_TRUE(findVar(c, "bearerToken")->secret);
-    EXPECT_TRUE(findVar(c, "bearerToken")->value.empty());
-    EXPECT_NE(findVar(c, "param_bearerToken"), nullptr);
-    EXPECT_FALSE(findVar(c, "param_bearerToken")->secret);
-    EXPECT_EQ(findVar(c, "baseUrl")->value, "https://x");
+        "{{base_url}}/a/{{param_base_url}}/{{param_bearer_token}}?%20pad%20={{pad}}&a%20b={{a_b}}");
+    EXPECT_TRUE(findVar(c, "bearer_token")->secret);
+    EXPECT_TRUE(findVar(c, "bearer_token")->value.empty());
+    EXPECT_NE(findVar(c, "param_bearer_token"), nullptr);
+    EXPECT_FALSE(findVar(c, "param_bearer_token")->secret);
+    EXPECT_EQ(findVar(c, "base_url")->value, "https://x");
 }
 
 TEST(Import, WarnsForRelativeServerUndeclaredPathParamAndAndSchemes) {
@@ -544,7 +546,7 @@ TEST(Import, WarnsForRelativeServerUndeclaredPathParamAndAndSchemes) {
     const auto has = [&](const std::string& m) {
         return std::ranges::find(messages, m) != messages.end();
     };
-    EXPECT_TRUE(has("Server URL \"/v1\" is relative; set baseUrl"));
+    EXPECT_TRUE(has("Server URL \"/v1\" is relative; set base_url"));
     EXPECT_TRUE(has("Path parameter \"x\" is not declared"));
     EXPECT_TRUE(has("Security requirement combines several schemes; only \"b\" is used"));
 }
@@ -611,7 +613,7 @@ TEST(Import, NamesWithDoubleBracesAreSkipped) {
     ASSERT_EQ(rs[1].request.body.fields.size(), 1U);
     EXPECT_EQ(rs[1].request.body.fields[0].name, "fine");
     EXPECT_EQ(rs[2].request.auth.kind, AuthKind::Inherit);
-    EXPECT_EQ(rs[2].request.url, "{{baseUrl}}/key");
+    EXPECT_EQ(rs[2].request.url, "{{base_url}}/key");
     EXPECT_TRUE(rs[2].request.headers.empty());
     expectNoUnresolved(r, "names");
 }
@@ -626,11 +628,11 @@ TEST(Import, LineBreakInSharedValueNeverReachesAHeader) {
         "/p/{X-P}":{"get":{"parameters":[
           {"name":"X-P","in":"path","example":"p\r\nX-Evil2: 2"},
           {"name":"X-P","in":"header","required":true}]}}}})");
-    EXPECT_TRUE(contains(messagesOf(r), "Example of \"X-Ok\" contains a line break; not used"));
+    EXPECT_TRUE(contains(messagesOf(r), "Example of \"x_ok\" contains a line break; not used"));
     for (const auto& v : r.collection.variables) {
         EXPECT_EQ(v.value.find_first_of("\r\n"), std::string::npos) << v.name;
     }
-    EXPECT_EQ(findVar(r.collection, "X-Ok")->value, "");
+    EXPECT_EQ(findVar(r.collection, "x_ok")->value, "");
 }
 
 TEST(Import, OversizedExampleBehindSchemaRefIsChargedOnce) {
@@ -733,6 +735,94 @@ TEST(Import, RefusedExampleChargedOnce) {
         filled += item.request.body.text.empty() ? 0 : 1;
     }
     EXPECT_EQ(filled, 1U); // the small example is still used: the budget was not spent
+}
+
+} // namespace
+namespace {
+
+TEST(Import, ToSnakeCase) {
+    using mr::openapi::detail::toSnakeCase;
+    EXPECT_EQ(toSnakeCase("petId"), "pet_id");
+    EXPECT_EQ(toSnakeCase("HTTPCode"), "http_code");
+    EXPECT_EQ(toSnakeCase("x-trace-id"), "x_trace_id");
+    EXPECT_EQ(toSnakeCase("2fa"), "v_2fa");
+    EXPECT_EQ(toSnakeCase("__a__b"), "a_b");
+    EXPECT_EQ(toSnakeCase(""), "v");
+    EXPECT_EQ(toSnakeCase("X-Trace"), "x_trace");
+    EXPECT_EQ(toSnakeCase("baseUrl"), "base_url");
+    EXPECT_EQ(toSnakeCase("v2Name"), "v2_name");
+    EXPECT_EQ(toSnakeCase(" a b "), "a_b");
+    EXPECT_EQ(toSnakeCase("{x}"), "x");
+    EXPECT_EQ(toSnakeCase("caf\xc3\xa9"), "caf");
+    EXPECT_EQ(toSnakeCase("--"), "v");
+}
+
+TEST(Import, SnakeCaseNames) {
+    const auto loaded =
+        mr::openapi::loadSpec(std::filesystem::path(MR_OPENAPI_FIXTURES) / "petstore-30.yaml");
+    ASSERT_TRUE(loaded.spec) << loaded.error;
+    const auto pets = mr::openapi::importSpec(*loaded.spec);
+    EXPECT_EQ(pets.collection.root.folders.at(0).requests.at(0).request.url, "{{base_url}}/pets");
+    ASSERT_NE(findVar(pets.collection, "base_url"), nullptr);
+    ASSERT_EQ(pets.collection.environments.size(), 1U);
+    EXPECT_EQ(pets.collection.environments[0].variables.at(0).name, "base_url");
+
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "security":[{"bearer":[]}],
+      "components":{"securitySchemes":{
+        "bearer":{"type":"http","scheme":"bearer"},
+        "basic":{"type":"http","scheme":"basic"},
+        "hk":{"type":"apiKey","in":"header","name":"X-Key"},
+        "qk":{"type":"apiKey","in":"query","name":"k"}}},
+      "paths":{"/pets/{petId}":{
+        "get":{"summary":"get","parameters":[
+          {"name":"petId","in":"path","required":true,"example":7},
+          {"name":"HTTPCode","in":"query","required":true,"example":1},
+          {"name":"X-Trace-Id","in":"header","required":true,"example":"t"}]},
+        "put":{"summary":"hk","security":[{"hk":[]}]},
+        "post":{"summary":"qk","security":[{"qk":[]}]},
+        "delete":{"summary":"basic","security":[{"basic":[]}]}}}})");
+    const auto& c = r.collection;
+    const auto at = [&](std::size_t i) -> const mr::core::Request& {
+        return c.root.requests.at(i).request;
+    };
+    EXPECT_EQ(at(0).url, "{{base_url}}/pets/{{pet_id}}?HTTPCode={{http_code}}");
+    EXPECT_EQ(at(0).headers.at(0).value, "{{x_trace_id}}");
+    EXPECT_EQ(findVar(c, "pet_id")->value, "7");
+    EXPECT_EQ(c.auth.token, "{{bearer_token}}");
+    EXPECT_EQ(at(1).auth.keyValue, "{{api_key}}");
+    EXPECT_EQ(at(2).auth.keyValue, "{{api_key_2}}");
+    EXPECT_EQ(at(3).auth.username, "{{username}}");
+    EXPECT_EQ(at(3).auth.password, "{{password}}");
+    for (const char* name : {"bearer_token", "api_key", "api_key_2", "password"}) {
+        ASSERT_NE(findVar(c, name), nullptr) << name;
+        EXPECT_TRUE(findVar(c, name)->secret) << name;
+    }
+    for (const auto* result : {&pets, &r}) {
+        for (const auto& v : result->collection.variables) {
+            EXPECT_TRUE(mr::core::isValidVariableName(v.name)) << v.name;
+        }
+        for (const auto& e : result->collection.environments) {
+            for (const auto& v : e.variables) {
+                EXPECT_TRUE(mr::core::isValidVariableName(v.name)) << v.name;
+            }
+        }
+    }
+}
+
+TEST(Import, SnakeCaseClash) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{"/a/{petId}/{pet_id}":{"get":{"parameters":[
+        {"name":"petId","in":"path","required":true,"example":"1"},
+        {"name":"pet_id","in":"path","required":true,"example":"2"}]}},
+        "/b/{pet_id}/{petId}":{"get":{}}}})");
+    const auto& c = r.collection;
+    EXPECT_EQ(c.root.requests.at(0).request.url, "{{base_url}}/a/{{pet_id}}/{{pet_id_2}}");
+    EXPECT_EQ(c.root.requests.at(1).request.url, "{{base_url}}/b/{{pet_id_2}}/{{pet_id}}");
+    EXPECT_EQ(findVar(c, "pet_id")->value, "1");
+    EXPECT_EQ(findVar(c, "pet_id_2")->value, "2");
 }
 
 } // namespace

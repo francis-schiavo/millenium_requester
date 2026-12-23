@@ -42,16 +42,8 @@ class OffsetWalker {
     int index_ = 0;
 };
 
-QTextCharFormat formatFor(bool resolved) {
-    QTextCharFormat format;
-    format.setForeground(QColor(resolved ? kResolvedColour : kUnresolvedColour));
-    if (!resolved) {
-        format.setFontUnderline(true);
-    }
-    return format;
-}
-
-QString describe(const core::Placeholder& placeholder, const VariableLookup& lookup) {
+QString describe(const core::Placeholder& placeholder, const VariableLookup& lookup,
+                 bool maskValues) {
     const QString name = QString::fromStdString(placeholder.name);
     const std::optional<core::VariableSource> source = lookup(placeholder.name);
     if (!source) {
@@ -63,6 +55,9 @@ QString describe(const core::Placeholder& placeholder, const VariableLookup& loo
     const QString scope = QString::fromStdString(source->scope);
     if (source->secret) {
         return name + " = \u2022\u2022\u2022\u2022\u2022\u2022 (" + scope + ", secret)";
+    }
+    if (maskValues) {
+        return name + " = \u2022\u2022\u2022\u2022\u2022\u2022 (" + scope + ")";
     }
     QString value = QString::fromStdString(source->value);
     // The first line only; `\r` alone is a line break too.
@@ -93,9 +88,20 @@ QString describe(const core::Placeholder& placeholder, const VariableLookup& loo
            ")";
 }
 
-bool showTooltipAt(const QString& text, int index, const VariableLookup& lookup,
-                   const QPoint& globalPos) {
-    const QString tip = variableTooltip(text, index, lookup);
+} // namespace
+
+QTextCharFormat variableFormat(bool resolved) {
+    QTextCharFormat format;
+    format.setForeground(QColor(resolved ? kResolvedColour : kUnresolvedColour));
+    if (!resolved) {
+        format.setFontUnderline(true);
+    }
+    return format;
+}
+
+bool showVariableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                         bool maskValues, const QPoint& globalPos) {
+    const QString tip = variableTooltip(text, index, lookup, maskValues);
     if (tip.isEmpty()) {
         QToolTip::hideText();
         return false;
@@ -104,8 +110,6 @@ bool showTooltipAt(const QString& text, int index, const VariableLookup& lookup,
     QToolTip::showText(globalPos, "<p style='white-space:pre'>" + tip.toHtmlEscaped() + "</p>");
     return true;
 }
-
-} // namespace
 
 std::vector<VariableSpan> variableSpans(const QString& text, const VariableLookup& lookup) {
     return variableSpans(text.toUtf8(), lookup);
@@ -147,6 +151,11 @@ std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLo
 }
 
 QString variableTooltip(const QString& text, int index, const VariableLookup& lookup) {
+    return variableTooltip(text, index, lookup, false);
+}
+
+QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                        bool maskValues) {
     const QByteArray utf8 = text.toUtf8();
     OffsetWalker walker(utf8);
     for (const core::Placeholder& p : core::findPlaceholders(
@@ -154,7 +163,7 @@ QString variableTooltip(const QString& text, int index, const VariableLookup& lo
         const int start = walker.at(p.begin);
         const int end = walker.at(p.end);
         if (index >= start && index < end) {
-            return describe(p, lookup);
+            return describe(p, lookup, maskValues);
         }
         if (start > index) {
             break;
@@ -183,11 +192,15 @@ void UrlVariableHighlighter::refresh() {
     for (const VariableSpan& span : spans_) {
         attributes.append(QInputMethodEvent::Attribute(QInputMethodEvent::TextFormat,
                                                        span.start - cursor, span.length,
-                                                       formatFor(span.resolved)));
+                                                       variableFormat(span.resolved)));
     }
     QInputMethodEvent event(QString(), attributes);
     QCoreApplication::sendEvent(edit_, &event);
     applying_ = false;
+}
+
+void UrlVariableHighlighter::setMaskValues(std::function<bool()> masked) {
+    masked_ = std::move(masked);
 }
 
 bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
@@ -199,7 +212,7 @@ bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
         const int index = characterUnder(
             help->pos().x(), [&](int x) { return edit_->cursorPositionAt(QPoint(x, y)); },
             [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
-        return showTooltipAt(edit_->text(), index, lookup_, help->globalPos());
+        return showVariableTooltip(text, index, lookup_, masked_ && masked_(), help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }
@@ -235,7 +248,7 @@ void BodyVariableHighlighter::refresh() {
         selection.cursor = QTextCursor(editor_->document());
         selection.cursor.setPosition(span.start);
         selection.cursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
-        selection.format = formatFor(span.resolved);
+        selection.format = variableFormat(span.resolved);
         selections.append(selection);
     }
     editor_->setExtraSelections(selections);
@@ -255,7 +268,7 @@ bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
             help->pos().x(),
             [&](int x) { return editor_->cursorForPosition(QPoint(x, y)).position(); },
             [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
-        return showTooltipAt(text, index, lookup_, help->globalPos());
+        return showVariableTooltip(text, index, lookup_, false, help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }

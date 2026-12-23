@@ -72,10 +72,53 @@ void declareVariable(Context& ctx, core::Variable variable) {
 
 namespace {
 
+bool isUpperAscii(char ch) { return ch >= 'A' && ch <= 'Z'; }
+bool isLowerAscii(char ch) { return ch >= 'a' && ch <= 'z'; }
+bool isDigitAscii(char ch) { return ch >= '0' && ch <= '9'; }
+
+/// The names import declares for servers and auth; a parameter never takes one of them.
 bool reservedVariable(const std::string& name) {
-    return name == "baseUrl" || name == "bearerToken" || name == "username" || name == "password" ||
-           name.starts_with("apiKey");
+    return name == "base_url" || name == "bearer_token" || name == "username" ||
+           name == "password" || name.starts_with("api_key");
 }
+
+} // namespace
+
+std::string toSnakeCase(std::string_view name) {
+    std::string out;
+    out.reserve(name.size() + 4);
+    const auto push = [&out](char ch) {
+        if (ch != '_' || (!out.empty() && out.back() != '_')) {
+            out += ch;
+        }
+    };
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char ch = name[i];
+        if (isUpperAscii(ch)) {
+            const bool afterWord =
+                i > 0 && (isLowerAscii(name[i - 1]) || isDigitAscii(name[i - 1]));
+            const bool endsAcronym = i > 0 && isUpperAscii(name[i - 1]) && i + 1 < name.size() &&
+                                     isLowerAscii(name[i + 1]);
+            if (afterWord || endsAcronym) {
+                push('_');
+            }
+            push(static_cast<char>(ch - 'A' + 'a'));
+        } else if (isLowerAscii(ch) || isDigitAscii(ch)) {
+            push(ch);
+        } else {
+            push('_');
+        }
+    }
+    if (!out.empty() && out.back() == '_') {
+        out.pop_back();
+    }
+    if (out.empty()) {
+        return "v";
+    }
+    return isDigitAscii(out.front()) ? "v_" + out : out;
+}
+
+namespace {
 
 bool isSpace(char ch) { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'; }
 
@@ -102,7 +145,8 @@ std::string paramVariable(Context& ctx, const std::string& name) {
     if (const auto it = ctx.paramVariables.find(clean); it != ctx.paramVariables.end()) {
         return it->second;
     }
-    const std::string base = reservedVariable(clean) ? "param_" + clean : clean;
+    const std::string snake = toSnakeCase(clean);
+    const std::string base = reservedVariable(snake) ? "param_" + snake : snake;
     std::string candidate = base;
     for (int n = 2; reservedVariable(candidate) || ctx.paramVariableNames.contains(candidate);
          ++n) {
@@ -215,7 +259,7 @@ void mapServers(Context& ctx, const Json& root) {
                 base = url;
                 if (url.find("://") == std::string::npos) {
                     ctx.warnings.push_back(
-                        {"", "Server URL \"" + url + "\" is relative; set baseUrl"});
+                        {"", "Server URL \"" + url + "\" is relative; set base_url"});
                 }
             }
             const std::string description = stringMember(server, "description");
@@ -227,14 +271,14 @@ void mapServers(Context& ctx, const Json& root) {
                 env.slug = stem + "-" + std::to_string(n);
             }
             taken.insert(lowerAscii(env.slug));
-            env.variables.push_back({"baseUrl", url, false});
+            env.variables.push_back({"base_url", url, false});
             ctx.collection.environments.push_back(std::move(env));
         }
     }
     if (ctx.collection.environments.empty()) {
-        ctx.warnings.push_back({"", "No servers; set baseUrl"});
+        ctx.warnings.push_back({"", "No servers; set base_url"});
     }
-    detail::declareVariable(ctx, {.name = "baseUrl", .value = base, .secret = false});
+    detail::declareVariable(ctx, {.name = "base_url", .value = base, .secret = false});
 }
 
 void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth,

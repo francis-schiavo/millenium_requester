@@ -16,12 +16,17 @@
 
 class QLineEdit;
 class QPlainTextEdit;
+class QPoint;
+class QTextCharFormat;
 class QTimer;
 
 namespace mr::ui {
 
 /// Finds the value (and scope) a variable resolves to; empty result means it is not defined.
 using VariableLookup = std::function<std::optional<core::VariableSource>(std::string_view)>;
+
+/// Lists every variable in scope (see `core::listVariables`); secrets come without their value.
+using VariableLister = std::function<std::vector<core::NamedVariable>()>;
 
 /// The answer of a `VariableLookup` for a secret declared in a scope that applies but without a
 /// value on this machine (secret, no scope): it does not resolve.
@@ -65,6 +70,19 @@ int characterUnder(int x, const std::function<int(int)>& boundaryAt,
 /// 200 characters ("…").
 QString variableTooltip(const QString& text, int index, const VariableLookup& lookup);
 
+/// Like `variableTooltip`; with `maskValues` every value shows as `••••••` (a masked field), while
+/// a secret without value still says `no value on this machine`.
+QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                        bool maskValues);
+
+/// Shows the tooltip of the placeholder of `text` at character `index` at `globalPos` (see
+/// `variableTooltip`) and returns true; hides any tooltip and returns false when there is none.
+bool showVariableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                         bool maskValues, const QPoint& globalPos);
+
+/// The text format of a placeholder: `kResolvedColour`, or `kUnresolvedColour` and underlined.
+QTextCharFormat variableFormat(bool resolved);
+
 /// Colours the placeholders of a line edit through input-method text formats and shows the
 /// tooltips. Child of the line edit.
 class UrlVariableHighlighter : public QObject {
@@ -79,6 +97,9 @@ class UrlVariableHighlighter : public QObject {
     /// The spans currently applied.
     [[nodiscard]] const std::vector<VariableSpan>& spans() const { return spans_; }
 
+    /// While `masked` returns true, the tooltips show every value as `••••••`.
+    void setMaskValues(std::function<bool()> masked);
+
   protected:
     /// Shows the tooltip of the placeholder under the pointer.
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -86,6 +107,7 @@ class UrlVariableHighlighter : public QObject {
   private:
     QLineEdit* edit_;
     VariableLookup lookup_;
+    std::function<bool()> masked_;
     std::vector<VariableSpan> spans_;
     bool applying_ = false;
 };

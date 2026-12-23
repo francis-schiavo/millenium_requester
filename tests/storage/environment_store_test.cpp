@@ -95,7 +95,7 @@ TEST_F(EnvironmentStore, EnvironmentFilesRoundTrip) {
 
 TEST_F(EnvironmentStore, LocalFilesRoundTrip) {
     core::LocalState local;
-    local.collection = {{"zeta", "1"}, {"alpha", ""}, {"with space", "x: y"}};
+    local.collection = {{"zeta", "1"}, {"alpha", ""}, {"with_space", "x: y"}};
     local.environments["prod"] = {{"token", "s3cret"}, {"b", ""}, {"a", "multi\nline"}};
     const auto saved = storage::saveLocal(dir, local);
     ASSERT_TRUE(saved.ok) << saved.error;

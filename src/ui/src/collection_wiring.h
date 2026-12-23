@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
+#include "variable_highlight.h"
 
 #include <QHash>
 #include <QObject>
@@ -128,6 +129,15 @@ class CollectionWiring : public QObject {
     [[nodiscard]] SendContext contextFor(CollectionSession* session, const core::ItemPath& path,
                                          const core::RequestItem& own,
                                          const std::optional<std::string>& env);
+
+    /// What a `{{name}}` resolves to in `session` (null: a scratch tab, globals only) with its
+    /// active environment and the globals, read at each call; a secret declared there without a
+    /// value on this machine gives `isMissingSecret`. `session` must outlive the result.
+    [[nodiscard]] VariableLookup lookupFor(const CollectionSession* session) const;
+
+    /// Every variable in scope in `session` (null: globals only), as `core::listVariables` with
+    /// the same data as `lookupFor`, read at each call. `session` must outlive the result.
+    [[nodiscard]] VariableLister listerFor(const CollectionSession* session) const;
 
     /// Opens the runner window for the folder at `folder` of `session` (empty: the whole
     /// collection) and starts the run; with a runner already open for `session`: focused when it is

@@ -248,11 +248,11 @@ TEST_F(OpenApiUi, ImportIntoOpenCollection) {
     EXPECT_EQ(folder->name, "Secure API");
     // Requests that inherit get the spec's auth.
     EXPECT_EQ(folder->auth.kind, core::AuthKind::Bearer);
-    EXPECT_EQ(folder->auth.token, "{{bearerToken}}");
+    EXPECT_EQ(folder->auth.token, "{{bearer_token}}");
     EXPECT_FALSE(folder->requests.empty());
     EXPECT_FALSE(folder->folders.empty());
     const auto& vars = session->collection().variables;
-    const auto token = std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name);
+    const auto token = std::ranges::find(vars, std::string("bearer_token"), &core::Variable::name);
     ASSERT_NE(token, vars.end());
     EXPECT_TRUE(token->secret);
     EXPECT_TRUE(session->collection().environments.empty()); // environments are never touched
@@ -265,7 +265,7 @@ TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
     core::Collection mine;
     mine.name = "Mine";
     mine.variables.push_back(
-        {.name = "baseUrl", .value = "https://mine.example.com", .secret = false});
+        {.name = "base_url", .value = "https://mine.example.com", .secret = false});
     ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
     CollectionSession* session = window->openCollection(dir);
     ASSERT_NE(session, nullptr);
@@ -282,7 +282,7 @@ TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
     EXPECT_FALSE(note->isVisible()); // New collection is chosen
     intoRadio->setChecked(true);
     EXPECT_TRUE(note->isVisible());
-    const QString kept = "Kept the collection's value for: baseUrl.";
+    const QString kept = "Kept the collection's value for: base_url.";
     const QString servers = "The spec's servers are not added as environments; use Import as a "
                             "new collection to get them.";
     EXPECT_EQ(note->text(), kept + "\n" + servers);
@@ -292,7 +292,7 @@ TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
     FIND(status, QLabel, *window, "statusMessage");
     EXPECT_EQ(status->text(), "Imported \"Secure API\" into \"Mine\". " + kept + " " + servers);
     const auto& vars = session->collection().variables;
-    const auto base = std::ranges::find(vars, std::string("baseUrl"), &core::Variable::name);
+    const auto base = std::ranges::find(vars, std::string("base_url"), &core::Variable::name);
     ASSERT_NE(base, vars.end());
     EXPECT_EQ(base->value, "https://mine.example.com");
 }
@@ -304,13 +304,14 @@ TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
     mine.environments.push_back(
         {.slug = "prod",
          .name = "Prod",
-         .variables = {{.name = "bearerToken", .value = "", .secret = true},
-                       {.name = "baseUrl", .value = "https://mine.example.com", .secret = false}}});
+         .variables = {
+             {.name = "bearer_token", .value = "", .secret = true},
+             {.name = "base_url", .value = "https://mine.example.com", .secret = false}}});
     ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
     CollectionSession* session = window->openCollection(dir);
     ASSERT_NE(session, nullptr);
-    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "bearerToken", "A-SECRET"));
-    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "bearerToken2", "local-only"));
+    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "bearer_token", "A-SECRET"));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "bearer_token_2", "local-only"));
     tree->selectSession(session);
     const QString spec = tmp.path() + "/secure.yaml";
     writeText(spec, kSecureSpec);
@@ -322,9 +323,9 @@ TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
     FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
     FIND(note, QLabel, *wizard, "importIntoOpenNote");
     intoRadio->setChecked(true);
-    const QString env = "The environment's value is used for: baseUrl.";
+    const QString env = "The environment's value is used for: base_url.";
     const QString renamed = "Renamed credential variables the collection already uses: "
-                            "bearerToken to bearerToken3.";
+                            "bearer_token to bearer_token_3.";
     const QString servers = "The spec's servers are not added as environments; use Import as a "
                             "new collection to get them.";
     EXPECT_EQ(note->text(), env + "\n" + renamed + "\n" + servers);
@@ -335,13 +336,14 @@ TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
     const core::Folder* folder = core::findFolder(session->collection(), {"secure-api"});
     ASSERT_NE(folder, nullptr);
     EXPECT_EQ(folder->auth.kind, core::AuthKind::Bearer);
-    EXPECT_EQ(folder->auth.token, "{{bearerToken3}}");
+    EXPECT_EQ(folder->auth.token, "{{bearer_token_3}}");
     const auto& vars = session->collection().variables;
-    const auto token = std::ranges::find(vars, std::string("bearerToken3"), &core::Variable::name);
+    const auto token =
+        std::ranges::find(vars, std::string("bearer_token_3"), &core::Variable::name);
     ASSERT_NE(token, vars.end());
     EXPECT_TRUE(token->secret);
     EXPECT_TRUE(token->value.empty());
-    EXPECT_EQ(std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name),
+    EXPECT_EQ(std::ranges::find(vars, std::string("bearer_token"), &core::Variable::name),
               vars.end());
     FIND(status, QLabel, *window, "statusMessage");
     EXPECT_EQ(status->text(),
@@ -573,16 +575,16 @@ TEST_F(OpenApiUi, ExportWritesFile) {
     core::Collection c;
     c.name = "Pets API";
     c.variables.push_back(
-        {.name = "baseUrl", .value = "https://pets.example.com", .secret = false});
+        {.name = "base_url", .value = "https://pets.example.com", .secret = false});
     const auto folder = core::addFolder(c, {}, "Pets");
     ASSERT_TRUE(folder.has_value());
     core::Request request;
-    request.url = "{{baseUrl}}/pets";
+    request.url = "{{base_url}}/pets";
     ASSERT_TRUE(core::addRequest(c, *folder, "List pets", request).has_value());
     const auto owners = core::addFolder(c, {}, "Owners");
     ASSERT_TRUE(owners.has_value());
     core::Request ownersRequest;
-    ownersRequest.url = "{{baseUrl}}/owners";
+    ownersRequest.url = "{{base_url}}/owners";
     ASSERT_TRUE(core::addRequest(c, *owners, "List owners", ownersRequest).has_value());
     ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
     CollectionSession* session = window->openCollection(dir);

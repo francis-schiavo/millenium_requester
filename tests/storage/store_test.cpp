@@ -1004,11 +1004,11 @@ TEST_F(Store, WriteNewCollectionRefusesNonEmptyDir) {
 
 TEST_F(Store, WriteNewCollectionLoadsBack) {
     core::Collection c = sampleCollection();
-    c.variables = {{.name = "baseUrl", .value = "https://api.example.com"},
+    c.variables = {{.name = "base_url", .value = "https://api.example.com"},
                    {.name = "token", .value = "leaked", .secret = true}};
     core::Environment staging{.slug = "staging",
                               .name = "Staging",
-                              .variables = {{.name = "baseUrl", .value = "https://s.example.com"},
+                              .variables = {{.name = "base_url", .value = "https://s.example.com"},
                                             {.name = "key", .value = "x", .secret = true}}};
     c.environments.push_back(staging);
     const fs::path target = dir / "fresh"; // does not exist yet
@@ -1032,4 +1032,93 @@ TEST_F(Store, WriteNewCollectionLoadsBack) {
     // An empty existing directory is fine too.
     fs::create_directories(dir / "empty");
     EXPECT_TRUE(storage::writeNewCollection(dir / "empty", c).ok);
+}
+
+namespace {
+
+/// Every regular file below `root` with its bytes, keyed by relative path.
+std::map<std::string, std::string> snapshotFiles(const fs::path& root) {
+    std::map<std::string, std::string> files;
+    for (const auto& entry : fs::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file()) {
+            files[fs::relative(entry.path(), root).generic_string()] = slurp(entry.path());
+        }
+    }
+    return files;
+}
+
+constexpr const char* kSnakeCasePrefix =
+    "Variable names must be snake_case (lowercase letters, digits and _, starting with a "
+    "letter): ";
+
+} // namespace
+
+TEST_F(Store, BadVariableNameRefusesLoad) {
+    spit(dir / "collection.yaml", "version: 1\nname: x\nvariables:\n  - name: baseUrl\n    value: "
+                                  "h\n  - name: ok_name\n  - name: baseUrl\n");
+    spit(dir / "health.request.yaml", "version: 1\nname: Health\nmethod: GET\nurl: "
+                                      "{{baseUrl}}/health\n");
+    const auto before = snapshotFiles(dir);
+    const auto loaded = storage::loadCollection(dir);
+    EXPECT_FALSE(loaded.collection);
+    EXPECT_EQ(loaded.error, std::string(kSnakeCasePrefix) + "baseUrl (collection.yaml)");
+    EXPECT_EQ(snapshotFiles(dir), before);
+    // A save never overwrites the refused file.
+    core::Collection c;
+    c.name = "x";
+    const auto saved = storage::saveCollection(dir, c);
+    EXPECT_FALSE(saved.ok);
+    EXPECT_EQ(saved.error,
+              std::string("Not saved: ") + kSnakeCasePrefix + "baseUrl (collection.yaml)");
+    EXPECT_EQ(snapshotFiles(dir), before);
+}
+
+TEST_F(Store, BadEnvironmentVariableNameRefusesLoad) {
+    spit(dir / "collection.yaml", "version: 1\nname: x\nvariables:\n  - name: baseUrl\n");
+    spit(dir / "environments" / "dev.yaml",
+         "version: 1\nname: Dev\nvariables:\n  - name: apiKey\n  - name: good\n");
+    spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  Token: t\n");
+    spit(dir / "environments" / "alpha.yaml", "version: 1\nname: Zed\nvariables:\n  - name: A1\n");
+    const auto before = snapshotFiles(dir);
+    const auto loaded = storage::loadCollection(dir);
+    EXPECT_FALSE(loaded.collection);
+    EXPECT_EQ(loaded.error, std::string(kSnakeCasePrefix) +
+                                "baseUrl (collection.yaml), A1 (environments/alpha.yaml), apiKey "
+                                "(environments/dev.yaml), Token (environments/dev.local.yaml)");
+    EXPECT_EQ(snapshotFiles(dir), before);
+}
+
+TEST_F(Store, LocalOnlyBadNameRefusesLoad) {
+    spit(dir / "collection.yaml", "version: 1\nname: x\nvariables:\n  - name: base_url\n");
+    spit(dir / "collection.local.yaml", "version: 1\nvalues:\n  base_url: h\n  myVar: v\n");
+    const auto before = snapshotFiles(dir);
+    const auto loaded = storage::loadCollection(dir);
+    EXPECT_FALSE(loaded.collection);
+    EXPECT_EQ(loaded.error, std::string(kSnakeCasePrefix) + "myVar (collection.local.yaml)");
+    EXPECT_EQ(snapshotFiles(dir), before);
+    // An orphan local file (no environment file) counts too.
+    spit(dir / "collection.local.yaml", "version: 1\nvalues:\n  base_url: h\n");
+    spit(dir / "environments" / "gone.local.yaml", "version: 1\nvalues:\n  Bad: v\n");
+    EXPECT_EQ(storage::loadCollection(dir).error,
+              std::string(kSnakeCasePrefix) + "Bad (environments/gone.local.yaml)");
+}
+
+TEST_F(Store, SaveNeverOverwritesEnvironmentOrLocalFileWithBadName) {
+    spit(dir / "collection.yaml", "version: 1\nname: x\n");
+    spit(dir / "environments" / "dev.yaml",
+         "version: 1\nname: Dev\nvariables:\n  - name: apiKey\n");
+    spit(dir / "environments" / "dev.local.yaml", "version: 1\nvalues:\n  apiKey: k\n");
+    const auto before = snapshotFiles(dir);
+    core::Collection c;
+    c.name = "x";
+    c.environments.push_back({.slug = "dev",
+                              .name = "Dev",
+                              .variables = {{.name = "api_key", .value = "", .secret = false}}});
+    EXPECT_FALSE(storage::saveCollection(dir, c).ok);
+    core::LocalState local;
+    local.environments["dev"] = {{"api_key", "k"}};
+    EXPECT_FALSE(storage::saveLocal(dir, local).ok);
+    const auto removed = storage::removeEnvironmentFiles(dir, "dev");
+    EXPECT_FALSE(removed.skipped.empty());
+    EXPECT_EQ(snapshotFiles(dir), before);
 }

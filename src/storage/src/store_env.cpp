@@ -1,4 +1,5 @@
 #include "store_internal.h"
+#include "variable_names.h"
 
 #include <algorithm>
 #include <map>
@@ -18,6 +19,19 @@ constexpr std::string_view kYamlSuffix = ".yaml";
 constexpr std::string_view kLocalSuffix = ".local.yaml";
 constexpr std::string_view kRequestYamlSuffix = ".request.yaml";
 constexpr std::string_view kCollectionLocal = "collection.local.yaml";
+
+/// True when `text` parses as a local file whose names are all snake_case (a file with a bad
+/// name is refused at load, so it is treated as unreadable: never overwritten or deleted).
+bool readableLocal(const std::string& text) {
+    const auto parsed = parseLocalYaml(text);
+    return parsed.value && allSnakeCase(*parsed.value);
+}
+
+/// True when `text` parses as an environment file whose names are all snake_case.
+bool readableEnvironment(const std::string& text) {
+    const auto parsed = parseEnvironmentYaml(text, "x");
+    return parsed.value && allSnakeCase(parsed.value->variables);
+}
 
 /// "<file>: secret variable "<name>" has a value in a tracked file; it was ignored" for each.
 void warnIgnoredSecrets(LoadCtx& ctx, const fs::path& file, const std::vector<std::string>& names) {
@@ -172,8 +186,7 @@ void saveLocalFile(SaveCtx& ctx, const fs::path& file, const core::LocalValues& 
             return;
         }
     }
-    if (existingIsUnreadable(
-            file, [](const std::string& t) { return parseLocalYaml(t).value.has_value(); })) {
+    if (existingIsUnreadable(file, readableLocal)) {
         // An unreadable file loads as no values: an entry that is still empty changes nothing
         // (it was reported at load); only a value that would have to be written is refused.
         if (!values.empty()) {
@@ -270,9 +283,7 @@ void saveEnvironments(SaveCtx& ctx, const core::Collection& c) {
             continue;
         }
         const auto file = dir / pathFromUtf8(env.slug + std::string(kYamlSuffix));
-        if (existingIsUnreadable(file, [&](const std::string& t) {
-                return parseEnvironmentYaml(t, env.slug).value.has_value();
-            })) {
+        if (existingIsUnreadable(file, readableEnvironment)) {
             markSkipped(ctx, file);
             continue;
         }
@@ -368,11 +379,8 @@ SaveResult removeEnvironmentFiles(const fs::path& dir, const std::string& slug) 
         }
         return true;
     };
-    if (remove(std::string(kYamlSuffix), [](const std::string& t) {
-            return parseEnvironmentYaml(t, "x").value.has_value();
-        })) {
-        remove(std::string(kLocalSuffix),
-               [](const std::string& t) { return parseLocalYaml(t).value.has_value(); });
+    if (remove(std::string(kYamlSuffix), readableEnvironment)) {
+        remove(std::string(kLocalSuffix), readableLocal);
     }
     return r;
 }

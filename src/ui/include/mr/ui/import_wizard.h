@@ -38,7 +38,7 @@ class CollectionSession;
 ///    folder's, so requests that inherit get it; environments are not imported) and emits
 ///    `folderImported`. A credential (secret) variable of the spec whose name the collection
 ///    already declares anywhere (its variables, an environment, a local-only current value) is
-///    renamed with a numeric suffix (`bearerToken2`), and the imported auth follows, so the
+///    renamed with a `_<n>` suffix (`bearer_token_2`), and the imported auth follows, so the
 ///    collection's credentials are never sent to the spec's server. While `importIntoOpen` is
 ///    chosen, `importIntoOpenNote` lists what that leaves out: `Kept the collection's value for:
 ///    <names>.` (variables the collection already declares win over the spec's), `The

@@ -19,7 +19,7 @@ struct ImportResult {
 
 /// Maps a loaded OpenAPI 3.0/3.1 @p spec to a collection: one folder per first tag, one request
 /// per operation, `{{variable}}` placeholders for parameters and credentials (secret variables
-/// without stored value), `servers` as `baseUrl` and environments. Never runs scripts and leaves
+/// without stored value), `servers` as `base_url` and environments. Never runs scripts and leaves
 /// every script empty. `collection.name` is `info.title`, else the main file stem.
 ImportResult importSpec(const Spec& spec);
 

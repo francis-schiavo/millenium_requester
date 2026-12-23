@@ -824,12 +824,12 @@ core::Folder importedFolder(int requests) {
     core::Folder f;
     f.name = "Imported";
     f.auth.kind = core::AuthKind::Bearer;
-    f.auth.token = "{{bearerToken}}";
+    f.auth.token = "{{bearer_token}}";
     for (int i = 0; i < requests; ++i) {
         core::RequestItem item;
         item.slug = "op-" + std::to_string(i);
         item.name = "Op " + std::to_string(i);
-        item.request.url = "{{baseUrl}}/op/" + std::to_string(i);
+        item.request.url = "{{base_url}}/op/" + std::to_string(i);
         f.requests.push_back(std::move(item));
         f.order.push_back(f.requests.back().slug);
     }
@@ -839,11 +839,11 @@ core::Folder importedFolder(int requests) {
 } // namespace
 
 TEST_F(CollectionSession, ImportFolderKeepsExistingVariables) {
-    ASSERT_TRUE(session->updateCollectionVariables({{.name = "baseUrl", .value = "http://mine"}}));
+    ASSERT_TRUE(session->updateCollectionVariables({{.name = "base_url", .value = "http://mine"}}));
     const auto path =
         session->importFolder({}, importedFolder(2),
-                              {{.name = "baseUrl", .value = "http://spec"},
-                               {.name = "bearerToken", .value = "oops", .secret = true},
+                              {{.name = "base_url", .value = "http://spec"},
+                               {.name = "bearer_token", .value = "oops", .secret = true},
                                {.name = "other", .value = "1"}});
     ASSERT_TRUE(path.has_value()) << problems.join('\n').toStdString();
     EXPECT_EQ(*path, (core::ItemPath{"imported"}));
@@ -855,7 +855,7 @@ TEST_F(CollectionSession, ImportFolderKeepsExistingVariables) {
     EXPECT_FALSE(QFile::exists(file("collection.local.yaml")));
     const auto* folder = core::findFolder(session->collection(), *path);
     ASSERT_NE(folder, nullptr);
-    EXPECT_EQ(folder->auth.token, "{{bearerToken}}");
+    EXPECT_EQ(folder->auth.token, "{{bearer_token}}");
     EXPECT_EQ(session->collection().root.order.back(), "imported");
     // A second import gets a fresh slug.
     const auto again = session->importFolder({}, importedFolder(1), {});

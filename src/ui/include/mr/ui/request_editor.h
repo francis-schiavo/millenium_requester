@@ -72,6 +72,11 @@ class RequestEditor : public QWidget {
     void setVariableDescriber(
         std::function<std::optional<core::VariableSource>(std::string_view)> describer);
 
+    /// Sets the function that lists the variables in scope (secrets without their value) for the
+    /// `{{` completion popup of the URL and the body; without one the popup says no variable is
+    /// defined. Called each time a popup opens.
+    void setVariableLister(std::function<std::vector<core::NamedVariable>()> lister);
+
     /// Recolours the placeholders of the URL and the body now (the environment, the globals or the
     /// variables changed). Does not emit `edited`.
     void refreshVariables();
@@ -152,6 +157,7 @@ class RequestEditor : public QWidget {
     /// "Ready".
     QString variablesProblem_;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
+    std::function<std::vector<core::NamedVariable>()> lister_;
     UrlVariableHighlighter* urlVariables_ = nullptr;
     QComboBox* methodCombo_ = nullptr;
     QLineEdit* urlEdit_ = nullptr;

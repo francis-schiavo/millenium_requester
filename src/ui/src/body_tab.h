@@ -15,6 +15,7 @@ class QStackedWidget;
 namespace mr::ui {
 
 class CodeEditor;
+class VariableCompleter;
 class FieldTable;
 
 /// The path to store for `absolute`: relative to `collectionDir` (with `/`) when the file is
@@ -31,8 +32,11 @@ class BodyTab : public QWidget {
     /// Shows `body`. Emits `changed` like a user edit would; callers silence it while loading.
     void setBody(const core::Body& body);
 
-    /// Colours the `{{variables}}` of the text editor with `lookup` (called on every refresh).
-    void setVariableLookup(VariableLookup lookup);
+    /// Colours the `{{variables}}` of the text editor, the file path and the form and multipart
+    /// tables (names and values; not the multipart content types) with `lookup`, explains them in
+    /// tooltips and offers the variables of `lister` in a completion popup when `{{` is typed
+    /// (see `VariableCompleter`).
+    void setVariableSupport(VariableLookup lookup, VariableLister lister);
 
     /// Recomputes the variable colours now (after the variables changed).
     void refreshVariables();
@@ -79,6 +83,7 @@ class BodyTab : public QWidget {
     QComboBox* fileContentType_;
     QString lastText_;
     BodyVariableHighlighter* variables_ = nullptr;
+    VariableCompleter* completer_ = nullptr;
 };
 
 } // namespace mr::ui

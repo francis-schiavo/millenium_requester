@@ -109,6 +109,7 @@ struct VariableSource {
     /// value with no declaration.
     std::string scope;
     bool secret;
+    bool operator==(const VariableSource&) const = default;
 };
 
 /// Describes the scope that provides `name` (same precedence as `buildScopes`, script-local
@@ -116,5 +117,19 @@ struct VariableSource {
 std::optional<VariableSource> describeVariable(std::string_view name, const Collection& c,
                                                const std::string* activeEnvSlug,
                                                const LocalState& local, const Globals& globals);
+
+/// A variable name in scope with the scope that provides it.
+struct NamedVariable {
+    std::string name;
+    VariableSource source;
+    bool operator==(const NamedVariable&) const = default;
+};
+
+/// Every variable name in scope once, with the winning scope (same precedence and wording as
+/// `describeVariable`), sorted by name. The value of a secret is never returned: `value` is always
+/// empty when `secret` is set (the UI shows the flag only). A declared secret without a value
+/// anywhere is also listed with empty scope.
+std::vector<NamedVariable> listVariables(const Collection& c, const std::string* activeEnvSlug,
+                                         const LocalState& local, const Globals& globals);
 
 } // namespace mr::core

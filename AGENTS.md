@@ -57,6 +57,7 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   never stores a credential value for auth; export never writes secrets, auth values, URL userinfo
   or values of credential-looking names (including JSON body members; raw bodies go as typed)
   (`docs/openapi.md`).
+- Variable names are snake_case (`core::isValidVariableName`); files with other names are refused on load, editors and scripts refuse them, import creates snake_case names.
 - Variable precedence is script-local, environment, collection, global; a current value (even `""`)
   beats the stored one. Current values of names no scope declares (local-only values, e.g. set by
   a script) resolve too and show as italic rows with Declare; they are not unused leftovers. The

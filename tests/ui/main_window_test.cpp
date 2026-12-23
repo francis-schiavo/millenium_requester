@@ -2,9 +2,11 @@
 #include "mr/ui/main_window.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -13,6 +15,7 @@
 #include <QRadioButton>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolTip>
 #include <atomic>
 #include <gtest/gtest.h>
 #include <mutex>
@@ -227,4 +230,31 @@ TEST(MainWindow, AboutShowsVersionLicenceAndNoticesFallback) {
     EXPECT_TRUE(box->isVisible()); // the About box stays open
     FIND(text, QPlainTextEdit, window, "noticesText");
     EXPECT_EQ(text->toPlainText(), "Third-party notices are not included in this build.");
+}
+
+TEST(MainWindow, LongStatusMessageDoesNotWidenWindow) {
+    MainWindow window;
+    window.show();
+    FIND(message, QLabel, window, "statusMessage");
+    message->setText("Short message");
+    QApplication::processEvents();
+    const int minimumBefore = window.minimumSizeHint().width();
+    const int widthBefore = window.width();
+
+    const QString longText = QString("x").repeated(5000);
+    message->setText(longText);
+    QTest::qWait(100);
+    EXPECT_EQ(window.minimumSizeHint().width(), minimumBefore);
+    EXPECT_EQ(window.width(), widthBefore);
+    EXPECT_EQ(message->text(), longText); // the label keeps the full text
+
+    // The elided label shows the full text as its tooltip.
+    const QPoint pos = message->rect().center();
+    const QPoint global = message->mapToGlobal(pos);
+    QToolTip::showText(global, "stale");
+    QHelpEvent event(QEvent::ToolTip, pos, global);
+    QCoreApplication::sendEvent(message, &event);
+    EXPECT_TRUE(QToolTip::isVisible());
+    EXPECT_EQ(QToolTip::text(), longText);
+    QToolTip::hideText();
 }
