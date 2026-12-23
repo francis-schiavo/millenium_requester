@@ -24,6 +24,8 @@ struct SendContext;
 
 namespace detail {
 
+class TokenBroker;
+
 /// Everything one send needs, by value, so the worker shares nothing with the UI thread.
 struct PipelineInput {
     /// The request as typed (`{{placeholders}}` unresolved).
@@ -50,6 +52,14 @@ struct PipelineInput {
     bool hasEnvironment = false;
     /// Time and memory limit per script.
     scripting::ScriptLimits limits;
+    /// The OAuth 2.0 tokens (never null after `pipelineInput`).
+    std::shared_ptr<TokenBroker> tokens;
+    /// `core::ownerKey` of the item whose auth applies.
+    std::string authOwner;
+    /// That item for messages.
+    std::string authOwnerLabel;
+    /// The environment active when Send was pressed (`""` for none).
+    std::string environmentSlug;
 };
 
 /// What a send produced.
@@ -74,7 +84,45 @@ struct PipelineResult {
     core::Request sent;
     /// True when `http::send` was called (the request may still have failed or been cancelled).
     bool wasSent = false;
+    /// `Fetched a new access token`, `Refreshed the access token` or empty.
+    QString tokenNote;
 };
+
+/// What the OAuth 2.0 step of a send or of Copy as curl found.
+struct OAuth2Step {
+    /// The access token to send as `Authorization: Bearer`; unset when there is none.
+    std::optional<std::string> accessToken;
+    /// `Fetched a new access token`, `Refreshed the access token` or empty.
+    QString note;
+    /// Why there is no token: a refusal (unresolved variable, missing secret), the token
+    /// request's message, `No access token: ...` or `Cancelled`. Empty when there is a token, when
+    /// the step does not apply, and for a lookup that found none.
+    QString error;
+    /// True when the step applies: the auth is OAuth 2.0 and the request has no enabled
+    /// `Authorization` header of its own.
+    bool applies = false;
+};
+
+/// The OAuth 2.0 step, run after the request was prepared: nothing when `auth` is not OAuth 2.0
+/// or `prepared` (resolved) has an enabled `Authorization` header (any letter case). Else resolves
+/// the grant, token URL, client ID, scope (and auth URL for Authorization Code) with `scopes`
+/// (an unresolved one is refused with `refusalMessage`'s wording, secrets per
+/// `input.secretNames`),
+/// then asks `need`'s broker for a token (`TokenBroker::obtain`): a valid matching token is
+/// used even when the client secret does not resolve; a fetch or refresh needs it.
+/// @param prepared the prepared request
+/// @param auth the effective auth as typed
+/// @param input the send's broker, owner, owner label, environment and secret names
+/// @param options transport options of the token request
+/// @param allowFetch false for Copy as curl: lookup only
+OAuth2Step oauth2Step(const core::Request& prepared, const core::Auth& auth,
+                      const core::VariableScopes& scopes, const PipelineInput& input,
+                      const http::SendOptions& options, bool allowFetch,
+                      const http::CancelToken& cancel);
+
+/// Adds `Authorization: Bearer <accessToken>` to `request` unless an enabled `Authorization`
+/// header is already there. Returns false, adding nothing, when the token holds CR, LF or NUL.
+bool addBearer(core::Request& request, const std::string& accessToken);
 
 /// The message for a pre-request script that stopped the send:
 /// `Pre-request script error (<origin>, line N): <message>` (without `, line N` when the line is
@@ -84,7 +132,8 @@ QString preRequestErrorMessage(const scripting::ScriptError& error);
 /// Runs one send on the calling thread, which must be a worker thread with at least 4 MiB of
 /// stack (see `pipelinePool`): the pre-request scripts (`scripting::runPreRequest`), then
 /// `prepareRequest` with `core::toScopes` of the scopes after the scripts, the refusal check
-/// (`refusalMessage`), `http::send` and, only with a response, the test scripts
+/// (`refusalMessage`), the OAuth 2.0 step (`oauth2Step`; its error stops the send), `http::send`
+/// and, only with a response, the test scripts
 /// (`scripting::runTests`, which see the pre-request `vars`). A pre-request error or a cancel
 /// stops before the request is sent. Cancelling `token` stops a script at its next interrupt
 /// check and the transfer as `http::send` does.

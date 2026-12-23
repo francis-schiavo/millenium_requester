@@ -12,6 +12,7 @@
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
 #include "send_prepare.h"
+#include "token_broker.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -110,7 +111,7 @@ void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
 } // namespace detail
 
 CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
-    : QObject(parent), tabs_(tabs), tree_(tree) {
+    : QObject(parent), tabs_(tabs), tree_(tree), scratchTokens_(detail::makeTokenBroker({})) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
     connect(tree_, &CollectionTree::propertiesDialogOpening, this,
@@ -123,6 +124,8 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             // A scratch tab: globals only.
             const core::RequestItem own = editor->item();
             SendContext scratch = detail::ownSendContext(own.request);
+            // One memory-only token store for every scratch tab, owner `""` (the request).
+            scratch.tokens = scratchTokens_;
             detail::fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
             fillScripts(scratch, nullptr, {}, own, std::nullopt);
             detail::fillCookies(scratch, cookieJars_, QString(), QString());

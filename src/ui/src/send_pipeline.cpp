@@ -2,9 +2,12 @@
 
 #include "mr/ui/request_controller.h"
 #include "send_prepare.h"
+#include "token_broker.h"
 
 #include <QThread>
 #include <QThreadPool>
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <utility>
 
@@ -18,7 +21,98 @@ template <class T> void append(std::vector<T>& to, std::vector<T>&& from) {
     to.insert(to.end(), std::make_move_iterator(from.begin()), std::make_move_iterator(from.end()));
 }
 
+bool isAuthorization(const std::string& name) {
+    static constexpr std::string_view kName = "authorization";
+    return std::ranges::equal(name, kName, [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) == b;
+    });
+}
+
+/// Resolves `text` into itself, adding its unresolved names to `unresolved` (each once).
+void resolveField(std::string& text, const core::VariableScopes& scopes,
+                  std::vector<std::string>& unresolved) {
+    core::Resolved r = core::resolveVariables(text, scopes);
+    for (std::string& name : r.unresolved) {
+        if (std::ranges::find(unresolved, name) == unresolved.end()) {
+            unresolved.push_back(std::move(name));
+        }
+    }
+    text = std::move(r.text);
+}
+
+/// The refusal for `unresolved` names (secrets among `input.secretNames`), or empty when there is
+/// none.
+QString unresolvedRefusal(std::vector<std::string> unresolved, const PipelineInput& input) {
+    const std::vector<std::string>& secretNames = input.secretNames;
+    PreparedRequest names;
+    for (const std::string& name : unresolved) {
+        if (std::ranges::find(secretNames, name) != secretNames.end()) {
+            names.missingSecrets.push_back(name);
+        }
+    }
+    names.unresolved = std::move(unresolved);
+    return refusalMessage(names);
+}
+
 } // namespace
+
+OAuth2Step oauth2Step(const core::Request& prepared, const core::Auth& auth,
+                      const core::VariableScopes& scopes, const PipelineInput& input,
+                      const http::SendOptions& options, bool allowFetch,
+                      const http::CancelToken& cancel) {
+    OAuth2Step step;
+    if (auth.kind != core::AuthKind::OAuth2 || input.tokens == nullptr ||
+        std::ranges::any_of(prepared.headers, [](const core::Header& h) {
+            return h.enabled && isAuthorization(h.name);
+        })) {
+        return step;
+    }
+    step.applies = true;
+    // Only what matching a stored token needs must resolve here; the client secret only matters
+    // for a fetch or refresh, and the callback URL only for a login.
+    core::OAuth2Settings resolved = auth.oauth2;
+    std::vector<std::string> unresolved;
+    resolveField(resolved.tokenUrl, scopes, unresolved);
+    resolveField(resolved.clientId, scopes, unresolved);
+    resolveField(resolved.scope, scopes, unresolved);
+    if (resolved.grant == core::OAuth2Grant::AuthorizationCode) {
+        resolveField(resolved.authUrl, scopes, unresolved);
+    }
+    if (QString refusal = unresolvedRefusal(std::move(unresolved), input); !refusal.isEmpty()) {
+        if (allowFetch) {
+            step.error = std::move(refusal);
+        }
+        return step;
+    }
+    std::vector<std::string> secretUnresolved;
+    resolveField(resolved.clientSecret, scopes, secretUnresolved);
+    TokenBroker::Need need;
+    need.owner = input.authOwner;
+    need.ownerLabel = input.authOwnerLabel;
+    need.environment = input.environmentSlug;
+    need.resolved = std::move(resolved);
+    need.options = options;
+    need.allowFetch = allowFetch;
+    need.secretRefusal = unresolvedRefusal(std::move(secretUnresolved), input);
+    TokenBroker::Outcome outcome = input.tokens->obtain(need, cancel);
+    if (outcome.token) {
+        step.accessToken = std::move(outcome.token->accessToken);
+    }
+    step.note = std::move(outcome.note);
+    step.error = std::move(outcome.error);
+    return step;
+}
+
+bool addBearer(core::Request& request, const std::string& accessToken) {
+    if (accessToken.find_first_of(std::string("\r\n\0", 3)) != std::string::npos) {
+        return false;
+    }
+    core::Auth bearer;
+    bearer.kind = core::AuthKind::Bearer;
+    bearer.token = accessToken;
+    core::applyAuth(request, bearer);
+    return true;
+}
 
 QString preRequestErrorMessage(const scripting::ScriptError& error) {
     QString where = QString::fromStdString(error.origin);
@@ -54,6 +148,10 @@ PipelineInput pipelineInput(const core::Request& request, const SendContext& con
     input.storedValues = context.storedValues;
     input.hasEnvironment = context.hasEnvironment;
     input.limits = context.limits;
+    input.tokens = context.tokens != nullptr ? context.tokens : makeTokenBroker({});
+    input.authOwner = context.authOwner;
+    input.authOwnerLabel = context.authOwnerLabel;
+    input.environmentSlug = context.environmentSlug;
     return input;
 }
 
@@ -88,14 +186,29 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
         return result;
     }
 
-    PreparedRequest prepared =
-        prepareRequest(request, core::toScopes(scopes), input.auth, input.options,
-                       input.collectionDir, input.secretNames);
+    const core::VariableScopes resolveWith = core::toScopes(scopes);
+    PreparedRequest prepared = prepareRequest(request, resolveWith, input.auth, input.options,
+                                              input.collectionDir, input.secretNames);
     if (QString refusal = refusalMessage(prepared); !refusal.isEmpty()) {
         result.error = std::move(refusal);
         return result;
     }
     http::SendOptions sendOptions = toSendOptions(prepared.options);
+    const OAuth2Step oauth2 =
+        oauth2Step(prepared.request, input.auth, resolveWith, input, sendOptions, true, *token);
+    result.tokenNote = oauth2.note;
+    if (token->isCancelled()) {
+        result.error = "Cancelled";
+        return result;
+    }
+    if (!oauth2.error.isEmpty()) {
+        result.error = oauth2.error;
+        return result;
+    }
+    if (oauth2.accessToken && !addBearer(prepared.request, *oauth2.accessToken)) {
+        result.error = "Header \"Authorization\" contains a line break; not sent";
+        return result;
+    }
     sendOptions.cookies = std::move(input.cookies);
     result.sent = std::move(prepared.request);
     result.wasSent = true;

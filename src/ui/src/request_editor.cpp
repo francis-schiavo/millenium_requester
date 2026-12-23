@@ -10,7 +10,9 @@
 #include "mr/ui/response_view.h"
 #include "options_editor.h"
 #include "params_tab.h"
+#include "send_pipeline.h"
 #include "send_prepare.h"
+#include "token_broker.h"
 #include "variable_completer.h"
 #include "variable_highlight.h"
 
@@ -174,6 +176,8 @@ RequestEditor::RequestEditor(QWidget* parent)
                     storeCookies_(cookies);
                 }
             });
+    connect(controller_, &RequestController::tokenNoted, this,
+            [this](const QString& note) { tokenNote_ = note; });
     connect(controller_, &RequestController::finished, this, &RequestEditor::showResponse);
     connect(controller_, &RequestController::finished, this,
             [this](const core::Response& response) { recordEnd(response, {}); });
@@ -349,6 +353,7 @@ void RequestEditor::sendOrCancel() {
                             std::chrono::system_clock::now().time_since_epoch())
                             .count();
     pending_.request = currentRequest(); // as typed: variables stay unresolved
+    tokenNote_.clear();
     controller_->send(currentRequest(), context);
 }
 
@@ -397,21 +402,39 @@ void RequestEditor::setBusy(bool busy) {
 void RequestEditor::showResponse(const core::Response& response) {
     setBusy(false);
     responseView_->showResponse(response);
+    responseView_->showTokenNote(tokenNote_);
 }
 
 void RequestEditor::showFailure(const QString& message) {
     setBusy(false);
     emitStatus(variablesProblem_.isEmpty() ? message : message + " — " + variablesProblem_);
     responseView_->showError(message);
+    responseView_->showTokenNote(tokenNote_);
 }
 
 void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
     // `{{name}}` in the command. Scripts never run here: the values are those stored and current.
     const SendContext context = currentSendContext();
-    detail::PreparedRequest prepared =
-        detail::prepareRequest(currentRequest(), core::toScopes(context.scopeValues), context.auth,
-                               context.options, context.collectionDir);
+    const core::VariableScopes scopes = core::toScopes(context.scopeValues);
+    detail::PreparedRequest prepared = detail::prepareRequest(
+        currentRequest(), scopes, context.auth, context.options, context.collectionDir);
+    // OAuth 2.0: a valid stored token only; Copy as curl never fetches or refreshes.
+    bool withoutToken = false;
+    {
+        detail::PipelineInput owner;
+        owner.tokens = context.tokens != nullptr ? context.tokens : detail::makeTokenBroker({});
+        owner.authOwner = context.authOwner;
+        owner.authOwnerLabel = context.authOwnerLabel;
+        owner.environmentSlug = context.environmentSlug;
+        owner.secretNames = context.secretNames;
+        const http::CancelToken never;
+        const detail::OAuth2Step step =
+            detail::oauth2Step(prepared.request, context.auth, scopes, owner,
+                               detail::toSendOptions(prepared.options), false, never);
+        withoutToken = step.applies && !(step.accessToken &&
+                                         detail::addBearer(prepared.request, *step.accessToken));
+    }
     prepared.request.options = prepared.options;
     // A line break in a header would add another header when the command runs: leave it out.
     std::vector<std::string> leftOut;
@@ -430,7 +453,8 @@ void RequestEditor::copyAsCurl() {
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
     prepared.request.options.verifyTls = prepared.options.verifyTls.value_or(true);
     QGuiApplication::clipboard()->setText(QString::fromStdString(core::toCurl(prepared.request)));
-    QString message = "Copied as curl";
+    QString message = withoutToken ? QString("No valid access token; copied without Authorization")
+                                   : QString("Copied as curl");
     if (!prepared.unresolved.empty()) {
         QStringList names;
         for (const std::string& name : prepared.unresolved) {

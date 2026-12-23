@@ -20,7 +20,12 @@ SendContext CollectionWiring::contextFor(CollectionSession* session, const core:
                                          const std::optional<std::string>& env) {
     SendContext context;
     const core::Request& own = ownItem.request;
-    context.auth = core::effectiveAuth(session->collection(), path, own.auth);
+    core::AuthSource source = core::effectiveAuthSource(session->collection(), path, own.auth);
+    context.auth = std::move(source.auth);
+    context.authOwner = std::move(source.owner);
+    context.authOwnerLabel = std::move(source.ownerLabel);
+    context.tokens = session->tokens();
+    context.environmentSlug = env.value_or("");
     context.options = core::effectiveOptions(session->collection(), path, own.options);
     fillScripts(context, session, path, ownItem, env);
     context.collectionDir = session->directory();

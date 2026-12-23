@@ -156,6 +156,8 @@ class RequestEditor : public QWidget {
     /// Why the variables a script set could not be saved (from the last send); shown instead of
     /// "Ready".
     QString variablesProblem_;
+    /// The OAuth 2.0 note of the send in flight or last ended (`RequestController::tokenNoted`).
+    QString tokenNote_;
     std::function<std::optional<core::VariableSource>(std::string_view)> describer_;
     std::function<std::vector<core::NamedVariable>()> lister_;
     UrlVariableHighlighter* urlVariables_ = nullptr;

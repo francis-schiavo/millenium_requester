@@ -66,7 +66,9 @@ QString refusalMessage(const PreparedRequest& prepared);
 /// What Send and Copy as curl both do first, in this order: resolve the request, resolve the
 /// effective auth and the text options (proxy URL, certificate paths) with `scopes`, apply the
 /// auth (an explicit header of the same name wins), make file paths absolute against
-/// `collectionDir`. Names in `secretNames` that stay unresolved are reported in `missingSecrets`.
+/// `collectionDir`. An OAuth 2.0 auth is left alone here (its fields neither resolve nor count as
+/// unresolved): the send pipeline's `oauth2Step` handles it. Names in `secretNames` that stay
+/// unresolved are reported in `missingSecrets`.
 PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
                                const core::Auth& effectiveAuth,
                                const core::Options& effectiveOptions, const QString& collectionDir,

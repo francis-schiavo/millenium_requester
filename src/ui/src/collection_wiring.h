@@ -33,6 +33,7 @@ class RunnerWindow;
 struct SendContext;
 
 namespace detail {
+class TokenBroker;
 /// Fills the scope values (effective and stored only), `hasEnvironment` and `secretNames` of
 /// `context` from the model, its local values, the environment `active` (when `collection` is
 /// not null) and `globals`.
@@ -192,6 +193,9 @@ class CollectionWiring : public QObject {
     QHash<const CollectionSession*, QPointer<RunnerWindow>> runners_;
     /// The key of each session, fixed when it was adopted.
     QHash<const CollectionSession*, QString> keys_;
+    /// The OAuth 2.0 tokens of the scratch tabs: memory only, shared by all of them (owner `""`,
+    /// no environment), so two scratch tabs with the same settings share a token.
+    std::shared_ptr<detail::TokenBroker> scratchTokens_;
     /// The editor whose tab is being closed (flushing on close may reload from disk).
     RequestEditor* closing_ = nullptr;
     /// The orphaned editor whose request is being put back.

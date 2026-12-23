@@ -96,6 +96,7 @@ void RequestController::onFinished() {
     }
     emit testsFinished(std::move(result.tests));
     emit consoleOutput(std::move(result.console));
+    emit tokenNoted(result.tokenNote);
     if (result.response) {
         emit cookiesReceived(std::move(result.cookies));
         emit finished(std::move(*result.response));

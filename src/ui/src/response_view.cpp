@@ -46,6 +46,7 @@ ResponseView::ResponseView(QWidget* parent) : QWidget(parent) {
         cornerLayout->addWidget(label);
         return label;
     };
+    tokenNoteLabel_ = addLabel("tokenNoteLabel");
     statusLabel_ = addLabel("statusLabel");
     statusLabel_->setTextFormat(Qt::RichText);
     timeLabel_ = addLabel("timeLabel");
@@ -114,6 +115,7 @@ ResponseView::~ResponseView() {
 }
 
 void ResponseView::resetLabels() {
+    tokenNoteLabel_->clear();
     statusLabel_->clear();
     timeLabel_->clear();
     timeLabel_->setToolTip({});
@@ -130,6 +132,8 @@ void ResponseView::clear() {
     showTests({});
     showConsole({});
 }
+
+void ResponseView::showTokenNote(const QString& note) { tokenNoteLabel_->setText(note); }
 
 void ResponseView::showTests(const std::vector<scripting::TestResult>& results) {
     testsView_->setResults(results);

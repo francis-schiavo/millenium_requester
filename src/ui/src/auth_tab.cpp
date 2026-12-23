@@ -13,9 +13,9 @@ namespace mr::ui {
 
 namespace {
 
-constexpr std::array<core::AuthKind, 5> kKinds = {core::AuthKind::Inherit, core::AuthKind::None,
-                                                  core::AuthKind::Basic, core::AuthKind::Bearer,
-                                                  core::AuthKind::ApiKey};
+constexpr std::array<core::AuthKind, 6> kKinds = {core::AuthKind::Inherit, core::AuthKind::None,
+                                                  core::AuthKind::Basic,   core::AuthKind::Bearer,
+                                                  core::AuthKind::ApiKey,  core::AuthKind::OAuth2};
 
 QLineEdit* makeField(const QString& objectName, bool secret) {
     auto* edit = new QLineEdit;
@@ -124,6 +124,7 @@ void AuthEditor::setAuth(const core::Auth& value) {
     token_->setText(QString::fromStdString(value.token));
     keyName_->setText(QString::fromStdString(value.keyName));
     keyValue_->setText(QString::fromStdString(value.keyValue));
+    oauth2_ = value.oauth2;
     showKind();
 }
 
@@ -143,9 +144,11 @@ core::Auth AuthEditor::auth() const {
         result.keyValue = keyValue_->text().toStdString();
         result.in = static_cast<core::ApiKeyIn>(keyIn_->currentData().toInt());
         break;
+    case core::AuthKind::OAuth2:
+        result.oauth2 = oauth2_; // kept as set: the OAuth 2.0 form is not built yet
+        break;
     case core::AuthKind::Inherit:
     case core::AuthKind::None:
-    case core::AuthKind::OAuth2:
         break;
     }
     return result;

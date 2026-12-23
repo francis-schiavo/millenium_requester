@@ -64,6 +64,8 @@ class AuthEditor : public QWidget {
     QLineEdit* keyName_;
     QLineEdit* keyValue_;
     QComboBox* keyIn_;
+    /// The OAuth 2.0 settings last set (kept unchanged until the OAuth 2.0 fields exist).
+    core::OAuth2Settings oauth2_;
     QCheckBox* show_;
     InheritedSettings inherited_;
 };

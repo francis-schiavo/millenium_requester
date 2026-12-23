@@ -23,6 +23,7 @@ namespace mr::ui {
 
 namespace detail {
 struct PipelineResult;
+class TokenBroker;
 } // namespace detail
 
 /// What applies to a request besides its own fields: the auth and options it inherits, the
@@ -72,6 +73,16 @@ struct SendContext {
     /// (empty when it worked): the controller adds it to the console as an `[error]` line with
     /// origin `Variables`. Empty function: edits are dropped.
     std::function<std::string(std::vector<core::VariableEdit>)> applyEdits;
+    /// The OAuth 2.0 tokens of the collection (or of the scratch tabs); used when the effective
+    /// auth is OAuth 2.0. Null: a memory-only broker is made for the one send.
+    std::shared_ptr<detail::TokenBroker> tokens;
+    /// `core::ownerKey` of the item whose auth applies (`core::effectiveAuthSource`).
+    std::string authOwner;
+    /// That item for messages: `collection`, `folder "<name>"` or `request`.
+    std::string authOwnerLabel = "request";
+    /// The environment active when Send was pressed (`""` for none): a token fetched for this
+    /// send is saved under it, even if the environment is switched meanwhile.
+    std::string environmentSlug;
 };
 
 /// Runs scripts, resolves variables and sends one request at a time on a worker thread and delivers
@@ -101,8 +112,8 @@ class RequestController : public QObject {
     /// nothing starts. Otherwise emits `started()` and runs `detail::runPipeline` (pre-request
     /// scripts, preparation, refusal check, `http::send`, test scripts) on a worker thread of
     /// `detail::pipelinePool`. When it ends: `context.applyEdits`, `testsFinished`,
-    /// `consoleOutput`, `cookiesReceived` (with a response), then `finished` or `failed`.
-    /// Ignored while busy.
+    /// `consoleOutput`, `tokenNoted`, `cookiesReceived` (with a response), then `finished` or
+    /// `failed`. Ignored while busy.
     void send(const core::Request& request, const SendContext& context);
 
     /// Cancels the request in flight, if any; `failed` is then emitted with "Cancelled".
@@ -126,6 +137,10 @@ class RequestController : public QObject {
     void consoleOutput(std::vector<mr::scripting::ConsoleLine> lines);
     /// The request completed; `cookies` is the jar it ended with. Emitted just before `finished`.
     void cookiesReceived(std::vector<mr::core::Cookie> cookies);
+    /// `Fetched a new access token`, `Refreshed the access token` or empty: what the send did
+    /// to get its OAuth 2.0 token. Emitted once per send that started, before `finished` or
+    /// `failed`.
+    void tokenNoted(QString note);
     /// The request completed with an HTTP response.
     void finished(mr::core::Response response);
     /// The request was not sent or did not complete; `message` is human readable.
