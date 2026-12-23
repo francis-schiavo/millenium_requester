@@ -19,9 +19,15 @@ constexpr std::chrono::milliseconds kWaitPoll{50};
 /// The error of a cancelled send.
 QString cancelledText() { return QStringLiteral("Cancelled"); }
 
-/// The token record for what the endpoint answered.
-core::OAuth2Token makeToken(const TokenBroker::Need& need, const http::TokenResponse& response,
-                            const std::string& previousRefresh) {
+bool usable(const core::OAuth2Token& token, const core::OAuth2Settings& resolved) {
+    return core::tokenMatches(token, resolved) && core::isTokenValid(token, Clock::now());
+}
+
+} // namespace
+
+core::OAuth2Token tokenFromResponse(const TokenBroker::Need& need,
+                                    const http::TokenResponse& response,
+                                    const std::string& previousRefresh) {
     core::OAuth2Token token;
     token.owner = need.owner;
     token.environment = need.environment;
@@ -40,12 +46,6 @@ core::OAuth2Token makeToken(const TokenBroker::Need& need, const http::TokenResp
     }
     return token;
 }
-
-bool usable(const core::OAuth2Token& token, const core::OAuth2Settings& resolved) {
-    return core::tokenMatches(token, resolved) && core::isTokenValid(token, Clock::now());
-}
-
-} // namespace
 
 TokenBroker::TokenBroker(std::filesystem::path collectionDir) : dir_(std::move(collectionDir)) {
     connect(
@@ -207,7 +207,7 @@ TokenBroker::Outcome TokenBroker::fetch(const Need& need, const http::CancelToke
             return {.token = std::nullopt, .note = {}, .error = cancelledText()};
         }
         if (result.token) {
-            return {.token = makeToken(need, *result.token, current->refreshToken),
+            return {.token = tokenFromResponse(need, *result.token, current->refreshToken),
                     .note = QStringLiteral("Refreshed the access token"),
                     .error = {}};
         }
@@ -232,7 +232,7 @@ TokenBroker::Outcome TokenBroker::fetch(const Need& need, const http::CancelToke
     if (!result.token) {
         return {.token = std::nullopt, .note = {}, .error = QString::fromStdString(result.error)};
     }
-    return {.token = makeToken(need, *result.token, {}),
+    return {.token = tokenFromResponse(need, *result.token, {}),
             .note = QStringLiteral("Fetched a new access token"),
             .error = {}};
 }

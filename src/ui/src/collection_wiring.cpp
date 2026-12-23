@@ -117,6 +117,15 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     connect(tree_, &CollectionTree::propertiesDialogOpening, this,
             [this](PropertiesDialog* dialog, CollectionSession* session) {
                 dialog->setVariableSupport(lookupFor(session), listerFor(session));
+                dialog->setTokenContext([this, guard = QPointer<CollectionSession>(session)] {
+                    SendContext context;
+                    if (guard != nullptr) {
+                        detail::fillScopes(context, &guard->collection(), &guard->localState(),
+                                           guard->activeEnvironment(), globals_);
+                        context.collectionDir = guard->directory();
+                    }
+                    return context;
+                });
             });
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         CollectionSession* session = sessionOf(editor);
@@ -148,6 +157,12 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     tabs_->setVariableLister(
         [this](RequestEditor* editor) { return listerFor(sessionOf(editor))(); });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
+    // Every tab of a collection learns what it inherits (and its token store), however opened.
+    connect(tabs_, &RequestTabs::editorAdded, this, [this](RequestEditor* editor) {
+        if (CollectionSession* session = sessionOf(editor)) {
+            refreshInherited(session, editor);
+        }
+    });
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
         touchedOrphans_.remove(editor);

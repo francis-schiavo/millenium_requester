@@ -40,10 +40,10 @@ void resolveField(std::string& text, const core::VariableScopes& scopes,
     text = std::move(r.text);
 }
 
-/// The refusal for `unresolved` names (secrets among `input.secretNames`), or empty when there is
-/// none.
-QString unresolvedRefusal(std::vector<std::string> unresolved, const PipelineInput& input) {
-    const std::vector<std::string>& secretNames = input.secretNames;
+/// The refusal for `unresolved` names (secrets among `secretNames`), or empty when there is none.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the names, then which of them are secrets
+QString unresolvedRefusal(std::vector<std::string> unresolved,
+                          const std::vector<std::string>& secretNames) {
     PreparedRequest names;
     for (const std::string& name : unresolved) {
         if (std::ranges::find(secretNames, name) != secretNames.end()) {
@@ -55,6 +55,32 @@ QString unresolvedRefusal(std::vector<std::string> unresolved, const PipelineInp
 }
 
 } // namespace
+
+ResolvedOAuth2 resolveOAuth2(const core::OAuth2Settings& settings,
+                             const core::VariableScopes& scopes,
+                             const std::vector<std::string>& secretNames, bool forLogin) {
+    ResolvedOAuth2 out;
+    out.settings = settings;
+    std::vector<std::string> unresolved;
+    resolveField(out.settings.tokenUrl, scopes, unresolved);
+    resolveField(out.settings.clientId, scopes, unresolved);
+    resolveField(out.settings.scope, scopes, unresolved);
+    if (out.settings.grant == core::OAuth2Grant::AuthorizationCode) {
+        resolveField(out.settings.authUrl, scopes, unresolved);
+    }
+    std::vector<std::string> secretUnresolved;
+    if (forLogin) {
+        resolveField(out.settings.clientSecret, scopes, unresolved);
+        if (out.settings.grant == core::OAuth2Grant::AuthorizationCode) {
+            resolveField(out.settings.callbackUrl, scopes, unresolved);
+        }
+    } else {
+        resolveField(out.settings.clientSecret, scopes, secretUnresolved);
+    }
+    out.refusal = unresolvedRefusal(std::move(unresolved), secretNames);
+    out.secretRefusal = unresolvedRefusal(std::move(secretUnresolved), secretNames);
+    return out;
+}
 
 OAuth2Step oauth2Step(const core::Request& prepared, const core::Auth& auth,
                       const core::VariableScopes& scopes, const PipelineInput& input,
@@ -70,30 +96,21 @@ OAuth2Step oauth2Step(const core::Request& prepared, const core::Auth& auth,
     step.applies = true;
     // Only what matching a stored token needs must resolve here; the client secret only matters
     // for a fetch or refresh, and the callback URL only for a login.
-    core::OAuth2Settings resolved = auth.oauth2;
-    std::vector<std::string> unresolved;
-    resolveField(resolved.tokenUrl, scopes, unresolved);
-    resolveField(resolved.clientId, scopes, unresolved);
-    resolveField(resolved.scope, scopes, unresolved);
-    if (resolved.grant == core::OAuth2Grant::AuthorizationCode) {
-        resolveField(resolved.authUrl, scopes, unresolved);
-    }
-    if (QString refusal = unresolvedRefusal(std::move(unresolved), input); !refusal.isEmpty()) {
+    ResolvedOAuth2 resolved = resolveOAuth2(auth.oauth2, scopes, input.secretNames, false);
+    if (!resolved.refusal.isEmpty()) {
         if (allowFetch) {
-            step.error = std::move(refusal);
+            step.error = std::move(resolved.refusal);
         }
         return step;
     }
-    std::vector<std::string> secretUnresolved;
-    resolveField(resolved.clientSecret, scopes, secretUnresolved);
     TokenBroker::Need need;
     need.owner = input.authOwner;
     need.ownerLabel = input.authOwnerLabel;
     need.environment = input.environmentSlug;
-    need.resolved = std::move(resolved);
+    need.resolved = std::move(resolved.settings);
     need.options = options;
     need.allowFetch = allowFetch;
-    need.secretRefusal = unresolvedRefusal(std::move(secretUnresolved), input);
+    need.secretRefusal = std::move(resolved.secretRefusal);
     TokenBroker::Outcome outcome = input.tokens->obtain(need, cancel);
     if (outcome.token) {
         step.accessToken = std::move(outcome.token->accessToken);

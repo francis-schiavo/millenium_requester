@@ -88,6 +88,7 @@ RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabIn
     connect(editor, &RequestEditor::busyChanged, this,
             [this, editor](bool busy) { emit busyChanged(editor, busy); });
     setCurrentIndex(index);
+    emit editorAdded(editor);
     return editor;
 }
 

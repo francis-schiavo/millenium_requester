@@ -132,7 +132,8 @@ QWidget* RequestEditor::buildRequestPane() {
 }
 
 RequestEditor::RequestEditor(QWidget* parent)
-    : QWidget(parent), controller_(new RequestController(this)) {
+    : QWidget(parent), controller_(new RequestController(this)),
+      ownTokens_(detail::makeTokenBroker({})) {
     item_.name = "Untitled";
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -184,6 +185,7 @@ RequestEditor::RequestEditor(QWidget* parent)
     connect(controller_, &RequestController::failed, this, &RequestEditor::showFailure);
     connect(controller_, &RequestController::failed, this,
             [this](const QString& message) { recordEnd(std::nullopt, message.toStdString()); });
+    updateTokenSupport();
 }
 
 RequestEditor::~RequestEditor() = default;
@@ -275,8 +277,30 @@ void RequestEditor::setIdentity(const std::string& slug, const std::string& name
 }
 
 void RequestEditor::setInheritedSettings(const InheritedSettings& inherited) {
+    itemOwner_ = inherited.itemOwner;
     authEditor_->setInherited(inherited);
     optionsEditor_->setInherited(inherited);
+    updateTokenSupport();
+}
+
+void RequestEditor::updateTokenSupport() {
+    TokenSupport support;
+    support.broker = currentSendContext().tokens;
+    support.owner = itemOwner_;
+    support.ownerLabel = "request";
+    support.environment = [this] { return currentSendContext().environmentSlug; };
+    support.scopes = [this] { return core::toScopes(currentSendContext().scopeValues); };
+    support.secretNames = [this] { return currentSendContext().secretNames; };
+    support.options = [this] {
+        // The request's effective options, with their variables resolved and paths made
+        // absolute, as Send gives them to the token request.
+        const SendContext context = currentSendContext();
+        const detail::PreparedRequest prepared =
+            detail::prepareRequest(core::Request{}, core::toScopes(context.scopeValues),
+                                   core::noAuth(), context.options, context.collectionDir);
+        return detail::toSendOptions(prepared.options);
+    };
+    authEditor_->setTokenSupport(std::move(support));
 }
 
 void RequestEditor::setVariableDescriber(
@@ -300,6 +324,7 @@ void RequestEditor::refreshVariables() {
 
 void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {
     sendContext_ = std::move(provider);
+    updateTokenSupport();
 }
 
 core::RequestItem RequestEditor::item() const {
@@ -336,7 +361,11 @@ core::Request RequestEditor::currentRequest() const {
 }
 
 SendContext RequestEditor::currentSendContext() const {
-    return sendContext_ ? sendContext_() : detail::ownSendContext(currentRequest());
+    SendContext context = sendContext_ ? sendContext_() : detail::ownSendContext(currentRequest());
+    if (context.tokens == nullptr) {
+        context.tokens = ownTokens_; // what Get New Access Token kept is what Send uses
+    }
+    return context;
 }
 
 void RequestEditor::sendOrCancel() {

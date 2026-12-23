@@ -9,6 +9,7 @@
 #include <QString>
 #include <QWidget>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -138,12 +139,19 @@ class RequestEditor : public QWidget {
     void updateHeadersTitle();
     void emitStatus(const QString& message);
     void fillHeaders(const std::vector<core::Header>& headers);
+    /// Gives the Auth tab's token line the broker of the send context, the request's owner key
+    /// and functions reading the send context (environment, variables, options) when used.
+    void updateTokenSupport();
 
     core::RequestItem item_;
     bool loading_ = false;
     QString status_ = "Ready";
     RequestController* controller_;
     std::function<SendContext()> sendContext_;
+    /// `core::ownerKey` of the request (from `setInheritedSettings`; `""` for a scratch tab).
+    std::string itemOwner_;
+    /// The tokens used when the send context has none (no provider): memory only.
+    std::shared_ptr<detail::TokenBroker> ownTokens_;
     /// Where the cookies of the request in flight go (see `SendContext::storeCookies`).
     std::function<void(const std::vector<core::Cookie>&)> storeCookies_;
     /// Where the history entry of the request in flight goes, and what it was sent as.

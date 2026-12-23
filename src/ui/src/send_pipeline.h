@@ -110,6 +110,26 @@ struct OAuth2Step {
     bool applies = false;
 };
 
+/// OAuth 2.0 settings with their variables resolved, and what did not resolve.
+struct ResolvedOAuth2 {
+    /// The settings, every field that was resolved holding its value.
+    core::OAuth2Settings settings;
+    /// The refusal (`refusalMessage` wording) for the token URL, client ID, scope and, for
+    /// Authorization Code, the auth URL; with `forLogin` also the client secret and callback URL.
+    /// Empty when they all resolved.
+    QString refusal;
+    /// Without `forLogin`: the refusal for the client secret alone (a fetch or refresh needs it,
+    /// a valid stored token does not). Empty otherwise.
+    QString secretRefusal;
+};
+
+/// Resolves the variables of `settings` with `scopes`, as a send does (`forLogin` false) or as Get
+/// New Access Token does (`forLogin` true: every field it uses must resolve, the client secret and
+/// the callback URL included). Unresolved names in `secretNames` get the missing-secret wording.
+ResolvedOAuth2 resolveOAuth2(const core::OAuth2Settings& settings,
+                             const core::VariableScopes& scopes,
+                             const std::vector<std::string>& secretNames, bool forLogin);
+
 /// The OAuth 2.0 step, run after the request was prepared: nothing when `auth` is not OAuth 2.0
 /// or `prepared` (resolved) has an enabled `Authorization` header (any letter case). Else resolves
 /// the token URL, client ID, scope (and the auth URL for Authorization Code) with `scopes`; an

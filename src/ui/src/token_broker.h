@@ -5,6 +5,7 @@
 #include "mr/core/model.h"
 #include "mr/core/oauth2.h"
 #include "mr/http/client.h"
+#include "mr/http/oauth2.h"
 
 #include <QObject>
 #include <QString>
@@ -145,6 +146,14 @@ class TokenBroker : public QObject {
     /// Messages already reported (UI thread only).
     std::vector<std::string> reported_;
 };
+
+/// The token record for what the endpoint answered to a request made for `need`: its owner,
+/// environment and resolved settings (never the client secret), the response's tokens, and
+/// `expiresAt` from `expires_in` counted from now. A response without a refresh token keeps
+/// `previousRefresh`.
+core::OAuth2Token tokenFromResponse(const TokenBroker::Need& need,
+                                    const http::TokenResponse& response,
+                                    const std::string& previousRefresh);
 
 /// A new broker for `collectionDir` (empty: memory only) whose last reference deletes it on the
 /// thread that called this (with `deleteLater` when that is another thread).

@@ -1,9 +1,11 @@
 #include "inherit_info.h"
 
 #include "mr/core/inherit.h"
+#include "mr/core/oauth2.h"
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace mr::ui {
@@ -43,7 +45,11 @@ InheritedSettings inheritedAbove(const core::Collection& c, const core::ItemPath
     layers.push_back({&c.auth, &c.defaults, QString::fromStdString(c.name)});
 
     InheritedSettings out;
-    out.auth = core::effectiveAuth(c, itemPath, core::Auth{});
+    core::AuthSource source = core::effectiveAuthSource(c, itemPath, core::Auth{});
+    out.auth = std::move(source.auth);
+    out.authOwner = std::move(source.owner);
+    out.authOwnerLabel = std::move(source.ownerLabel);
+    out.itemOwner = core::ownerKey(itemPath);
     out.authSource = layers.back().name;
     for (const Layer& layer : layers) {
         if (layer.auth->kind != core::AuthKind::Inherit) {
