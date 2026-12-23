@@ -19,7 +19,7 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
-| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, scripting, Qt 6, KSyntaxHighlighting |
+| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
 | `millenium_requester` | `src/app` | `main()` | ui |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:

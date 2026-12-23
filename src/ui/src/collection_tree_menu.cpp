@@ -123,6 +123,8 @@ void CollectionTree::createActions() {
     runCollectionAction_ = new QAction("Run Collec&tion...", this);
     runCollectionAction_->setObjectName("runCollectionAction");
     closeAction_ = new QAction("&Close Collection", this);
+    exportAction_ = new QAction("&Export…", this);
+    exportAction_->setObjectName("treeExportAction");
 
     // Each handler copies what the current item says before any dialog: a reload may rebuild
     // the tree while the dialog is open.
@@ -157,6 +159,8 @@ void CollectionTree::createActions() {
     onCurrent(runCollectionAction_,
               [this](CollectionSession* s, Path, Path) { emit runRequested(s, {}); });
     onCurrent(closeAction_, [this](CollectionSession* s, Path, Path) { emit closeRequested(s); });
+    onCurrent(exportAction_,
+              [this](CollectionSession* s, Path path, Path) { emit exportRequested(s, path); });
     updateActions();
 }
 
@@ -173,6 +177,7 @@ void CollectionTree::updateActions() {
     runFolderAction_->setEnabled(any && kind == Kind::Folder);
     runCollectionAction_->setEnabled(any);
     closeAction_->setEnabled(any);
+    exportAction_->setEnabled(any && kind != Kind::Request);
 }
 
 void CollectionTree::addCollectionActions(QMenu* menu) const {
@@ -211,10 +216,12 @@ void CollectionTree::showMenu(const QPoint& pos) {
     if (kindOf(item) == Kind::Folder) {
         menu.addSeparator();
         menu.addAction(runFolderAction_);
+        menu.addAction(exportAction_);
     }
     if (kindOf(item) == Kind::Root) {
         menu.addSeparator();
         menu.addAction(runCollectionAction_);
+        menu.addAction(exportAction_);
         menu.addSeparator();
         menu.addAction(closeAction_);
     }

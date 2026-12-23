@@ -2,6 +2,7 @@
 /// The application's main window: menus, toolbar, request tabs and status bar.
 #pragma once
 
+#include "mr/core/collection.h"
 #include "mr/core/environment.h"
 #include "mr/ui/app_paths.h"
 
@@ -101,6 +102,12 @@ class MainWindow : public QMainWindow {
     /// Returns the reason when it failed, empty otherwise.
     std::string applyGlobalEdits(const std::vector<core::VariableEdit>& edits);
     void openCookiesDialog();
+    /// File › Import OpenAPI…: the wizard offers the current tab's collection, else the tree's.
+    void openImportWizard();
+    /// File › Export…: the folder or collection selected in the tree, else the current tab's
+    /// collection; "No collection selected" otherwise.
+    void exportCurrent();
+    void openExportDialog(CollectionSession* session, const core::ItemPath& folder);
     void updateSendAction();
     void updateLocation();
     void askNewCollection();
@@ -136,6 +143,8 @@ class MainWindow : public QMainWindow {
     QLabel* offlineLabel_;
     QAction* sendAction_;
     QAction* copyCurlAction_;
+    QAction* importAction_ = nullptr;
+    QAction* exportAction_ = nullptr;
     QComboBox* environmentCombo_ = nullptr;
     QLabel* environmentStatus_ = nullptr;
     QMenu* environmentMenu_ = nullptr;

@@ -1,0 +1,427 @@
+#include "mr/core/collection.h"
+#include "mr/openapi/spec.h"
+#include "mr/storage/store.h"
+#include "mr/ui/app_paths.h"
+#include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
+#include "mr/ui/export_dialog.h"
+#include "mr/ui/import_wizard.h"
+#include "mr/ui/main_window.h"
+
+#include <QAction>
+#include <QComboBox>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QRadioButton>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <algorithm>
+#include <filesystem>
+#include <gtest/gtest.h>
+#include <memory>
+#include <qt_wait.h>
+#include <string>
+
+namespace {
+
+namespace core = mr::core;
+using mr::ui::AppPaths;
+using mr::ui::CollectionSession;
+using mr::ui::CollectionTree;
+using mr::ui::ExportDialog;
+using mr::ui::ImportWizard;
+using mr::ui::MainWindow;
+
+std::filesystem::path pathOf(const QString& text) {
+    return std::filesystem::path(text.toStdU16String());
+}
+
+QString fixture(const char* name) {
+    return QString::fromUtf8(MR_OPENAPI_FIXTURES) + "/" + QString::fromUtf8(name);
+}
+
+void writeText(const QString& path, const QByteArray& text) {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate)) << path.toStdString();
+    f.write(text);
+}
+
+QByteArray readBytes(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+QStringList childTexts(const QTreeWidgetItem* item) {
+    QStringList texts;
+    for (int i = 0; i < item->childCount(); ++i) {
+        texts << item->child(i)->text(0);
+    }
+    return texts;
+}
+
+constexpr auto kSecureSpec = R"(openapi: "3.0.3"
+info: {title: Secure API, version: "2"}
+servers: [{url: "https://secure.example.com"}]
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+security: [{bearer: []}]
+paths:
+  /me:
+    get: {tags: [users], summary: Who am I, responses: {"200": {description: ok}}}
+  /ping:
+    get: {summary: Ping, responses: {"200": {description: ok}}}
+)";
+
+class OpenApiUi : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(tmp.isValid());
+        paths = {.configDir = pathOf(tmp.path() + "/config"),
+                 .dataDir = pathOf(tmp.path() + "/data")};
+        settings = std::make_unique<QSettings>(tmp.path() + "/settings.ini", QSettings::IniFormat);
+        window = std::make_unique<MainWindow>(paths, settings.get());
+        window->show();
+        tree = window->findChild<CollectionTree*>();
+        ASSERT_NE(tree, nullptr);
+    }
+
+    /// Triggers Import OpenAPI… and returns the wizard it shows.
+    ImportWizard* startImport() {
+        auto* action = window->findChild<QAction*>("importOpenApiAction");
+        EXPECT_NE(action, nullptr);
+        if (action == nullptr) {
+            return nullptr;
+        }
+        action->trigger();
+        auto* wizard = window->findChild<ImportWizard*>("importWizard");
+        EXPECT_NE(wizard, nullptr);
+        EXPECT_TRUE(wizard == nullptr || wizard->isVisible());
+        return wizard;
+    }
+
+    /// Sets the file on the Source page and goes on to Preview (waiting for the worker).
+    static bool readSpec(ImportWizard* wizard, const QString& file) {
+        auto* field = wizard->findChild<QLineEdit*>("importFile");
+        if (field == nullptr) {
+            return false;
+        }
+        field->setText(file);
+        wizard->next();
+        return static_cast<bool>(
+            waitFor([&] { return wizard->currentId() == ImportWizard::PreviewPage; },
+                    [&] {
+                        const auto* error = wizard->findChild<QLabel*>("importError");
+                        return QString("page %1, error: %2")
+                            .arg(wizard->currentId())
+                            .arg(error != nullptr ? error->text() : QString());
+                    },
+                    15000));
+    }
+
+    QTemporaryDir tmp;
+    AppPaths paths;
+    std::unique_ptr<QSettings> settings;
+    std::unique_ptr<MainWindow> window;
+    CollectionTree* tree = nullptr;
+};
+
+} // namespace
+
+TEST_F(OpenApiUi, ImportIntoNewCollection) {
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    EXPECT_EQ(wizard->windowTitle(), "Import OpenAPI");
+    ASSERT_TRUE(readSpec(wizard, fixture("petstore-30.yaml")));
+    FIND(title, QLabel, *wizard, "importTitle");
+    EXPECT_EQ(title->text(), "Pet Store (OpenAPI 3.0.3)");
+    FIND(summary, QLabel, *wizard, "importSummary");
+    EXPECT_EQ(summary->text(), "2 requests in 1 folder");
+    FIND(warnings, QListWidget, *wizard, "importWarnings");
+    (void)warnings;
+
+    wizard->next();
+    ASSERT_EQ(wizard->currentId(), ImportWizard::DestinationPage);
+    FIND(newRadio, QRadioButton, *wizard, "importNewCollection");
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(folder, QLineEdit, *wizard, "importDestination");
+    EXPECT_TRUE(newRadio->isChecked());
+    EXPECT_FALSE(intoRadio->isEnabled()); // nothing is open
+    EXPECT_EQ(folder->text(), QDir::home().filePath("pet-store"));
+    const QString dir = tmp.path() + "/pets";
+    folder->setText(dir);
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }, 15000));
+
+    ASSERT_TRUE(QFile::exists(dir + "/collection.yaml"));
+    CollectionSession* session = tree->currentSession();
+    ASSERT_NE(session, nullptr);
+    EXPECT_EQ(session->collection().name, "Pet Store");
+    const QTreeWidgetItem* root = tree->itemFor(session, {});
+    ASSERT_NE(root, nullptr);
+    EXPECT_TRUE(childTexts(root).contains("pets")) << childTexts(root).join(", ").toStdString();
+    EXPECT_EQ(tree->currentItem(), root);
+
+    // With one of its requests open, the environment combo lists its servers.
+    const core::Folder* pets = core::findFolder(session->collection(), {"pets"});
+    ASSERT_NE(pets, nullptr);
+    EXPECT_TRUE(pets->preRequestScript.empty());
+    ASSERT_FALSE(pets->requests.empty());
+    emit tree->requestActivated(session, {"pets", pets->requests.front().slug});
+    FIND(combo, QComboBox, *window, "environmentCombo");
+    ASSERT_TRUE(waitFor([&] { return combo->findText("https://pets.example.com/v1") >= 0; },
+                        [&] { return QString("%1 items").arg(combo->count()); }));
+}
+
+TEST_F(OpenApiUi, ImportIntoOpenCollection) {
+    const QString dir = tmp.path() + "/mine";
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), "Mine").ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/secure.yaml";
+    writeText(spec, kSecureSpec);
+    const QByteArray envBefore = readBytes(dir + "/collection.yaml");
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    EXPECT_TRUE(intoRadio->isEnabled());
+    EXPECT_EQ(intoRadio->text(), "Into the open collection \"Mine\"");
+    intoRadio->setChecked(true);
+    int saves = 0;
+    QObject::connect(session, &CollectionSession::saved, [&] { ++saves; });
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+    EXPECT_EQ(saves, 1);
+
+    const core::ItemPath path{"secure-api"};
+    const core::Folder* folder = core::findFolder(session->collection(), path);
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->name, "Secure API");
+    // Requests that inherit get the spec's auth.
+    EXPECT_EQ(folder->auth.kind, core::AuthKind::Bearer);
+    EXPECT_EQ(folder->auth.token, "{{bearerToken}}");
+    EXPECT_FALSE(folder->requests.empty());
+    EXPECT_FALSE(folder->folders.empty());
+    const auto& vars = session->collection().variables;
+    const auto token = std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name);
+    ASSERT_NE(token, vars.end());
+    EXPECT_TRUE(token->secret);
+    EXPECT_TRUE(session->collection().environments.empty());   // environments are never touched
+    EXPECT_NE(readBytes(dir + "/collection.yaml"), envBefore); // the variables were added
+    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, path));
+}
+
+TEST_F(OpenApiUi, ImportErrorStaysOnSourcePage) {
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    FIND(field, QLineEdit, *wizard, "importFile");
+    field->setText(fixture("hostile/swagger2.yaml"));
+    wizard->next();
+    FIND(error, QLabel, *wizard, "importError");
+    ASSERT_TRUE(waitFor([&] { return !error->text().isEmpty(); },
+                        [] { return QString("no error"); }, 15000));
+    EXPECT_EQ(error->text(), "Swagger 2.0 is not supported; convert the file to OpenAPI 3 first");
+    EXPECT_EQ(wizard->currentId(), ImportWizard::SourcePage);
+    EXPECT_TRUE(wizard->button(QWizard::NextButton)->isEnabled());
+}
+
+TEST_F(OpenApiUi, ImportRunsOffTheUiThread) {
+    mr::openapi::Json pathsJson = mr::openapi::Json::object();
+    for (int i = 0; i < 1000; ++i) {
+        pathsJson["/r" + std::to_string(i) + "/{id}"] = {
+            {"get",
+             {{"summary", "Op " + std::to_string(i)},
+              {"tags", {"tag" + std::to_string(i % 50)}},
+              {"parameters",
+               {{{"name", "id"},
+                 {"in", "path"},
+                 {"required", true},
+                 {"schema", {{"type", "string"}}}},
+                {{"name", "q"}, {"in", "query"}, {"schema", {{"type", "string"}}}}}}}}};
+    }
+    const mr::openapi::Json doc = {{"openapi", "3.0.0"},
+                                   {"info", {{"title", "Big"}, {"version", "1"}}},
+                                   {"servers", {{{"url", "https://x"}}}},
+                                   {"paths", pathsJson}};
+    const QString spec = tmp.path() + "/big.json";
+    writeText(spec, QByteArray::fromStdString(doc.dump()));
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    FIND(field, QLineEdit, *wizard, "importFile");
+    FIND(status, QLabel, *wizard, "importStatus");
+    field->setText(spec);
+    int ticks = 0;
+    qint64 longestGap = 0;
+    QElapsedTimer sinceTick;
+    sinceTick.start();
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, [&] {
+        longestGap = std::max(longestGap, sinceTick.restart());
+        ++ticks;
+    });
+    timer.start(20);
+    QElapsedTimer clock;
+    clock.start();
+    wizard->next();
+    // `next` returns at once: the spec is read on a worker thread.
+    EXPECT_LT(clock.elapsed(), 200);
+    EXPECT_EQ(wizard->currentId(), ImportWizard::SourcePage);
+    EXPECT_EQ(status->text(), "Reading…");
+    EXPECT_FALSE(wizard->button(QWizard::NextButton)->isEnabled());
+    ASSERT_TRUE(waitFor([&] { return wizard->currentId() == ImportWizard::PreviewPage; },
+                        [] { return QString("still reading"); }, 30000));
+    timer.stop();
+    EXPECT_GE(ticks, 1);
+    EXPECT_LT(longestGap, 1000);
+    FIND(summary, QLabel, *wizard, "importSummary");
+    EXPECT_EQ(summary->text(), "1000 requests in 50 folders");
+}
+
+TEST_F(OpenApiUi, CancelWhileReadingIgnoresTheResult) {
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    FIND(field, QLineEdit, *wizard, "importFile");
+    field->setText(fixture("petstore-30.yaml"));
+    wizard->next();
+    wizard->reject();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+    QTest::qWait(200); // the worker finishes into nothing
+    EXPECT_EQ(tree->topLevelItemCount(), 0);
+}
+
+TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
+    const QString dir = tmp.path() + "/full";
+    ASSERT_TRUE(QDir().mkpath(dir));
+    writeText(dir + "/notes.txt", "mine");
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, fixture("petstore-30.yaml")));
+    wizard->next();
+    FIND(folder, QLineEdit, *wizard, "importDestination");
+    folder->setText(dir);
+    wizard->accept();
+    QMessageBox* box = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            box = wizard->findChild<QMessageBox*>("importErrorBox");
+            return box != nullptr && box->isVisible();
+        },
+        [] { return QString("no message box"); }, 15000));
+    EXPECT_TRUE(box->text().contains("Choose an empty folder for the new collection"))
+        << box->text().toStdString();
+    EXPECT_FALSE(box->text().contains("partial")) << box->text().toStdString();
+    box->accept();
+    EXPECT_TRUE(wizard->isVisible());
+    EXPECT_EQ(wizard->currentId(), ImportWizard::DestinationPage);
+    EXPECT_EQ(readBytes(dir + "/notes.txt"), "mine");
+    EXPECT_EQ(QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden),
+              QStringList{"notes.txt"});
+    EXPECT_EQ(tree->topLevelItemCount(), 0);
+}
+
+TEST_F(OpenApiUi, ExportWritesFile) {
+    const QString dir = tmp.path() + "/pets";
+    core::Collection c;
+    c.name = "Pets API";
+    c.variables.push_back(
+        {.name = "baseUrl", .value = "https://pets.example.com", .secret = false});
+    const auto folder = core::addFolder(c, {}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    core::Request request;
+    request.url = "{{baseUrl}}/pets";
+    ASSERT_TRUE(core::addRequest(c, *folder, "List pets", request).has_value());
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+
+    for (const QString& format : QStringList{"YAML", "JSON"}) {
+        tree->setCurrentItem(tree->itemFor(session, *folder));
+        auto* action = window->findChild<QAction*>("exportAction");
+        ASSERT_NE(action, nullptr);
+        action->trigger();
+        auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+        ASSERT_NE(dialog, nullptr);
+        EXPECT_EQ(dialog->windowTitle(), "Export OpenAPI");
+        FIND(subject, QLabel, *dialog, "exportSubject");
+        EXPECT_EQ(subject->text(), "Pets");
+        FIND(combo, QComboBox, *dialog, "exportFormat");
+        combo->setCurrentText(format);
+        const QString ext = format == "YAML" ? "yaml" : "json";
+        EXPECT_EQ(dialog->defaultFileName(), "pets.openapi." + ext);
+        const QString file = tmp.path() + "/out." + ext;
+        dialog->exportTo(file);
+        ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                            [] { return QString("dialog still open"); }));
+        ASSERT_TRUE(QFile::exists(file));
+        const auto loaded = mr::openapi::loadSpec(pathOf(file));
+        ASSERT_TRUE(loaded.spec.has_value()) << loaded.error;
+        EXPECT_EQ(loaded.spec->version.rfind("3.1", 0), 0U) << loaded.spec->version;
+        const QByteArray text = readBytes(file);
+        EXPECT_EQ(text.trimmed().startsWith('{'), format == "JSON");
+        EXPECT_TRUE(text.contains("/pets"));
+    }
+}
+
+TEST_F(OpenApiUi, ToolbarAndMenusHaveActions) {
+    FIND(importAction, QAction, *window, "importOpenApiAction");
+    FIND(exportAction, QAction, *window, "exportAction");
+    EXPECT_EQ(importAction->text(), "&Import OpenAPI…");
+    EXPECT_EQ(exportAction->text(), "&Export…");
+    auto* toolbar = window->findChild<QToolBar*>();
+    ASSERT_NE(toolbar, nullptr);
+    const auto actions = toolbar->actions();
+    const auto at = [&](const QAction* a) { return actions.indexOf(const_cast<QAction*>(a)); };
+    ASSERT_GE(at(importAction), 2);
+    EXPECT_TRUE(actions[at(importAction) - 1]->isSeparator());
+    EXPECT_EQ(actions[at(importAction) - 2]->text(), "&Send");
+    EXPECT_EQ(at(exportAction), at(importAction) + 1);
+    QMenu* file = window->menuBar()->actions().front()->menu();
+    ASSERT_NE(file, nullptr);
+    EXPECT_TRUE(file->actions().contains(importAction));
+    EXPECT_TRUE(file->actions().contains(exportAction));
+
+    // The tree's Export… applies to the collection and its folders, not to requests.
+    FIND(treeExport, QAction, *tree, "treeExportAction");
+    EXPECT_EQ(treeExport->text(), "&Export…");
+    const QString dir = tmp.path() + "/c";
+    core::Collection c;
+    c.name = "C";
+    const auto folder = core::addFolder(c, {}, "F");
+    ASSERT_TRUE(folder.has_value());
+    const auto request = core::addRequest(c, *folder, "R", core::Request{});
+    ASSERT_TRUE(request.has_value());
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    EXPECT_TRUE(treeExport->isEnabled());
+    tree->setCurrentItem(tree->itemFor(session, *folder));
+    EXPECT_TRUE(treeExport->isEnabled());
+    tree->setCurrentItem(tree->itemFor(session, *request));
+    EXPECT_FALSE(treeExport->isEnabled());
+    tree->setCurrentItem(tree->itemFor(session, *folder));
+    treeExport->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(subject, QLabel, *dialog, "exportSubject");
+    EXPECT_EQ(subject->text(), "F");
+    dialog->reject();
+}

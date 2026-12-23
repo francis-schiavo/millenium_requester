@@ -116,6 +116,14 @@ QTreeWidgetItem* CollectionTree::itemFor(CollectionSession* session,
 
 CollectionSession* CollectionTree::currentSession() const { return sessionOf(currentItem()); }
 
+std::optional<core::ItemPath> CollectionTree::currentFolderPath() const {
+    const QTreeWidgetItem* item = currentItem();
+    if (sessionOf(item) == nullptr || kindOf(item) == Kind::Request) {
+        return std::nullopt;
+    }
+    return pathOf(item);
+}
+
 void CollectionTree::selectSession(CollectionSession* session) {
     if (QTreeWidgetItem* root = rootFor(session)) {
         setCurrentItem(root);

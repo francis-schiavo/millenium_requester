@@ -60,6 +60,8 @@ add_library(mr_ui STATIC
     src/cookies_dialog.cpp
     src/history_store.cpp
     src/history_dock.cpp
+    src/import_wizard.cpp
+    src/export_dialog.cpp
     include/mr/ui/skin.h
     include/mr/ui/code_editor.h
     include/mr/ui/request_controller.h
@@ -79,9 +81,11 @@ add_library(mr_ui STATIC
     include/mr/ui/history_store.h
     include/mr/ui/history_dock.h
     include/mr/ui/runner_window.h
+    include/mr/ui/import_wizard.h
+    include/mr/ui/export_dialog.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
 target_link_libraries(mr_ui PUBLIC mr_core mr_http mr_scripting Qt6::Widgets Qt6::Concurrent
                                    KF6::SyntaxHighlighting)
-target_link_libraries(mr_ui PRIVATE mr_storage)
+target_link_libraries(mr_ui PRIVATE mr_storage mr_openapi)
 mr_target_defaults(mr_ui)
