@@ -67,9 +67,9 @@ void limitHistoryBody(core::HistoryEntry& entry, const HistoryLimits& limits);
 /// Removes what must not be kept in history from `entry`: typed credentials (the auth password,
 /// token, API key value, OAuth 2.0 client secret and client key passphrase, and the value of an
 /// `Authorization`, `Proxy-Authorization` or `Cookie` request header) become empty unless they
-/// consist only of
-/// `{{placeholders}}` (a header may also start with a scheme word: `Bearer {{token}}`); and the
-/// response's `Set-Cookie` / `Set-Cookie2` headers are dropped. Response bodies are not touched.
+/// consist only of `{{placeholders}}` (a header may also start with a scheme word:
+/// `Bearer {{token}}`); and the response's `Set-Cookie` / `Set-Cookie2` headers are dropped.
+/// Response bodies are not touched.
 void redactHistoryEntry(core::HistoryEntry& entry);
 
 /// Appends `entry` (redacted by `redactHistoryEntry`, its body cut as `limitHistoryBody` does) as

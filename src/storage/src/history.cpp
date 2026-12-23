@@ -231,17 +231,17 @@ core::Request requestFromJson(const json& o) {
         r.auth.keyValue = text(*a, "keyValue");
         r.auth.in =
             choice(*a, "in", kApiKeyIn) == 1 ? core::ApiKeyIn::Query : core::ApiKeyIn::Header;
-        if (const auto o = a->find("oauth2"); o != a->end() && o->is_object()) {
-            core::OAuth2Settings& s = r.auth.oauth2;
-            s.grant = static_cast<core::OAuth2Grant>(choice(*o, "grant", kOAuth2Grants));
-            s.authUrl = text(*o, "authUrl");
-            s.tokenUrl = text(*o, "tokenUrl");
-            s.clientId = text(*o, "clientId");
-            s.clientSecret = text(*o, "clientSecret");
-            s.scope = text(*o, "scope");
-            s.callbackUrl = text(*o, "callbackUrl");
-            s.clientAuth =
-                static_cast<core::OAuth2ClientAuth>(choice(*o, "clientAuth", kOAuth2ClientAuths));
+        if (const auto oauth = a->find("oauth2"); oauth != a->end() && oauth->is_object()) {
+            core::OAuth2Settings& settings = r.auth.oauth2;
+            settings.grant = static_cast<core::OAuth2Grant>(choice(*oauth, "grant", kOAuth2Grants));
+            settings.authUrl = text(*oauth, "authUrl");
+            settings.tokenUrl = text(*oauth, "tokenUrl");
+            settings.clientId = text(*oauth, "clientId");
+            settings.clientSecret = text(*oauth, "clientSecret");
+            settings.scope = text(*oauth, "scope");
+            settings.callbackUrl = text(*oauth, "callbackUrl");
+            settings.clientAuth = static_cast<core::OAuth2ClientAuth>(
+                choice(*oauth, "clientAuth", kOAuth2ClientAuths));
         }
     }
     if (const auto p = o.find("options"); p != o.end() && p->is_object()) {

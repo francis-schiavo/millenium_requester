@@ -20,7 +20,7 @@ include(cmake/Dependencies.cmake)
 # Warning policy for our own targets only (never for fetched third-party code).
 function(mr_target_defaults target)
     if(NOT MSVC)
-        target_compile_options(${target} PRIVATE -Wall -Wextra)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow)
     else()
         target_compile_options(${target} PRIVATE /W4 /utf-8)
     endif()

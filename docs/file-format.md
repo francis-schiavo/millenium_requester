@@ -193,8 +193,9 @@ defaults:
 **Secrets in auth fields are stored exactly as typed**, in the file that is committed to git. Put
 `{{variables}}` in `password`, `token`, `value`, `clientSecret` and `clientKeyPassphrase` and keep
 the real values out of the collection: define each as a **secret variable** (Environment › Manage
-Environments, tick Secret). A secret has no stored value; its value is typed once per machine and lives only in
-`*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each secret is set:
+Environments, tick Secret). A secret has no stored value; its value is typed once per machine and
+lives only in `*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each
+secret is set:
 `Secret variable "token" has no value on this machine; set its current value in Environment ›
 Manage Environments`.
 

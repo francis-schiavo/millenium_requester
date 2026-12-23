@@ -8,8 +8,17 @@
 
 namespace mr::openapi {
 
+// GCC's -Wshadow flags the scoped enumerator `Format::Json` as shadowing the `Json` alias of
+// spec.h, though it is only ever named as `Format::Json`; Clang and MSVC do not warn.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
 /// Text format of an exported document.
 enum class Format : std::uint8_t { Yaml, Json };
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /// An exported OpenAPI document and what could not be mapped.
 struct ExportResult {

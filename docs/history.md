@@ -19,9 +19,10 @@ a binary response body is stored lossily, with every invalid UTF-8 sequence repl
 ## What is kept out
 
 - Typed credentials are not stored: the auth password, bearer token, API key value, OAuth 2.0
-  client secret, the client key passphrase, and the value of an `Authorization`, `Proxy-Authorization` or `Cookie` header are
-  stored empty. A value made only of `{{placeholders}}` (such as `Bearer {{token}}`) is kept as
-  typed. A reopened entry shows these fields empty.
+  client secret, the client key passphrase, and the value of an `Authorization`,
+  `Proxy-Authorization` or `Cookie` header are stored empty. A value made only of
+  `{{placeholders}}` (such as `Bearer {{token}}`) is kept as typed. A reopened entry shows these
+  fields empty.
 - `Set-Cookie` and `Set-Cookie2` response headers are not stored.
 
 ## What is not covered
