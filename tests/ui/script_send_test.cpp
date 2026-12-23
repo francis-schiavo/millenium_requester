@@ -7,6 +7,7 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "send_pipeline.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -18,6 +19,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QTimer>
 #include <atomic>
 #include <filesystem>
@@ -372,4 +374,27 @@ TEST_F(ScriptSend, GlobalsSetIsSavedToGlobalsFile) {
     EXPECT_EQ(error, "");
     ASSERT_TRUE(saved.current.contains("g"));
     EXPECT_EQ(saved.current.at("g"), "7");
+}
+
+TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker) {
+    TestServer server;
+    Echo echo;
+    echo.attach(server);
+    makeWindow();
+    openCollection(server.url("/echo"), {.requestPre = "while (true) {}"});
+    auto* send = editor->findChild<QPushButton*>("sendButton");
+    QTest::mouseClick(send, Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Cancel"; }, [&] { return send->text(); }));
+    QElapsedTimer timer;
+    timer.start();
+    editor = nullptr;
+    session = nullptr;
+    tabs = nullptr;
+    window.reset();
+    EXPECT_LT(timer.elapsed(), 3000);
+    // No worker is left running or idle (pool drained), and the script never reached the server.
+    // This cannot fail without the drain alone: each controller also settles itself.
+    EXPECT_EQ(mr::ui::detail::pipelinePool().activeThreadCount(), 0);
+    EXPECT_TRUE(mr::ui::detail::pipelinePool().waitForDone(0));
+    EXPECT_EQ(echo.count.load(), 0);
 }

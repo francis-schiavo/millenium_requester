@@ -226,6 +226,31 @@ TEST(Script, ThrownObjectCannotRunCodeWithoutLimits) {
     EXPECT_EQ(g.error->message, "Error");
 }
 
+TEST(Script, NonErrorThrowsAndRejectionsAreReadable) {
+    const auto message = [](const char* code) {
+        const auto r = run(code);
+        return r.error ? r.error->message : std::string("<no error>");
+    };
+    EXPECT_EQ(message("throw 42;"), "Uncaught 42");
+    EXPECT_EQ(message("throw {a:1};"), "Uncaught {\"a\":1}");
+    EXPECT_EQ(message("throw [1,'x\\n',null,{b:[true]}];"),
+              "Uncaught [1,\"x\\n\",null,{\"b\":[true]}]");
+    EXPECT_EQ(message("throw {u:undefined,f(){},n:NaN};"), "Uncaught {\"n\":null}");
+    EXPECT_EQ(message("throw {s:'\\ud800\\u0001\"'};"), "Uncaught {\"s\":\"\\ud800\\u0001\\\"\"}");
+    EXPECT_EQ(message("let o = {}; for (let i = 0; i < 1000; i++) o = {o}; throw o;"),
+              "Uncaught exception (non-Error object)");
+    EXPECT_EQ(message("throw {a:new Array(1e6).fill(7)};").size(), std::size_t{10'000} + 9);
+    EXPECT_EQ(message("Promise.reject(42);"), "Unhandled promise rejection: 42");
+    EXPECT_EQ(message("Promise.reject({a:1});"), "Unhandled promise rejection: {\"a\":1}");
+    // Not plain data (cycles, getters, toJSON, class instances): a fixed text, no user code.
+    EXPECT_EQ(message("const o = {}; o.o = o; throw o;"), "Uncaught exception (non-Error object)");
+    EXPECT_EQ(message("throw {get a(){ return 1; }};"), "Uncaught exception (non-Error object)");
+    EXPECT_EQ(message("Object.prototype.toJSON = () => 1; throw {a:1};"),
+              "Uncaught exception (non-Error object)");
+    EXPECT_EQ(message("Promise.reject(new Map());"),
+              "Unhandled promise rejection: (non-Error object)");
+}
+
 TEST(Script, SmallAllocationsReportOutOfMemory) {
     const ScriptLimits limits{5s, std::size_t{8} * 1024 * 1024};
     for (const char* code :

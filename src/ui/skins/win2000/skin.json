@@ -1,0 +1,43 @@
+{
+  "name": "Windows 2000",
+  "style": "Windows",
+  "palette": {
+    "Window": "#d4d0c8",
+    "WindowText": "#000000",
+    "Base": "#ffffff",
+    "AlternateBase": "#d4d0c8",
+    "ToolTipBase": "#ffffe1",
+    "ToolTipText": "#000000",
+    "PlaceholderText": "#808080",
+    "Text": "#000000",
+    "Button": "#d4d0c8",
+    "ButtonText": "#000000",
+    "BrightText": "#ffffff",
+    "Light": "#ffffff",
+    "Midlight": "#e8e5df",
+    "Mid": "#808080",
+    "Dark": "#404040",
+    "Shadow": "#000000",
+    "Highlight": "#0a246a",
+    "HighlightedText": "#ffffff",
+    "Link": "#0000ff",
+    "LinkVisited": "#800080",
+    "disabled": {
+      "WindowText": "#808080",
+      "Text": "#808080",
+      "ButtonText": "#808080",
+      "PlaceholderText": "#a0a0a0",
+      "Highlight": "#808080"
+    }
+  },
+  "font": {
+    "families": [
+      "Tahoma",
+      "Verdana",
+      "DejaVu Sans"
+    ],
+    "pointSize": 9
+  },
+  "stylesheet": "skin.qss",
+  "editorTheme": "Default"
+}

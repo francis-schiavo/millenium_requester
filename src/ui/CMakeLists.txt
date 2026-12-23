@@ -2,6 +2,7 @@ set(CMAKE_AUTOMOC ON)
 
 add_library(mr_ui STATIC
     src/skin.cpp
+    src/appearance.cpp
     src/code_editor.cpp
     src/request_controller.cpp
     src/send_prepare.cpp
@@ -63,6 +64,7 @@ add_library(mr_ui STATIC
     src/import_wizard.cpp
     src/export_dialog.cpp
     include/mr/ui/skin.h
+    include/mr/ui/appearance.h
     include/mr/ui/code_editor.h
     include/mr/ui/request_controller.h
     include/mr/ui/request_editor.h
@@ -85,7 +87,14 @@ add_library(mr_ui STATIC
     include/mr/ui/export_dialog.h
     include/mr/ui/main_window.h)
 target_include_directories(mr_ui PUBLIC include)
+target_compile_definitions(mr_ui PRIVATE MR_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mr_ui PUBLIC mr_core mr_http mr_scripting Qt6::Widgets Qt6::Concurrent
                                    KF6::SyntaxHighlighting)
 target_link_libraries(mr_ui PRIVATE mr_storage mr_openapi)
 mr_target_defaults(mr_ui)
+
+qt_add_resources(mr_ui skins
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES skins/win2000/skin.json skins/win2000/skin.qss skins/modern-light/skin.json
+          skins/modern-dark/skin.json skins/high-contrast/skin.json)

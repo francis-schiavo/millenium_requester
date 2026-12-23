@@ -3,6 +3,7 @@
 #include "collection_wiring.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
+#include "mr/ui/appearance.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
@@ -11,14 +12,21 @@
 #include "mr/ui/history_store.h"
 #include "mr/ui/import_wizard.h"
 #include "mr/ui/preferences_dialog.h"
+#include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/response_view.h"
+#include "send_pipeline.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -26,10 +34,13 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QShowEvent>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QThreadPool>
 #include <QToolBar>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -209,6 +220,15 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // Teardown order matters. First every send still running (tab or runner) is cancelled, waited
+    // for and its variable edits applied, while the wiring and its sessions still exist, so tabs
+    // and runners treat their edits alike. Then the pipeline pool is drained (which also ends its
+    // idle threads), so no worker outlives the window, let alone the application object. Only then
+    // do the sessions go (see below).
+    for (RequestController* controller : findChildren<RequestController*>()) {
+        controller->settle();
+    }
+    detail::pipelinePool().waitForDone();
     // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
     // of this window: those handlers use the wiring.
     tree_->disconnect(this);
@@ -289,6 +309,69 @@ bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proc
 void MainWindow::askCloseCollection(CollectionSession* session) {
     if (confirmLosingEdits(session, "Close anyway")) {
         closeCollection(session);
+    }
+}
+
+void MainWindow::setSkins(std::vector<Skin> skins, const QStringList& warnings) {
+    skins_ = std::move(skins);
+    skinWarnings_ = warnings;
+    buildSkinMenu();
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    if (!skinWarnings_.isEmpty()) {
+        statusMessage_->setText(skinWarnings_.join("; "));
+        skinWarnings_.clear();
+    }
+}
+
+void MainWindow::buildSkinMenu() {
+    skinMenu_->clear();
+    if (skinGroup_ == nullptr) {
+        skinGroup_ = new QActionGroup(this);
+        skinGroup_->setExclusive(true);
+    }
+    QActionGroup* group = skinGroup_;
+    for (const Skin& skin : skins_) {
+        QAction* action = skinMenu_->addAction(skin.name);
+        action->setObjectName("skinAction_" + skin.id);
+        action->setCheckable(true);
+        action->setActionGroup(group);
+        const QString id = skin.id;
+        connect(action, &QAction::triggered, this, [this, id] { chooseSkin(id); });
+    }
+    updateSkinChecks();
+}
+
+void MainWindow::updateSkinChecks() {
+    QString current = qApp->property("mr.skinId").toString();
+    if (current.isEmpty()) {
+        current = "win2000";
+    }
+    for (const Skin& skin : skins_) {
+        if (auto* action = skinMenu_->findChild<QAction*>("skinAction_" + skin.id)) {
+            action->setChecked(skin.id == current);
+        }
+    }
+}
+
+void MainWindow::chooseSkin(const QString& id) {
+    if (settings_ != nullptr) {
+        settings_->setValue(kSkinKey, id);
+        reapplyAppearance();
+    } else if (const Skin* skin = findSkin(skins_, id)) {
+        applySkin(*qApp, *skin);
+    }
+    updateSkinChecks();
+}
+
+void MainWindow::reapplyAppearance() {
+    if (settings_ != nullptr) {
+        applyAppearance(*qApp, *settings_, skins_);
+        for (ResponseView* view : findChildren<ResponseView*>()) {
+            view->refreshLimit();
+        }
     }
 }
 
@@ -547,6 +630,10 @@ void MainWindow::buildMenus() {
     connect(exit, &QAction::triggered, this, &QWidget::close);
     menuBar()->addMenu("&Edit");
     viewMenu_ = menuBar()->addMenu("&View");
+    skinMenu_ = viewMenu_->addMenu("&Skin");
+    skinMenu_->setObjectName("skinMenu");
+    skins_ = builtInSkins();
+    buildSkinMenu();
     QMenu* request = menuBar()->addMenu("&Request");
     request->setToolTipsVisible(true); // "Scripts do not run for Copy as curl"
     request->addAction(sendAction_);
@@ -572,15 +659,71 @@ void MainWindow::buildMenus() {
     preferencesAction_->setObjectName("preferencesAction");
     connect(preferencesAction_, &QAction::triggered, this, [this] {
         auto* dialog = new PreferencesDialog(settings_, this);
+        connect(dialog, &PreferencesDialog::appearanceChanged, this,
+                [this] { reapplyAppearance(); });
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->open();
     });
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");
-    connect(about, &QAction::triggered, this, [this] {
-        QMessageBox::about(this, "About Millenium Requester",
-                           "Millenium Requester\nA desktop HTTP client.");
-    });
+    about->setObjectName("aboutAction");
+    connect(about, &QAction::triggered, this, [this] { showAbout(); });
+}
+
+void MainWindow::showAbout() {
+    auto* box = new QMessageBox(this);
+    box->setObjectName("aboutBox");
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle("About Millenium Requester");
+    box->setIcon(QMessageBox::Information);
+    box->setText(QString("<b>Millenium Requester %1</b>").arg(QStringLiteral(MR_VERSION)));
+    // The Qt version in use, for the LGPL notices (Windows DLL names carry no version).
+    box->setInformativeText(QString("A desktop HTTP client.\n\nMIT licence.\nUses Qt %1 (LGPLv3, "
+                                    "dynamically linked).")
+                                .arg(QString::fromLatin1(qVersion())));
+    auto* notices = box->addButton("Third-party licences…", QMessageBox::ActionRole);
+    notices->setObjectName("thirdPartyButton");
+    // Keep the About box open when the notices button is pressed.
+    disconnect(notices, &QAbstractButton::clicked, nullptr, nullptr);
+    connect(notices, &QAbstractButton::clicked, this, [this] { showThirdPartyNotices(); });
+    box->addButton(QMessageBox::Ok);
+    box->open();
+}
+
+QString thirdPartyNoticesPath(const QString& appDir) {
+    const QDir dir(appDir);
+    for (const QString& candidate :
+         {dir.filePath("THIRD_PARTY_NOTICES.txt"),
+          dir.filePath("../share/doc/millenium-requester/THIRD_PARTY_NOTICES.txt")}) {
+        if (QFileInfo(candidate).isFile()) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+void MainWindow::showThirdPartyNotices() {
+    const QString path = thirdPartyNoticesPath(QCoreApplication::applicationDirPath());
+    QFile file(path);
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName("noticesDialog");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("Third-party licences");
+    auto* layout = new QVBoxLayout(dialog);
+    auto* text = new QPlainTextEdit(dialog);
+    text->setObjectName("noticesText");
+    text->setReadOnly(true);
+    if (file.open(QIODevice::ReadOnly)) {
+        text->setPlainText(QString::fromUtf8(file.readAll()));
+    } else {
+        text->setPlainText("Third-party notices are not included in this build.");
+    }
+    layout->addWidget(text);
+    auto* close = new QPushButton("Close", dialog);
+    connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+    layout->addWidget(close);
+    dialog->resize(640, 480);
+    dialog->open();
 }
 
 } // namespace mr::ui

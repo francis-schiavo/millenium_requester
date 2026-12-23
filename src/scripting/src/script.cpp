@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -430,22 +431,323 @@ std::string errorName(JSContext* ctx, JSValueConst error) {
     return name;
 }
 
-/// Text of a thrown non-Error value without running user code: primitives as themselves, objects
-/// as a fixed text.
-std::string describeThrown(JSContext* ctx, JSValueConst value) {
+/// Writes JSON text for a thrown value made only of plain data, the way `JSON.stringify` would,
+/// without running user code: no getters, proxies, `toJSON` or class instances are touched.
+class PlainJson {
+  public:
+    explicit PlainJson(JSContext* ctx) : ctx_(ctx) {
+        JSValue object = JS_NewObject(ctx);
+        JSValue array = JS_NewArray(ctx);
+        if (!JS_IsException(object) && !JS_IsException(array)) {
+            objectClass_ = JS_GetClassID(object);
+            objectProto_ = JS_GetPrototype(ctx, object);
+            arrayProto_ = JS_GetPrototype(ctx, array);
+        }
+        JS_FreeValue(ctx, object);
+        JS_FreeValue(ctx, array);
+        clearException();
+    }
+    PlainJson(const PlainJson&) = delete;
+    PlainJson& operator=(const PlainJson&) = delete;
+    ~PlainJson() {
+        JS_FreeValue(ctx_, objectProto_);
+        JS_FreeValue(ctx_, arrayProto_);
+    }
+
+    /// JSON text of @p value, or nullopt when it is not plain data (or has a cycle or a bigint).
+    std::optional<std::string> write(JSValueConst value) {
+        if (!JS_IsObject(objectProto_) || !JS_IsObject(arrayProto_) ||
+            hasOwn(objectProto_, "toJSON") || hasOwn(arrayProto_, "toJSON")) {
+            return std::nullopt;
+        }
+        JSValue arrayProtoProto = JS_GetPrototype(ctx_, arrayProto_);
+        const bool plainChain = JS_IsObject(arrayProtoProto) &&
+                                JS_VALUE_GET_PTR(arrayProtoProto) == JS_VALUE_GET_PTR(objectProto_);
+        JS_FreeValue(ctx_, arrayProtoProto);
+        clearException();
+        if (!plainChain || !writeValue(value)) {
+            return std::nullopt;
+        }
+        return std::move(out_);
+    }
+
+  private:
+    static constexpr std::size_t kMaxValues = 10'000;
+    static constexpr std::size_t kMaxDepth = 64;
+
+    void clearException() {
+        if (JS_HasException(ctx_)) {
+            JS_FreeValue(ctx_, JS_GetException(ctx_));
+        }
+    }
+
+    bool hasOwn(JSValueConst obj, const char* name) {
+        const JSAtom atom = JS_NewAtom(ctx_, name);
+        JSPropertyDescriptor desc{};
+        const int found = JS_GetOwnProperty(ctx_, &desc, obj, atom);
+        JS_FreeAtom(ctx_, atom);
+        if (found > 0) {
+            JS_FreeValue(ctx_, desc.value);
+            JS_FreeValue(ctx_, desc.getter);
+            JS_FreeValue(ctx_, desc.setter);
+        }
+        clearException();
+        return found != 0; // an error counts as present: not plain
+    }
+
+    bool sameObject(JSValueConst a, JSValueConst b) {
+        return JS_IsObject(a) && JS_IsObject(b) && JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(b);
+    }
+
+    /// Appends @p chars as a JSON string; lone surrogates (3-byte CESU form) become `\uXXXX`.
+    void writeString(const char* chars, std::size_t len) {
+        static constexpr std::string_view kHex = "0123456789abcdef";
+        const auto hex4 = [&](unsigned code) {
+            out_ += "\\u";
+            for (int shift = 12; shift >= 0; shift -= 4) {
+                out_ += kHex[(code >> static_cast<unsigned>(shift)) & 0xFU];
+            }
+        };
+        out_ += '"';
+        for (std::size_t i = 0; i < len && out_.size() <= kMaxConsoleLineBytes; ++i) {
+            const auto c = static_cast<unsigned char>(chars[i]);
+            const auto next = [&](std::size_t k) {
+                return i + k < len ? static_cast<unsigned char>(chars[i + k]) : 0U;
+            };
+            if (c == '"' || c == '\\') {
+                out_ += '\\';
+                out_ += static_cast<char>(c);
+            } else if (c == '\n') {
+                out_ += "\\n";
+            } else if (c == '\r') {
+                out_ += "\\r";
+            } else if (c == '\t') {
+                out_ += "\\t";
+            } else if (c == '\b') {
+                out_ += "\\b";
+            } else if (c == '\f') {
+                out_ += "\\f";
+            } else if (c < 0x20U) {
+                hex4(c);
+            } else if (c == 0xEDU && next(1) >= 0xA0U && next(1) <= 0xBFU && i + 2 < len) {
+                hex4(0xD000U | ((next(1) & 0x3FU) << 6U) | (next(2) & 0x3FU));
+                i += 2;
+            } else {
+                out_ += static_cast<char>(c);
+            }
+        }
+        out_ += '"';
+    }
+
+    /// Appends the text of a primitive @p value; false for a bigint (JSON refuses it).
+    bool primitive(JSValueConst value) {
+        if (JS_IsNull(value)) {
+            out_ += "null";
+        } else if (JS_IsBool(value)) {
+            out_ += JS_ToBool(ctx_, value) != 0 ? "true" : "false";
+        } else if (JS_IsNumber(value)) {
+            double number = 0;
+            if (JS_ToFloat64(ctx_, &number, value) != 0 || !std::isfinite(number)) {
+                clearException();
+                out_ += "null";
+                return true;
+            }
+            size_t len = 0;
+            const char* chars = JS_ToCStringLen(ctx_, &len, value); // a number: no user code
+            if (chars == nullptr) {
+                clearException();
+                return false;
+            }
+            out_.append(chars, len);
+            JS_FreeCString(ctx_, chars);
+        } else if (JS_IsString(value)) {
+            size_t len = 0;
+            const char* chars = JS_ToCStringLen(ctx_, &len, value);
+            if (chars == nullptr) {
+                clearException();
+                return false;
+            }
+            writeString(chars, len);
+            JS_FreeCString(ctx_, chars);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    /// True for values JSON leaves out of objects (and writes as null in arrays).
+    bool skipped(JSValueConst value) {
+        return JS_IsUndefined(value) || JS_IsSymbol(value) ||
+               (JS_IsObject(value) && JS_IsFunction(ctx_, value) && !JS_IsProxy(value));
+    }
+
+    /// The data value of own property @p atom of @p obj; nullopt when absent, an accessor or an
+    /// error. The returned value is owned.
+    std::optional<JSValue> dataProperty(JSValueConst obj, JSAtom atom) {
+        JSPropertyDescriptor desc{};
+        const int found = JS_GetOwnProperty(ctx_, &desc, obj, atom);
+        if (found <= 0) {
+            clearException();
+            return std::nullopt;
+        }
+        JS_FreeValue(ctx_, desc.getter);
+        JS_FreeValue(ctx_, desc.setter);
+        if ((desc.flags & JS_PROP_GETSET) != 0) {
+            JS_FreeValue(ctx_, desc.value);
+            return std::nullopt;
+        }
+        return desc.value;
+    }
+
+    bool writeValue(JSValueConst value) {
+        if (++values_ > kMaxValues || out_.size() > kMaxConsoleLineBytes) {
+            return out_.size() > kMaxConsoleLineBytes; // past the line cap: the rest is cut
+        }
+        if (!JS_IsObject(value)) {
+            return primitive(value);
+        }
+        if (JS_IsProxy(value) || stack_.size() >= kMaxDepth ||
+            std::ranges::any_of(stack_,
+                                [&](const void* p) { return p == JS_VALUE_GET_PTR(value); }) ||
+            hasOwn(value, "toJSON")) {
+            return false;
+        }
+        JSValue proto = JS_GetPrototype(ctx_, value);
+        clearException();
+        const bool isArray = JS_IsArray(value);
+        const bool plain = isArray ? sameObject(proto, arrayProto_)
+                                   : (JS_GetClassID(value) == objectClass_ &&
+                                      (JS_IsNull(proto) || sameObject(proto, objectProto_)));
+        JS_FreeValue(ctx_, proto);
+        if (!plain) {
+            return false;
+        }
+        stack_.push_back(JS_VALUE_GET_PTR(value));
+        const bool ok = isArray ? array(value) : object(value);
+        stack_.pop_back();
+        return ok;
+    }
+
+    bool array(JSValueConst value) {
+        const JSAtom lengthAtom = JS_NewAtom(ctx_, "length");
+        const std::optional<JSValue> lengthValue = dataProperty(value, lengthAtom);
+        JS_FreeAtom(ctx_, lengthAtom);
+        std::uint32_t length = 0;
+        if (!lengthValue || JS_ToUint32(ctx_, &length, *lengthValue) != 0) {
+            clearException();
+            if (lengthValue) {
+                JS_FreeValue(ctx_, *lengthValue);
+            }
+            return false;
+        }
+        JS_FreeValue(ctx_, *lengthValue);
+        out_ += '[';
+        for (std::uint32_t i = 0; i < length; ++i) {
+            if (out_.size() > kMaxConsoleLineBytes) {
+                return true;
+            }
+            if (i > 0) {
+                out_ += ',';
+            }
+            const JSAtom atom = JS_NewAtomUInt32(ctx_, i);
+            const std::optional<JSValue> element = dataProperty(value, atom);
+            JS_FreeAtom(ctx_, atom);
+            if (!element) {
+                return false; // a hole (read through the prototypes) or an accessor
+            }
+            bool ok = true;
+            if (skipped(*element)) {
+                out_ += "null";
+            } else {
+                ok = writeValue(*element);
+            }
+            JS_FreeValue(ctx_, *element);
+            if (!ok) {
+                return false;
+            }
+        }
+        out_ += ']';
+        return true;
+    }
+
+    bool object(JSValueConst value) {
+        JSPropertyEnum* names = nullptr;
+        std::uint32_t count = 0;
+        if (JS_GetOwnPropertyNames(ctx_, &names, &count, value,
+                                   JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) != 0) {
+            clearException();
+            return false;
+        }
+        bool ok = true;
+        bool first = true;
+        out_ += '{';
+        for (std::uint32_t i = 0; ok && i < count && out_.size() <= kMaxConsoleLineBytes; ++i) {
+            const std::optional<JSValue> member = dataProperty(value, names[i].atom);
+            if (!member) {
+                ok = false;
+                break;
+            }
+            if (!skipped(*member)) {
+                size_t len = 0;
+                const char* key = JS_AtomToCStringLen(ctx_, &len, names[i].atom);
+                if (key == nullptr) {
+                    clearException();
+                    ok = false;
+                } else {
+                    out_ += first ? "" : ",";
+                    first = false;
+                    writeString(key, len);
+                    JS_FreeCString(ctx_, key);
+                    out_ += ':';
+                    ok = writeValue(*member);
+                }
+            } else if (++values_ > kMaxValues) {
+                ok = false; // left out of the text, but still counted: the walk stays bounded
+            }
+            JS_FreeValue(ctx_, *member);
+        }
+        JS_FreePropertyEnum(ctx_, names, count);
+        out_ += '}';
+        return ok;
+    }
+
+    JSContext* ctx_;
+    JSClassID objectClass_ = 0;
+    JSValue objectProto_ = JS_UNDEFINED;
+    JSValue arrayProto_ = JS_UNDEFINED;
+    std::vector<const void*> stack_;
+    std::size_t values_ = 0;
+    std::string out_;
+};
+
+/// Message for a thrown (or, with @p rejection, rejected) non-Error value without running user
+/// code: primitives as themselves, plain data as JSON, other objects as a fixed text.
+std::string describeThrown(JSContext* ctx, JSValueConst value, bool rejection) {
+    const std::string prefix = rejection ? "Unhandled promise rejection: " : "Uncaught ";
+    std::string out;
     if (JS_IsObject(value)) {
-        return "Uncaught exception (non-Error object)";
+        std::optional<std::string> json;
+        try {
+            json = PlainJson(ctx).write(value);
+        } catch (const std::bad_alloc&) {
+            json.reset();
+        }
+        if (!json) {
+            return prefix + (rejection ? "(non-Error object)" : "exception (non-Error object)");
+        }
+        out = std::move(*json);
+    } else {
+        size_t len = 0;
+        const char* chars = JS_ToCStringLen(ctx, &len, value); // primitives only: runs no user code
+        if (chars == nullptr) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            return prefix + (rejection ? "(unreadable value)" : "exception");
+        }
+        out.assign(chars, std::min<std::size_t>(len, kMaxConsoleLineBytes));
+        JS_FreeCString(ctx, chars);
     }
-    size_t len = 0;
-    const char* chars = JS_ToCStringLen(ctx, &len, value); // primitives only: runs no user code
-    if (chars == nullptr) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return "Uncaught exception";
-    }
-    std::string out(chars, std::min<std::size_t>(len, kMaxConsoleLineBytes));
-    JS_FreeCString(ctx, chars);
     capUtf8(out, kMaxConsoleLineBytes);
-    return "Uncaught " + out;
+    return prefix + out;
 }
 
 /// Line number of the first `<fileName>:<line>` in @p stack, 0 if none.
@@ -498,9 +800,10 @@ void beginDescribing(RunState& state) {
     state.heapLimit += std::size_t{1024} * 1024;
 }
 
-/// Describes the thrown value @p exc (not consumed) as a ScriptError.
-ScriptError describeError(JSContext* ctx, JSValue exc, RunState& state,
-                          const ScriptLimits& limits) {
+/// Describes the thrown (or, with @p rejection, rejected) value @p exc (not consumed) as a
+/// ScriptError.
+ScriptError describeError(JSContext* ctx, JSValue exc, RunState& state, const ScriptLimits& limits,
+                          bool rejection = false) {
     if (auto limit = limitError(state, limits)) {
         return *std::move(limit);
     }
@@ -517,7 +820,7 @@ ScriptError describeError(JSContext* ctx, JSValue exc, RunState& state,
         }
         error.line = lineFromStack(stack, state.source->fileName);
     } else {
-        error.message = describeThrown(ctx, exc);
+        error.message = describeThrown(ctx, exc, rejection);
     }
     return error;
 }
@@ -635,10 +938,8 @@ ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
         state.result.error = limitError(state, limits);
     } else if (!failed && !state.unhandled.empty()) {
         beginDescribing(state);
-        state.result.error = describeError(ctx, state.unhandled.front().second, state, limits);
-        if (state.result.error->message.starts_with("Uncaught ")) {
-            state.result.error->message.replace(0, 9, "Unhandled promise rejection: ");
-        }
+        state.result.error =
+            describeError(ctx, state.unhandled.front().second, state, limits, true);
     }
     for (auto& [promise, reason] : state.unhandled) {
         JS_FreeValue(ctx, promise);

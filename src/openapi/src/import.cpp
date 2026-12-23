@@ -300,7 +300,8 @@ ImportResult importSpec(const Spec& spec) {
                 .paramVariables = {},
                 .paramVariableNames = {},
                 .bodies = {},
-                .where = {}};
+                .where = {},
+                .refusedExamples = {}};
 
     const auto info = root.find("info");
     std::string title = info != root.end() ? stringMember(*info, "title") : std::string();

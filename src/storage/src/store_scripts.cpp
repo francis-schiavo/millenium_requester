@@ -1,5 +1,6 @@
 #include "store_internal.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -18,7 +19,8 @@ bool readScript(const fs::path& file, std::string& out) {
     if (!pathExists(file)) {
         return true;
     }
-    return isRegularFile(file) && readFile(file, out);
+    // Like request YAML, a script is read only when it is a plain file, never through a link.
+    return !isSymlink(file) && isRegularFile(file) && readFile(file, out);
 }
 
 void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, bool ownerExisted) {
@@ -58,6 +60,30 @@ bool isFolderScriptName(std::string_view fileName) {
     return false;
 }
 
+bool isFolderScriptFile(const fs::path& file, const std::vector<fs::path>& siblings) {
+    const auto name = utf8(file.filename());
+    if (isFolderScriptName(name)) {
+        return true;
+    }
+    const auto lower = asciiLower(name);
+    if (lower == name || !isFolderScriptName(lower)) {
+        return false;
+    }
+    // An entry listed under the exact name (a file, a symlink or a hard link to this one) means
+    // the file system tells the names apart: loading reads that entry, never this one.
+    const fs::path exact = pathFromUtf8(lower);
+    if (std::ranges::any_of(siblings, [&](const fs::path& p) { return p.filename() == exact; })) {
+        return false;
+    }
+    std::error_code ec;
+    const auto status = fs::symlink_status(file, ec);
+    if (ec || fs::is_symlink(status)) {
+        return false;
+    }
+    // Nothing listed under the exact name, yet opening it reaches this file: it ignores case.
+    return fs::equivalent(file, file.parent_path() / exact, ec) && !ec;
+}
+
 std::vector<std::string_view> requestFileSuffixes(std::string_view slug) {
     if (isReservedScriptStem(slug)) {
         return {kRequestSuffix};
@@ -79,7 +105,10 @@ void loadFolderScripts(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) 
         const auto file = withSuffix(dir, stem, suffix);
         if (!readScript(file, *target)) {
             target->clear();
-            skip(ctx, file, "could not read it; the folder loads without it and the file is kept");
+            skip(ctx, file,
+                 isSymlink(file)
+                     ? "it is a symbolic link; the folder loads without it and the link is kept"
+                     : "could not read it; the folder loads without it and the file is kept");
         }
     }
 }

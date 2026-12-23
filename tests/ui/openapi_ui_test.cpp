@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -24,6 +25,7 @@
 #include <QRadioButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeWidget>
@@ -85,6 +87,33 @@ paths:
   /ping:
     get: {summary: Ping, responses: {"200": {description: ok}}}
 )";
+
+/// Points the home folder (`HOME` and `USERPROFILE`) at `dir` and restores both on destruction.
+class HomeGuard {
+  public:
+    explicit HomeGuard(const QString& dir)
+        : home_(qgetenv("HOME")), profile_(qgetenv("USERPROFILE")) {
+        qputenv("HOME", dir.toUtf8());
+        qputenv("USERPROFILE", dir.toUtf8());
+    }
+    ~HomeGuard() {
+        restore("HOME", home_);
+        restore("USERPROFILE", profile_);
+    }
+    HomeGuard(const HomeGuard&) = delete;
+    HomeGuard& operator=(const HomeGuard&) = delete;
+
+  private:
+    static void restore(const char* name, const QByteArray& value) {
+        if (value.isNull()) {
+            qunsetenv(name);
+        } else {
+            qputenv(name, value);
+        }
+    }
+    QByteArray home_;
+    QByteArray profile_;
+};
 
 class OpenApiUi : public ::testing::Test {
   protected:
@@ -434,6 +463,34 @@ TEST_F(OpenApiUi, CancelWhileReadingIgnoresTheResult) {
     EXPECT_TRUE(summary->text().isEmpty());
     EXPECT_FALSE(wizard.isVisible());
     EXPECT_TRUE(field->isEnabled());
+
+    // Cancel stops the read itself: a spec that takes seconds to parse ends soon after, both
+    // on Cancel and when the wizard is deleted while reading.
+    QByteArray big = "openapi: 3.0.0\ninfo: {title: T, version: \"1\"}\npaths: {}\nx-list:\n";
+    for (int i = 0; i < 600000; ++i) {
+        big += "  - {a: 1, b: 2}\n";
+    }
+    const QString bigFile = tmp.path() + "/big.yaml";
+    writeText(bigFile, big);
+    ASSERT_TRUE(QThreadPool::globalInstance()->waitForDone(5000));
+    for (const bool deleteWizard : {false, true}) {
+        auto other = std::make_unique<ImportWizard>(nullptr);
+        other->show();
+        FIND(otherField, QLineEdit, *other, "importFile");
+        otherField->setText(bigFile);
+        other->next();
+        QTest::qWait(100);
+        ASSERT_EQ(QThreadPool::globalInstance()->activeThreadCount(), 1);
+        QElapsedTimer clock;
+        clock.start();
+        if (deleteWizard) {
+            other.reset();
+        } else {
+            other->reject();
+        }
+        EXPECT_TRUE(QThreadPool::globalInstance()->waitForDone(1000)) << deleteWizard;
+        EXPECT_LT(clock.elapsed(), 1000) << deleteWizard;
+    }
 }
 
 TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
@@ -464,6 +521,51 @@ TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
     EXPECT_EQ(QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden),
               QStringList{"notes.txt"});
     EXPECT_EQ(tree->topLevelItemCount(), 0);
+}
+
+TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
+#ifdef Q_OS_WIN
+    // Qt on Windows asks the OS for the profile folder and ignores HOME and USERPROFILE, so the
+    // home folder cannot be redirected there; never write into the real one. The body is left out
+    // rather than skipped over: MSVC warns on unreachable code (C4702).
+    GTEST_SKIP() << "the home folder cannot be redirected on Windows";
+#else
+    const QString fakeHome = tmp.path() + "/home";
+    ASSERT_TRUE(QDir().mkpath(fakeHome));
+    const HomeGuard guard(fakeHome);
+    const QString home = QDir::homePath();
+    ASSERT_TRUE(QDir(home).exists());
+    // Elsewhere the redirect must take: never write into the real home folder.
+    ASSERT_EQ(QFileInfo(home).canonicalFilePath(), QFileInfo(fakeHome).canonicalFilePath());
+    ASSERT_TRUE(QFile::copy(fixture("petstore-30.yaml"), home + "/spec.yaml"));
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, "spec.yaml"));
+    wizard->next();
+    ASSERT_EQ(wizard->currentId(), ImportWizard::DestinationPage);
+    FIND(folder, QLineEdit, *wizard, "importDestination");
+    folder->setText("relative-coll");
+    wizard->accept();
+    const bool imported = waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                                  [] { return QString("wizard still open"); }, 15000);
+    EXPECT_TRUE(imported);
+    EXPECT_TRUE(QFile::exists(home + "/relative-coll/collection.yaml"));
+
+    CollectionSession* session = tree->currentSession();
+    ASSERT_NE(session, nullptr);
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    auto* action = window->findChild<QAction*>("exportAction");
+    ASSERT_NE(action, nullptr);
+    action->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    dialog->exportTo("out.yaml");
+    EXPECT_TRUE(waitFor([&] { return QFile::exists(home + "/out.yaml"); },
+                        [] { return QString("export file missing"); }));
+    EXPECT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                        [] { return QString("dialog still open"); }));
+#endif
 }
 
 TEST_F(OpenApiUi, ExportWritesFile) {

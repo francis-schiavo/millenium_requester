@@ -124,7 +124,7 @@ bool existsButUnreadable(const fs::path& file) {
         return false;
     }
     std::string ignored;
-    return !isRegularFile(file) || !readFile(file, ignored);
+    return isSymlink(file) || !isRegularFile(file) || !readFile(file, ignored);
 }
 
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
@@ -145,6 +145,12 @@ void writeIfChanged(
         if (canonical && canonical(existing) == contents) {
             return;
         }
+    }
+    if (isSymlink(file)) {
+        // Unchanged content was left alone above; a change never replaces a link this app did
+        // not create, nor writes through it.
+        fail(ctx.result, "Refusing to write through a symbolic link: " + relPath(ctx.root, file));
+        return;
     }
     std::string error;
     if (!writeFileAtomically(file, contents, error)) {

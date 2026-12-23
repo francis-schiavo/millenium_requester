@@ -1,0 +1,7 @@
+/* Windows 2000: only the in-app headers; the "Windows" style draws everything else. */
+QLabel#paneHeader, QLabel#collectionTreeHeader, QDockWidget::title {
+    background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 #0a246a, stop: 1 #a6caf0);
+    color: #ffffff;
+    font-weight: bold;
+    padding: 2px 4px;
+}

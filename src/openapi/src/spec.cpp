@@ -1,6 +1,7 @@
 #include "yaml_json.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <deque>
 #include <exception>
@@ -276,7 +277,21 @@ bool supportedVersion(const std::string& v) {
 } // namespace
 
 namespace {
+bool cancelled(const LoadLimits& limits) {
+    return limits.cancel != nullptr && limits.cancel->load(std::memory_order_relaxed);
+}
+
+/// The result of a load stopped by `LoadLimits::cancel`.
+LoadResult cancelledLoad() {
+    LoadResult result;
+    result.error = "Cancelled";
+    return result;
+}
+
 LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
+    if (cancelled(limits)) {
+        return cancelledLoad();
+    }
     LoadResult result;
     std::error_code ec;
     const fs::path absolute = fs::absolute(file, ec);
@@ -287,11 +302,14 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
         return result;
     }
     std::uintmax_t totalBytes = text.size();
-    detail::NodeBudget budget{
-        .used = 0, .max = limits.maxNodes, .bytesUsed = 0, .bytesMax = limits.maxExpandedBytes};
+    detail::NodeBudget budget{.used = 0,
+                              .max = limits.maxNodes,
+                              .bytesUsed = 0,
+                              .bytesMax = limits.maxExpandedBytes,
+                              .cancel = limits.cancel};
     Json root;
-    if (!detail::parseToJson(text, root, budget, result.error)) {
-        return result;
+    if (cancelled(limits) || !detail::parseToJson(text, root, budget, result.error)) {
+        return cancelled(limits) ? cancelledLoad() : result;
     }
     if (!root.is_object()) {
         result.error = "Not an OpenAPI 3.0 or 3.1 document (no \"openapi\" field)";
@@ -341,6 +359,9 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             if (!key || spec.files.find(*key) != spec.files.end() || failed.count(*key) == 1) {
                 continue; // unsafe refs are reported by resolve; loaded files are not reloaded
             }
+            if (cancelled(limits)) {
+                return cancelledLoad();
+            }
             if (spec.files.size() >= limits.maxFiles) {
                 result.warnings.push_back(
                     {cat({current, "#", at}),
@@ -379,6 +400,9 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             Json parsed;
             std::string error;
             if (!detail::parseToJson(body, parsed, budget, error)) {
+                if (cancelled(limits)) {
+                    return cancelledLoad();
+                }
                 result.warnings.push_back(
                     {cat({current, "#", at}), cat({"\"", *key, "\": ", error})});
                 failed.insert(*key);
@@ -391,6 +415,9 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             spec.files.emplace(*key, std::move(parsed));
             pending.push_back(*key);
         }
+    }
+    if (cancelled(limits)) {
+        return cancelledLoad();
     }
     result.spec = std::move(spec);
     return result;

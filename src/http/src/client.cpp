@@ -373,8 +373,14 @@ SendResult send(const core::Request& request, const SendOptions& options,
 
     Options o(h);
     // A silently failing security control is worse than none: refuse to send if these fail.
+#if LIBCURL_VERSION_NUM >= 0x075500
     o.set(CURLOPT_PROTOCOLS_STR, "http,https");
     o.set(CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+    // libcurl before 7.85 (Ubuntu 22.04, the Linux release baseline) has only the bit masks.
+    o.set(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    o.set(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
     o.set(CURLOPT_DEFAULT_PROTOCOL, "http");
     o.set(CURLOPT_URL, url.c_str());
     o.set(CURLOPT_ERRORBUFFER, errorBuffer.data());

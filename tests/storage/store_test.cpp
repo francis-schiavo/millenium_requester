@@ -487,6 +487,63 @@ TEST_F(Store, SymlinkedFolderIsIgnored) {
 #endif
 }
 
+TEST_F(Store, SymlinkedScriptFileIsRefused) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    const auto script = dir / "pets" / "create-pet.pre.js";
+    const auto outside = dir / "outside.js";
+    spit(outside, "secret();");
+    fs::remove(script);
+    std::error_code ec;
+    fs::create_symlink(outside, script, ec);
+    ASSERT_FALSE(ec);
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    EXPECT_EQ(loaded.unreadable.size(), 1u);
+    ASSERT_FALSE(loaded.warnings.empty());
+    EXPECT_NE(loaded.warnings[0].find("symbolic link"), std::string::npos) << loaded.warnings[0];
+    // The link and its target are never written through.
+    auto model = sampleCollection();
+    model.root.folders[0].requests[0].preRequestScript = "changed();";
+    (void)save(model);
+    EXPECT_EQ(slurp(outside), "secret();");
+    EXPECT_TRUE(fs::is_symlink(script));
+#endif
+}
+
+TEST_F(Store, SaveRefusesToWriteThroughASymlinkedFile) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const auto outside = dir / "outside.yaml";
+    const std::string original = slurp(dir / "collection.yaml");
+    spit(outside, original);
+    fs::remove(dir / "collection.yaml");
+    std::error_code ec;
+    fs::create_symlink(outside, dir / "collection.yaml", ec);
+    ASSERT_FALSE(ec);
+
+    // An unrelated edit leaves the unchanged collection.yaml alone: no error.
+    model.root.folders[0].requests[0].request.url = "https://example.com/changed";
+    const auto unrelated = save(model);
+    EXPECT_TRUE(unrelated.ok) << unrelated.error;
+    EXPECT_EQ(slurp(outside), original);
+    EXPECT_TRUE(fs::is_symlink(dir / "collection.yaml"));
+
+    // A change that needs collection.yaml rewritten is refused; link and target are kept.
+    model.name = "Renamed";
+    const auto result = save(model);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("symbolic link"), std::string::npos) << result.error;
+    EXPECT_EQ(slurp(outside), original);
+    EXPECT_TRUE(fs::is_symlink(dir / "collection.yaml"));
+#endif
+}
+
 TEST_F(Store, AtomicWriteKeepsPermissions) {
 #ifdef _WIN32
     GTEST_SKIP() << "POSIX permissions";
@@ -780,6 +837,61 @@ TEST_F(Store, DeletingFolderRemovesItsScripts) {
     EXPECT_FALSE(fs::exists(dir / "pets" / "_folder.test.js"));
     EXPECT_FALSE(fs::exists(dir / "pets" / "folder.yaml"));
     EXPECT_TRUE(fs::exists(dir / "pets" / "notes.txt"));
+}
+
+TEST_F(Store, DeletingFolderTreatsMixedCaseScriptLikeTheFileSystemDoes) {
+    auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const auto script = dir / "pets" / "_Folder.pre.js";
+    spit(script, "mixed case");
+    // On a case-insensitive file system loading reads this file as the folder's script, so
+    // deleting the folder deletes it; on a case-sensitive one it is a stray file and is kept.
+    const bool caseInsensitive = fs::exists(dir / "pets" / "_folder.pre.js");
+    const auto r = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_TRUE(r.ok) << r.error;
+    if (caseInsensitive) {
+        EXPECT_FALSE(fs::exists(script));
+        EXPECT_FALSE(fs::exists(dir / "pets"));
+    } else {
+        EXPECT_EQ(slurp(script), "mixed case");
+        EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/_Folder.pre.js")), r.skipped.end());
+    }
+
+    // Both spellings side by side (case-sensitive only): the exact one is the folder's.
+    if (!caseInsensitive) {
+        fs::remove_all(dir / "pets");
+        model.root.folders[0].testScript = "t";
+        ASSERT_TRUE(save(model).ok);
+        spit(dir / "pets" / "_FOLDER.test.js", "stray");
+        ASSERT_TRUE(storage::removeItemFiles(dir, {"pets"}, true).ok);
+        EXPECT_FALSE(fs::exists(dir / "pets" / "_folder.test.js"));
+        EXPECT_EQ(slurp(dir / "pets" / "_FOLDER.test.js"), "stray");
+    }
+}
+
+TEST_F(Store, DeletingFolderKeepsMixedCaseScriptLinkedUnderTheExactName) {
+#ifdef _WIN32
+    GTEST_SKIP() << "links";
+#else
+    for (const bool symlink : {true, false}) {
+        auto model = sampleCollection();
+        ASSERT_TRUE(save(model).ok);
+        const auto mine = dir / "pets" / "_Folder.pre.js";
+        spit(mine, "user's own");
+        const auto exact = dir / "pets" / "_folder.pre.js";
+        if (fs::exists(exact)) {
+            GTEST_SKIP() << "case-insensitive file system";
+        }
+        if (symlink) {
+            fs::create_symlink("_Folder.pre.js", exact);
+        } else {
+            fs::create_hard_link(mine, exact);
+        }
+        std::ignore = storage::removeItemFiles(dir, {"pets"}, true);
+        EXPECT_EQ(slurp(mine), "user's own") << symlink;
+        fs::remove_all(dir / "pets");
+    }
+#endif
 }
 
 TEST_F(Store, FolderScriptNamesAreInUseAndRequestsKeepTheirFile) {

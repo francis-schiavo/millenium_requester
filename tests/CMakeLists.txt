@@ -30,14 +30,18 @@ target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest
 target_include_directories(mr_http_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/http/src)
 gtest_discover_tests(mr_http_tests DISCOVERY_TIMEOUT 60)
 
-add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp ui/request_tabs_test.cpp
+add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/appearance_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp ui/request_tabs_test.cpp
     ui/collection_session_test.cpp ui/session_environment_test.cpp ui/collection_tree_test.cpp ui/app_state_test.cpp
     ui/request_controller_test.cpp ui/request_editor_tabs_test.cpp
-    ui/auth_options_test.cpp ui/body_rows_test.cpp ui/response_view_test.cpp ui/environment_send_test.cpp ui/environment_editor_test.cpp ui/variable_highlight_test.cpp ui/cookies_dialog_test.cpp ui/history_dock_test.cpp ui/script_send_test.cpp ui/script_ui_test.cpp ui/runner_test.cpp ui/openapi_ui_test.cpp)
+    ui/auth_options_test.cpp ui/body_rows_test.cpp ui/response_view_test.cpp ui/environment_send_test.cpp ui/environment_editor_test.cpp ui/variable_highlight_test.cpp ui/cookies_dialog_test.cpp ui/history_dock_test.cpp ui/script_send_test.cpp ui/script_ui_test.cpp ui/runner_test.cpp ui/openapi_ui_test.cpp ui/perf_test.cpp)
 target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_openapi mr_test_support GTest::gtest Qt6::Test)
 target_include_directories(mr_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/src)
-target_compile_definitions(mr_ui_tests PRIVATE MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures")
+target_compile_definitions(mr_ui_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}" MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures")
 gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60)
-foreach(t mr_core_tests mr_scripting_tests mr_openapi_tests mr_storage_tests mr_http_tests mr_ui_tests)
+add_executable(mr_app_tests app/cli_test.cpp)
+target_link_libraries(mr_app_tests PRIVATE mr_app_cli GTest::gtest_main)
+target_compile_definitions(mr_app_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}")
+gtest_discover_tests(mr_app_tests DISCOVERY_TIMEOUT 60)
+foreach(t mr_app_tests mr_core_tests mr_scripting_tests mr_openapi_tests mr_storage_tests mr_http_tests mr_ui_tests)
     mr_target_defaults(${t})
 endforeach()

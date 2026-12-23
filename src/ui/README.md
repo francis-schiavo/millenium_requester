@@ -1,33 +1,37 @@
 # mr_ui
 
-**Owns:** everything Qt: the Windows 2000 skin (`skin.h`), `CodeEditor` (line numbers and
-KSyntaxHighlighting), `RequestController` (variable resolution, worker thread, signals) and
-`RequestEditor` (one request: editor, controller, Copy as curl), `ResponseView` (status, timings,
-size, HTTP version; Pretty/Raw/Hex/Image body modes; forced highlighting; headers), `RequestTabs`
-(closable, movable tabs of editors; scratch or tied to a collection item), `CollectionSession`
-(one open collection: model, debounced autosave through `mr_storage`, file watching),
-`CollectionTree` (open collections as a tree with a context menu), `PropertiesDialog` (auth and
-option defaults of a folder or collection; the Auth and Options tabs of the request editor share its
-`AuthEditor` / `OptionsEditor`), `CookieJars` and `CookiesDialog` (a cookie jar per collection and environment, viewable and
-clearable from Tools › Cookies…), `HistoryStore` / `HistoryDock` (View › History: every sent request, the request as typed with its
-response; written by one background thread, flushed on close), `EnvironmentEditor` and `GlobalsDialog`
-(Environment › Manage Environments, Globals), variable highlighting in the URL and body editors
-(`variable_highlight.h`), `AppState` (open collections and tabs, active environments and the recent
-collections list kept in `QSettings` across runs), the send pipeline (`send_pipeline.h`: pre-request
-scripts, send, tests on a worker thread, shared by the request editor and the runner),
-`RunnerWindow` (Run Folder / Run Collection and its results list), `ImportWizard` and `ExportDialog`
-(File › Import OpenAPI… / Export…: `mr_openapi` on a worker thread), `PreferencesDialog` (script
-limits) and the script editors, Test Results and Console views and `MainWindow` (owns the
-sessions; the internal `CollectionWiring` in `src/collection_wiring.*` ties sessions, tree and
-tabs together).
+**Owns:** everything Qt: skins (`skin.h`: built-in skins in `skins/`, user skins from
+`<configDir>/skins`; see `docs/skins.md`) and appearance preferences (`appearance.h`: skin, font,
+highlight limit), `CodeEditor` (line numbers and KSyntaxHighlighting), `RequestController` (variable
+resolution, worker thread, signals) and `RequestEditor` (one request: editor, controller, Copy as
+curl), `ResponseView` (status, timings, size, HTTP version; Pretty/Raw/Hex/Image body modes; forced
+highlighting; headers), `RequestTabs` (closable, movable tabs of editors; scratch or tied to a
+collection item), `CollectionSession` (one open collection: model, debounced autosave through
+`mr_storage`, file watching), `CollectionTree` (open collections as a tree with a context menu),
+`PropertiesDialog` (auth and option defaults of a folder or collection; the Auth and Options tabs of
+the request editor share its `AuthEditor` / `OptionsEditor`), `CookieJars` and `CookiesDialog` (a
+cookie jar per collection and environment, viewable and clearable from Tools › Cookies…),
+`HistoryStore` / `HistoryDock` (View › History: every sent request, the request as typed with its
+response; written by one background thread, flushed on close), `EnvironmentEditor` and
+`GlobalsDialog` (Environment › Manage Environments, Globals), variable highlighting in the URL and
+body editors (`variable_highlight.h`), `AppState` (open collections and tabs, active environments
+and the recent collections list kept in `QSettings` across runs), the send pipeline
+(`send_pipeline.h`: pre-request scripts, send, tests on a worker thread, shared by the request
+editor and the runner), `RunnerWindow` (Run Folder / Run Collection and its results list),
+`ImportWizard` and `ExportDialog` (File › Import OpenAPI… / Export…: `mr_openapi` on a worker
+thread), `PreferencesDialog` (script limits, font, highlight limit) and the script editors, Test
+Results and Console views and `MainWindow` (owns the sessions; the internal `CollectionWiring` in
+`src/collection_wiring.*` ties sessions, tree and tabs together).
 
-**Must not:** block the UI thread on the network, call libcurl directly, or hold business logic that belongs in
-`core` or `http`. Known limit: collection saves run on the UI thread and re-read the collection
-first, about 0.1 s per save for 1,000 requests (planned improvement).
+**Must not:** block the UI thread on the network, call libcurl directly, or hold business logic that
+belongs in `core` or `http`. Known limit: collection saves run on the UI thread and re-read the
+collection first, about 0.1 s per save for 1,000 requests (planned improvement).
 
-**Public entry points** (`include/mr/ui/`, namespace `mr::ui`): `applyWin2000Skin`, `MainWindow`,
-`RequestController`, `CodeEditor`, `RequestEditor`, `ResponseView`, `RequestTabs`, `CollectionSession`,
-`CollectionTree`, `PropertiesDialog`, `AppState`, `AppPaths`, `EnvironmentEditor`, `GlobalsDialog`, `CookieJars`, `CookiesDialog`, `HistoryStore`, `HistoryDock`, `RunnerWindow`, `ImportWizard`, `ExportDialog`, `PreferencesDialog`.
+**Public entry points** (`include/mr/ui/`, namespace `mr::ui`): `loadSkins`, `applySkin`,
+`applyAppearance`, `MainWindow`, `RequestController`, `CodeEditor`, `RequestEditor`, `ResponseView`,
+`RequestTabs`, `CollectionSession`, `CollectionTree`, `PropertiesDialog`, `AppState`, `AppPaths`,
+`EnvironmentEditor`, `GlobalsDialog`, `CookieJars`, `CookiesDialog`, `HistoryStore`, `HistoryDock`,
+`RunnerWindow`, `ImportWizard`, `ExportDialog`, `PreferencesDialog`.
 
 **Test:** `build/dev/tests/mr_ui_tests` (sources in `tests/ui`); `ctest --preset dev` sets
 `QT_QPA_PLATFORM=offscreen`. Wait for async results with the `waitFor` helper; never use `QTRY_*`

@@ -14,6 +14,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QStringList>
 #include <algorithm>
 #include <optional>
 #include <utility>
@@ -197,11 +198,25 @@ void CollectionWiring::setCookieJars(CookieJars* jars) { cookieJars_ = jars; }
 void CollectionWiring::setHistoryStore(HistoryStore* history) { history_ = history; }
 
 QString CollectionWiring::key(const QString& dir) {
-    const QFileInfo info(dir);
-    if (const QString canonical = info.canonicalFilePath(); !canonical.isEmpty()) {
-        return canonical;
+    QString cleaned = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
+    // A folder that is gone keeps the key it had: its nearest existing ancestor is resolved, so
+    // a parent reached through a symbolic link (macOS: /var is /private/var) is one spelling.
+    QString existing = cleaned;
+    QStringList missing;
+    for (;;) {
+        if (const QString canonical = QFileInfo(existing).canonicalFilePath();
+            !canonical.isEmpty()) {
+            return missing.isEmpty() ? canonical
+                                     : QDir::cleanPath(canonical + '/' + missing.join('/'));
+        }
+        const QFileInfo info(existing);
+        const QString ancestor = info.path();
+        if (ancestor == existing || info.fileName().isEmpty()) {
+            return cleaned; // nothing of it exists, not even its root
+        }
+        missing.prepend(info.fileName());
+        existing = ancestor;
     }
-    return QDir::cleanPath(info.absoluteFilePath());
 }
 
 QString CollectionWiring::keyOf(const CollectionSession* session) const {

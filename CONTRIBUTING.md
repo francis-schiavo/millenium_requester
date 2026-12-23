@@ -15,7 +15,9 @@ ctest --preset dev          # runs headless (QT_QPA_PLATFORM=offscreen)
 ```
 
 The `ci` preset (RelWithDebInfo, `MR_WARNINGS_AS_ERRORS=ON`) is what CI builds; use it to check
-that your change is warning-free.
+that your change is warning-free. The `release` preset (Release, warnings as errors) is what the
+release workflow builds and packages; see [docs/releasing.md](docs/releasing.md). Skins are
+described in [docs/skins.md](docs/skins.md).
 
 Tests live in `tests/core`, `tests/http` and `tests/ui` (GoogleTest, one executable per
 module). They never touch the internet: HTTP tests talk to the in-process server in

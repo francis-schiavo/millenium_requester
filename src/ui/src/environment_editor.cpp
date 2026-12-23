@@ -14,6 +14,7 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <set>
 #include <utility>
 
@@ -149,6 +150,74 @@ void EnvironmentEditor::showDraft() {
     }
 }
 
+void EnvironmentEditor::mergeInto(Draft& fresh, const Draft& old, QStringList& conflicts) {
+    // Declared variables, per variable: a change made on one side only is kept; one made on both
+    // sides keeps the disk's version and is reported.
+    if (old.variables != old.baseVariables && fresh.variables != old.baseVariables) {
+        const auto find = [](const std::vector<core::Variable>& list,
+                             const std::string& name) -> const core::Variable* {
+            const auto it = std::ranges::find(list, name, &core::Variable::name);
+            return it == list.end() ? nullptr : &*it;
+        };
+        const auto same = [](const core::Variable* a, const core::Variable* b) {
+            return (a == nullptr && b == nullptr) || (a != nullptr && b != nullptr && *a == *b);
+        };
+        std::vector<core::Variable> merged;
+        for (const core::Variable& theirs : fresh.variables) {
+            const core::Variable* base = find(old.baseVariables, theirs.name);
+            const core::Variable* mine = find(old.variables, theirs.name);
+            if (same(mine, base) || same(mine, &theirs)) {
+                merged.push_back(theirs); // untouched here, or both sides agree
+            } else if (same(&theirs, base)) {
+                if (mine != nullptr) {
+                    merged.push_back(*mine);
+                }
+            } else {
+                conflicts << QString::fromStdString(theirs.name);
+                merged.push_back(theirs);
+            }
+        }
+        for (const core::Variable& mine : old.variables) {
+            if (find(fresh.variables, mine.name) != nullptr) {
+                continue;
+            }
+            const core::Variable* base = find(old.baseVariables, mine.name);
+            if (base == nullptr) {
+                merged.push_back(mine); // added here
+            } else if (!same(&mine, base)) {
+                conflicts << QString::fromStdString(mine.name); // changed here, deleted there
+            }
+        }
+        fresh.variables = std::move(merged);
+    } else if (old.variables != old.baseVariables) {
+        fresh.variables = old.variables;
+    }
+    // Current values (a send or run writes them): per name, an edit made here wins, anything
+    // else follows the disk.
+    std::set<std::string, std::less<>> names;
+    for (const core::LocalValues* values :
+         std::array<const core::LocalValues*, 3>{&old.current, &old.baseCurrent, &fresh.current}) {
+        for (const auto& entry : *values) {
+            names.insert(entry.first);
+        }
+    }
+    for (const std::string& name : names) {
+        const auto mine = old.current.find(name);
+        const auto base = old.baseCurrent.find(name);
+        const bool hasMine = mine != old.current.end();
+        const bool hasBase = base != old.baseCurrent.end();
+        const bool edited = hasMine != hasBase || (hasMine && mine->second != base->second);
+        if (!edited) {
+            continue;
+        }
+        if (hasMine) {
+            fresh.current[name] = mine->second;
+        } else {
+            fresh.current.erase(name);
+        }
+    }
+}
+
 void EnvironmentEditor::refresh() {
     if (session_.isNull()) {
         return;
@@ -172,13 +241,17 @@ void EnvironmentEditor::refresh() {
         if (old != drafts_.end() && old->second.baseVariables == fresh.baseVariables &&
             old->second.baseCurrent == fresh.baseCurrent) {
             next[key] = std::move(old->second);
-        } else {
-            if (old != drafts_.end() && (old->second.variables != old->second.baseVariables ||
-                                         old->second.current != old->second.baseCurrent)) {
-                discarded << listName(key);
-            }
-            next[key] = std::move(fresh);
+            continue;
         }
+        if (old != drafts_.end()) {
+            QStringList conflicts;
+            mergeInto(fresh, old->second, conflicts);
+            if (!conflicts.isEmpty()) {
+                discarded << listName(key) + " changed on disk; your unsaved edits to " +
+                                 conflicts.join(", ") + " were discarded";
+            }
+        }
+        next[key] = std::move(fresh);
     }
     drafts_ = std::move(next);
     if (!drafts_.contains(shown_)) {
@@ -210,10 +283,7 @@ void EnvironmentEditor::refresh() {
         messages << deleted.join(", ") +
                         " was deleted on disk; your unsaved edits to it were discarded";
     }
-    if (!discarded.isEmpty()) {
-        messages << discarded.join(", ") +
-                        " changed on disk; your unsaved edits to it were discarded";
-    }
+    messages << discarded;
     if (!messages.isEmpty()) {
         setError(messages.join("\n"));
     }

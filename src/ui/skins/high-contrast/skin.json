@@ -1,0 +1,34 @@
+{
+  "name": "High Contrast",
+  "style": "Fusion",
+  "palette": {
+    "Window": "#000000",
+    "WindowText": "#ffffff",
+    "Base": "#000000",
+    "AlternateBase": "#1a1a1a",
+    "ToolTipBase": "#000000",
+    "ToolTipText": "#ffffff",
+    "PlaceholderText": "#c0c0c0",
+    "Text": "#ffffff",
+    "Button": "#000000",
+    "ButtonText": "#ffff00",
+    "BrightText": "#ffffff",
+    "Light": "#ffffff",
+    "Midlight": "#e0e0e0",
+    "Mid": "#808080",
+    "Dark": "#c0c0c0",
+    "Shadow": "#808080",
+    "Highlight": "#ffff00",
+    "HighlightedText": "#000000",
+    "Link": "#00ffff",
+    "LinkVisited": "#ff80ff",
+    "disabled": {
+      "WindowText": "#8a8a8a",
+      "Text": "#8a8a8a",
+      "ButtonText": "#8a8a8a",
+      "PlaceholderText": "#6a6a6a",
+      "Highlight": "#8a8a00"
+    }
+  },
+  "editorTheme": "Breeze Dark"
+}

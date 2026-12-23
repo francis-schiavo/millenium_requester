@@ -159,6 +159,8 @@ Json scalarValue(const std::string& text, bool forceString) {
 struct LimitReached {};
 /// Thrown when the produced string bytes pass the budget.
 struct BytesLimitReached {};
+/// Thrown when `NodeBudget::cancel` is set.
+struct CancelRequested {};
 
 /// Builds JSON from parser events.
 class Builder : public YAML::EventHandler {
@@ -171,11 +173,13 @@ class Builder : public YAML::EventHandler {
     void OnDocumentEnd() override {}
 
     void OnNull(const YAML::Mark&, YAML::anchor_t anchor) override {
+        tick();
         const std::size_t count = atKey() ? 0 : 1;
         charge(count);
         finish(Json(nullptr), count, 0, anchor, std::string());
     }
     void OnAlias(const YAML::Mark&, YAML::anchor_t anchor) override {
+        tick();
         const auto it = anchors_.find(anchor);
         if (it == anchors_.end()) {
             charge(1);
@@ -189,6 +193,7 @@ class Builder : public YAML::EventHandler {
     }
     void OnScalar(const YAML::Mark&, const std::string& tag, YAML::anchor_t anchor,
                   const std::string& value) override {
+        tick();
         const bool key = atKey();
         charge(key ? 0 : 1);
         chargeBytes(value.size());
@@ -198,14 +203,22 @@ class Builder : public YAML::EventHandler {
     }
     void OnSequenceStart(const YAML::Mark&, const std::string&, YAML::anchor_t anchor,
                          YAML::EmitterStyle::value) override {
+        tick();
         open(Json::array(), anchor, false);
     }
-    void OnSequenceEnd() override { close(); }
+    void OnSequenceEnd() override {
+        tick();
+        close();
+    }
     void OnMapStart(const YAML::Mark&, const std::string&, YAML::anchor_t anchor,
                     YAML::EmitterStyle::value) override {
+        tick();
         open(Json::object(), anchor, true);
     }
-    void OnMapEnd() override { close(); }
+    void OnMapEnd() override {
+        tick();
+        close();
+    }
 
   private:
     struct Frame {
@@ -224,6 +237,14 @@ class Builder : public YAML::EventHandler {
         std::size_t count = 0;
         std::uintmax_t bytes = 0;
     };
+
+    /// Counts one parse event; every 4,096th looks at the cancel flag.
+    void tick() {
+        if ((++events_ & 4095U) == 0 && budget_.cancel != nullptr &&
+            budget_.cancel->load(std::memory_order_relaxed)) {
+            throw CancelRequested{};
+        }
+    }
 
     void charge(std::size_t n) {
         budget_.used += n;
@@ -305,6 +326,7 @@ class Builder : public YAML::EventHandler {
     }
 
     NodeBudget& budget_;
+    std::size_t events_ = 0;
     std::vector<Frame> frames_;
     std::unordered_map<YAML::anchor_t, Anchored> anchors_;
     Json root_;
@@ -320,6 +342,9 @@ bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::st
         parser.HandleNextDocument(builder);
     } catch (const LimitReached&) {
         error = kTooLarge;
+        return false;
+    } catch (const CancelRequested&) {
+        error = "Cancelled";
         return false;
     } catch (const BytesLimitReached&) {
         error = "The document expands to more than 512 MB";

@@ -303,6 +303,35 @@ TEST_F(EnvironmentSend, InFlightRequestKeepsItsScopes) {
     EXPECT_EQ(session->activeEnvironment(), std::optional<std::string>("prod"));
 }
 
+TEST_F(EnvironmentSend, ClosingTheTabMidSendStillAppliesItsVariableEdits) {
+    TestServer server;
+    Hits hits;
+    hits.attach(server, std::chrono::milliseconds(400));
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session =
+        openCollectionWith("pets", QString::fromStdString(server.url("/x?e=1")), &editor);
+    ASSERT_NE(session, nullptr);
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    chooseInCombo("Dev");
+    ASSERT_TRUE(session->updateFolderScripts({}, std::string("env.set('fromScript', '1');"),
+                                             std::string()));
+    auto* send = editor->findChild<QPushButton*>("sendButton");
+    QTest::mouseClick(send, Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Cancel"; }, [&] { return send->text(); }));
+    // The pre-request script has run once the request is at the server.
+    ASSERT_TRUE(waitFor([&] { return hits.count.load() == 1; }, [] { return QString("no hit"); }));
+    tabs->closeEditor(editor);
+    ASSERT_TRUE(waitFor(
+        [&] {
+            const auto& all = session->localState().environments;
+            const auto it = all.find("dev");
+            return it != all.end() && it->second.contains("fromScript");
+        },
+        [] { return QString("the script's value never reached the session"); }));
+    EXPECT_EQ(session->localState().environments.at("dev").at("fromScript"), "1");
+}
+
 TEST_F(EnvironmentSend, ComboFollowsCurrentTabsCollection) {
     makeWindow();
     RequestEditor* first = nullptr;

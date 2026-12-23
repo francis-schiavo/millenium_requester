@@ -104,6 +104,7 @@ const show = (v) => {
   return text.length > 200 ? text.slice(0, 200) + '...' : text;
 };
 
+const Uint8ArrayCtor = Uint8Array;
 const tagOf = (v) => Object.prototype.toString.call(v);
 const boxedTags = ['[object Number]', '[object String]', '[object Boolean]', '[object BigInt]',
                    '[object Symbol]'];
@@ -126,11 +127,37 @@ const deepEqual = (a, b, seen) => {
     if (a.name !== b.name || a.message !== b.message) return false;
   } else if (tag === '[object Map]') {
     if (a.size !== b.size) return false;
-    for (const [k, v] of a) if (!b.has(k) || !deepEqual(v, b.get(k), next)) return false;
+    // Same keys first; a key b lacks must deep-equal one b key nobody else matched.
+    const spare = [];
+    for (const [k, v] of b) if (!a.has(k)) spare.push([k, v]);
+    for (const [k, v] of a) {
+      if (b.has(k)) {
+        if (!deepEqual(v, b.get(k), next)) return false;
+        continue;
+      }
+      const i = spare.findIndex(([k2, v2]) => deepEqual(k, k2, next) && deepEqual(v, v2, next));
+      if (i < 0) return false;
+      spare.splice(i, 1);
+    }
     return true;
   } else if (tag === '[object Set]') {
     if (a.size !== b.size) return false;
-    for (const v of a) if (!b.has(v)) return false;
+    const spare = [];
+    for (const v of b) if (!a.has(v)) spare.push(v);
+    for (const v of a) {
+      if (b.has(v)) continue;
+      const i = spare.findIndex((w) => deepEqual(v, w, next));
+      if (i < 0) return false;
+      spare.splice(i, 1);
+    }
+    return true;
+  } else if (tag === '[object DataView]' || tag === '[object ArrayBuffer]') {
+    const bytesA = tag === '[object DataView]'
+        ? new Uint8ArrayCtor(a.buffer, a.byteOffset, a.byteLength) : new Uint8ArrayCtor(a);
+    const bytesB = tag === '[object DataView]'
+        ? new Uint8ArrayCtor(b.buffer, b.byteOffset, b.byteLength) : new Uint8ArrayCtor(b);
+    if (bytesA.length !== bytesB.length) return false;
+    for (let i = 0; i < bytesA.length; i++) if (bytesA[i] !== bytesB[i]) return false;
     return true;
   } else if (Array.isArray(a) || ArrayBuffer.isView(a)) {
     if (a.length !== b.length) return false;

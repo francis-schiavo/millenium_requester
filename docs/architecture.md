@@ -12,7 +12,7 @@ Each module is a CMake library with its own tests; lower layers know nothing of 
 | `scripting` | QuickJS-ng sandbox, the `req`/`res`/`env`/`test`/`expect` API and the time and memory limits ([scripting-api.md](scripting-api.md)) | core, QuickJS-ng |
 | `openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import to and export from a collection ([openapi.md](openapi.md)) | core, yaml-cpp, nlohmann/json |
 | `ui` | Qt Widgets: main window, import wizard and export dialog, collection tree, tabs, editors, sessions, skin, request controller, send pipeline, runner | core, storage, http, scripting, openapi, Qt 6, KSyntaxHighlighting |
-| `app` | `main()` | ui |
+| `app` | `mr_app_cli` (`--version`, `--smoke-test`, usage) and `main()` | ui |
 
 ## Dependency direction
 
@@ -168,6 +168,24 @@ the previous finished; it fixes the active environment when Run is pressed. Scri
 Send and the runner: opening, importing, editing and Copy as curl never run them. Variable edits
 come back to the UI thread and are saved as current values only (`*.local.yaml`, `globals.yaml`).
 The API and its limits are in [scripting-api.md](scripting-api.md).
+
+## Skins and appearance
+
+`ui::loadSkins` reads the four built-in skins from Qt resources (`src/ui/skins/`) and the user's
+skin folders from `<configDir>/skins` once, at start; a broken user skin is skipped with a warning
+shown in the status bar. `ui::applyAppearance` applies the saved skin (`win2000` if it is gone),
+then the font override, and publishes the highlight limit. `applySkin` sets the Qt style, palette,
+font and stylesheet and stores the editor theme name in the application property
+`mr.editorTheme`; each `CodeEditor` re-reads it on the palette change Qt sends to every widget, so
+View › Skin needs no restart. See [skins.md](skins.md).
+
+## Startup, CLI and packaging
+
+`main()` parses the command line first (`mr_app_cli`): `--version` prints
+`Millenium Requester <version>` without creating a GUI, `--smoke-test` opens the main window on
+temporary settings and paths and exits, anything else prints usage with exit code 2. The packaging
+scripts in `packaging/` and the release workflow run both options on every package before it is
+published. See [releasing.md](releasing.md).
 
 ## Threading rule
 

@@ -5,13 +5,16 @@
 #include <QDialog>
 
 class QSettings;
+class QComboBox;
 class QSpinBox;
 
 namespace mr::ui {
 
-/// Edits the script limits kept in `QSettings`: `Time limit per script:` (1 to 300 s, default 5;
-/// `scripts/timeLimitMs`) and `Memory limit per script:` (8 to 1024 MB, default 64;
-/// `scripts/memoryLimitMb`). OK saves, Cancel discards.
+/// Edits the preferences kept in `QSettings`. Appearance: `Font:` (`ui/fontFamily`, first entry
+/// "(skin default)"), `Size:` (0 = skin default, 6 to 24; `ui/fontSize`) and
+/// `Highlight bodies up to:` (1 to 8 MB, default 2; `ui/highlightLimitMb`). Scripts: `Time limit
+/// per script:` (1 to 300 s, default 5; `scripts/timeLimitMs`) and `Memory limit per script:` (8 to
+/// 1024 MB, default 64; `scripts/memoryLimitMb`). OK saves, Cancel discards.
 class PreferencesDialog : public QDialog {
     Q_OBJECT
   public:
@@ -22,13 +25,22 @@ class PreferencesDialog : public QDialog {
     /// Destroys the dialog.
     ~PreferencesDialog() override;
 
-    /// Writes the limits to the settings and closes the dialog.
+    /// Writes the preferences to the settings, publishes the highlight limit, emits
+    /// `appearanceChanged` and closes the dialog.
     void accept() override;
+
+  signals:
+    /// Emitted by `accept` after the font and highlight settings were saved, so the owner can
+    /// re-apply them live.
+    void appearanceChanged();
 
   private:
     QSettings* settings_;
     QSpinBox* timeLimit_;
     QSpinBox* memoryLimit_;
+    QComboBox* fontFamily_;
+    QSpinBox* fontSize_;
+    QSpinBox* highlightLimit_;
 };
 
 } // namespace mr::ui

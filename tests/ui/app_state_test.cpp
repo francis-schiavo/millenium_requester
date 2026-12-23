@@ -324,7 +324,7 @@ TEST_F(AppStateTest, RecentListOrderAndCap) {
         }
         QStringList expected;
         for (int i = 11; i >= 2; --i) {
-            expected << QFileInfo(made[i]).canonicalFilePath();
+            expected << QDir::cleanPath(QFileInfo(made[i]).absoluteFilePath());
         }
         EXPECT_EQ(state.recentCollections(), expected);
         // The read side cuts a longer stored list (an older or hand-edited file) to 10.
@@ -338,8 +338,9 @@ TEST_F(AppStateTest, RecentListOrderAndCap) {
         // Reopening an older one, spelled differently, moves it to the front once.
         state.addRecentCollection(tmp.path() + "/c5/../c5/");
         ASSERT_EQ(state.recentCollections().size(), 10);
-        EXPECT_EQ(state.recentCollections().first(), QFileInfo(made[5]).canonicalFilePath());
-        EXPECT_EQ(state.recentCollections().count(QFileInfo(made[5]).canonicalFilePath()), 1);
+        const QString c5 = QDir::cleanPath(QFileInfo(made[5]).absoluteFilePath());
+        EXPECT_EQ(state.recentCollections().first(), c5);
+        EXPECT_EQ(state.recentCollections().count(c5), 1);
         state.clearRecentCollections();
         EXPECT_TRUE(state.recentCollections().isEmpty());
     }
@@ -357,8 +358,8 @@ TEST_F(AppStateTest, RecentListOrderAndCap) {
     ASSERT_NE(window->openCollection(a), nullptr); // already open: moves to the front
     const QList<QAction*> entries = recentEntries(menu);
     ASSERT_EQ(entries.size(), 2);
-    EXPECT_EQ(entries[0]->text(), QFileInfo(a).canonicalFilePath());
-    EXPECT_EQ(entries[1]->text(), QFileInfo(b).canonicalFilePath());
+    EXPECT_EQ(entries[0]->text(), QDir::cleanPath(QFileInfo(a).absoluteFilePath()));
+    EXPECT_EQ(entries[1]->text(), QDir::cleanPath(QFileInfo(b).absoluteFilePath()));
     EXPECT_TRUE(entries[0]->isEnabled());
     QAction* clear = actionNamed(menu, "clearRecentAction");
     ASSERT_NE(clear, nullptr);
@@ -385,6 +386,52 @@ TEST_F(AppStateTest, RecentListShowsThePathTheUserOpened) {
     EXPECT_EQ(state.recentCollections(), QStringList{real});
     state.forgetRecentCollections({link});
     EXPECT_TRUE(state.recentCollections().isEmpty());
+}
+
+TEST_F(AppStateTest, MissingFolderUnderASymlinkedParentIsOneEntry) {
+    // A folder that is gone is still the same folder whichever way its parent was spelled.
+    const QString real = tmp.path() + "/real";
+    const QString link = tmp.path() + "/link";
+    ASSERT_TRUE(QDir().mkpath(real));
+    ASSERT_TRUE(QFile::link(real, link));
+    QSettings ini(iniPath, QSettings::IniFormat);
+    AppState state(ini);
+    state.addRecentCollection(link + "/gone");
+    state.addRecentCollection(real + "/gone");
+    EXPECT_EQ(state.recentCollections(), QStringList{real + "/gone"});
+    state.forgetRecentCollections({link + "/gone"});
+    EXPECT_TRUE(state.recentCollections().isEmpty());
+}
+
+TEST_F(AppStateTest, MissingCollectionUnderASymlinkedParentIsListedOnce) {
+    // macOS: the temp folder is under /var, a link to /private/var. The open list keeps the
+    // canonical path and the recent list the typed one; once the folder is gone both must still
+    // be one entry, and forgetting it forgets both.
+    const QString real = tmp.path() + "/real";
+    const QString link = tmp.path() + "/link";
+    ASSERT_TRUE(QDir().mkpath(real));
+    ASSERT_TRUE(QFile::link(real, link));
+    dir = link + "/petstore";
+    {
+        auto window = makeWindow();
+        seedCollection(*window);
+        EXPECT_TRUE(window->close());
+    }
+    ASSERT_TRUE(QDir(real + "/petstore").removeRecursively());
+    auto window = makeWindow();
+    QMenu* menu = recentMenu(*window);
+    ASSERT_NE(menu, nullptr);
+    const QList<QAction*> entries = recentEntries(menu);
+    ASSERT_EQ(entries.size(), 1);
+    EXPECT_EQ(entries[0]->text(), link + "/petstore (not found)");
+    QAction* forget = actionNamed(menu, "forgetMissingAction");
+    ASSERT_NE(forget, nullptr);
+    forget->trigger();
+    EXPECT_TRUE(recentEntries(menu).isEmpty());
+    QSettings check(iniPath, QSettings::IniFormat);
+    EXPECT_TRUE(AppState(check).load().collections.isEmpty());
+    EXPECT_TRUE(AppState(check).recentCollections().isEmpty());
+    EXPECT_TRUE(window->close());
 }
 #endif
 

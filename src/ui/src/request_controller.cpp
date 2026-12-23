@@ -23,13 +23,26 @@ RequestController::RequestController(QObject* parent)
             &RequestController::onFinished);
 }
 
-RequestController::~RequestController() {
+RequestController::~RequestController() { settle(); }
+
+void RequestController::settle() {
+    if (!busy_) {
+        return;
+    }
     if (token_) {
         token_->cancel();
     }
-    // Detach first so no slot runs during destruction, then wait for the worker.
+    // Detach first so no slot runs meanwhile, then wait for the worker.
     watcher_->disconnect(this);
     watcher_->waitForFinished();
+    busy_ = false;
+    token_.reset();
+    // A send that ends early (its tab or window closed) does not lose what its scripts set: the
+    // edits still go to the collection they were bound to (a closed collection has dropped its
+    // own handle). Nothing else is delivered.
+    if (const auto apply = std::exchange(applyEdits_, {}); apply) {
+        apply(watcher_->result().edits);
+    }
 }
 
 void RequestController::send(const core::Request& request, const SendContext& context) {

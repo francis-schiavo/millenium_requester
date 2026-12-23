@@ -135,11 +135,11 @@ failed matcher throws an `AssertionError` with a message such as `expected 404 t
 | `toHaveProperty(path)`, `toHaveProperty(path, v)` | The path (`'a.b[0].c'` or an array of keys) exists; with `v`, its value also deep-equals `v`. `null` and `undefined` throw `TypeError`. |
 
 **`toEqual`** compares plain objects and arrays by own enumerable keys (symbols included), typed
-arrays element by element, `Date` by time, `RegExp` by source and flags, `Map` by keys and
-deep-equal values, `Set` by `has` (members are compared by identity, not deeply), `Error` by `name`
-and `message`, boxed primitives by value, `NaN` equal to `NaN`, `0` not equal to `-0`; objects with
-different prototypes or different kinds are never equal; cycles are handled. `DataView`s are not
-compared (two of them always count as equal), and functions are equal only if identical.
+arrays element by element, `DataView` and `ArrayBuffer` byte by byte, `Date` by time, `RegExp` by
+source and flags, `Map` by deep-equal keys and values, `Set` by deep-equal members (each member
+matches one member of the other set), `Error` by `name` and `message`, boxed primitives by value,
+`NaN` equal to `NaN`, `0` not equal to `-0`; objects with different prototypes or different kinds
+are never equal; cycles are handled. Functions are equal only if identical.
 
 ```js
 test('list of pets', () => {
@@ -204,6 +204,12 @@ name keep only the last value. Change them in **Tools › Preferences** (1–300
 | A host function failed | `InternalError: host function failed` (ends the run; cannot be caught) |
 | Cancel (Send pressed again, or Stop in a run) | `Cancelled` |
 | A promise was rejected and nobody handled it | `Unhandled promise rejection: <reason>` ends the run with an error |
+| A value that is not an `Error` was thrown | `Uncaught <value>`: `Uncaught 42`, `Uncaught {"a":1}` |
+
+A thrown or rejected value that is not an `Error` is shown as itself (a primitive) or as JSON (plain
+objects and arrays of data). No script code runs to describe it: an object with getters, `toJSON`,
+a cycle, a bigint or a class shows as `Uncaught exception (non-Error object)` (or
+`Unhandled promise rejection: (non-Error object)`).
 
 - A timeout or a cancel **cannot be caught** by `try`/`catch`; the script just stops.
 - After the memory limit is hit the run ends **even if the script caught the error**.

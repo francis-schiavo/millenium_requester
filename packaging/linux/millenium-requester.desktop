@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Millenium Requester
+GenericName=HTTP Client
+Comment=Send HTTP requests, organise them in collections and test APIs
+Exec=millenium_requester
+Icon=millenium-requester
+Terminal=false
+Categories=Development;Network;WebDevelopment;
+Keywords=HTTP;REST;API;request;curl;

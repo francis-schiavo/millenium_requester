@@ -1,3 +1,4 @@
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -5,6 +6,7 @@
 #include <mr/openapi/spec.h>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #ifdef __linux__
@@ -421,6 +423,39 @@ TEST(Spec, MillionsOfValuesInMappingsStillLoad) {
     const auto result = mr::openapi::loadSpec(dir.path() / "many.yaml");
     ASSERT_TRUE(result.spec.has_value()) << result.error;
     EXPECT_EQ(result.spec->files.at("many.yaml")["x-list"].size(), 500000U);
+}
+
+TEST(Spec, CancelStopsLoading) {
+    TempDir dir;
+    writeFile(dir.path() / "small.yaml", kHeader);
+    std::atomic<bool> cancel{true};
+    LoadLimits limits;
+    limits.cancel = &cancel;
+    auto result = mr::openapi::loadSpec(dir.path() / "small.yaml", limits);
+    EXPECT_FALSE(result.spec.has_value());
+    EXPECT_EQ(result.error, "Cancelled");
+
+    // Set while a large file is parsed: the load ends soon after, not when the parse is done.
+    {
+        std::ofstream out(dir.path() / "many.yaml", std::ios::binary);
+        out << kHeader << "x-list:\n";
+        for (int i = 0; i < 600000; ++i) {
+            out << "  - {a: 1, b: 2}\n";
+        }
+    }
+    cancel = false;
+    std::chrono::steady_clock::time_point cancelledAt;
+    std::thread canceller([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        cancelledAt = std::chrono::steady_clock::now();
+        cancel = true;
+    });
+    result = mr::openapi::loadSpec(dir.path() / "many.yaml", limits);
+    const auto done = std::chrono::steady_clock::now();
+    canceller.join();
+    EXPECT_FALSE(result.spec.has_value());
+    EXPECT_EQ(result.error, "Cancelled");
+    EXPECT_LT(done - cancelledAt, std::chrono::milliseconds(500));
 }
 
 TEST(Spec, DuplicateKeysLastWinsAndComplexKeysStayDistinct) {

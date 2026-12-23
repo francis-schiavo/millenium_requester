@@ -1,3 +1,4 @@
+#include "mr/ui/appearance.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/response_view.h"
@@ -6,13 +7,18 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 #include <algorithm>
 #include <chrono>
@@ -184,7 +190,9 @@ TEST(ResponseView, LargeBodyIsPlainUntilForced) {
     EXPECT_EQ(mode->currentText(), "Raw");
     EXPECT_FALSE(editor->isHighlighting());
     EXPECT_TRUE(force->isVisible());
-    EXPECT_EQ(editor->toPlainText().toUtf8().size(), static_cast<qsizetype>(json.size()));
+    // The single 3 MB line is broken for display only; without the breaks it is the body.
+    EXPECT_EQ(QString(editor->toPlainText()).remove('\n').toUtf8().size(),
+              static_cast<qsizetype>(json.size()));
 
     QTest::mouseClick(force, Qt::LeftButton);
     ASSERT_TRUE(waitFor(
@@ -194,6 +202,70 @@ TEST(ResponseView, LargeBodyIsPlainUntilForced) {
         },
         [&] { return editor->toPlainText().left(40); }, 20000));
     EXPECT_FALSE(force->isVisible());
+}
+
+TEST(ResponseView, WrapLongLinesBreaksOnlyLongRuns) {
+    const QString shortText = "ab\ncd\n";
+    EXPECT_EQ(mr::ui::detail::wrapLongLines(shortText), shortText);
+    const QString longRun(mr::ui::detail::kMaxLineChars * 2 + 5, 'x');
+    QList<int> continuation;
+    const QString wrapped = mr::ui::detail::wrapLongLines(longRun + "\nend", &continuation);
+    EXPECT_EQ(wrapped.size(), longRun.size() + 4 + 2);
+    EXPECT_EQ(continuation, (QList<int>{1, 2}));
+    for (const QString& line : wrapped.split('\n')) {
+        EXPECT_LE(line.size(), mr::ui::detail::kMaxLineChars);
+    }
+}
+
+TEST(ResponseView, WrapLongLinesNeverSplitsSurrogatePairs) {
+    // Put an emoji (two UTF-16 units) across the 16 K boundary.
+    QString text(mr::ui::detail::kMaxLineChars - 1, 'x');
+    text += QString::fromUtf8("\xF0\x9F\x98\x80");
+    text += QString(10, 'y');
+    const QString wrapped = mr::ui::detail::wrapLongLines(text);
+    EXPECT_EQ(QString(wrapped).remove('\n'), text);
+    for (const QString& part : wrapped.split('\n')) {
+        EXPECT_FALSE(!part.isEmpty() && part.back().isHighSurrogate());
+        EXPECT_FALSE(!part.isEmpty() && part.front().isLowSurrogate());
+    }
+}
+
+TEST(ResponseView, HugeSingleLineBodyIsWrappedForDisplayAndCopiesOriginal) {
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    const std::string body(std::size_t{5} * 1024 * 1024, 'a');
+    view.showResponse(makeResponse(200, body, "text/plain"));
+    EXPECT_TRUE(note->text().contains("Long lines are wrapped for display"));
+    EXPECT_TRUE(editor->toPlainText().contains('\n'));
+    // A selection across the first wrap point copies the original characters.
+    QTextCursor cursor(editor->document());
+    cursor.setPosition(mr::ui::detail::kMaxLineChars - 10);
+    cursor.setPosition(mr::ui::detail::kMaxLineChars + 11, QTextCursor::KeepAnchor);
+    editor->setTextCursor(cursor);
+    editor->copy();
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), QString(20, 'a'));
+}
+
+TEST(ResponseView, LongLineIsWrappedEvenWhenTheLimitIsRaised) {
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath("s.ini"), QSettings::IniFormat);
+    settings.setValue(mr::ui::kHighlightLimitKey, 6);
+    mr::ui::applyHighlightLimit(*qApp, settings);
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    std::string json = "[\"" + std::string(std::size_t{5} * 1024 * 1024, 'a') + "\"]";
+    view.showResponse(makeResponse(200, json, "text/plain"));
+    const bool wrapped = note->text().contains("wrapped");
+    QSettings defaults(dir.filePath("d.ini"), QSettings::IniFormat);
+    mr::ui::applyHighlightLimit(*qApp, defaults); // back to the default for later tests
+    // A 5 MB single line stalls the UI whether or not highlighting is allowed: it is wrapped, and
+    // the note says so.
+    EXPECT_TRUE(wrapped);
+    EXPECT_TRUE(editor->toPlainText().contains('\n'));
 }
 
 TEST(ResponseView, ErrorClearsTheView) {

@@ -1,8 +1,11 @@
 #include "mr/ui/preferences_dialog.h"
 
 #include "collection_wiring_scripts.h"
+#include "mr/ui/appearance.h"
 
+#include <QApplication>
 #include <QDialogButtonBox>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QSettings>
@@ -15,7 +18,8 @@
 namespace mr::ui {
 
 PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
-    : QDialog(parent), settings_(settings), timeLimit_(new QSpinBox), memoryLimit_(new QSpinBox) {
+    : QDialog(parent), settings_(settings), timeLimit_(new QSpinBox), memoryLimit_(new QSpinBox),
+      fontFamily_(new QFontComboBox), fontSize_(new QSpinBox), highlightLimit_(new QSpinBox) {
     setObjectName("preferencesDialog");
     setWindowTitle("Preferences");
     // The same reader as Send, so the dialog shows what scripts will really run under.
@@ -32,6 +36,34 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     memoryLimit_->setSuffix(" MB");
     memoryLimit_->setValue(static_cast<int>(std::clamp<unsigned long long>(megabytes, 8, 1024)));
 
+    fontFamily_->setObjectName("fontFamilyCombo");
+    fontFamily_->insertItem(0, "(skin default)");
+    fontSize_->setObjectName("fontSizeSpin");
+    fontSize_->setRange(0, 24);
+    fontSize_->setSpecialValueText("(skin default)");
+    highlightLimit_->setObjectName("highlightLimitMb");
+    highlightLimit_->setRange(1, 8);
+    highlightLimit_->setToolTip(
+        "Larger bodies are shown without highlighting or pretty printing "
+        "until you press Highlight anyway. Bodies are displayed up to 8 MB.");
+    highlightLimit_->setSuffix(" MB");
+    if (settings != nullptr) {
+        const int family = fontFamily_->findText(settings->value(kFontFamilyKey, "").toString());
+        fontFamily_->setCurrentIndex(std::max(family, 0));
+        fontSize_->setValue(std::clamp(settings->value(kFontSizeKey, 0).toInt(), 0, 24));
+        highlightLimit_->setValue(
+            static_cast<int>(highlightLimitBytes(*settings) / (std::size_t{1024} * 1024)));
+    } else {
+        fontFamily_->setCurrentIndex(0);
+        highlightLimit_->setValue(2);
+    }
+
+    auto* appearance = new QGroupBox("Appearance");
+    auto* appearanceForm = new QFormLayout(appearance);
+    appearanceForm->addRow("Font:", fontFamily_);
+    appearanceForm->addRow("Size:", fontSize_);
+    appearanceForm->addRow("Highlight bodies up to:", highlightLimit_);
+
     auto* group = new QGroupBox("Scripts");
     auto* form = new QFormLayout(group);
     form->addRow("Time limit per script:", timeLimit_);
@@ -40,6 +72,7 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     connect(buttons, &QDialogButtonBox::accepted, this, &PreferencesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto* layout = new QVBoxLayout(this);
+    layout->addWidget(appearance);
     layout->addWidget(group);
     layout->addWidget(buttons);
 }
@@ -50,6 +83,13 @@ void PreferencesDialog::accept() {
     if (settings_ != nullptr) {
         settings_->setValue("scripts/timeLimitMs", timeLimit_->value() * 1000);
         settings_->setValue("scripts/memoryLimitMb", memoryLimit_->value());
+        settings_->setValue(kFontFamilyKey, fontFamily_->currentIndex() <= 0
+                                                ? QString()
+                                                : fontFamily_->currentText());
+        settings_->setValue(kFontSizeKey, fontSize_->value());
+        settings_->setValue(kHighlightLimitKey, highlightLimit_->value());
+        applyHighlightLimit(*qApp, *settings_);
+        emit appearanceChanged();
     }
     QDialog::accept();
 }

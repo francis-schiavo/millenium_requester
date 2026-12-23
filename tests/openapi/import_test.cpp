@@ -633,7 +633,7 @@ TEST(Import, LineBreakInSharedValueNeverReachesAHeader) {
     EXPECT_EQ(findVar(r.collection, "X-Ok")->value, "");
 }
 
-TEST(Import, OversizedExampleBehindSchemaRefIsChargedPerOperation) {
+TEST(Import, OversizedExampleBehindSchemaRefIsChargedOnce) {
     Json paths = Json::object();
     for (int i = 0; i < 200; ++i) {
         paths["/r" + std::to_string(i)] = {
@@ -652,10 +652,87 @@ TEST(Import, OversizedExampleBehindSchemaRefIsChargedPerOperation) {
     const auto r = mr::openapi::importSpec(specWith(doc));
     EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
     EXPECT_EQ(r.operations, 200U);
-    EXPECT_LT(r.warnings.size(), 40U);
+    EXPECT_LE(r.warnings.size(), 2U);
     for (const auto& item : r.collection.root.requests) {
         EXPECT_TRUE(item.request.body.text.empty());
     }
+}
+
+TEST(Import, RefusedJsonExampleIsStillTriedAsRawText) {
+    // 600,000 quotes: 1.2 MB as JSON text (refused), 0.6 MB as raw text (fits).
+    const Json content = {{"schema", {{"$ref", "#/components/schemas/Quotes"}}}};
+    const Json doc = {
+        {"openapi", "3.0.0"},
+        {"info", {{"title", "T"}}},
+        {"paths",
+         {{"/a",
+           {{"post",
+             {{"summary", "A"}, {"requestBody", {{"content", {{"application/json", content}}}}}}}}},
+          {"/b",
+           {{"post",
+             {{"summary", "B"}, {"requestBody", {{"content", {{"text/plain", content}}}}}}}}}}},
+        {"components",
+         {{"schemas",
+           {{"Quotes", {{"type", "string"}, {"example", std::string(600'000, '"')}}}}}}}};
+    const auto r = mr::openapi::importSpec(specWith(doc));
+    ASSERT_EQ(r.collection.root.requests.size(), 2U);
+    for (const auto& item : r.collection.root.requests) {
+        if (item.name == "A") {
+            EXPECT_TRUE(item.request.body.text.empty());
+        } else {
+            EXPECT_EQ(item.request.body.text.size(), 600'000U);
+        }
+    }
+    std::size_t refused = 0;
+    for (const auto& w : r.warnings) {
+        refused += w.message.find("larger than 1 MB") != std::string::npos ? 1 : 0;
+    }
+    EXPECT_EQ(refused, 1U);
+}
+
+TEST(Import, RefusedExampleChargedOnce) {
+    // Two distinct 8 MB examples, each used by 100 operations through its own inline media type:
+    // one through `examples` + `$ref`, one through a schema `$ref`.
+    Json paths = Json::object();
+    for (int i = 0; i < 100; ++i) {
+        paths["/e" + std::to_string(i)] = {
+            {"post",
+             {{"requestBody",
+               {{"content",
+                 {{"application/json",
+                   {{"examples", {{"big", {{"$ref", "#/components/examples/Big1"}}}}}}}}}}}}}};
+        paths["/s" + std::to_string(i)] = {
+            {"post",
+             {{"requestBody",
+               {{"content",
+                 {{"application/json",
+                   {{"schema", {{"$ref", "#/components/schemas/Big2"}}}}}}}}}}}};
+    }
+    paths["/z-small"] = {
+        {"post",
+         {{"summary", "Small"},
+          {"requestBody", {{"content", {{"application/json", {{"example", {{"a", 1}}}}}}}}}}}};
+    const Json doc = {
+        {"openapi", "3.0.0"},
+        {"info", {{"title", "T"}}},
+        {"paths", paths},
+        {"components",
+         {{"examples", {{"Big1", {{"value", std::string(8'000'000, 'a')}}}}},
+          {"schemas",
+           {{"Big2", {{"type", "string"}, {"example", std::string(8'000'000, 'b')}}}}}}}};
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = mr::openapi::importSpec(specWith(doc));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    EXPECT_EQ(r.operations, 201U);
+    EXPECT_LE(r.warnings.size(), 4U);
+    for (const auto& w : r.warnings) {
+        EXPECT_NE(w.message, "Import examples cut at 128 MB");
+    }
+    std::size_t filled = 0;
+    for (const auto& item : r.collection.root.requests) {
+        filled += item.request.body.text.empty() ? 0 : 1;
+    }
+    EXPECT_EQ(filled, 1U); // the small example is still used: the budget was not spent
 }
 
 } // namespace

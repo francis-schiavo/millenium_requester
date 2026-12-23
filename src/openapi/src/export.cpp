@@ -39,13 +39,66 @@ bool contains(std::string_view text, std::string_view part) {
     return text.find(part) != std::string_view::npos;
 }
 
+/// The lowercase words of @p name: split at non-alphanumerics, at a lower-to-upper camelCase step
+/// and before the last capital of an acronym run (`APIKey` gives `api`, `key`).
+std::vector<std::string> nameWords(const std::string& name) {
+    std::vector<std::string> words;
+    std::string current;
+    const auto flush = [&] {
+        if (!current.empty()) {
+            words.push_back(std::move(current));
+            current.clear();
+        }
+    };
+    const auto isUpper = [](char ch) { return ch >= 'A' && ch <= 'Z'; };
+    const auto isLower = [](char ch) { return ch >= 'a' && ch <= 'z'; };
+    const auto isDigit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char ch = name[i];
+        if (!isUpper(ch) && !isLower(ch) && !isDigit(ch)) {
+            flush();
+            continue;
+        }
+        if (isUpper(ch) && !current.empty()) {
+            const char prev = name[i - 1];
+            const bool nextLower = i + 1 < name.size() && isLower(name[i + 1]);
+            if (isLower(prev) || isDigit(prev) || (isUpper(prev) && nextLower)) {
+                flush();
+            }
+        }
+        current += static_cast<char>(isUpper(ch) ? ch - 'A' + 'a' : ch);
+    }
+    flush();
+    return words;
+}
+
 /// True for names that probably carry a credential: their values are never used as examples.
+/// Export errs on the side of redacting. A name is sensitive when its letters and digits (any
+/// case, separators dropped) contain a credential word such as `token`, `password` or `apikey`
+/// (`accessToken`, `JSESSIONID`, `password1`), or when one of its words is `auth`, `key`, `pin`
+/// and the like (`x-auth`, `keyId`, but not `author` or `monkey`). Words split at separators and
+/// camelCase steps; non-ASCII letters count as separators.
 bool sensitiveName(const std::string& name) {
-    const std::string n = lowerAscii(name);
-    return std::ranges::any_of(std::array<const char*, 9>{"auth", "token", "secret", "passw", "key",
-                                                          "cookie", "session", "credential",
-                                                          "signature"},
-                               [&](const char* part) { return contains(n, part); });
+    static constexpr std::array<std::string_view, 15> kParts = {
+        "password", "passwd",  "passphrase", "secret",     "token",
+        "apikey",   "session", "sessid",     "credential", "signature",
+        "oauth",    "cookie",  "bearer",     "privatekey", "jwt"};
+    static constexpr std::array<std::string_view, 7> kWords = {
+        "auth", "authorization", "key", "pwd", "pin", "sid", "otp"};
+    std::string squeezed;
+    for (const char ch : lowerAscii(name)) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+            squeezed += ch;
+        }
+    }
+    if (std::ranges::any_of(kParts,
+                            [&](std::string_view part) { return contains(squeezed, part); })) {
+        return true;
+    }
+    const auto words = nameWords(name);
+    return std::ranges::any_of(words, [&](const std::string& word) {
+        return std::ranges::find(kWords, word) != kWords.end();
+    });
 }
 
 /// Replaces with `""` every non-empty scalar below an object member whose name is sensitive
@@ -457,16 +510,18 @@ Json Exporter::bodyOf(const core::RequestItem& item) {
         type = mediaType(b.contentType, "application/json");
         bool ok = false;
         Json parsed = parseExample(b.text, ok);
-        if (ok && hasLongKey(parsed)) {
-            warn(item.name, "Body of \"" + item.name +
-                                "\" has a key longer than 1,000 characters; exported as text");
-            put(media, "example", b.text);
-        } else if (ok) {
+        if (ok) {
             if (redactCredentials(parsed, false) > 0) {
                 warn(item.name, "Body of \"" + item.name +
                                     "\": values of credential-looking fields were left out");
             }
-            put(media, "example", std::move(parsed));
+            if (hasLongKey(parsed)) {
+                warn(item.name, "Body of \"" + item.name +
+                                    "\" has a key longer than 1,000 characters; exported as text");
+                put(media, "example", parsed.dump());
+            } else {
+                put(media, "example", std::move(parsed));
+            }
         } else if (b.text.find_first_not_of(" \t\r\n") != std::string::npos) {
             warn(item.name, "Body of \"" + item.name + "\" is not valid JSON; exported as text");
             put(media, "example", b.text);
