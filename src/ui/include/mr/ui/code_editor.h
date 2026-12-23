@@ -4,6 +4,7 @@
 
 #include <QPlainTextEdit>
 #include <QString>
+#include <cstddef>
 
 namespace KSyntaxHighlighting {
 class SyntaxHighlighter;
@@ -29,6 +30,11 @@ class CodeEditor : public QPlainTextEdit {
     /// `forceHighlight` the size limit is ignored (the user asked for it).
     void setContent(const QString& text, bool forceHighlight = false);
 
+    /// Sets the size in bytes above which `setContent` skips highlighting. Without a call the
+    /// limit is `currentHighlightLimit()` (the Preferences value, else
+    /// `mr::core::kMaxPrettyPrintBytes`).
+    void setHighlightLimit(std::size_t bytes);
+
     /// True when a highlighter with a valid syntax definition is currently active.
     [[nodiscard]] bool isHighlighting() const;
 
@@ -40,6 +46,9 @@ class CodeEditor : public QPlainTextEdit {
     [[nodiscard]] int gutterWidth() const;
 
   protected:
+    /// Re-picks the syntax theme when the application palette (the skin) or the palette changes.
+    void changeEvent(QEvent* event) override;
+
     /// Keeps the gutter aligned with the viewport.
     void resizeEvent(QResizeEvent* event) override;
 
@@ -50,11 +59,14 @@ class CodeEditor : public QPlainTextEdit {
     void updateGutter(const QRect& rect, int dy);
     void paintGutter(QPaintEvent* event);
     void applyHighlighting(bool allowed);
+    void updateTheme();
 
     LineNumberArea* gutter_;
     KSyntaxHighlighting::SyntaxHighlighter* highlighter_;
     bool hasDefinition_ = false;
     bool tooLarge_ = false;
+    std::size_t limit_ = 0;
+    bool hasLimit_ = false;
 };
 
 } // namespace mr::ui

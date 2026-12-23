@@ -1,7 +1,7 @@
 #include "variable_highlight.h"
 
-#include "mr/core/json_format.h"
 #include "mr/core/variables.h"
+#include "mr/ui/appearance.h"
 
 #include <QCoreApplication>
 #include <QHelpEvent>
@@ -218,7 +218,7 @@ void BodyVariableHighlighter::refresh() {
     timer_->stop();
     // Cheap size test first: the document counts UTF-16 units, a unit is 1 to 3 UTF-8 bytes.
     const qsizetype units = editor_->document()->characterCount();
-    const auto limit = static_cast<qsizetype>(core::kMaxPrettyPrintBytes);
+    const auto limit = static_cast<qsizetype>(currentHighlightLimit());
     if (units > limit) {
         editor_->setExtraSelections({});
         return;
@@ -245,7 +245,7 @@ bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
     if (watched == editor_->viewport() && event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<QHelpEvent*>(event);
         if (editor_->document()->characterCount() >
-            static_cast<qsizetype>(core::kMaxPrettyPrintBytes)) {
+            static_cast<qsizetype>(currentHighlightLimit())) {
             return QObject::eventFilter(watched, event);
         }
         const QString text = editor_->toPlainText();

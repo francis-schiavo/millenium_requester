@@ -5,6 +5,7 @@
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
 #include "mr/ui/app_paths.h"
+#include "mr/ui/skin.h"
 
 #include <QList>
 #include <QMainWindow>
@@ -19,6 +20,7 @@ class QComboBox;
 class QMenu;
 class QLabel;
 class QSettings;
+class QShowEvent;
 class QToolBar;
 
 namespace mr::ui {
@@ -48,6 +50,11 @@ class MainWindow : public QMainWindow {
     /// The globals are read from `<paths.configDir>/globals.yaml` once, here; a file that cannot
     /// be read is reported on the status bar and left alone.
     MainWindow(AppPaths paths, QSettings* settings, QWidget* parent = nullptr);
+
+    /// Replaces the skins offered by View › Skin (the window starts with the built-in ones) and
+    /// shows `warnings` (skins that could not be loaded) once on the status bar when the window
+    /// is first shown, joined by "; ".
+    void setSkins(std::vector<Skin> skins, const QStringList& warnings = {});
 
     /// Saves pending edits of every collection and destroys the tabs, cancelling any request
     /// in flight.
@@ -80,8 +87,15 @@ class MainWindow : public QMainWindow {
     /// "Cancel"; Cancel keeps the window open.
     void closeEvent(QCloseEvent* event) override;
 
+    /// Shows the skin loading warnings, once.
+    void showEvent(QShowEvent* event) override;
+
   private:
     void buildMenus();
+    void buildSkinMenu();
+    void updateSkinChecks();
+    void chooseSkin(const QString& id);
+    void reapplyAppearance();
     /// The File › Recent Collections submenu (last 10 opened; missing folders disabled).
     void buildRecentMenu(QMenu* file);
     void rebuildRecentMenu();
@@ -149,6 +163,9 @@ class MainWindow : public QMainWindow {
     QLabel* environmentStatus_ = nullptr;
     QMenu* environmentMenu_ = nullptr;
     QMenu* viewMenu_ = nullptr;
+    QMenu* skinMenu_ = nullptr;
+    std::vector<Skin> skins_;
+    QStringList skinWarnings_;
     QMenu* recentMenu_ = nullptr;
     QAction* recentSeparator_ = nullptr;
     QAction* forgetMissingAction_ = nullptr;

@@ -320,6 +320,9 @@ void applySkin(QApplication& app, const Skin& skin) {
     if (!app.property("mr.systemFont").isValid()) {
         app.setProperty("mr.systemFont", app.font());
     }
+    // Before the palette changes, so editors re-picking their theme on it see the new name.
+    app.setProperty("mr.editorTheme", skin.editorTheme);
+    app.setProperty("mr.skinId", skin.id);
     QStyle* style = QStyleFactory::create(skin.baseStyle);
     if (style == nullptr) {
         style = QStyleFactory::create("Fusion");
@@ -339,7 +342,6 @@ void applySkin(QApplication& app, const Skin& skin) {
     app.setFont(font);
 
     app.setStyleSheet(skin.styleSheet);
-    app.setProperty("mr.editorTheme", skin.editorTheme);
 }
 
 std::filesystem::path userSkinsDir(const AppPaths& paths) { return paths.configDir / "skins"; }

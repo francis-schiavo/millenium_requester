@@ -2,11 +2,13 @@
 #include <KSyntaxHighlighting/Repository>
 #include <KSyntaxHighlighting/SyntaxHighlighter>
 #include <KSyntaxHighlighting/Theme>
+#include <QApplication>
+#include <QEvent>
 #include <QFontDatabase>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QTextBlock>
-#include <mr/core/json_format.h>
+#include <mr/ui/appearance.h>
 #include <mr/ui/code_editor.h>
 
 namespace mr::ui {
@@ -42,7 +44,7 @@ CodeEditor::CodeEditor(QWidget* parent)
       highlighter_(new KSyntaxHighlighting::SyntaxHighlighter(this)) {
     setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     setLineWrapMode(NoWrap);
-    highlighter_->setTheme(repository().defaultTheme(KSyntaxHighlighting::Repository::LightTheme));
+    updateTheme();
     highlighter_->setDocument(nullptr);
 
     connect(this, &QPlainTextEdit::blockCountChanged, this, &CodeEditor::updateGutterWidth);
@@ -59,11 +61,38 @@ void CodeEditor::setLanguage(const QString& definitionName) {
 
 void CodeEditor::setContent(const QString& text, bool forceHighlight) {
     // Detach first so a huge document is never highlighted while loading.
-    tooLarge_ = !forceHighlight &&
-                static_cast<std::size_t>(text.toUtf8().size()) > mr::core::kMaxPrettyPrintBytes;
+    tooLarge_ = !forceHighlight && static_cast<std::size_t>(text.toUtf8().size()) >
+                                       (hasLimit_ ? limit_ : currentHighlightLimit());
     applyHighlighting(false);
     setPlainText(text);
     applyHighlighting(!tooLarge_);
+}
+
+void CodeEditor::setHighlightLimit(std::size_t bytes) {
+    limit_ = bytes;
+    hasLimit_ = true;
+}
+
+void CodeEditor::updateTheme() {
+    const QString name = qApp != nullptr ? qApp->property("mr.editorTheme").toString() : QString();
+    auto theme = name.isEmpty() ? KSyntaxHighlighting::Theme() : repository().theme(name);
+    if (!theme.isValid()) {
+        const bool dark = palette().color(QPalette::Base).lightness() < 128;
+        theme = repository().defaultTheme(dark ? KSyntaxHighlighting::Repository::DarkTheme
+                                               : KSyntaxHighlighting::Repository::LightTheme);
+    }
+    highlighter_->setTheme(theme);
+    if (highlighter_->document() != nullptr) {
+        highlighter_->rehighlight();
+    }
+}
+
+void CodeEditor::changeEvent(QEvent* event) {
+    QPlainTextEdit::changeEvent(event);
+    if (event->type() == QEvent::ApplicationPaletteChange ||
+        event->type() == QEvent::PaletteChange) {
+        updateTheme();
+    }
 }
 
 bool CodeEditor::isHighlighting() const {

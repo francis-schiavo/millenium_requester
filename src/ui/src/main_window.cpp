@@ -3,6 +3,7 @@
 #include "collection_wiring.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
+#include "mr/ui/appearance.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
@@ -15,6 +16,7 @@
 #include "mr/ui/request_tabs.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -28,6 +30,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QShowEvent>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QToolBar>
@@ -292,6 +295,63 @@ void MainWindow::askCloseCollection(CollectionSession* session) {
     }
 }
 
+void MainWindow::setSkins(std::vector<Skin> skins, const QStringList& warnings) {
+    skins_ = std::move(skins);
+    skinWarnings_ = warnings;
+    buildSkinMenu();
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    if (!skinWarnings_.isEmpty()) {
+        statusMessage_->setText(skinWarnings_.join("; "));
+        skinWarnings_.clear();
+    }
+}
+
+void MainWindow::buildSkinMenu() {
+    skinMenu_->clear();
+    auto* group = new QActionGroup(skinMenu_);
+    group->setExclusive(true);
+    for (const Skin& skin : skins_) {
+        QAction* action = skinMenu_->addAction(skin.name);
+        action->setObjectName("skinAction_" + skin.id);
+        action->setCheckable(true);
+        action->setActionGroup(group);
+        const QString id = skin.id;
+        connect(action, &QAction::triggered, this, [this, id] { chooseSkin(id); });
+    }
+    updateSkinChecks();
+}
+
+void MainWindow::updateSkinChecks() {
+    QString current = qApp->property("mr.skinId").toString();
+    if (current.isEmpty()) {
+        current = "win2000";
+    }
+    for (const Skin& skin : skins_) {
+        if (auto* action = skinMenu_->findChild<QAction*>("skinAction_" + skin.id)) {
+            action->setChecked(skin.id == current);
+        }
+    }
+}
+
+void MainWindow::chooseSkin(const QString& id) {
+    if (settings_ != nullptr) {
+        settings_->setValue(kSkinKey, id);
+        reapplyAppearance();
+    } else if (const Skin* skin = findSkin(skins_, id)) {
+        applySkin(*qApp, *skin);
+    }
+    updateSkinChecks();
+}
+
+void MainWindow::reapplyAppearance() {
+    if (settings_ != nullptr) {
+        applyAppearance(*qApp, *settings_, skins_);
+    }
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (!confirmLosingEdits(nullptr, "Quit anyway")) {
         event->ignore();
@@ -547,6 +607,10 @@ void MainWindow::buildMenus() {
     connect(exit, &QAction::triggered, this, &QWidget::close);
     menuBar()->addMenu("&Edit");
     viewMenu_ = menuBar()->addMenu("&View");
+    skinMenu_ = viewMenu_->addMenu("&Skin");
+    skinMenu_->setObjectName("skinMenu");
+    skins_ = builtInSkins();
+    buildSkinMenu();
     QMenu* request = menuBar()->addMenu("&Request");
     request->setToolTipsVisible(true); // "Scripts do not run for Copy as curl"
     request->addAction(sendAction_);
@@ -572,6 +636,8 @@ void MainWindow::buildMenus() {
     preferencesAction_->setObjectName("preferencesAction");
     connect(preferencesAction_, &QAction::triggered, this, [this] {
         auto* dialog = new PreferencesDialog(settings_, this);
+        connect(dialog, &PreferencesDialog::appearanceChanged, this,
+                [this] { reapplyAppearance(); });
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->open();
     });

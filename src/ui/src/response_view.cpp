@@ -1,6 +1,7 @@
 #include "mr/ui/response_view.h"
 
 #include "mr/core/json_format.h"
+#include "mr/ui/appearance.h"
 #include "mr/ui/code_editor.h"
 #include "response_format.h"
 #include "test_results_view.h"
@@ -161,7 +162,7 @@ ResponseView::Mode ResponseView::currentMode() const {
 bool ResponseView::prettyAvailable() const {
     const std::size_t size = response_->body.size();
     return json_ && !binary_ && size <= detail::kMaxDisplayBytes &&
-           (size <= core::kMaxPrettyPrintBytes || forced_);
+           (size <= currentHighlightLimit() || forced_);
 }
 
 void ResponseView::buildModes() {
@@ -266,7 +267,7 @@ void ResponseView::render() {
     const std::size_t size = response.body.size();
     const Mode mode = currentMode();
     QStringList notes;
-    forceButton_->setVisible(json_ && !binary_ && !forced_ && size > core::kMaxPrettyPrintBytes &&
+    forceButton_->setVisible(json_ && !binary_ && !forced_ && size > currentHighlightLimit() &&
                              mode == Mode::Raw);
     stack_->setCurrentWidget(editor_);
     switch (mode) {
@@ -282,7 +283,7 @@ void ResponseView::render() {
         break;
     case Mode::Pretty:
         editor_->setLanguage("JSON");
-        if (size <= core::kMaxPrettyPrintBytes) {
+        if (size <= currentHighlightLimit()) {
             const auto pretty = core::prettyPrintJson(response.body);
             editor_->setContent(QString::fromStdString(pretty ? *pretty : response.body));
         } else {

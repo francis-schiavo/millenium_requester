@@ -2,6 +2,7 @@ set(CMAKE_AUTOMOC ON)
 
 add_library(mr_ui STATIC
     src/skin.cpp
+    src/appearance.cpp
     src/code_editor.cpp
     src/request_controller.cpp
     src/send_prepare.cpp
@@ -63,6 +64,7 @@ add_library(mr_ui STATIC
     src/import_wizard.cpp
     src/export_dialog.cpp
     include/mr/ui/skin.h
+    include/mr/ui/appearance.h
     include/mr/ui/code_editor.h
     include/mr/ui/request_controller.h
     include/mr/ui/request_editor.h
