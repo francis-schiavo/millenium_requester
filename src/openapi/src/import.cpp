@@ -78,8 +78,17 @@ bool isDigitAscii(char ch) { return ch >= '0' && ch <= '9'; }
 
 /// The names import declares for servers and auth; a parameter never takes one of them.
 bool reservedVariable(const std::string& name) {
+    const auto numbered = [&name](std::string_view stem) {
+        if (!name.starts_with(stem)) {
+            return false;
+        }
+        const std::string_view rest = std::string_view(name).substr(stem.size());
+        return rest.empty() || (rest.size() > 1 && rest[0] == '_' &&
+                                std::ranges::all_of(rest.substr(1), isDigitAscii));
+    };
     return name == "base_url" || name == "bearer_token" || name == "username" ||
-           name == "password" || name.starts_with("api_key");
+           name == "password" || name.starts_with("api_key") || numbered("client_id") ||
+           numbered("client_secret");
 }
 
 } // namespace
@@ -257,6 +266,7 @@ void mapServers(Context& ctx, const Json& root) {
             const std::string url = expandServerUrl(server);
             if (ctx.collection.environments.empty()) {
                 base = url;
+                ctx.firstServer = url;
                 if (url.find("://") == std::string::npos) {
                     ctx.warnings.push_back(
                         {"", "Server URL \"" + url + "\" is relative; set base_url"});
@@ -314,6 +324,37 @@ void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth
     out.push_back(std::move(p));
 }
 
+/// Fills `ctx.oauthScopes` from the top-level `security` and every operation's, before any auth is
+/// mapped, so an OAuth2 auth carries every scope the spec asks for wherever it is placed.
+void collectAllScopes(Context& ctx, const Json& root) {
+    if (const auto sec = root.find("security"); sec != root.end()) {
+        detail::collectScopes(ctx, *sec);
+    }
+    const auto paths = root.find("paths");
+    if (paths == root.end() || !paths->is_object()) {
+        return;
+    }
+    std::vector<Problem> ignored; // the mapping pass reports these once
+    for (const auto& [path, rawItem] : paths->items()) {
+        if (path.starts_with("x-")) {
+            continue;
+        }
+        const Resolved item = resolve(ctx.spec, rawItem, ctx.file, ignored);
+        if (item.node == nullptr || !item.node->is_object()) {
+            continue;
+        }
+        for (const char* method : kMethods) {
+            const auto node = item.node->find(method);
+            if (node == item.node->end() || !node->is_object()) {
+                continue;
+            }
+            if (const auto sec = node->find("security"); sec != node->end()) {
+                detail::collectScopes(ctx, *sec);
+            }
+        }
+    }
+}
+
 /// Slug in @p parent; the root never uses `environments` (storage reserves it there).
 std::string childSlug(const core::Folder& parent, const std::string& name) {
     std::string slug = core::uniqueSlug(parent, name);
@@ -341,6 +382,9 @@ ImportResult importSpec(const Spec& spec) {
                 .schemes = {},
                 .warnedSchemes = {},
                 .apiKeyVariables = {},
+                .oauthVariables = {},
+                .oauthScopes = {},
+                .firstServer = {},
                 .paramVariables = {},
                 .paramVariableNames = {},
                 .bodies = {},
@@ -353,6 +397,7 @@ ImportResult importSpec(const Spec& spec) {
 
     mapServers(ctx, root);
     detail::indexSecuritySchemes(ctx);
+    collectAllScopes(ctx, root);
     core::Auth rootAuth = core::noAuth();
     if (const auto sec = root.find("security"); sec != root.end() && sec->is_array()) {
         rootAuth = detail::authFromSecurity(ctx, *sec, ctx.file + "#/security");

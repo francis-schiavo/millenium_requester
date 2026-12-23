@@ -488,6 +488,128 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
   the window open, or log them to a file in `AppPaths` when there is no way to show them).
 - **Done when:** a test that makes a save fail at close sees the error reported.
 
+## OAuth 2.0 (`mr_http`, `mr_storage`, `mr_ui`)
+
+Deferred from Plan 8's OAuth 2.0 work (`docs/oauth2.md`). The first three are non-goals of the
+design, listed so they can be picked up when someone asks.
+
+### Password, Implicit and Device Code grants
+
+- **What happens:** only Client Credentials and Authorization Code with PKCE are offered. OpenAPI
+  schemes with only `implicit` or `password` flows are not imported.
+- **Where:** `src/core/include/mr/core/model.h` (`OAuth2Grant`), `src/http/src/oauth2.cpp`,
+  `src/ui/src/auth_tab.cpp`, `src/openapi/src/import_auth.cpp`.
+- **Fix:** add the grant to the model, YAML, token request and form. Device Code needs a polling
+  dialog; Implicit is discouraged by OAuth 2.1 and could stay out.
+- **Done when:** the grant fetches a token against `tests/support/test_server.h` and the import
+  maps its flow.
+
+### Extra token and authorization parameters
+
+- **What happens:** there is no field for `audience`, `resource`, `prompt` or other provider
+  parameters. A parameter can go into the Auth URL's query, but not into the token request body.
+- **Where:** `src/core/include/mr/core/model.h` (`OAuth2Settings`), `src/http/src/oauth2.cpp`.
+- **Fix:** add a list of extra parameters (name, value, where: authorization, token or both) to the
+  settings and the YAML; history and export must treat their values as possible credentials.
+- **Done when:** a test sees an `audience` in both the authorization URL and the token request.
+
+### No retry after a 401
+
+- **What happens:** a request sent with a token the server has revoked gets `401`; the app does not
+  fetch a new token and send again.
+- **Where:** `src/ui/src/send_pipeline.cpp`.
+- **Fix:** on `401` with an OAuth 2.0 token the app added, drop the token, fetch or refresh once and
+  resend (scripts must not run twice).
+- **Done when:** a test server that refuses the first token gets one retry with a new one.
+
+### A privileged port is reported as "in use"
+
+- **What happens:** a Callback URL without a port (port 80) or with a port below 1024 fails on
+  Linux with `Port 80 is in use; change the Callback URL`: the bind fails with `EACCES`, not
+  `EADDRINUSE`, but every bind failure gets the same message.
+- **Where:** `src/http/src/callback_listener.cpp` (`listenOnLoopback`, `portInUseMessage`).
+- **Fix:** keep `errno` from `bind` and report `Port <port> needs administrator rights; change the
+  Callback URL` for `EACCES`; update `docs/oauth2.md`.
+- **Done when:** a test that binds a port below 1024 as a normal user gets the new message.
+  `good first issue`
+
+### A login thread left behind at exit can race libcurl's teardown
+
+- **What happens:** a login worker stuck in a DNS lookup is detached at quit after a bounded wait.
+  It can still be inside libcurl when `exit()` runs OpenSSL's atexit cleanup. The handle is
+  cancelled before it connects, so the window is tiny.
+- **Where:** `src/ui/src/oauth2_login.cpp:118-129` (`Workers::launch`), `src/http/src/client.cpp`.
+- **Fix:** set `CURLOPT_QUICK_EXIT` (libcurl 7.87 and later) so libcurl does not wait for its
+  resolver thread, or use the threaded resolver's cancel.
+- **Done when:** a test with a hanging resolver quits without a crash under ASan.
+
+### The listener: busy waits and a foreign wildcard bind
+
+- **What happens:**
+  - A `poll` error that counts as "would block" (`EAGAIN`, `EINTR`; on Windows `WSAEWOULDBLOCK`,
+    `WSAEINTR`, `WSAEINPROGRESS`) continues at once, without a sleep or a count; a persistent one
+    would spin until the 5-minute timeout.
+  - On POSIX, another program bound to the wildcard address (`0.0.0.0`) on the callback port does
+    not make our `127.0.0.1` bind fail, so the port is not reported as busy; our listener gets the
+    loopback traffic.
+  - A local program that holds the 16 allowed connections open delays the reply until they time
+    out (5 s each).
+- **Where:** `src/http/src/callback_listener.cpp` (`listenForCallback`, `kMaxConnections`).
+- **Fix:** sleep one poll slice after any failed `poll`; decide whether a wildcard listener on the
+  port should count as busy; close the oldest idle connection instead of refusing a new one.
+- **Done when:** tests cover a failing `poll`, the connection limit and a Cancel that arrives after
+  the outcome is known.
+
+### Token file: a write can race another writer
+
+- **What happens:** a token save re-reads `tokens.local.yaml`, then writes it. Between the two
+  reads inside `writeIfChanged` another writer can add an entry (which this write drops), or a hand
+  edit can make the file unparsable, which this write then overwrites. `saveLocalFile` has the same
+  pattern.
+- **Where:** `src/storage/src/tokens.cpp` (`updateTokens`), `src/storage/src/store_common.cpp`
+  (`writeIfChanged`), `src/storage/src/store_env.cpp` (`saveLocalFile`).
+- **Fix:** make `writeIfChanged` refuse when the file it re-reads cannot be parsed, for every local
+  file at once.
+- **Done when:** a test that makes the file unparsable between the two reads keeps the user's file.
+
+### Token broker: lost save at quit, exception safety, runner note
+
+- **What happens:**
+  - A broker whose last reference drops on a worker after the event loop has ended is never
+    deleted: its queued save is lost (the token is fetched again next run).
+  - A `bad_alloc` between `lock.lock()` and `landing.landed = true` makes `~Landing` lock the
+    mutex the same thread holds (self-deadlock).
+  - Run Folder shows no `Fetched a new access token` or `Refreshed the access token` note.
+- **Where:** `src/ui/src/token_broker.cpp` (`Landing`, `obtain`), `src/ui/src/runner_window.cpp`.
+- **Fix:** flush pending saves from the worker path or at teardown; declare `landing` before the
+  `unique_lock` (or unlock in `~Landing` only when not held); add a note column or tooltip to the
+  runner.
+- **Done when:** a test sees the token saved when the broker is released after the event loop, and
+  the runner shows the note.
+
+### History lines carry an empty OAuth 2.0 object
+
+- **What happens:** every history line stores an `oauth2` object (about 200 bytes) whatever the
+  auth kind, so 500 entries carry about 100 KB of empty fields.
+- **Where:** `src/storage/src/history.cpp:113`.
+- **Fix:** write `oauth2` only when the kind is `oauth2`, and make sure reading accepts a line
+  without it.
+- **Done when:** a Bearer request's history line has no `oauth2` key. `good first issue`
+
+### Small OAuth 2.0 cleanups
+
+- **What happens:**
+  - `src/ui/src/collection_wiring.cpp:416`: clang-format split a trailing comment across the call
+    (`*item); // a new tab ...`).
+  - `tests/ui/oauth2_ui_test.cpp:625` and `:681` use fixed `QTest::qWait` before negative
+    assertions (`PropertiesDialogUsesCurrentValues`, `CancelSlowClientCredentials`).
+  - Clang Debug builds under `ctest -j8` sometimes fail the timing tests
+    `Spec.HugeFileOfTinyScalarsIsRefusedQuicklyAndCheaply` and
+    `Spec.LargeMappingsLoadInLinearTime`; they pass alone.
+- **Fix:** put the comment on its own line; wait for a signal or a short `waitFor` that must time
+  out; give the timing tests a margin or mark them `RUN_SERIAL`.
+- **Done when:** each item is gone. `good first issue`
+
 ## Tests and build
 
 ### Test gaps from earlier plans

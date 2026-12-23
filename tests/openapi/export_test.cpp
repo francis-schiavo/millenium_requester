@@ -4,6 +4,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <mr/core/collection.h>
+#include <mr/core/environment.h>
 #include <mr/openapi/export.h>
 #include <mr/openapi/import.h>
 #include <set>
@@ -614,6 +615,94 @@ TEST(Export, SnakeCaseRoundTrip) {
         EXPECT_TRUE(std::ranges::any_of(
             vars, [](const mr::core::Variable& v) { return v.name == "pet_id"; }));
     }
+}
+
+TEST(Export, OAuth2Scheme) {
+    mr::core::Collection c;
+    c.name = "OAuth";
+    c.variables.push_back({"client_id", "CLIENTIDVALUE", false});
+    c.auth.kind = AuthKind::OAuth2;
+    c.auth.oauth2.grant = mr::core::OAuth2Grant::ClientCredentials;
+    c.auth.oauth2.tokenUrl = "https://auth.example.com/token";
+    c.auth.oauth2.clientId = "LITERALCLIENT";
+    c.auth.oauth2.clientSecret = "SECRETVALUE";
+    c.auth.oauth2.scope = "a  b";
+    mr::core::addRequest(c, {}, "get", req("GET", "https://api.example.com/x"));
+    auto other = req("GET", "https://api.example.com/y");
+    other.auth = c.auth;
+    other.auth.oauth2.scope = "c";
+    other.auth.oauth2.clientId = "{{client_id}}";
+    mr::core::addRequest(c, {}, "other", other);
+    for (const auto format : {Format::Yaml, Format::Json}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        for (const char* secret : {"LITERALCLIENT", "SECRETVALUE", "CLIENTIDVALUE"}) {
+            EXPECT_EQ(out.text.find(secret), std::string::npos) << secret << "\n" << out.text;
+        }
+        if (format == Format::Json) {
+            const Json doc = parsedJson(out.text);
+            const Json& scheme = doc["components"]["securitySchemes"]["oauth2Auth"];
+            EXPECT_EQ(scheme["type"], "oauth2");
+            const Json& flow = scheme["flows"]["clientCredentials"];
+            EXPECT_EQ(flow["tokenUrl"], "https://auth.example.com/token");
+            EXPECT_FALSE(flow.contains("authorizationUrl"));
+            EXPECT_EQ(flow["scopes"], Json::parse(R"({"a":"","b":"","c":""})"));
+            EXPECT_EQ(doc["security"], Json::parse(R"([{"oauth2Auth":["a","b"]}])"));
+            EXPECT_FALSE(doc["paths"]["/x"]["get"].contains("security"));
+            EXPECT_EQ(doc["paths"]["/y"]["get"]["security"],
+                      Json::parse(R"([{"oauth2Auth":["c"]}])"));
+        }
+    }
+}
+
+TEST(Export, OAuth2AuthorizationCodeRoundTrip) {
+    mr::core::Collection c;
+    c.name = "OAuth";
+    mr::core::Environment env;
+    env.name = "Prod";
+    env.slug = "prod";
+    env.variables.push_back({"auth_base", "https://auth.example.com", false});
+    c.environments.push_back(env);
+    c.auth.kind = AuthKind::OAuth2;
+    c.auth.oauth2.grant = mr::core::OAuth2Grant::AuthorizationCode;
+    c.auth.oauth2.authUrl = "{{auth_base}}/authorize?audience=api&client_secret=QSECRET";
+    c.auth.oauth2.tokenUrl = "https://user:PASSWORD@auth.example.com/token";
+    c.auth.oauth2.clientId = "{{client_id}}";
+    c.auth.oauth2.scope = "read:pets openid";
+    c.auth.oauth2.callbackUrl = "http://127.0.0.1:8765/callback";
+    mr::core::addRequest(c, {}, "get", req("GET", "https://api.example.com/x"));
+    const auto out = mr::openapi::exportSpec(c, {}, Format::Yaml);
+    for (const char* secret : {"QSECRET", "PASSWORD", "user:", "8765"}) {
+        EXPECT_EQ(out.text.find(secret), std::string::npos) << secret << "\n" << out.text;
+    }
+    const auto back = reimport(out.text, Format::Yaml);
+    ASSERT_EQ(back.collection.auth.kind, AuthKind::OAuth2) << out.text;
+    const auto& o = back.collection.auth.oauth2;
+    EXPECT_EQ(o.grant, mr::core::OAuth2Grant::AuthorizationCode);
+    EXPECT_EQ(o.authUrl, "https://auth.example.com/authorize?audience=api");
+    EXPECT_EQ(o.tokenUrl, "https://auth.example.com/token");
+    EXPECT_EQ(o.scope, "read:pets openid");
+    EXPECT_EQ(o.clientId, "{{client_id}}");
+    std::vector<std::string> messages;
+    for (const auto& w : out.warnings) {
+        messages.push_back(w.message);
+    }
+    EXPECT_NE(std::ranges::find(messages, "OAuth2 Token URL had credentials; they were left out"),
+              messages.end());
+}
+
+TEST(Export, OAuth2UnusableTokenUrlGivesNoScheme) {
+    mr::core::Collection c;
+    c.name = "OAuth";
+    c.auth.kind = AuthKind::OAuth2;
+    c.auth.oauth2.tokenUrl = "{{nowhere}}/token";
+    mr::core::addRequest(c, {}, "get", req("GET", "https://api.example.com/x"));
+    const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
+    const Json doc = parsedJson(out.text);
+    EXPECT_FALSE(doc.contains("components"));
+    EXPECT_FALSE(doc.contains("security"));
+    ASSERT_FALSE(out.warnings.empty());
+    EXPECT_EQ(out.warnings.back().message,
+              "OAuth2 Token URL \"{{nowhere}}/token\" is not usable; no security");
 }
 
 } // namespace

@@ -84,6 +84,7 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
 - [docs/architecture.md](docs/architecture.md): layers, request flow, scripting, threading.
 - [docs/openapi.md](docs/openapi.md): OpenAPI import and export rules, warnings, limits.
+- [docs/oauth2.md](docs/oauth2.md): OAuth 2.0 auth: grants, the login listener, tokens, messages.
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.
 - [docs/skins.md](docs/skins.md): skin folders, `skin.json`, limits and warnings.
 - [docs/releasing.md](docs/releasing.md): version bump, tag, release workflow, checksums.

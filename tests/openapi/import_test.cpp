@@ -825,4 +825,149 @@ TEST(Import, SnakeCaseClash) {
     EXPECT_EQ(findVar(c, "pet_id_2")->value, "2");
 }
 
+TEST(Import, OAuth2AuthorizationCode) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com/v1"}],
+      "security":[{"oauth":["read:pets"]}],
+      "components":{"securitySchemes":{"oauth":{"type":"oauth2","flows":{
+        "clientCredentials":{"tokenUrl":"https://auth.example.com/cc","scopes":{}},
+        "authorizationCode":{"authorizationUrl":"https://auth.example.com/authorize",
+          "tokenUrl":"https://auth.example.com/token",
+          "scopes":{"read:pets":"","write:pets":""}}}}}},
+      "paths":{"/pets":{
+        "get":{"summary":"list"},
+        "post":{"summary":"add","security":[{"oauth":["write:pets","read:pets"]}]}}}})");
+    const auto& c = r.collection;
+    ASSERT_EQ(c.auth.kind, AuthKind::OAuth2);
+    const auto& o = c.auth.oauth2;
+    EXPECT_EQ(o.grant, mr::core::OAuth2Grant::AuthorizationCode);
+    EXPECT_EQ(o.authUrl, "https://auth.example.com/authorize");
+    EXPECT_EQ(o.tokenUrl, "https://auth.example.com/token");
+    EXPECT_EQ(o.scope, "read:pets write:pets");
+    EXPECT_EQ(o.clientId, "{{client_id}}");
+    EXPECT_TRUE(o.clientSecret.empty());
+    EXPECT_TRUE(o.callbackUrl.empty());
+    ASSERT_EQ(c.root.requests.size(), 2U);
+    EXPECT_EQ(c.root.requests[0].request.auth.kind, AuthKind::Inherit);
+    EXPECT_EQ(c.root.requests[1].request.auth.kind, AuthKind::Inherit);
+    ASSERT_NE(findVar(c, "client_id"), nullptr);
+    EXPECT_FALSE(findVar(c, "client_id")->secret);
+    EXPECT_TRUE(findVar(c, "client_id")->value.empty());
+    EXPECT_EQ(findVar(c, "client_secret"), nullptr);
+    EXPECT_TRUE(r.warnings.empty()) << r.warnings[0].message;
+}
+
+TEST(Import, OAuth2ClientCredentials) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com"}],
+      "components":{"securitySchemes":{"cc":{"type":"oauth2","flows":{
+        "clientCredentials":{"tokenUrl":"https://auth.example.com/token",
+          "scopes":{"a":"","b":""}}}}}},
+      "paths":{"/x/{client_id}":{
+        "parameters":[{"name":"client_id","in":"path","required":true,
+          "schema":{"type":"string"}}],
+        "get":{"security":[{"cc":["a"]}]},
+        "put":{"security":[{"cc":["b","a"]}]}}}})");
+    const auto& c = r.collection;
+    EXPECT_EQ(c.auth.kind, AuthKind::None);
+    ASSERT_EQ(c.root.requests.size(), 2U);
+    for (const auto& item : c.root.requests) {
+        const auto& auth = item.request.auth;
+        ASSERT_EQ(auth.kind, AuthKind::OAuth2);
+        EXPECT_EQ(auth.oauth2.grant, mr::core::OAuth2Grant::ClientCredentials);
+        EXPECT_TRUE(auth.oauth2.authUrl.empty());
+        EXPECT_EQ(auth.oauth2.tokenUrl, "https://auth.example.com/token");
+        EXPECT_EQ(auth.oauth2.scope, "a b");
+        EXPECT_EQ(auth.oauth2.clientId, "{{client_id}}");
+        EXPECT_EQ(auth.oauth2.clientSecret, "{{client_secret}}");
+    }
+    ASSERT_NE(findVar(c, "client_secret"), nullptr);
+    EXPECT_TRUE(findVar(c, "client_secret")->secret);
+    EXPECT_TRUE(findVar(c, "client_secret")->value.empty());
+    ASSERT_NE(findVar(c, "client_id"), nullptr);
+    EXPECT_FALSE(findVar(c, "client_id")->secret);
+    EXPECT_NE(findVar(c, "param_client_id"), nullptr); // the path parameter never takes it
+}
+
+TEST(Import, OAuth2SecondSchemeGetsOwnVariables) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com"}],
+      "components":{"securitySchemes":{
+        "one":{"type":"oauth2","flows":{"clientCredentials":{"tokenUrl":"https://a/t","scopes":{}}}},
+        "two":{"type":"oauth2","flows":{"clientCredentials":{"tokenUrl":"https://b/t","scopes":{}}}}}},
+      "paths":{"/x":{"get":{"security":[{"one":[]}]},"put":{"security":[{"two":[]}]}}}})");
+    const auto& c = r.collection;
+    ASSERT_EQ(c.root.requests.size(), 2U);
+    EXPECT_EQ(c.root.requests[0].request.auth.oauth2.clientId, "{{client_id}}");
+    EXPECT_EQ(c.root.requests[1].request.auth.oauth2.clientId, "{{client_id_2}}");
+    EXPECT_EQ(c.root.requests[1].request.auth.oauth2.clientSecret, "{{client_secret_2}}");
+    ASSERT_NE(findVar(c, "client_secret_2"), nullptr);
+    EXPECT_TRUE(findVar(c, "client_secret_2")->secret);
+}
+
+TEST(Import, OAuth2RelativeTokenUrl) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com/v1"}],
+      "security":[{"o":[]}],
+      "components":{"securitySchemes":{"o":{"type":"oauth2","flows":{
+        "authorizationCode":{"authorizationUrl":"authorize?x=1","tokenUrl":"/oauth/token",
+          "scopes":{}}}}}},
+      "paths":{}})");
+    ASSERT_EQ(r.collection.auth.kind, AuthKind::OAuth2);
+    EXPECT_EQ(r.collection.auth.oauth2.tokenUrl, "https://api.example.com/oauth/token");
+    EXPECT_EQ(r.collection.auth.oauth2.authUrl, "https://api.example.com/authorize?x=1");
+    EXPECT_TRUE(r.collection.auth.oauth2.scope.empty());
+}
+
+TEST(Import, ResolveUrlReference) {
+    using mr::openapi::detail::resolveReference;
+    const std::string base = "http://a/b/c/d;p?q";
+    // RFC 3986 section 5.4.
+    EXPECT_EQ(resolveReference(base, "g"), "http://a/b/c/g");
+    EXPECT_EQ(resolveReference(base, "./g"), "http://a/b/c/g");
+    EXPECT_EQ(resolveReference(base, "g/"), "http://a/b/c/g/");
+    EXPECT_EQ(resolveReference(base, "/g"), "http://a/g");
+    EXPECT_EQ(resolveReference(base, "//g"), "http://g");
+    EXPECT_EQ(resolveReference(base, "?y"), "http://a/b/c/d;p?y");
+    EXPECT_EQ(resolveReference(base, "g?y"), "http://a/b/c/g?y");
+    EXPECT_EQ(resolveReference(base, "#s"), "http://a/b/c/d;p?q#s");
+    EXPECT_EQ(resolveReference(base, ""), "http://a/b/c/d;p?q");
+    EXPECT_EQ(resolveReference(base, ".."), "http://a/b/");
+    EXPECT_EQ(resolveReference(base, "../g"), "http://a/b/g");
+    EXPECT_EQ(resolveReference(base, "../../../g"), "http://a/g");
+    EXPECT_EQ(resolveReference(base, "/./g"), "http://a/g");
+    EXPECT_EQ(resolveReference(base, "g;x=1/../y"), "http://a/b/c/y");
+    EXPECT_EQ(resolveReference(base, "https://other/t"), "https://other/t");
+    EXPECT_EQ(resolveReference("https://h", "t"), "https://h/t");
+}
+
+TEST(Import, OAuth2ImplicitOnlyWarns) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "security":[{"imp":["a"]}],
+      "components":{"securitySchemes":{"imp":{"type":"oauth2","flows":{
+        "implicit":{"authorizationUrl":"https://x/auth","scopes":{"a":""}},
+        "password":{"tokenUrl":"https://x/token","scopes":{"a":""}}}}}},
+      "paths":{}})");
+    EXPECT_EQ(r.collection.auth.kind, AuthKind::None);
+    ASSERT_EQ(r.warnings.size(), 1U);
+    EXPECT_EQ(r.warnings[0].message,
+              "Security scheme \"imp\" (oauth2) is not supported; set the auth by hand");
+    EXPECT_EQ(findVar(r.collection, "client_id"), nullptr);
+}
+
+TEST(Import, OAuth2UnusableUrlWarns) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "security":[{"o":[]}],
+      "components":{"securitySchemes":{"o":{"type":"oauth2","flows":{
+        "clientCredentials":{"tokenUrl":"https://x/{{t}}","scopes":{}}}}}},
+      "paths":{}})");
+    ASSERT_EQ(r.collection.auth.kind, AuthKind::OAuth2);
+    EXPECT_TRUE(r.collection.auth.oauth2.tokenUrl.empty());
+    ASSERT_EQ(r.warnings.size(), 1U);
+    EXPECT_EQ(r.warnings[0].message,
+              "Security scheme \"o\" has a URL with \"{{\" or a line break; set it by hand");
+}
+
 } // namespace
