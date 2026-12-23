@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Exe
 )
 $ErrorActionPreference = 'Stop'
+# PowerShell names ignore case: locals below must not reuse a parameter name ($Version, $Exe).
 
 $Exe = (Resolve-Path $Exe).Path
 $env:PATH = 'C:\Windows\System32;C:\Windows'
@@ -31,11 +32,11 @@ function Invoke-App([string]$Option) {
     return $text.Trim()
 }
 
-$version = Invoke-App '--version'
-if (-not ($version -match [regex]::Escape("Millenium Requester $Version"))) {
+$versionOut = Invoke-App '--version'
+if (-not ($versionOut -match [regex]::Escape("Millenium Requester $Version"))) {
     throw "--version did not print 'Millenium Requester $Version'"
 }
-$smoke = Invoke-App '--smoke-test'
-if (-not ($smoke -match 'smoke-test ok')) {
+$smokeOut = Invoke-App '--smoke-test'
+if (-not ($smokeOut -match 'smoke-test ok')) {
     throw "--smoke-test did not print 'smoke-test ok'"
 }
