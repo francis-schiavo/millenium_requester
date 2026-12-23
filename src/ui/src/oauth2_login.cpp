@@ -9,6 +9,10 @@
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 namespace mr::ui {
@@ -90,11 +94,47 @@ void LoginDialog::setListening(bool listening) { listening_ = listening; }
 
 bool LoginDialog::isListening() const { return listening_; }
 
+struct OAuth2Login::Workers {
+    http::CancelToken listenCancel;
+    http::CancelToken tokenCancel;
+    std::mutex mutex;
+    std::condition_variable idle;
+    /// The login to notify; null once it is being destroyed (guarded by `mutex`).
+    OAuth2Login* owner = nullptr;
+    /// Worker threads still running (guarded by `mutex`).
+    int running = 0;
+    http::CallbackResult callbackResult;
+    http::TokenResult tokenResult;
+
+    /// Runs `notify(owner)` under the lock when the login still exists. Its signals are queued
+    /// to the UI thread, so emitting one only posts an event.
+    template <class F> void tell(F notify) {
+        const std::scoped_lock lock(mutex);
+        if (owner != nullptr) {
+            notify(owner);
+        }
+    }
+
+    /// Starts `work` on a detached thread that co-owns this state.
+    template <class F> static void launch(const std::shared_ptr<Workers>& self, F work) {
+        {
+            const std::scoped_lock lock(self->mutex);
+            ++self->running;
+        }
+        std::thread([self, work = std::move(work)]() mutable {
+            work(*self);
+            const std::scoped_lock lock(self->mutex);
+            --self->running;
+            self->idle.notify_all();
+        }).detach();
+    }
+};
+
 OAuth2Login::OAuth2Login(LoginRequest request, std::shared_ptr<TokenBroker> broker,
                          QWidget* dialogParent, QObject* parent)
     : QObject(parent), request_(std::move(request)), broker_(std::move(broker)),
-      dialogParent_(dialogParent), listenCancel_(std::make_shared<http::CancelToken>()),
-      tokenCancel_(std::make_shared<http::CancelToken>()) {
+      dialogParent_(dialogParent), workers_(std::make_shared<Workers>()) {
+    workers_->owner = this;
     // The worker threads emit these; the slots run here, on the UI thread.
     connect(this, &OAuth2Login::workerListening, this, &OAuth2Login::onListening,
             Qt::QueuedConnection);
@@ -103,8 +143,8 @@ OAuth2Login::OAuth2Login(LoginRequest request, std::shared_ptr<TokenBroker> brok
         [this] {
             http::CallbackResult result;
             {
-                const std::scoped_lock lock(resultsMutex_);
-                result = callbackResult_;
+                const std::scoped_lock lock(workers_->mutex);
+                result = workers_->callbackResult;
             }
             onCallback(result);
         },
@@ -114,8 +154,8 @@ OAuth2Login::OAuth2Login(LoginRequest request, std::shared_ptr<TokenBroker> brok
         [this] {
             http::TokenResult result;
             {
-                const std::scoped_lock lock(resultsMutex_);
-                result = tokenResult_;
+                const std::scoped_lock lock(workers_->mutex);
+                result = workers_->tokenResult;
             }
             onToken(result);
         },
@@ -123,7 +163,15 @@ OAuth2Login::OAuth2Login(LoginRequest request, std::shared_ptr<TokenBroker> brok
 }
 
 OAuth2Login::~OAuth2Login() {
-    stopThreads();
+    workers_->listenCancel.cancel();
+    workers_->tokenCancel.cancel();
+    {
+        std::unique_lock lock(workers_->mutex);
+        workers_->owner = nullptr; // no worker reaches this object any more
+        // Normally done within ~100 ms; a hung DNS lookup is left to end on its own.
+        workers_->idle.wait_for(lock, std::chrono::milliseconds(kWorkerWaitMs),
+                                [this] { return workers_->running == 0; });
+    }
     if (dialog_ != nullptr) {
         dialog_->disconnect(this);
         dialog_->hide();
@@ -131,16 +179,7 @@ OAuth2Login::~OAuth2Login() {
     }
 }
 
-void OAuth2Login::stopThreads() {
-    listenCancel_->cancel();
-    tokenCancel_->cancel();
-    if (listenThread_.joinable()) {
-        listenThread_.join();
-    }
-    if (tokenThread_.joinable()) {
-        tokenThread_.join();
-    }
-}
+bool OAuth2Login::listenerStarted() const { return listenerStarted_; }
 
 LoginDialog* OAuth2Login::dialog() const { return dialog_.data(); }
 
@@ -190,14 +229,16 @@ void OAuth2Login::startLogin() {
     options.port = target.port;
     options.path = target.path;
     options.state = state_;
-    listenThread_ = std::thread([this, options, cancel = listenCancel_] {
-        http::CallbackResult result = http::listenForCallback(
-            options, *cancel, [this](int port) { emit workerListening(port); });
-        {
-            const std::scoped_lock lock(resultsMutex_);
-            callbackResult_ = std::move(result);
-        }
-        emit workerCallbackDone();
+    listenerStarted_ = true;
+    Workers::launch(workers_, [options](Workers& w) {
+        http::CallbackResult result =
+            http::listenForCallback(options, w.listenCancel, [&w](int port) {
+                w.tell([port](OAuth2Login* owner) { emit owner->workerListening(port); });
+            });
+        w.tell([&w, &result](OAuth2Login* owner) {
+            w.callbackResult = std::move(result);
+            emit owner->workerCallbackDone();
+        });
     });
 }
 
@@ -232,13 +273,7 @@ void OAuth2Login::onCallback(const http::CallbackResult& result) {
         finish(QString::fromStdString(result.message));
         return;
     }
-    http::TokenRequest tokenRequest;
-    tokenRequest.grant = http::TokenGrant::AuthorizationCode;
-    tokenRequest.settings = request_.resolved;
-    tokenRequest.code = result.code;
-    tokenRequest.redirectUri = redirectUri_;
-    tokenRequest.codeVerifier = verifier_;
-    exchange(std::move(tokenRequest));
+    exchangeCode(result.code);
 }
 
 void OAuth2Login::onPasted(const QString& url) {
@@ -254,11 +289,15 @@ void OAuth2Login::onPasted(const QString& url) {
         }
         return;
     }
-    listenCancel_->cancel(); // the listener is not needed any more
+    workers_->listenCancel.cancel(); // the listener is not needed any more
+    exchangeCode(*code);
+}
+
+void OAuth2Login::exchangeCode(const std::string& code) {
     http::TokenRequest tokenRequest;
     tokenRequest.grant = http::TokenGrant::AuthorizationCode;
     tokenRequest.settings = request_.resolved;
-    tokenRequest.code = *code;
+    tokenRequest.code = code;
     tokenRequest.redirectUri = redirectUri_;
     tokenRequest.codeVerifier = verifier_;
     exchange(std::move(tokenRequest));
@@ -271,15 +310,14 @@ void OAuth2Login::exchange(http::TokenRequest tokenRequest) {
         dialog_->setPasteError({});
         dialog_->setPasteEnabled(false);
     }
-    tokenThread_ = std::thread([this, tokenRequest = std::move(tokenRequest),
-                                options = request_.options, cancel = tokenCancel_] {
-        http::TokenResult result = http::requestToken(tokenRequest, options, *cancel);
-        {
-            const std::scoped_lock lock(resultsMutex_);
-            tokenResult_ = std::move(result);
-        }
-        emit workerTokenDone();
-    });
+    Workers::launch(
+        workers_, [tokenRequest = std::move(tokenRequest), options = request_.options](Workers& w) {
+            http::TokenResult result = http::requestToken(tokenRequest, options, w.tokenCancel);
+            w.tell([&w, &result](OAuth2Login* owner) {
+                w.tokenResult = std::move(result);
+                emit owner->workerTokenDone();
+            });
+        });
 }
 
 void OAuth2Login::onToken(const http::TokenResult& result) {
@@ -309,8 +347,8 @@ void OAuth2Login::cancel() {
 
 void OAuth2Login::finish(const QString& error) {
     done_ = true;
-    listenCancel_->cancel();
-    tokenCancel_->cancel();
+    workers_->listenCancel.cancel();
+    workers_->tokenCancel.cancel();
     if (dialog_ != nullptr) {
         dialog_->disconnect(this);
         dialog_->close();

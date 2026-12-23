@@ -188,4 +188,12 @@ void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cook
     }
 }
 
+http::SendOptions tokenRequestOptions(const core::Options& effective,
+                                      const core::VariableScopes& scopes,
+                                      const QString& collectionDir) {
+    const PreparedRequest prepared =
+        prepareRequest(core::Request{}, scopes, core::noAuth(), effective, collectionDir);
+    return toSendOptions(prepared.options);
+}
+
 } // namespace mr::ui::detail

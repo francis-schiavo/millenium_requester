@@ -74,6 +74,13 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
                                const core::Options& effectiveOptions, const QString& collectionDir,
                                const std::vector<std::string>& secretNames = {});
 
+/// The transport options of an OAuth 2.0 token request made for an item whose effective options
+/// are `effective`: their text options resolved with `scopes` and their paths made absolute
+/// against `collectionDir`, as `prepareRequest` does, then `toSendOptions`.
+http::SendOptions tokenRequestOptions(const core::Options& effective,
+                                      const core::VariableScopes& scopes,
+                                      const QString& collectionDir);
+
 /// Adds the jar's `Cookie` header for the request's URL (`cookies` that match it at `now`, seconds
 /// since the epoch), as Copy as curl needs it to mirror Send. The header is added even when the
 /// request has its own Cookie header: libcurl then sends both, and so does the command.

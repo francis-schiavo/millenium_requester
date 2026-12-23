@@ -167,10 +167,8 @@ void PropertiesDialog::setTokenContext(std::function<SendContext()> provider) {
             path_.empty() || session_ == nullptr
                 ? own
                 : core::effectiveOptions(session_->collection(), path_, own);
-        const detail::PreparedRequest prepared =
-            detail::prepareRequest(core::Request{}, core::toScopes(now.scopeValues), core::noAuth(),
-                                   effective, now.collectionDir);
-        return detail::toSendOptions(prepared.options);
+        return detail::tokenRequestOptions(effective, core::toScopes(now.scopeValues),
+                                           now.collectionDir);
     };
     auth_->setTokenSupport(std::move(support));
     connect(session_, &CollectionSession::environmentsChanged, auth_, &AuthEditor::refreshVariables,

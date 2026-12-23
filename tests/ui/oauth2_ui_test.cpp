@@ -100,6 +100,8 @@ struct FakeBrowser {
     std::vector<std::thread> workers;
     std::atomic<int> replies{0};
     bool reply = true;
+    /// Replied instead of `code=C1` when set (e.g. `error=access_denied`).
+    std::string replyQuery = "code=C1";
 
     ~FakeBrowser() {
         mr::ui::setUrlOpener({});
@@ -117,7 +119,7 @@ struct FakeBrowser {
                 const std::string target =
                     query.queryItemValue("redirect_uri", QUrl::FullyDecoded).toStdString() +
                     "?state=" + query.queryItemValue("state", QUrl::FullyDecoded).toStdString() +
-                    "&code=C1";
+                    "&" + replyQuery;
                 workers.emplace_back([this, target] {
                     core::Request request;
                     request.url = target;
@@ -141,19 +143,24 @@ struct FakeBrowser {
 /// A token endpoint (`POST /token`).
 struct Endpoint {
     std::atomic<int> hits{0};
+    std::atomic<int> delayMs{0};
     std::mutex mutex;
     std::string lastBody;
 
     void attach(TestServer& server) {
-        server.server().Post("/token", [this](const httplib::Request& req, httplib::Response& res) {
-            ++hits;
-            {
-                const std::scoped_lock lock(mutex);
-                lastBody = req.body;
-            }
-            res.set_content(R"({"access_token":"T1","token_type":"Bearer","expires_in":3600})",
-                            "application/json");
-        });
+        server.server().Post(
+            "/token", [this, &server](const httplib::Request& req, httplib::Response& res) {
+                ++hits;
+                if (const int ms = delayMs.load(); ms > 0) {
+                    server.sleepInterruptibly(std::chrono::milliseconds(ms));
+                }
+                {
+                    const std::scoped_lock lock(mutex);
+                    lastBody = req.body;
+                }
+                res.set_content(R"({"access_token":"T1","token_type":"Bearer","expires_in":3600})",
+                                "application/json");
+            });
     }
 
     [[nodiscard]] std::string body() {
@@ -460,6 +467,9 @@ TEST_F(OAuth2Ui, NonLocalCallbackOnlyPastes) {
     EXPECT_EQ(label->text(),
               "This callback URL is not on this machine; paste the redirect URL after logging in");
     EXPECT_FALSE(dialog->isListening());
+    auto* login = editor->findChild<mr::ui::detail::OAuth2Login*>();
+    ASSERT_NE(login, nullptr);
+    EXPECT_FALSE(login->listenerStarted());
     ASSERT_TRUE(waitFor([&] { return browser.urls().size() == 1; },
                         [] { return QString("browser not opened"); }));
     EXPECT_EQ(QUrlQuery(browser.urls()[0]).queryItemValue("redirect_uri", QUrl::FullyDecoded),
@@ -610,9 +620,12 @@ TEST_F(OAuth2Ui, PropertiesDialogUsesCurrentValues) {
     const auto token = session->tokens()->stored("pets", "");
     ASSERT_TRUE(token.has_value());
     EXPECT_EQ(token->clientId, "edited");
-    // The request that inherits it sees the same token.
+    // The request that inherits it uses the stored settings until the dialog is applied: the
+    // token (fetched with the edited client ID) does not match them yet.
+    QTest::qWait(400);
+    EXPECT_EQ(status(), "No token");
+    dialog.accept();
     EXPECT_TRUE(statusBecomes("Expires in 60 min"));
-    dialog.reject();
 }
 
 TEST_F(OAuth2Ui, QuitDuringLoginStopsListener) {
@@ -636,6 +649,92 @@ TEST_F(OAuth2Ui, QuitDuringLoginStopsListener) {
     options.timeout = std::chrono::milliseconds(300);
     const http::CancelToken never;
     EXPECT_FALSE(http::send(request, options, never).response.has_value());
+}
+
+TEST_F(OAuth2Ui, SettingsChangeHidesMismatchedToken) {
+    open(core::noAuth(), oauth2(clientCredentials()));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    ASSERT_TRUE(statusBecomes("Expires in 60 min"));
+    auto* scope = editor->findChild<QLineEdit*>("oauth2Scope");
+    ASSERT_NE(scope, nullptr);
+    QTest::keyClicks(scope, "x");
+    EXPECT_TRUE(statusBecomes("No token")); // Send would not use a token for another scope
+    QTest::keyClick(scope, Qt::Key_Backspace);
+    EXPECT_TRUE(statusBecomes("Expires in 60 min"));
+    // A match field that does not resolve: no token either.
+    auto* clientId = editor->findChild<QLineEdit*>("oauth2ClientId");
+    QTest::keyClicks(clientId, "{{nope}}");
+    EXPECT_TRUE(statusBecomes("No token"));
+}
+
+TEST_F(OAuth2Ui, CancelSlowClientCredentials) {
+    endpoint.delayMs = 3000;
+    open(core::noAuth(), oauth2(clientCredentials()));
+    QPushButton* get = button("oauth2GetToken");
+    QTest::mouseClick(get, Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return endpoint.hits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    EXPECT_EQ(get->text(), "Cancel");
+    QTest::mouseClick(get, Qt::LeftButton);
+    EXPECT_EQ(get->text(), "Get New Access Token");
+    EXPECT_EQ(status(), "No token");
+    QTest::qWait(300);
+    EXPECT_FALSE(session->tokens()->stored(core::ownerKey(requestPath), "").has_value());
+    EXPECT_EQ(status(), "No token");
+}
+
+TEST_F(OAuth2Ui, PortInUseShowsInTokenLine) {
+    FakeBrowser browser;
+    browser.install();
+    core::OAuth2Settings s = authorizationCode();
+    s.callbackUrl = server.url("/callback"); // the test server holds that port
+    open(core::noAuth(), oauth2(s));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    const QString expected = QString("Port %1 is in use; change the Callback URL")
+                                 .arg(QUrl(QString::fromStdString(server.url("/callback"))).port());
+    EXPECT_TRUE(statusBecomes(expected));
+    auto* label = editor->findChild<QLabel*>("oauth2TokenStatus");
+    EXPECT_TRUE(label->styleSheet().contains("color")) << label->styleSheet().toStdString();
+    EXPECT_TRUE(
+        waitFor([] { return loginDialog() == nullptr; }, [] { return QString("dialog open"); }));
+    EXPECT_TRUE(browser.urls().empty()); // the browser opens only once the listener runs
+}
+
+TEST_F(OAuth2Ui, ProviderErrorShowsInTokenLine) {
+    FakeBrowser browser;
+    browser.replyQuery = "error=access_denied&error_description=nope";
+    browser.install();
+    open(core::noAuth(), oauth2(authorizationCode()));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    EXPECT_TRUE(statusBecomes("Login failed: access_denied: nope", 10000));
+    EXPECT_EQ(endpoint.hits.load(), 0);
+    EXPECT_TRUE(
+        waitFor([] { return loginDialog() == nullptr; }, [] { return QString("dialog open"); }));
+}
+
+TEST_F(OAuth2Ui, KindChangeCancelsLogin) {
+    FakeBrowser browser;
+    browser.reply = false;
+    browser.install();
+    open(core::noAuth(), oauth2(authorizationCode()));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return browser.urls().size() == 1; },
+                        [] { return QString("browser not opened"); }));
+    const QString redirect =
+        QUrlQuery(browser.urls()[0]).queryItemValue("redirect_uri", QUrl::FullyDecoded);
+    auto* kind = editor->findChild<QComboBox*>("authKind");
+    kind->setCurrentIndex(kind->findText("No auth"));
+    EXPECT_TRUE(
+        waitFor([] { return loginDialog() == nullptr; }, [] { return QString("dialog open"); }));
+    const auto refused = [&redirect] {
+        core::Request request;
+        request.url = redirect.toStdString();
+        http::SendOptions options;
+        options.timeout = std::chrono::milliseconds(300);
+        const http::CancelToken never;
+        return !http::send(request, options, never).response.has_value();
+    };
+    EXPECT_TRUE(waitFor(refused, [] { return QString("port still answers"); }, 1000));
 }
 
 TEST(OAuth2UiStatus, Texts) {

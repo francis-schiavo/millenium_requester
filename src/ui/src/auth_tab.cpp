@@ -36,6 +36,9 @@ QLineEdit* makeField(const QString& objectName, bool secret) {
 /// How often the token line is recomputed while shown.
 constexpr int kTokenRefreshMs = 30 * 1000;
 
+/// How long after an edit the token line is recomputed.
+constexpr int kTokenEditDelayMs = 300;
+
 constexpr const char* kGetTokenText = "Get New Access Token";
 
 } // namespace
@@ -93,7 +96,8 @@ AuthEditor::AuthEditor(bool allowInherit, QWidget* parent)
       oauth2ShowSecret_(new QCheckBox("Show")), oauth2Scope_(makeField("oauth2Scope", false)),
       oauth2CallbackUrl_(makeField("oauth2CallbackUrl", false)), oauth2ClientAuth_(new QComboBox),
       tokenRow_(new QWidget), tokenStatus_(new QLabel), getToken_(new QPushButton(kGetTokenText)),
-      clearToken_(new QPushButton("Clear Token")), tokenTimer_(new QTimer(this)) {
+      clearToken_(new QPushButton("Clear Token")), tokenTimer_(new QTimer(this)),
+      tokenEditTimer_(new QTimer(this)) {
     kind_->setObjectName("authKind");
     for (const core::AuthKind kind : kKinds) {
         if (kind != core::AuthKind::Inherit || allowInherit) {
@@ -155,6 +159,7 @@ AuthEditor::AuthEditor(bool allowInherit, QWidget* parent)
     layout->addStretch(1);
 
     connect(kind_, &QComboBox::currentIndexChanged, this, [this] {
+        cancelLogin(); // what it was started for is not what is edited any more
         showKind();
         emit changed();
     });
@@ -177,16 +182,22 @@ AuthEditor::AuthEditor(bool allowInherit, QWidget* parent)
         connect(edit, &QLineEdit::textEdited, this, &AuthEditor::changed);
     }
     connect(oauth2Grant_, &QComboBox::currentIndexChanged, this, [this] {
+        cancelLogin();
         showKind();
         emit changed();
     });
     connect(oauth2ClientAuth_, &QComboBox::currentIndexChanged, this, &AuthEditor::changed);
-    // Any edit by the user is the next action: an old error of the token line goes.
+    // Any edit by the user is the next action: an old error of the token line goes, and the
+    // line is recomputed (debounced) since the stored token may no longer match the settings.
+    tokenEditTimer_->setSingleShot(true);
+    tokenEditTimer_->setInterval(kTokenEditDelayMs);
+    connect(tokenEditTimer_, &QTimer::timeout, this, &AuthEditor::updateTokenLine);
     connect(this, &AuthEditor::changed, this, [this] {
         if (!tokenError_.isEmpty()) {
             tokenError_.clear();
             updateTokenLine();
         }
+        tokenEditTimer_->start();
     });
     connect(getToken_, &QPushButton::clicked, this, &AuthEditor::onGetToken);
     connect(clearToken_, &QPushButton::clicked, this, &AuthEditor::onClearToken);
@@ -357,8 +368,20 @@ void AuthEditor::updateTokenLine() {
     }
     tokenStatus_->setStyleSheet(QString());
     const std::string environment = support_.environment ? support_.environment() : std::string();
-    tokenStatus_->setText(tokenStatusText(support_.broker->stored(target.owner, environment),
-                                          target.settings.grant, std::chrono::system_clock::now()));
+    std::optional<core::OAuth2Token> token = support_.broker->stored(target.owner, environment);
+    if (token) {
+        // What Send does: a token fetched with other settings (or settings that do not resolve
+        // now) is not used, so it counts as none. The client secret does not matter here.
+        const core::VariableScopes scopes =
+            support_.scopes ? support_.scopes() : core::VariableScopes{};
+        const detail::ResolvedOAuth2 resolved =
+            detail::resolveOAuth2(target.settings, scopes, {}, false);
+        if (!resolved.refusal.isEmpty() || !core::tokenMatches(*token, resolved.settings)) {
+            token.reset();
+        }
+    }
+    tokenStatus_->setText(
+        tokenStatusText(token, target.settings.grant, std::chrono::system_clock::now()));
 }
 
 void AuthEditor::onGetToken() {
@@ -407,6 +430,12 @@ void AuthEditor::onGetToken() {
     });
     updateTokenLine();
     login->start();
+}
+
+void AuthEditor::cancelLogin() {
+    if (login_ != nullptr) {
+        login_->cancel();
+    }
 }
 
 void AuthEditor::onClearToken() {

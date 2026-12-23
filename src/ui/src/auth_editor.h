@@ -59,8 +59,11 @@ struct TokenSupport {
 /// With token support (`setTokenSupport`), an OAuth 2.0 auth, its own or inherited, shows the
 /// token line: the state of the owner's token in the active environment (`tokenStatusText`,
 /// never the token), Get New Access Token (Cancel while it runs) and Clear Token. It updates when
-/// the tokens change, in `refreshVariables` (the environment may have changed) and every 30 s
-/// while shown; an error shows there in red until the next press or edit.
+/// the tokens change, in `refreshVariables` (the environment may have changed), 300 ms after an
+/// edit and every 30 s while shown; a stored token that Send would not use (fetched with other
+/// settings, or settings that do not resolve) shows as `No token`. An error shows there in red
+/// until the next press or edit. Changing the kind or the grant cancels a Get New Access Token in
+/// progress.
 class AuthEditor : public QWidget {
     Q_OBJECT
   public:
@@ -120,6 +123,8 @@ class AuthEditor : public QWidget {
     void updateTokenLine();
     void onGetToken();
     void onClearToken();
+    /// Stops a Get New Access Token in progress (no error is shown).
+    void cancelLogin();
 
     QFormLayout* form_;
     QComboBox* kind_;
@@ -148,6 +153,8 @@ class AuthEditor : public QWidget {
     QPushButton* getToken_;
     QPushButton* clearToken_;
     QTimer* tokenTimer_;
+    /// Recomputes the token line shortly after the last edit.
+    QTimer* tokenEditTimer_;
     /// The last error of the token line, shown until the next press or edit.
     QString tokenError_;
     TokenSupport support_;

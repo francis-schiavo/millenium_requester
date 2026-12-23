@@ -412,7 +412,8 @@ void CollectionWiring::openRequest(CollectionSession* session, const core::ItemP
         emit statusMessage("That request no longer exists");
         return;
     }
-    refreshInherited(session, tabs_->openItem(keyOf(session), path, *item));
+    tabs_->openItem(keyOf(session), path,
+                    *item); // a new tab is told what it inherits (editorAdded)
     emit locationsChanged();
 }
 

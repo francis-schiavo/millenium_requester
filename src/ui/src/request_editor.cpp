@@ -292,13 +292,9 @@ void RequestEditor::updateTokenSupport() {
     support.scopes = [this] { return core::toScopes(currentSendContext().scopeValues); };
     support.secretNames = [this] { return currentSendContext().secretNames; };
     support.options = [this] {
-        // The request's effective options, with their variables resolved and paths made
-        // absolute, as Send gives them to the token request.
         const SendContext context = currentSendContext();
-        const detail::PreparedRequest prepared =
-            detail::prepareRequest(core::Request{}, core::toScopes(context.scopeValues),
-                                   core::noAuth(), context.options, context.collectionDir);
-        return detail::toSendOptions(prepared.options);
+        return detail::tokenRequestOptions(context.options, core::toScopes(context.scopeValues),
+                                           context.collectionDir);
     };
     authEditor_->setTokenSupport(std::move(support));
 }

@@ -14,9 +14,7 @@
 #include <QString>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 
 class QLabel;
 class QLineEdit;
@@ -99,8 +97,10 @@ struct LoginRequest {
 /// worker thread. The token is kept with `TokenBroker::put` on the UI thread.
 ///
 /// `cancel`, closing the dialog and destroying this object stop the listener and the token
-/// request; the destructor waits for the worker threads (each stops within about 100 ms of a
-/// cancel), so quitting never leaves a thread behind. Nothing here logs or shows the token, the
+/// request. The worker threads share nothing with this object but a `Workers` state they co-own;
+/// the destructor waits at most `kWorkerWaitMs` for them (each normally stops within about
+/// 100 ms of a cancel) and otherwise leaves them to end on their own (a DNS lookup that hangs),
+/// so closing a tab or quitting never hangs. Nothing here logs or shows the token, the
 /// client secret, the code or the verifier.
 class OAuth2Login : public QObject {
     Q_OBJECT
@@ -128,6 +128,13 @@ class OAuth2Login : public QObject {
     /// The waiting dialog while it is open, else nullptr.
     [[nodiscard]] LoginDialog* dialog() const;
 
+    /// True once the callback listener was started for this login (never for a non-local
+    /// callback URL or Client Credentials).
+    [[nodiscard]] bool listenerStarted() const;
+
+    /// How long the destructor waits for the worker threads before leaving them behind.
+    static constexpr int kWorkerWaitMs = 1000;
+
   signals:
     /// Emitted once: with an empty `error` when the token was kept or the login was cancelled,
     /// else with the message (`Token request failed: ...`, `Login failed: ...`, `Port <port> is in
@@ -146,9 +153,12 @@ class OAuth2Login : public QObject {
     void onCallback(const http::CallbackResult& result);
     void onPasted(const QString& url);
     void exchange(http::TokenRequest tokenRequest);
+    void exchangeCode(const std::string& code);
     void onToken(const http::TokenResult& result);
     void finish(const QString& error);
-    void stopThreads();
+
+    /// The state the worker threads co-own (cancel tokens, results, the owner to notify).
+    struct Workers;
 
     LoginRequest request_;
     std::shared_ptr<TokenBroker> broker_;
@@ -161,14 +171,8 @@ class OAuth2Login : public QObject {
     /// True once a code is being exchanged (a late listener result is then ignored).
     bool exchanging_ = false;
     bool done_ = false;
-    std::shared_ptr<http::CancelToken> listenCancel_;
-    std::shared_ptr<http::CancelToken> tokenCancel_;
-    /// Guards the results the worker threads hand over.
-    std::mutex resultsMutex_;
-    http::CallbackResult callbackResult_;
-    http::TokenResult tokenResult_;
-    std::thread listenThread_;
-    std::thread tokenThread_;
+    bool listenerStarted_ = false;
+    std::shared_ptr<Workers> workers_;
 };
 
 } // namespace detail
