@@ -48,6 +48,25 @@ bool sensitiveName(const std::string& name) {
                                [&](const char* part) { return contains(n, part); });
 }
 
+/// Replaces with `""` every non-empty scalar below an object member whose name is sensitive
+/// (`below` says an enclosing member already was); returns how many values it replaced.
+std::size_t redactCredentials(Json& v, bool below) {
+    std::size_t replaced = 0;
+    if (v.is_object()) {
+        for (auto& [key, value] : v.items()) {
+            replaced += redactCredentials(value, below || sensitiveName(key));
+        }
+    } else if (v.is_array()) {
+        for (Json& element : v) {
+            replaced += redactCredentials(element, below);
+        }
+    } else if (below && !v.is_null() && v != "") {
+        v = "";
+        ++replaced;
+    }
+    return replaced;
+}
+
 /// Longest JSON key in @p v (the loader reads JSON as YAML flow, which refuses keys over 1,024).
 constexpr std::size_t kMaxKeyBytes = 1000;
 bool hasLongKey(const Json& v) {
@@ -443,6 +462,10 @@ Json Exporter::bodyOf(const core::RequestItem& item) {
                                 "\" has a key longer than 1,000 characters; exported as text");
             put(media, "example", b.text);
         } else if (ok) {
+            if (redactCredentials(parsed, false) > 0) {
+                warn(item.name, "Body of \"" + item.name +
+                                    "\": values of credential-looking fields were left out");
+            }
             put(media, "example", std::move(parsed));
         } else if (b.text.find_first_not_of(" \t\r\n") != std::string::npos) {
             warn(item.name, "Body of \"" + item.name + "\" is not valid JSON; exported as text");

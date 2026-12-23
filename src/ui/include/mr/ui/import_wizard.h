@@ -36,10 +36,16 @@ class CollectionSession;
 ///    meanwhile) and emits `collectionWritten`; or imports a folder named after the title through
 ///    `CollectionSession::importFolder` on the UI thread (the spec's collection auth becomes the
 ///    folder's, so requests that inherit get it; environments are not imported) and emits
-///    `folderImported`. While `importIntoOpen` is chosen, `importIntoOpenNote` lists what that
-///    leaves out: `Kept the collection's value for: <names>.` (variables the collection already
-///    declares win over the spec's) and, when the spec has servers, `The spec's servers are not
-///    added as environments; use Import as a new collection to get them.`. A failure is shown in a
+///    `folderImported`. A credential (secret) variable of the spec whose name the collection
+///    already declares anywhere (its variables, an environment, a local-only current value) is
+///    renamed with a numeric suffix (`bearerToken2`), and the imported auth follows, so the
+///    collection's credentials are never sent to the spec's server. While `importIntoOpen` is
+///    chosen, `importIntoOpenNote` lists what that leaves out: `Kept the collection's value for:
+///    <names>.` (variables the collection already declares win over the spec's), `The
+///    environment's value is used for: <names>.` (names an environment declares), `Renamed
+///    credential variables the collection already uses: <old> to <new>.` and, when the spec has
+///    servers, `The spec's servers are not added as environments; use Import as a new collection
+///    to get them.`. A failure is shown in a
 ///    message box (`importErrorBox`) and the wizard stays open; nothing written is ever deleted.
 ///
 /// No script is created or run.

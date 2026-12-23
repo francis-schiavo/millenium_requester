@@ -255,11 +255,16 @@ TEST(Export, ExportNeverWritesCredentials) {
     r2.auth.keyName = "X-Api-Key";
     r2.auth.keyValue = "KEYSECRET";
     mr::core::addRequest(c, {}, "k", r2);
+    auto login = req("POST", "{{baseUrl}}/login");
+    login.body.kind = mr::core::BodyKind::Json;
+    login.body.text = R"({"user":"carol","password":"BODYSECRET",)"
+                      R"("credentials":{"pin":"NESTEDSECRET"},"items":[{"token":"ARRAYSECRET"}]})";
+    mr::core::addRequest(c, {}, "login", login);
     for (const auto format : {Format::Yaml, Format::Json}) {
         const auto out = mr::openapi::exportSpec(c, {}, format);
-        for (const char* secret :
-             {"alice", "s3cret", "literal-token-123", "hunter2", "bob:", "QUERYSECRET",
-              "HEADERSECRET", "COOKIESECRET", "XTOKENSECRET", "KEYSECRET"}) {
+        for (const char* secret : {"alice", "s3cret", "literal-token-123", "hunter2", "bob:",
+                                   "QUERYSECRET", "HEADERSECRET", "COOKIESECRET", "XTOKENSECRET",
+                                   "KEYSECRET", "BODYSECRET", "NESTEDSECRET", "ARRAYSECRET"}) {
             EXPECT_EQ(out.text.find(secret), std::string::npos) << secret << "\n" << out.text;
         }
         EXPECT_NE(out.text.find("basicAuth"), std::string::npos);
@@ -267,6 +272,14 @@ TEST(Export, ExportNeverWritesCredentials) {
         EXPECT_NE(out.text.find("apiKeyAuth"), std::string::npos);
         EXPECT_NE(out.text.find("X-Api-Key"), std::string::npos);
         EXPECT_NE(out.text.find("https://api.example.com"), std::string::npos);
+        EXPECT_NE(out.text.find("carol"), std::string::npos); // other values stay
+        EXPECT_EQ(std::ranges::count_if(out.warnings,
+                                        [](const mr::openapi::Problem& p) {
+                                            return p.message ==
+                                                   "Body of \"login\": values of "
+                                                   "credential-looking fields were left out";
+                                        }),
+                  1);
     }
 }
 

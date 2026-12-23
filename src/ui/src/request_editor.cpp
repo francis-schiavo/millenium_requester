@@ -422,7 +422,7 @@ void RequestEditor::copyAsCurl() {
         message += " (unresolved: " + names.join(", ") + ")";
     }
     if (!leftOut.empty()) {
-        message += " — Header \"" + QString::fromStdString(leftOut.front()) +
+        message += " — Header \"" + detail::shownHeaderName(leftOut.front()) +
                    "\" contains a line break; left out";
     }
     emitStatus(message);

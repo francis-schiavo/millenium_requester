@@ -46,8 +46,10 @@ be tested alone and reused (for example by a future CLI runner).
    kind and the proxy URL in Manual mode. A scratch tab (no collection) sends with its own auth and
    options.
    A header whose name or value has a line break is refused on Send (`Header "<name>" contains a
-   line break; not sent`) and left out of Copy as curl (the status line says so), since it would
-   add another header.
+   line break; not sent`, followed by ` (check the variables it uses)` when the typed header, or
+   the auth that makes it, uses a variable: a value that ends in a newline, for example) and left
+   out of Copy as curl (the status line says so), since it would add another header. A line break
+   in the name is shown as `⏎`.
 4. It emits `started()` and runs the send pipeline (`detail::runPipeline`, `send_pipeline.h`) on a
    worker thread of its own pool (8 MiB stacks, at most `QThread::idealThreadCount()` threads),
    passing a shared `http::CancelToken`: the pre-request scripts (collection, folders outermost
@@ -189,7 +191,9 @@ call) and cancellation is cooperative through `CancelToken`.
 `mr_openapi` is Qt-free. `loadSpec` parses a file (YAML or JSON) through yaml-cpp's event API into
 an order-preserving JSON tree under the size limits, and loads relative `$ref` files inside the
 spec's folder. `importSpec` maps it to a `core::Collection`; `exportSpec` maps a collection or
-folder to a document. In `mr_ui`, `ImportWizard` and `ExportDialog` run both off the UI thread
-(`QtConcurrent`). Import into an open collection goes through `CollectionSession::importFolder`: one
-sync and one save. A new collection is written by `mr_storage` into a missing or empty folder. See
+folder to a document. In `mr_ui`, `ImportWizard` reads and maps the spec off the UI thread
+(`QtConcurrent`) and writes a new collection off it too; an import into an open collection saves on
+the UI thread like any collection save (`CollectionSession::importFolder`: one sync and one save,
+with the spec's credential variables renamed when the collection already uses their names).
+`ExportDialog` maps and writes off the UI thread. A new collection is written by `mr_storage` into a missing or empty folder. See
 [openapi.md](openapi.md).

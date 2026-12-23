@@ -53,7 +53,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   modules or timers (`docs/scripting-api.md`, `SandboxHasNoHostAccess`). Do not add a host function
   that reaches outside the script's own data.
 - OpenAPI import never reads outside the spec's folder, never fetches a URL, never runs scripts and
-  never stores a credential value; export never writes secret or typed credential values
+  never stores a credential value for auth; export never writes secrets, auth values, URL userinfo
+  or values of credential-looking names (including JSON body members; raw bodies go as typed)
   (`docs/openapi.md`).
 - Variable precedence is script-local, environment, collection, global; a current value (even `""`)
   beats the stored one. Current values of names no scope declares (local-only values, e.g. set by

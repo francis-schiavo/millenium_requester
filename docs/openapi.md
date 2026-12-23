@@ -14,8 +14,19 @@ version and counts of requests and folders, and the warnings), **Destination**:
 - **New collection in:** a folder that does not exist or is empty. The app never writes into a
   folder that has other content.
 - **Into the open collection:** adds the spec's folders and requests in one save. A variable that
-  the collection already has keeps its value (the wizard lists their names); the spec's servers are
-  not added as environments (use a new collection to get them).
+  the collection already has keeps its value, and a name an environment declares takes the
+  environment's value (the wizard lists both: `Kept the collection's value for: <names>.` and
+  `The environment's value is used for: <names>.`). A credential variable of the spec
+  (`bearerToken`, `password`, `apiKey…`) whose name the collection already uses anywhere (its
+  variables, an environment, a current value) is renamed with a numeric suffix (`bearerToken2`)
+  and the imported auth uses the new name, so the collection's own credentials are never sent to
+  the spec's server (`Renamed credential variables the collection already uses: bearerToken to
+  bearerToken2.`). The spec's servers are not added as environments (use a new collection to get
+  them).
+
+If writing a new collection fails part way, the files already written stay ("they were not
+deleted") and the folder is no longer empty: choose another folder, or empty this one, to try
+again.
 
 ## What is imported
 
@@ -26,16 +37,21 @@ version and counts of requests and folders, and the warnings), **Destination**:
 | operation | a request named from `summary`, else `operationId`, else `METHOD /path` |
 | `servers` | one environment per server (named from `description`, else the URL), each with `baseUrl`; the first is the collection variable `baseUrl` |
 | path parameter | `{{name}}` in the URL |
-| query parameter | `name={{name}}` in the URL query |
-| header parameter | a header with value `{{name}}` |
+| required query parameter | `name={{name}}` in the URL query |
+| optional query parameter | `name=<example>` in the URL query when it has an example; else left out |
+| required header parameter | a header with value `{{name}}` |
+| optional header parameter | a disabled header with the example (or empty) as its value |
 | request body | example body (JSON, form, multipart or raw by media type) |
 | `security` | auth, see below |
 
-Parameter values come from `example`, `examples`, `default`, `enum` or the schema's type; a
-required parameter always gets a value. Required parameters (and every path parameter) become
-collection variables (not secret), so every placeholder of an imported request resolves and Send
-works at once. An optional query parameter is written literally when the spec gives it an example,
-and left out otherwise, so no placeholder stays unresolved. If a parameter name clashes with a name the importer uses (`baseUrl`,
+Parameter values come from the parameter's `example`, else its first `examples` entry, else the
+schema's `example` or `default`. Only a required parameter (every path parameter is required) with
+none of these gets a value generated from its schema (first `enum` value, or one made from the
+type); without a `schema` it stays empty. Required parameters become collection variables (not
+secret), so every placeholder of an imported request resolves. An optional query parameter is
+written literally when the spec gives it an example, and left out otherwise, so no placeholder
+stays unresolved. `Accept`, `Content-Type` and `Authorization` header parameters are skipped (the
+body and the auth set those). If a parameter name clashes with a name the importer uses (`baseUrl`,
 `bearerToken`, `username`, `password`, `apiKey…`) or with another parameter's variable, the
 variable is `param_<name>` or gets a numeric suffix. Names are slugged to file-safe, unique names
 (a tag called `environments`, `../x`, duplicates, non-ASCII, empty names); the display name is kept.
@@ -45,7 +61,8 @@ Body examples come from `example`, then `examples`, then the schema: `default`, 
 
 **Auth:** `http` bearer → Bearer with `{{bearerToken}}`; `http` basic → Basic with `{{username}}`
 and `{{password}}`; `apiKey` in header or query → API key with `{{apiKey}}` (`{{apiKey2}}` …).
-Credential variables are **secret** variables with no stored value; set the value after import.
+`bearerToken`, `password` and `apiKey…` are **secret** variables with no stored value;
+`username` is a plain variable with an empty value. Set the values after import.
 The first scheme of the first `security` requirement is used. OAuth2, OpenID Connect and cookie
 API keys are not mapped.
 
@@ -97,24 +114,33 @@ limit.
 
 ## Credentials
 
-Import stores no credential value: credentials are placeholders backed by secret variables with no
-value. Export never writes secret values, typed credentials or current values.
+Import stores no credential value for auth: the auth fields are placeholders backed by secret
+variables with no value (`username` is plain and empty). A spec's own example for a parameter such
+as `X-Api-Key` is stored as given in a plain variable. Export never writes secret values, auth
+values, current values, URL user info, or values of credential-looking names (parameters, form
+fields and JSON body members, `Body of "<name>": values of credential-looking fields were left
+out`). Raw bodies, and JSON bodies that do not parse, are exported as typed: export cannot tell
+what in them is a credential.
 
 ## Export
 
 OpenAPI 3.1.0, YAML (block style) or JSON (2-space indent). Folders become tags (nested folders
 flatten into their top-level folder; a warning says so). Each request becomes an operation:
 
-- **Servers:** from `{{baseUrl}}`-style prefixes (the variable's stored value, or each
-  environment's value) and from literal URLs. User info in a URL (`user:pass@`) is stripped, with a
-  warning. A variable with no stored value adds no server.
+- **Servers:** from `{{baseUrl}}`-style prefixes and from literal URLs. For a prefix, each
+  environment's stored (non-secret) value adds a server named after the environment; only when no
+  environment has one is the collection variable's stored value used. When neither has a value
+  there is no server: `Variable "<name>" has no stored value; no server added for it`. User info in
+  a URL (`user:pass@`) is stripped, with a warning.
 - **Paths:** `{{id}}` in a path becomes `{id}` with a path parameter. Paths that differ only in
   parameter names merge; the first spelling wins.
 - **Parameters:** enabled query and header values become examples. A `{{x}}` value, a secret, a
   line break, or a value of a credential-looking name (`auth`, `token`, `secret`, `passw`, `key`,
   …) is exported without an example.
-- **Bodies:** `requestBody` with an example. JSON that is not valid is exported as text with a
-  warning. Form and multipart bodies list their fields; file parts are binary.
+- **Bodies:** `requestBody` with an example. In a JSON body the values of credential-looking
+  members (and everything below them) become `""`, with a warning. JSON that is not valid is
+  exported as text with a warning, and a raw body as typed: neither is redacted. Form and multipart
+  bodies list their fields (a credential-looking field has no example); file parts are binary.
 - **Auth:** the effective auth (the request's, else its folders', else the collection's; for a
   folder export the folder's) becomes `securitySchemes` and `security`, never a value.
 - Names and keys longer than 1,000 characters are left out or the request is skipped with a

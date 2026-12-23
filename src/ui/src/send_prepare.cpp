@@ -102,10 +102,20 @@ QString refusalMessage(const PreparedRequest& prepared) {
         return "Unresolved variable: " + names.join(", ");
     }
     if (!prepared.badHeader.empty()) {
-        return "Header \"" + QString::fromStdString(prepared.badHeader) +
-               "\" contains a line break; not sent";
+        return "Header \"" + shownHeaderName(prepared.badHeader) +
+               "\" contains a line break; not sent" +
+               (prepared.badHeaderUsesVariables ? " (check the variables it uses)" : "");
     }
     return {};
+}
+
+QString shownHeaderName(const std::string& name) {
+    QString shown = QString::fromStdString(name);
+    shown.replace(QStringLiteral("\r\n"), QStringLiteral("\u23CE"));
+    for (const QChar ch : {QChar('\r'), QChar('\n'), QChar('\0')}) {
+        shown.replace(ch, QStringLiteral("\u23CE"));
+    }
+    return shown;
 }
 
 PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
@@ -141,9 +151,23 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
         return std::ranges::any_of(text,
                                    [](char ch) { return ch == '\r' || ch == '\n' || ch == '\0'; });
     };
-    for (const core::Header& header : out.request.headers) {
+    const auto usesVariable = [](const std::string& text) {
+        return text.find("{{") != std::string::npos;
+    };
+    for (std::size_t i = 0; i < out.request.headers.size(); ++i) {
+        const core::Header& header = out.request.headers[i];
         if (header.enabled && (hasControl(header.name) || hasControl(header.value))) {
             out.badHeader = header.name;
+            // Resolving keeps the typed headers in place; the auth's come after them.
+            if (i < request.headers.size()) {
+                out.badHeaderUsesVariables =
+                    usesVariable(request.headers[i].name) || usesVariable(request.headers[i].value);
+            } else {
+                out.badHeaderUsesVariables =
+                    usesVariable(effectiveAuth.username) || usesVariable(effectiveAuth.password) ||
+                    usesVariable(effectiveAuth.token) || usesVariable(effectiveAuth.keyName) ||
+                    usesVariable(effectiveAuth.keyValue);
+            }
             break;
         }
     }

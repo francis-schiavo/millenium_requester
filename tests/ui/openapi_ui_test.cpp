@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <qt_wait.h>
 #include <string>
 
@@ -265,6 +266,57 @@ TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
     const auto base = std::ranges::find(vars, std::string("baseUrl"), &core::Variable::name);
     ASSERT_NE(base, vars.end());
     EXPECT_EQ(base->value, "https://mine.example.com");
+}
+
+TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
+    const QString dir = tmp.path() + "/mine";
+    core::Collection mine;
+    mine.name = "Mine";
+    mine.environments.push_back(
+        {.slug = "prod",
+         .name = "Prod",
+         .variables = {{.name = "bearerToken", .value = "", .secret = true},
+                       {.name = "baseUrl", .value = "https://mine.example.com", .secret = false}}});
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "bearerToken", "A-SECRET"));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "bearerToken2", "local-only"));
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/secure.yaml";
+    writeText(spec, kSecureSpec);
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(note, QLabel, *wizard, "importIntoOpenNote");
+    intoRadio->setChecked(true);
+    const QString env = "The environment's value is used for: baseUrl.";
+    const QString renamed = "Renamed credential variables the collection already uses: "
+                            "bearerToken to bearerToken3.";
+    const QString servers = "The spec's servers are not added as environments; use Import as a "
+                            "new collection to get them.";
+    EXPECT_EQ(note->text(), env + "\n" + renamed + "\n" + servers);
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+
+    const core::Folder* folder = core::findFolder(session->collection(), {"secure-api"});
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->auth.kind, core::AuthKind::Bearer);
+    EXPECT_EQ(folder->auth.token, "{{bearerToken3}}");
+    const auto& vars = session->collection().variables;
+    const auto token = std::ranges::find(vars, std::string("bearerToken3"), &core::Variable::name);
+    ASSERT_NE(token, vars.end());
+    EXPECT_TRUE(token->secret);
+    EXPECT_TRUE(token->value.empty());
+    EXPECT_EQ(std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name),
+              vars.end());
+    FIND(status, QLabel, *window, "statusMessage");
+    EXPECT_EQ(status->text(),
+              "Imported \"Secure API\" into \"Mine\". " + env + " " + renamed + " " + servers);
 }
 
 TEST_F(OpenApiUi, ImportIntoOpenWithoutClashesHasNoNote) {
