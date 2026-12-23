@@ -466,6 +466,47 @@ TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
     EXPECT_EQ(tree->topLevelItemCount(), 0);
 }
 
+TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
+    const QByteArray oldHome = qgetenv("HOME");
+    const QString home = tmp.path() + "/home";
+    ASSERT_TRUE(QDir().mkpath(home));
+    qputenv("HOME", home.toUtf8());
+    ASSERT_EQ(QDir::homePath(), home);
+    ASSERT_TRUE(QFile::copy(fixture("petstore-30.yaml"), home + "/spec.yaml"));
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, "spec.yaml"));
+    wizard->next();
+    ASSERT_EQ(wizard->currentId(), ImportWizard::DestinationPage);
+    FIND(folder, QLineEdit, *wizard, "importDestination");
+    folder->setText("relative-coll");
+    wizard->accept();
+    const bool imported = waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                                  [] { return QString("wizard still open"); }, 15000);
+    EXPECT_TRUE(imported);
+    EXPECT_TRUE(QFile::exists(home + "/relative-coll/collection.yaml"));
+
+    CollectionSession* session = tree->currentSession();
+    ASSERT_NE(session, nullptr);
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    auto* action = window->findChild<QAction*>("exportAction");
+    ASSERT_NE(action, nullptr);
+    action->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    dialog->exportTo("out.yaml");
+    EXPECT_TRUE(waitFor([&] { return QFile::exists(home + "/out.yaml"); },
+                        [] { return QString("export file missing"); }));
+    EXPECT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                        [] { return QString("dialog still open"); }));
+    if (oldHome.isNull()) {
+        qunsetenv("HOME");
+    } else {
+        qputenv("HOME", oldHome);
+    }
+}
+
 TEST_F(OpenApiUi, ExportWritesFile) {
     const QString dir = tmp.path() + "/pets";
     core::Collection c;

@@ -182,7 +182,13 @@ QString counted(std::size_t n, const char* singular, const char* plural) {
     return QString("%1 %2").arg(n).arg(n == 1 ? singular : plural);
 }
 
-std::filesystem::path pathOf(const QString& text) { return {text.toStdU16String()}; }
+/// @p text as an absolute path: a relative one resolves against the home folder, not against
+/// whatever the working directory happens to be.
+QString absolutePath(const QString& text) {
+    return QDir::isRelativePath(text) ? QDir::home().filePath(text) : text;
+}
+
+std::filesystem::path pathOf(const QString& text) { return {absolutePath(text).toStdU16String()}; }
 
 } // namespace
 
@@ -439,7 +445,8 @@ void ImportWizard::finishReading() {
     next();
 }
 
-void ImportWizard::startWriting(const QString& dir) {
+void ImportWizard::startWriting(const QString& chosen) {
+    const QString dir = absolutePath(chosen);
     const std::optional<openapi::ImportResult>& result = state_->result;
     if (!result) {
         return;

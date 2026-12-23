@@ -487,6 +487,32 @@ TEST_F(Store, SymlinkedFolderIsIgnored) {
 #endif
 }
 
+TEST_F(Store, SymlinkedScriptFileIsRefused) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    const auto script = dir / "pets" / "create-pet.pre.js";
+    const auto outside = dir / "outside.js";
+    spit(outside, "secret();");
+    fs::remove(script);
+    std::error_code ec;
+    fs::create_symlink(outside, script, ec);
+    ASSERT_FALSE(ec);
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    EXPECT_EQ(loaded.unreadable.size(), 1u);
+    ASSERT_FALSE(loaded.warnings.empty());
+    EXPECT_NE(loaded.warnings[0].find("symbolic link"), std::string::npos) << loaded.warnings[0];
+    // The link and its target are never written through.
+    auto model = sampleCollection();
+    model.root.folders[0].requests[0].preRequestScript = "changed();";
+    (void)save(model);
+    EXPECT_EQ(slurp(outside), "secret();");
+    EXPECT_TRUE(fs::is_symlink(script));
+#endif
+}
+
 TEST_F(Store, AtomicWriteKeepsPermissions) {
 #ifdef _WIN32
     GTEST_SKIP() << "POSIX permissions";

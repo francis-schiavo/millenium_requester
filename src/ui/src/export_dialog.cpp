@@ -120,7 +120,9 @@ void ExportDialog::reject() {
     QDialog::reject();
 }
 
-void ExportDialog::exportTo(const QString& file) {
+void ExportDialog::exportTo(const QString& chosen) {
+    // A relative path resolves against the home folder, not the working directory.
+    const QString file = QDir::isRelativePath(chosen) ? QDir::home().filePath(chosen) : chosen;
     if (state_->running) {
         return;
     }

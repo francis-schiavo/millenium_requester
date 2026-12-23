@@ -12,9 +12,11 @@
 #include "mr/ui/history_store.h"
 #include "mr/ui/import_wizard.h"
 #include "mr/ui/preferences_dialog.h"
+#include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/response_view.h"
+#include "send_pipeline.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -38,6 +40,7 @@
 #include <QShowEvent>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QThreadPool>
 #include <QToolBar>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -217,6 +220,13 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // No script or request may still run when the window is gone, let alone after the
+    // application object: cancel every send, then drain the pipeline pool (which also ends its
+    // idle threads).
+    for (RequestController* controller : findChildren<RequestController*>()) {
+        controller->cancel();
+    }
+    detail::pipelinePool().waitForDone();
     // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
     // of this window: those handlers use the wiring.
     tree_->disconnect(this);

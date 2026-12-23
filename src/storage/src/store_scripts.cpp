@@ -18,7 +18,8 @@ bool readScript(const fs::path& file, std::string& out) {
     if (!pathExists(file)) {
         return true;
     }
-    return isRegularFile(file) && readFile(file, out);
+    // Like request YAML, a script is read only when it is a plain file, never through a link.
+    return !isSymlink(file) && isRegularFile(file) && readFile(file, out);
 }
 
 void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, bool ownerExisted) {
@@ -79,7 +80,10 @@ void loadFolderScripts(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) 
         const auto file = withSuffix(dir, stem, suffix);
         if (!readScript(file, *target)) {
             target->clear();
-            skip(ctx, file, "could not read it; the folder loads without it and the file is kept");
+            skip(ctx, file,
+                 isSymlink(file)
+                     ? "it is a symbolic link; the folder loads without it and the link is kept"
+                     : "could not read it; the folder loads without it and the file is kept");
         }
     }
 }

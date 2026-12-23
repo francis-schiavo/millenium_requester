@@ -64,6 +64,13 @@ class EnvironmentEditor : public QDialog {
 
     void onSessionChanged();
     void onSelectionChanged();
+    /// Merges the unsaved edits of `old` into `fresh`, a draft just read from the session whose\n
+    /// /// base differs from `old`'s. Declared variables edited on both sides cannot merge:
+    /// returns\n    /// false and `fresh` is left as the disk has it.\n    static bool
+    /// mergeInto(Draft& fresh, const Draft& old); Merges the unsaved edits of `old` into `fresh`, a
+    /// draft just read from the session whose base differs from `old`'s. Declared variables edited
+    /// on both sides cannot merge: returns false and `fresh` is left as the disk has it.
+    static bool mergeInto(Draft& fresh, const Draft& old);
     void refresh();
     void commitShown();
     void showDraft();

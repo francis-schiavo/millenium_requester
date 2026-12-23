@@ -6,12 +6,15 @@
 #include <QDir>
 #include <QTemporaryDir>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <mutex>
+#include <optional>
 #include <qt_wait.h>
 #include <test_server.h>
+#include <thread>
 
 namespace {
 
@@ -284,4 +287,35 @@ TEST(SendPrepare, BadAuthHeaderFromVariableSaysToCheckTheVariables) {
     EXPECT_EQ(prepared.badHeader, "Authorization");
     EXPECT_EQ(detail::refusalMessage(prepared), "Header \"Authorization\" contains a line break; "
                                                 "not sent (check the variables it uses)");
+}
+
+TEST(RequestController, DestroyedMidSendStillAppliesTheEditsOfItsScripts) {
+    TestServer server;
+    std::atomic<int> hits{0};
+    server.server().Get("/slow", [&hits](const httplib::Request&, httplib::Response& res) {
+        ++hits;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        res.set_content("ok", "text/plain");
+    });
+    std::vector<core::VariableEdit> applied;
+    int calls = 0;
+    {
+        RequestController controller;
+        mr::ui::SendContext context;
+        context.hasEnvironment = true;
+        context.preScripts = {{"Request pre-request", "one.pre.js", "env.set('v', '1');"}};
+        context.applyEdits = [&](std::vector<core::VariableEdit> edits) -> std::string {
+            applied = std::move(edits);
+            ++calls;
+            return {};
+        };
+        core::Request request;
+        request.url = server.url("/slow");
+        controller.send(request, context);
+        ASSERT_TRUE(waitFor([&] { return hits.load() == 1; }, [] { return QString("no hit"); }));
+    } // destroyed with the request in flight: cancelled, and the edits still go out
+    EXPECT_EQ(calls, 1);
+    ASSERT_EQ(applied.size(), 1U);
+    EXPECT_EQ(applied[0].name, "v");
+    EXPECT_EQ(applied[0].value, std::optional<std::string>("1"));
 }

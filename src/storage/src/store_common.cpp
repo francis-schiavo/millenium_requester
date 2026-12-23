@@ -124,7 +124,7 @@ bool existsButUnreadable(const fs::path& file) {
         return false;
     }
     std::string ignored;
-    return !isRegularFile(file) || !readFile(file, ignored);
+    return isSymlink(file) || !isRegularFile(file) || !readFile(file, ignored);
 }
 
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the

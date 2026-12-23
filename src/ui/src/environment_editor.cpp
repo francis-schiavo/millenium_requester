@@ -14,6 +14,7 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
 #include <set>
 #include <utility>
 
@@ -149,6 +150,41 @@ void EnvironmentEditor::showDraft() {
     }
 }
 
+bool EnvironmentEditor::mergeInto(Draft& fresh, const Draft& old) {
+    const bool variablesEdited = old.variables != old.baseVariables;
+    if (variablesEdited && old.baseVariables != fresh.baseVariables) {
+        return false; // the declared variables changed on both sides: the disk wins
+    }
+    if (variablesEdited) {
+        fresh.variables = old.variables;
+    }
+    // Current values (a send or run writes them): per name, an edit made here wins, anything
+    // else follows the disk.
+    std::set<std::string, std::less<>> names;
+    for (const core::LocalValues* values :
+         std::array<const core::LocalValues*, 3>{&old.current, &old.baseCurrent, &fresh.current}) {
+        for (const auto& entry : *values) {
+            names.insert(entry.first);
+        }
+    }
+    for (const std::string& name : names) {
+        const auto mine = old.current.find(name);
+        const auto base = old.baseCurrent.find(name);
+        const bool hasMine = mine != old.current.end();
+        const bool hasBase = base != old.baseCurrent.end();
+        const bool edited = hasMine != hasBase || (hasMine && mine->second != base->second);
+        if (!edited) {
+            continue;
+        }
+        if (hasMine) {
+            fresh.current[name] = mine->second;
+        } else {
+            fresh.current.erase(name);
+        }
+    }
+    return true;
+}
+
 void EnvironmentEditor::refresh() {
     if (session_.isNull()) {
         return;
@@ -172,13 +208,12 @@ void EnvironmentEditor::refresh() {
         if (old != drafts_.end() && old->second.baseVariables == fresh.baseVariables &&
             old->second.baseCurrent == fresh.baseCurrent) {
             next[key] = std::move(old->second);
-        } else {
-            if (old != drafts_.end() && (old->second.variables != old->second.baseVariables ||
-                                         old->second.current != old->second.baseCurrent)) {
-                discarded << listName(key);
-            }
-            next[key] = std::move(fresh);
+            continue;
         }
+        if (old != drafts_.end() && !mergeInto(fresh, old->second)) {
+            discarded << listName(key);
+        }
+        next[key] = std::move(fresh);
     }
     drafts_ = std::move(next);
     if (!drafts_.contains(shown_)) {

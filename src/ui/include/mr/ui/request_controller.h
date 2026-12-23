@@ -83,7 +83,8 @@ class RequestController : public QObject {
     /// Creates an idle controller.
     explicit RequestController(QObject* parent = nullptr);
 
-    /// Cancels a request in flight and waits for its worker to finish.
+    /// Cancels a request in flight and waits for its worker to finish; the variable edits its
+    /// scripts made are still applied (`SendContext::applyEdits`), nothing else is delivered.
     ~RequestController() override;
 
     RequestController(const RequestController&) = delete;

@@ -30,6 +30,13 @@ RequestController::~RequestController() {
     // Detach first so no slot runs during destruction, then wait for the worker.
     watcher_->disconnect(this);
     watcher_->waitForFinished();
+    // A send that ends with its tab does not lose what its scripts set: the edits still go to
+    // the collection they were bound to (a closed collection has dropped its own handle).
+    if (busy_) {
+        if (const auto apply = std::exchange(applyEdits_, {}); apply) {
+            apply(watcher_->result().edits);
+        }
+    }
 }
 
 void RequestController::send(const core::Request& request, const SendContext& context) {
