@@ -1,6 +1,10 @@
 #include <algorithm>
+#include <cstddef>
+#include <iterator>
 #include <mr/openapi/examples.h>
+#include <new>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -43,7 +47,7 @@ class Generator {
         if (!countValue(file)) {
             return nullptr;
         }
-        if (depth > limits_.maxDepth || chain > kMaxChain) {
+        if (depth >= limits_.maxDepth || chain > kMaxChain) {
             return nullptr;
         }
         const Resolved resolved = resolve(spec_, node, file, warnings_);
@@ -72,13 +76,13 @@ class Generator {
         }
         const Json& m = *resolved.node;
         if (const auto it = m.find("example"); it != m.end()) {
-            return *it;
+            return copy(*it, resolved.file);
         }
         if (const auto it = m.find("examples"); it != m.end() && it->is_object() && !it->empty()) {
             const Resolved ex = resolve(spec_, *it->begin(), resolved.file, warnings_);
             if (ex.node != nullptr && ex.node->is_object()) {
                 if (const auto v = ex.node->find("value"); v != ex.node->end()) {
-                    return *v;
+                    return copy(*v, ex.file);
                 }
             }
         }
@@ -89,17 +93,49 @@ class Generator {
     }
 
   private:
+    void reportCut(const std::string& file) {
+        if (!cutReported_) {
+            cutReported_ = true;
+            warnings_.push_back(
+                {file, "Example cut short at " + withCommas(limits_.maxValues) + " values"});
+        }
+    }
+
     bool countValue(const std::string& file) {
         if (values_ >= limits_.maxValues) {
-            if (!cutReported_) {
-                cutReported_ = true;
-                warnings_.push_back(
-                    {file, "Example cut short at " + withCommas(limits_.maxValues) + " values"});
-            }
+            reportCut(file);
             return false;
         }
         ++values_;
         return true;
+    }
+
+    /// Number of JSON values in @p v, counting stops once it exceeds @p cap.
+    static std::size_t sizeOf(const Json& v, std::size_t cap) {
+        std::size_t n = 1;
+        if (v.is_structured()) {
+            for (const Json& child : v) {
+                if (n > cap) {
+                    break;
+                }
+                n += sizeOf(child, cap - std::min(cap, n));
+            }
+        }
+        return n;
+    }
+
+    /// Copies a value taken from the spec, charging its size to the budget; null when it does not
+    /// fit.
+    Json copy(const Json& v, const std::string& file) {
+        const std::size_t remaining = limits_.maxValues - std::min(limits_.maxValues, values_);
+        const std::size_t n = sizeOf(v, remaining);
+        if (n > remaining) {
+            values_ = limits_.maxValues;
+            reportCut(file);
+            return nullptr;
+        }
+        values_ += n;
+        return v;
     }
 
     static std::string typeOf(const Json& s) {
@@ -114,7 +150,7 @@ class Generator {
                         return t.get<std::string>();
                     }
                 }
-                return it->empty() ? std::string() : "null";
+                return it->empty() ? std::string() : std::string("null");
             }
         }
         if (s.contains("properties")) {
@@ -174,14 +210,18 @@ class Generator {
         bool haveObject = false;
         Json firstOther;
         bool haveOther = false;
+        std::unordered_map<std::string, std::size_t> index;
         auto take = [&](Json value) {
             if (value.is_object()) {
                 haveObject = true;
-                for (auto& [key, v] : value.items()) {
-                    if (auto it = merged.find(key); it != merged.end()) {
-                        *it = v;
+                auto& target = merged.get_ref<Json::object_t&>();
+                for (auto& [key, v] : value.get_ref<Json::object_t&>()) {
+                    const auto [pos2, inserted] = index.try_emplace(key, target.size());
+                    if (inserted) {
+                        target.emplace_back(key, std::move(v));
                     } else {
-                        append(merged, key, v);
+                        (target.begin() + static_cast<std::ptrdiff_t>(pos2->second))->second =
+                            std::move(v);
                     }
                 }
             } else if (!haveOther && !value.is_null()) {
@@ -206,19 +246,19 @@ class Generator {
             return nullptr;
         }
         if (const auto it = s.find("example"); it != s.end()) {
-            return *it;
+            return copy(*it, file);
         }
         if (const auto it = s.find("examples"); it != s.end() && it->is_array() && !it->empty()) {
-            return it->front();
+            return copy(it->front(), file);
         }
         if (const auto it = s.find("default"); it != s.end()) {
-            return *it;
+            return copy(*it, file);
         }
         if (const auto it = s.find("const"); it != s.end()) {
-            return *it;
+            return copy(*it, file);
         }
         if (const auto it = s.find("enum"); it != s.end() && it->is_array() && !it->empty()) {
-            return it->front();
+            return copy(it->front(), file);
         }
         if (const auto it = s.find("allOf"); it != s.end() && it->is_array()) {
             return allOf(s, file, {.depth = depth, .chain = chain});
@@ -261,14 +301,46 @@ class Generator {
 
 } // namespace
 
+namespace {
+
+/// Removes repeated (where, message) entries added to @p warnings from index @p from on.
+void dedupe(std::vector<Problem>& warnings, std::size_t from) {
+    std::vector<Problem> kept;
+    for (std::size_t i = from; i < warnings.size(); ++i) {
+        if (std::ranges::find(kept, warnings[i]) == kept.end()) {
+            kept.push_back(std::move(warnings[i]));
+        }
+    }
+    warnings.resize(from);
+    warnings.insert(warnings.end(), std::make_move_iterator(kept.begin()),
+                    std::make_move_iterator(kept.end()));
+}
+
+template <typename Fn> Json guarded(std::vector<Problem>& warnings, Fn&& fn) {
+    const std::size_t from = warnings.size();
+    Json out;
+    try {
+        out = fn();
+    } catch (const std::bad_alloc&) {
+        out = nullptr;
+        warnings.push_back({"", "Example cut short: not enough memory"});
+    }
+    dedupe(warnings, from);
+    return out;
+}
+
+} // namespace
+
 Json exampleForMedia(const Spec& spec, const Json& mediaType, const std::string& file,
                      std::vector<Problem>& warnings, const ExampleLimits& limits) {
-    return Generator(spec, warnings, limits).media(mediaType, file);
+    return guarded(warnings,
+                   [&] { return Generator(spec, warnings, limits).media(mediaType, file); });
 }
 
 Json exampleForSchema(const Spec& spec, const Json& schema, const std::string& file,
                       std::vector<Problem>& warnings, const ExampleLimits& limits) {
-    return Generator(spec, warnings, limits).schema(schema, file, 0, 0);
+    return guarded(warnings,
+                   [&] { return Generator(spec, warnings, limits).schema(schema, file, 0, 0); });
 }
 
 } // namespace mr::openapi

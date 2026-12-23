@@ -1,3 +1,4 @@
+#include <chrono>
 #include <gtest/gtest.h>
 #include <mr/openapi/examples.h>
 #include <string>
@@ -118,21 +119,83 @@ TEST(Examples, RecursiveSchemaStopsAtDepth) {
     const Json root = Json::parse(
         R"({"Node":{"type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/Node"}}}}})");
     std::vector<Problem> w;
-    const Json out = gen(Json::parse(R"({"$ref":"#/Node"})"), root, {}, &w);
-    EXPECT_LE(depthOf(out), 8);
+    EXPECT_EQ(gen(Json::parse(R"({"$ref":"#/Node"})"), root, {}, &w),
+              Json::parse(R"({"children":[null]})"));
     EXPECT_TRUE(w.empty());
     // Inline nesting beyond maxDepth is cut too.
     Json deep = Json::parse(R"({"type":"string"})");
     for (int i = 0; i < 200; ++i) {
         deep = Json{{"type", "array"}, {"items", deep}};
     }
-    EXPECT_LE(depthOf(gen(deep)), 9);
+    EXPECT_EQ(depthOf(gen(deep)), 8);
     // A long allOf chain does not overflow the stack.
     Json chain = Json::parse(R"({"type":"string"})");
     for (int i = 0; i < 500; ++i) {
         chain = Json{{"allOf", Json::array({chain})}};
     }
-    EXPECT_NO_THROW(gen(chain));
+    EXPECT_TRUE(gen(chain).is_null());
+}
+
+TEST(Examples, MediaTypeRefAndExamplesRef) {
+    const Json root = Json::parse(
+        R"({"M":{"schema":{"type":"integer"}},"E":{"value":{"k":1}},"NoValue":{"summary":"x"}})");
+    const Spec spec = specWith(root);
+    std::vector<Problem> w;
+    EXPECT_EQ(mr::openapi::exampleForMedia(spec, Json::parse(R"({"$ref":"#/M"})"), "main.json", w),
+              0);
+    EXPECT_EQ(mr::openapi::exampleForMedia(
+                  spec, Json::parse(R"({"examples":{"a":{"$ref":"#/E"}}})"), "main.json", w),
+              Json::parse(R"({"k":1})"));
+    EXPECT_TRUE(mr::openapi::exampleForMedia(
+                    spec, Json::parse(R"({"examples":{"a":{"$ref":"#/NoValue"}}})"), "main.json", w)
+                    .is_null());
+    EXPECT_TRUE(w.empty());
+}
+
+TEST(Examples, NestedAllOfWithManyKeysIsFast) {
+    Json props = Json::object();
+    for (int i = 0; i < 9000; ++i) {
+        props["p" + std::to_string(i)] = Json{{"type", "integer"}};
+    }
+    Json schema = Json{{"type", "object"}, {"properties", props}};
+    for (int i = 0; i < 30; ++i) {
+        schema = Json{{"allOf", Json::array({schema})}};
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const Json out = gen(schema);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+    EXPECT_EQ(out.size(), 9000U);
+    EXPECT_LT(ms, 2000);
+}
+
+TEST(Examples, SharedHugeExampleIsChargedToBudget) {
+    Json big = Json::array();
+    for (int i = 0; i < 300000; ++i) {
+        big.push_back(i);
+    }
+    Json props = Json::object();
+    for (int i = 0; i < 1500; ++i) {
+        props["p" + std::to_string(i)] = Json{{"$ref", "#/Big"}};
+    }
+    const Json root = Json{{"Big", Json{{"type", "array"}, {"example", big}}}};
+    std::vector<Problem> w;
+    Json out;
+    EXPECT_NO_THROW(out = gen(Json{{"type", "object"}, {"properties", props}}, root, {}, &w));
+    ASSERT_EQ(w.size(), 1U);
+    EXPECT_EQ(w[0].message, "Example cut short at 10,000 values");
+    EXPECT_TRUE(out.at("p0").is_null());
+}
+
+TEST(Examples, RepeatedWarningsAreDeduplicated) {
+    Json props = Json::object();
+    for (int i = 0; i < 50; ++i) {
+        props["p" + std::to_string(i)] = Json{{"$ref", "#/Missing"}};
+    }
+    std::vector<Problem> w;
+    gen(Json{{"type", "object"}, {"properties", props}}, Json::object(), {}, &w);
+    EXPECT_EQ(w.size(), 1U);
 }
 
 TEST(Examples, HugeSchemaIsCut) {
