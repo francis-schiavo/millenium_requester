@@ -14,6 +14,7 @@
 #include "mr/ui/preferences_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/response_view.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -311,8 +312,11 @@ void MainWindow::showEvent(QShowEvent* event) {
 
 void MainWindow::buildSkinMenu() {
     skinMenu_->clear();
-    auto* group = new QActionGroup(skinMenu_);
-    group->setExclusive(true);
+    if (skinGroup_ == nullptr) {
+        skinGroup_ = new QActionGroup(this);
+        skinGroup_->setExclusive(true);
+    }
+    QActionGroup* group = skinGroup_;
     for (const Skin& skin : skins_) {
         QAction* action = skinMenu_->addAction(skin.name);
         action->setObjectName("skinAction_" + skin.id);
@@ -349,6 +353,9 @@ void MainWindow::chooseSkin(const QString& id) {
 void MainWindow::reapplyAppearance() {
     if (settings_ != nullptr) {
         applyAppearance(*qApp, *settings_, skins_);
+        for (ResponseView* view : findChildren<ResponseView*>()) {
+            view->refreshLimit();
+        }
     }
 }
 

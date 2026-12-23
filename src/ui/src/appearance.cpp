@@ -14,7 +14,7 @@ constexpr const char* kLimitProperty = "mr.highlightLimitBytes";
 constexpr int kMinFontSize = 6;
 constexpr int kMaxFontSize = 24;
 constexpr int kMinLimitMb = 1;
-constexpr int kMaxLimitMb = 50;
+constexpr int kMaxLimitMb = 8; // the display cap, `kMaxDisplayBytes`
 constexpr int kDefaultLimitMb = 2;
 constexpr std::size_t kBytesPerMb = std::size_t{1024} * 1024;
 

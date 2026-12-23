@@ -35,6 +35,9 @@ class CodeEditor : public QPlainTextEdit {
     /// `mr::core::kMaxPrettyPrintBytes`).
     void setHighlightLimit(std::size_t bytes);
 
+    /// How many times the syntax theme was replaced (a re-theme rehighlights the whole document).
+    [[nodiscard]] int themeChangeCount() const;
+
     /// True when a highlighter with a valid syntax definition is currently active.
     [[nodiscard]] bool isHighlighting() const;
 
@@ -46,7 +49,8 @@ class CodeEditor : public QPlainTextEdit {
     [[nodiscard]] int gutterWidth() const;
 
   protected:
-    /// Re-picks the syntax theme when the application palette (the skin) or the palette changes.
+    /// Re-picks the syntax theme when the palette (the skin) changes; a no-op when the chosen
+    /// theme is the one already set.
     void changeEvent(QEvent* event) override;
 
     /// Keeps the gutter aligned with the viewport.
@@ -67,6 +71,7 @@ class CodeEditor : public QPlainTextEdit {
     bool tooLarge_ = false;
     std::size_t limit_ = 0;
     bool hasLimit_ = false;
+    int themeChanges_ = 0;
 };
 
 } // namespace mr::ui

@@ -81,14 +81,19 @@ void CodeEditor::updateTheme() {
         theme = repository().defaultTheme(dark ? KSyntaxHighlighting::Repository::DarkTheme
                                                : KSyntaxHighlighting::Repository::LightTheme);
     }
-    highlighter_->setTheme(theme);
-    if (highlighter_->document() != nullptr) {
-        highlighter_->rehighlight();
+    if (theme.name() == highlighter_->theme().name()) {
+        return;
     }
+    highlighter_->setTheme(theme); // rehighlights by itself
+    ++themeChanges_;
 }
+
+int CodeEditor::themeChangeCount() const { return themeChanges_; }
 
 void CodeEditor::changeEvent(QEvent* event) {
     QPlainTextEdit::changeEvent(event);
+    // Qt delivers PaletteChange to every widget on a skin switch; a repeat or a widget-level
+    // palette change finds the same theme name and does nothing.
     if (event->type() == QEvent::ApplicationPaletteChange ||
         event->type() == QEvent::PaletteChange) {
         updateTheme();

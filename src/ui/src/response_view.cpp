@@ -240,11 +240,22 @@ void ResponseView::showResponse(const core::Response& response) {
     } else if (image_) {
         imageFailed_ = true;
     }
+    shownLimit_ = currentHighlightLimit();
     buildModes();
     render();
     if (response.truncated) {
         emit statusMessage(kTruncatedNote);
     }
+}
+
+void ResponseView::refreshLimit() {
+    if (!response_ || shownLimit_ == currentHighlightLimit()) {
+        return;
+    }
+    shownLimit_ = currentHighlightLimit();
+    prettyWatcher_.setFuture({});
+    buildModes();
+    render();
 }
 
 void ResponseView::showModeNote(const QStringList& notes) {
@@ -283,7 +294,8 @@ void ResponseView::render() {
         break;
     case Mode::Pretty:
         editor_->setLanguage("JSON");
-        if (size <= currentHighlightLimit()) {
+        // Fixed threshold: the user limit never decides which thread formats.
+        if (size <= core::kMaxPrettyPrintBytes) {
             const auto pretty = core::prettyPrintJson(response.body);
             editor_->setContent(QString::fromStdString(pretty ? *pretty : response.body));
         } else {

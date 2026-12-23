@@ -42,7 +42,10 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     fontSize_->setRange(0, 24);
     fontSize_->setSpecialValueText("(skin default)");
     highlightLimit_->setObjectName("highlightLimitMb");
-    highlightLimit_->setRange(1, 50);
+    highlightLimit_->setRange(1, 8);
+    highlightLimit_->setToolTip(
+        "Larger bodies are shown without highlighting or pretty printing "
+        "until you press Highlight anyway. Bodies are displayed up to 8 MB.");
     highlightLimit_->setSuffix(" MB");
     if (settings != nullptr) {
         const int family = fontFamily_->findText(settings->value(kFontFamilyKey, "").toString());

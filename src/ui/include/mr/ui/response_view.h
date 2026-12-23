@@ -50,6 +50,10 @@ class ResponseView : public QWidget {
     /// response was truncated.
     void showResponse(const core::Response& response);
 
+    /// Re-renders the shown response when the highlight limit changed since it was shown (the
+    /// body mode goes back to its default). Does nothing otherwise.
+    void refreshLimit();
+
     /// Shows `message` in the body area instead of a response and clears status, timings and
     /// headers.
     void showError(const QString& message);
@@ -90,6 +94,7 @@ class ResponseView : public QWidget {
     bool image_ = false;
     bool forced_ = false;
     bool imageFailed_ = false;
+    std::size_t shownLimit_ = 0;
     QImage decoded_;
     QTabWidget* tabs_;
     QLabel* statusLabel_;

@@ -12,7 +12,7 @@ namespace mr::ui {
 
 /// Edits the preferences kept in `QSettings`. Appearance: `Font:` (`ui/fontFamily`, first entry
 /// "(skin default)"), `Size:` (0 = skin default, 6 to 24; `ui/fontSize`) and
-/// `Highlight bodies up to:` (1 to 50 MB, default 2; `ui/highlightLimitMb`). Scripts: `Time limit
+/// `Highlight bodies up to:` (1 to 8 MB, default 2; `ui/highlightLimitMb`). Scripts: `Time limit
 /// per script:` (1 to 300 s, default 5; `scripts/timeLimitMs`) and `Memory limit per script:` (8 to
 /// 1024 MB, default 64; `scripts/memoryLimitMb`). OK saves, Cancel discards.
 class PreferencesDialog : public QDialog {

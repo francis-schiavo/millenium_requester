@@ -8,15 +8,19 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QFont>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <gtest/gtest.h>
+#include <memory>
 #include <mr/ui/app_paths.h>
 #include <mr/ui/appearance.h>
 #include <mr/ui/skin.h>
@@ -108,6 +112,8 @@ TEST(Appearance, ViewMenuListsSkinsAndSwitchesLive) {
         checked += action->isChecked() ? 1 : 0;
     }
     EXPECT_EQ(checked, 1);
+    FIND(url, QLineEdit, window, "urlEdit");
+    url->setText("http://example.test/kept");
     FIND(light, QAction, window, "skinAction_win2000");
     EXPECT_TRUE(light->isChecked());
 
@@ -118,7 +124,8 @@ TEST(Appearance, ViewMenuListsSkinsAndSwitchesLive) {
     EXPECT_FALSE(light->isChecked());
     EXPECT_EQ(fx.settings.value(mr::ui::kSkinKey).toString(), "modern-dark");
     EXPECT_TRUE(window.isVisible());
-    FIND(editor, CodeEditor, window, "responseEditor"); // tabs kept
+    FIND(urlAfter, QLineEdit, window, "urlEdit");
+    EXPECT_EQ(urlAfter->text(), "http://example.test/kept"); // the open tab survived
 }
 
 TEST(Appearance, MissingSavedSkinFallsBackToWin2000) {
@@ -170,10 +177,12 @@ TEST(Appearance, FontPreferenceOverridesSkinFont) {
     fx.settings.setValue(mr::ui::kFontSizeKey, 0);
     fx.settings.setValue(mr::ui::kFontFamilyKey, "");
     mr::ui::applyAppearance(*qApp, fx.settings, skins);
-    const int skinSize = skins[2].fontPointSize;
-    if (skinSize > 0) {
-        EXPECT_EQ(QApplication::font().pointSize(), skinSize);
-    }
+    const mr::ui::Skin* dark = mr::ui::findSkin(skins, "modern-dark");
+    ASSERT_NE(dark, nullptr);
+    const int skinSize = dark->fontPointSize > 0
+                             ? dark->fontPointSize
+                             : qApp->property("mr.systemFont").value<QFont>().pointSize();
+    EXPECT_EQ(QApplication::font().pointSize(), skinSize);
     EXPECT_NE(QApplication::font().pointSize(), 24);
 }
 
@@ -182,14 +191,14 @@ TEST(Appearance, HighlightLimitIsConfigurable) {
     Fixture fx;
     EXPECT_EQ(mr::ui::highlightLimitBytes(fx.settings), std::size_t{2} * 1024 * 1024);
     fx.settings.setValue(mr::ui::kHighlightLimitKey, 500);
-    EXPECT_EQ(mr::ui::highlightLimitBytes(fx.settings), std::size_t{50} * 1024 * 1024);
+    EXPECT_EQ(mr::ui::highlightLimitBytes(fx.settings), std::size_t{8} * 1024 * 1024);
     fx.settings.remove(mr::ui::kHighlightLimitKey);
 
     {
         mr::ui::PreferencesDialog dialog(&fx.settings);
         FIND(spin, QSpinBox, dialog, "highlightLimitMb");
         EXPECT_EQ(spin->minimum(), 1);
-        EXPECT_EQ(spin->maximum(), 50);
+        EXPECT_EQ(spin->maximum(), 8);
         EXPECT_EQ(spin->value(), 2);
         EXPECT_EQ(spin->suffix(), " MB");
         spin->setValue(1);
@@ -201,7 +210,7 @@ TEST(Appearance, HighlightLimitIsConfigurable) {
         FIND(editor, CodeEditor, view, "responseEditor");
         FIND(note, QLabel, view, "noteLabel");
         view.show();
-        view.showResponse(jsonResponse(bigJson(std::size_t{3} * 1024 * 1024 / 2)));
+        view.showResponse(jsonResponse(bigJson(std::size_t{3} * 1024 * 1024)));
         EXPECT_FALSE(editor->isHighlighting());
         EXPECT_TRUE(note->text().contains("Large body"));
         FIND(force, QPushButton, view, "forceHighlightButton");
@@ -214,8 +223,69 @@ TEST(Appearance, HighlightLimitIsConfigurable) {
         ResponseView view;
         FIND(editor, CodeEditor, view, "responseEditor");
         view.show();
-        view.showResponse(jsonResponse(bigJson(std::size_t{3} * 1024 * 1024 / 2)));
+        view.showResponse(jsonResponse(bigJson(std::size_t{3} * 1024 * 1024)));
         ASSERT_TRUE(waitFor([&] { return editor->isHighlighting(); },
                             [&] { return editor->toPlainText().left(40); }, 20000));
     }
+}
+
+TEST(Appearance, LargeJsonAboveTwoMbStillFormatsOffTheUiThread) {
+    AppearanceReset reset;
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(6) * 1024 * 1024);
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    view.showResponse(jsonResponse(bigJson(std::size_t{5} * 1024 * 1024)));
+    bool fired = false;
+    QElapsedTimer clock;
+    clock.start();
+    QTimer::singleShot(0, [&] { fired = true; });
+    QTest::qWait(1);
+    EXPECT_TRUE(fired);
+    EXPECT_LT(clock.elapsed(), 200);
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
+                        [&] { return editor->toPlainText().left(40); }, 30000));
+}
+
+TEST(Appearance, SkinSwitchRethemesOncePerEditorAndWidgetPaletteDoesNot) {
+    AppearanceReset reset;
+    Fixture fx;
+    const auto skins = mr::ui::builtInSkins();
+    std::vector<std::unique_ptr<CodeEditor>> editors;
+    editors.reserve(4);
+    for (int i = 0; i < 4; ++i) {
+        editors.push_back(std::make_unique<CodeEditor>());
+        editors.back()->setLanguage("JSON");
+        editors.back()->setContent("{\"a\": 1}");
+        editors.back()->show();
+    }
+    std::vector<int> before;
+    before.reserve(editors.size());
+    for (const auto& e : editors) {
+        before.push_back(e->themeChangeCount());
+    }
+    fx.settings.setValue(mr::ui::kSkinKey, "modern-dark");
+    mr::ui::applyAppearance(*qApp, fx.settings, skins);
+    for (std::size_t i = 0; i < editors.size(); ++i) {
+        EXPECT_EQ(editors[i]->themeChangeCount(), before[i] + 1);
+    }
+    // A widget-level palette change does not re-pick the theme.
+    QPalette light;
+    light.setColor(QPalette::Base, Qt::white);
+    editors[0]->setPalette(light);
+    EXPECT_EQ(editors[0]->themeChangeCount(), before[0] + 1);
+    EXPECT_TRUE(themeIsDark(*editors[0]));
+}
+
+TEST(Appearance, RaisingTheLimitRefreshesAnOpenResponse) {
+    AppearanceReset reset;
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    view.showResponse(jsonResponse(bigJson(std::size_t{3} * 1024 * 1024)));
+    EXPECT_FALSE(editor->isHighlighting());
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(4) * 1024 * 1024);
+    view.refreshLimit();
+    ASSERT_TRUE(waitFor([&] { return editor->isHighlighting(); },
+                        [&] { return editor->toPlainText().left(40); }, 30000));
 }

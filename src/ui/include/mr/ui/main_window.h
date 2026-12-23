@@ -16,6 +16,7 @@
 #include <vector>
 
 class QAction;
+class QActionGroup;
 class QComboBox;
 class QMenu;
 class QLabel;
@@ -164,6 +165,7 @@ class MainWindow : public QMainWindow {
     QMenu* environmentMenu_ = nullptr;
     QMenu* viewMenu_ = nullptr;
     QMenu* skinMenu_ = nullptr;
+    QActionGroup* skinGroup_ = nullptr;
     std::vector<Skin> skins_;
     QStringList skinWarnings_;
     QMenu* recentMenu_ = nullptr;
