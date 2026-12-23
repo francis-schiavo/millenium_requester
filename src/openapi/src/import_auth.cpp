@@ -32,19 +32,26 @@ core::Auth fromScheme(Context& ctx, const std::string& name, std::string_view wh
         if (kind == "bearer") {
             auth.kind = core::AuthKind::Bearer;
             auth.token = "{{bearerToken}}";
-            declareVariable(ctx, "bearerToken", "", true);
+            declareVariable(ctx, {.name = "bearerToken", .value = "", .secret = true});
             return auth;
         }
         if (kind == "basic") {
             auth.kind = core::AuthKind::Basic;
             auth.username = "{{username}}";
             auth.password = "{{password}}";
-            declareVariable(ctx, "username", "", false);
-            declareVariable(ctx, "password", "", true);
+            declareVariable(ctx, {.name = "username", .value = "", .secret = false});
+            declareVariable(ctx, {.name = "password", .value = "", .secret = true});
             return auth;
         }
     } else if (type == "apiKey") {
         const std::string in = stringMember(scheme, "in");
+        if (stringMember(scheme, "name").find("{{") != std::string::npos) {
+            if (ctx.warnedSchemes.insert(name).second) {
+                ctx.warnings.push_back(
+                    {std::string(where), bracesSkipped(stringMember(scheme, "name"))});
+            }
+            return none();
+        }
         if ((in == "header" && isHeaderToken(stringMember(scheme, "name"))) || in == "query") {
             auth.kind = core::AuthKind::ApiKey;
             auth.keyName = stringMember(scheme, "name");
@@ -57,7 +64,7 @@ core::Auth fromScheme(Context& ctx, const std::string& name, std::string_view wh
                          .first;
             }
             auth.keyValue = "{{" + it->second + "}}";
-            declareVariable(ctx, it->second, "", true);
+            declareVariable(ctx, {.name = it->second, .value = "", .secret = true});
             return auth;
         }
     }

@@ -476,7 +476,7 @@ TEST(Import, DoubleBracesInExamplesNeverBecomePlaceholders) {
     const auto r = importFixture("braces-30.yaml");
     const auto& c = r.collection;
     const auto& search = c.root.requests.at(0).request;
-    EXPECT_EQ(search.url, "{{baseUrl}}/search?o=%7B%7BsecretThing%7D%7D");
+    EXPECT_EQ(search.url, "{{baseUrl}}/search");
     ASSERT_EQ(search.headers.size(), 1U);
     EXPECT_EQ(search.headers[0].value, "");
     const auto& post = c.root.requests.at(1).request;
@@ -547,6 +547,90 @@ TEST(Import, WarnsForRelativeServerUndeclaredPathParamAndAndSchemes) {
     EXPECT_TRUE(has("Server URL \"/v1\" is relative; set baseUrl"));
     EXPECT_TRUE(has("Path parameter \"x\" is not declared"));
     EXPECT_TRUE(has("Security requirement combines several schemes; only \"b\" is used"));
+}
+
+TEST(Import, SharedOversizedBodyIsBuiltOnceAndWarnsOnce) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = mr::openapi::importSpec(specWith(bodyDoc(8'000'000, 1000)));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    EXPECT_EQ(r.operations, 1000U);
+    for (const auto& item : r.collection.root.requests) {
+        EXPECT_EQ(item.request.body.kind, BodyKind::Json);
+        EXPECT_TRUE(item.request.body.text.empty());
+    }
+    EXPECT_LE(r.warnings.size(), 2U);
+}
+
+TEST(Import, SharedBodyIsChargedPerUse) {
+    const auto r = mr::openapi::importSpec(specWith(bodyDoc(1'000'000, 200)));
+    std::size_t same = 0;
+    for (const auto& item : r.collection.root.requests) {
+        same += item.request.body.text.size() == 1'000'000U + 2U ? 1 : 0;
+    }
+    EXPECT_GT(same, 100U);
+    EXPECT_LT(same, 200U);
+}
+
+std::vector<std::string> messagesOf(const ImportResult& r) {
+    std::vector<std::string> out;
+    for (const auto& w : r.warnings) {
+        out.push_back(w.message);
+    }
+    return out;
+}
+
+bool contains(const std::vector<std::string>& v, const std::string& m) {
+    return std::ranges::find(v, m) != v.end();
+}
+
+TEST(Import, NamesWithDoubleBracesAreSkipped) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "components":{"securitySchemes":{"k":{"type":"apiKey","in":"query","name":"{{kq}}"}}},
+      "paths":{
+        "/form":{"post":{"requestBody":{"content":{"application/x-www-form-urlencoded":{
+          "example":{"{{fname}}":"a","ok":"b"}}}}}},
+        "/multi":{"post":{"requestBody":{"content":{"multipart/form-data":{"schema":{
+          "type":"object","properties":{"{{mname}}":{"type":"string"},"fine":{"type":"string"}}}}}}}},
+        "/key":{"get":{"security":[{"k":[]}],"parameters":[
+          {"name":"{{qn}}","in":"query","required":true,"example":"1"},
+          {"name":"{{hn}}","in":"header","required":true,"example":"1"},
+          {"name":"ok","in":"query","example":"{{lit}}"}]}},
+        "/p/{{pn}}":{"get":{}}}})");
+    const auto m = messagesOf(r);
+    EXPECT_TRUE(contains(m, "Name \"{{fname}}\" contains \"{{\"; skipped"));
+    EXPECT_TRUE(contains(m, "Name \"{{mname}}\" contains \"{{\"; skipped"));
+    EXPECT_TRUE(contains(m, "Name \"{{kq}}\" contains \"{{\"; skipped"));
+    EXPECT_TRUE(contains(m, "Name \"{{qn}}\" contains \"{{\"; skipped"));
+    EXPECT_TRUE(contains(m, "Name \"{{hn}}\" contains \"{{\"; skipped"));
+    EXPECT_TRUE(contains(m, "Example of \"ok\" contains \"{{\"; not used"));
+    const auto& rs = r.collection.root.requests;
+    ASSERT_EQ(rs.size(), 4U);
+    ASSERT_EQ(rs[0].request.body.fields.size(), 1U);
+    EXPECT_EQ(rs[0].request.body.fields[0].name, "ok");
+    ASSERT_EQ(rs[1].request.body.fields.size(), 1U);
+    EXPECT_EQ(rs[1].request.body.fields[0].name, "fine");
+    EXPECT_EQ(rs[2].request.auth.kind, AuthKind::Inherit);
+    EXPECT_EQ(rs[2].request.url, "{{baseUrl}}/key");
+    EXPECT_TRUE(rs[2].request.headers.empty());
+    expectNoUnresolved(r, "names");
+}
+
+TEST(Import, LineBreakInSharedValueNeverReachesAHeader) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{
+        "/a":{"get":{"parameters":[
+          {"name":"X-Ok","in":"query","required":true,"example":"a\r\nX-Evil: 1"}]}},
+        "/b":{"get":{"parameters":[{"name":"X-Ok","in":"header","required":true}]}},
+        "/p/{X-P}":{"get":{"parameters":[
+          {"name":"X-P","in":"path","example":"p\r\nX-Evil2: 2"},
+          {"name":"X-P","in":"header","required":true}]}}}})");
+    EXPECT_TRUE(contains(messagesOf(r), "Example of \"X-Ok\" contains a line break; not used"));
+    for (const auto& v : r.collection.variables) {
+        EXPECT_EQ(v.value.find_first_of("\r\n"), std::string::npos) << v.name;
+    }
+    EXPECT_EQ(findVar(r.collection, "X-Ok")->value, "");
 }
 
 } // namespace

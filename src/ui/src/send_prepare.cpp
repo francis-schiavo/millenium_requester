@@ -101,6 +101,10 @@ QString refusalMessage(const PreparedRequest& prepared) {
         }
         return "Unresolved variable: " + names.join(", ");
     }
+    if (!prepared.badHeader.empty()) {
+        return "Header \"" + QString::fromStdString(prepared.badHeader) +
+               "\" contains a line break; not sent";
+    }
     return {};
 }
 
@@ -133,6 +137,16 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
         }
     }
     core::applyAuth(out.request, auth);
+    const auto hasControl = [](const std::string& text) {
+        return std::ranges::any_of(text,
+                                   [](char ch) { return ch == '\r' || ch == '\n' || ch == '\0'; });
+    };
+    for (const core::Header& header : out.request.headers) {
+        if (header.enabled && (hasControl(header.name) || hasControl(header.value))) {
+            out.badHeader = header.name;
+            break;
+        }
+    }
     absolutizePaths(out.request, collectionDir);
     absolutizePaths(out.options, collectionDir);
     return out;

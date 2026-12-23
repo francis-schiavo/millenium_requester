@@ -5,6 +5,7 @@
 #include <mr/core/model.h>
 #include <mr/openapi/examples.h>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -101,6 +102,22 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         return;
     }
     const Json& media = *chosenMedia;
+    // A `$ref`'d request body is shared by many operations: build it once, charge each use.
+    if (const auto cached = ctx.bodies.find(chosenMedia); cached != ctx.bodies.end()) {
+        core::Body body = cached->second;
+        std::size_t bytes = body.text.size();
+        for (const auto& f : body.fields) {
+            bytes += f.value.size();
+        }
+        if (bytes > 0 && !chargeBytes(ctx, bytes)) {
+            body.text.clear();
+            for (auto& f : body.fields) {
+                f.value.clear();
+            }
+        }
+        request.body = std::move(body);
+        return;
+    }
     const Json example =
         ctx.budgetCut ? Json() : exampleForMedia(ctx.spec, media, rb.file, ctx.warnings);
     std::string type = baseType(*chosen);
@@ -124,6 +141,10 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         body.kind = core::BodyKind::Form;
         if (example.is_object()) {
             for (const auto& [k, v] : example.items()) {
+                if (k.find("{{") != std::string::npos) {
+                    ctx.warnings.push_back({op.where, bracesSkipped(k)});
+                    continue;
+                }
                 body.fields.push_back({k, fieldValue(ctx, op, k, v), true, false, ""});
             }
         }
@@ -152,6 +173,10 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         };
         if (props != nullptr) {
             for (const auto& [k, v] : props->items()) {
+                if (k.find("{{") != std::string::npos) {
+                    ctx.warnings.push_back({op.where, bracesSkipped(k)});
+                    continue;
+                }
                 const Resolved pr = resolve(ctx.spec, v, propsFile, ctx.warnings);
                 if (pr.node != nullptr && pr.node->is_object() && isBinary(*pr.node)) {
                     body.fields.push_back({k, "", false, true, ""});
@@ -162,6 +187,10 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
             }
         } else if (example.is_object()) {
             for (const auto& [k, v] : example.items()) {
+                if (k.find("{{") != std::string::npos) {
+                    ctx.warnings.push_back({op.where, bracesSkipped(k)});
+                    continue;
+                }
                 body.fields.push_back({k, fieldValue(ctx, op, k, v), true, false, ""});
             }
         }
@@ -175,12 +204,14 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
             text = example.dump(-1, ' ', false, Json::error_handler_t::replace);
         }
         if (text.size() > kMaxBodyTextBytes) {
+            std::ignore = chargeBytes(ctx, text.size());
             ctx.warnings.push_back(
                 {op.where, "Example body of \"" + op.name + "\" is larger than 1 MB; not used"});
         } else {
             body.text = fieldValue(ctx, op, op.name, Json(std::move(text)));
         }
     }
+    ctx.bodies.emplace(chosenMedia, body);
     request.body = std::move(body);
 }
 

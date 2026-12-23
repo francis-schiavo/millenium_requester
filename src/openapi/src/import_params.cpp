@@ -62,33 +62,38 @@ std::optional<Param> readParam(Context& ctx, const Operation& op, const Json& ra
     const auto req = node.find("required");
     p.required = p.in == "path" || (req != node.end() && req->is_boolean() && req->get<bool>());
 
+    bool refused = false;
+    const auto take = [&](const Json& value) {
+        p.value = boundedText(ctx, value, p.name, op.where);
+        refused = !p.value;
+    };
     if (const auto ex = node.find("example"); ex != node.end() && !ex->is_null()) {
-        p.value = boundedText(ctx, *ex, p.name, op.where);
+        take(*ex);
     } else if (const auto exs = node.find("examples");
                exs != node.end() && exs->is_object() && !exs->empty()) {
         const Resolved e = resolve(ctx.spec, exs->begin().value(), r.file, ctx.warnings);
         if (e.node != nullptr && e.node->is_object()) {
             if (const auto v = e.node->find("value"); v != e.node->end() && !v->is_null()) {
-                p.value = boundedText(ctx, *v, p.name, op.where);
+                take(*v);
             }
         }
     }
     const auto schema = node.find("schema");
-    if (schema != node.end() && schema->is_object()) {
+    if (!refused && schema != node.end() && schema->is_object()) {
         const Resolved s = resolve(ctx.spec, *schema, r.file, ctx.warnings);
         if (s.node != nullptr && s.node->is_object()) {
             if (!p.value) {
                 for (const char* key : {"example", "default"}) {
                     const auto it = s.node->find(key);
                     if (it != s.node->end() && !it->is_null()) {
-                        p.value = boundedText(ctx, *it, p.name, op.where);
+                        take(*it);
                         break;
                     }
                 }
             }
             // Required parameters without an explicit value get a type-generated example, so a
             // send needs no typing (accepted deviation from "empty when none").
-            if (!p.value && p.required) {
+            if (!p.value && !refused && p.required) {
                 p.generated =
                     boundedText(ctx, exampleForSchema(ctx.spec, *s.node, s.file, ctx.warnings),
                                 p.name, op.where)
@@ -104,21 +109,6 @@ std::string storedValue(const Param& p) { return p.value ? *p.value : p.generate
 bool hasControlChar(const std::string& text) {
     return std::ranges::any_of(text,
                                [](char ch) { return ch == '\r' || ch == '\n' || ch == '\0'; });
-}
-
-/// Percent-encodes @p text; a `{` is always encoded so spec text never forms a `{{placeholder}}`.
-std::string encodeLiteral(const std::string& text) {
-    std::string out;
-    std::string chunk;
-    for (const char ch : text) {
-        if (ch == '{') {
-            out += core::percentEncode(chunk) + "%7B";
-            chunk.clear();
-        } else {
-            chunk += ch;
-        }
-    }
-    return out + core::percentEncode(chunk);
 }
 
 } // namespace
@@ -170,21 +160,31 @@ void applyParameters(Context& ctx, const Operation& op, core::Request& request) 
             ctx.warnings.push_back({op.where, "Path parameter \"" + name + "\" is not declared"});
         }
         const std::string var = paramVariable(ctx, name);
-        declareVariable(ctx, var, p != params.end() ? storedValue(*p) : std::string(), false);
+        declareVariable(ctx, {.name = var,
+                              .value = p != params.end() ? storedValue(*p) : std::string(),
+                              .secret = false});
         url += "{{" + var + "}}";
         i = close;
     }
 
     std::vector<std::string> query;
     for (const auto& p : params) {
+        if (p.name.find("{{") != std::string::npos && p.in != "path" && p.in != "cookie") {
+            ctx.warnings.push_back({op.where, bracesSkipped(p.name)});
+            continue;
+        }
         if (p.in == "query") {
             if (p.required) {
                 const std::string var = paramVariable(ctx, p.name);
-                declareVariable(ctx, var, storedValue(p), false);
-                query.push_back(encodeLiteral(p.name) + "={{" + var + "}}");
+                declareVariable(ctx, {.name = var, .value = storedValue(p), .secret = false});
+                query.push_back(core::percentEncode(p.name) + "={{" + var + "}}");
             } else if (p.value) {
-                query.push_back(encodeLiteral(p.name) + "=" +
-                                encodeLiteral(takeExample(ctx, *p.value)));
+                if (p.value->find("{{") != std::string::npos) {
+                    ctx.warnings.push_back({op.where, bracesNotUsed(p.name)});
+                } else {
+                    query.push_back(core::percentEncode(p.name) + "=" +
+                                    core::percentEncode(takeExample(ctx, *p.value)));
+                }
             }
         } else if (p.in == "header") {
             if (!isHeaderToken(p.name)) {
@@ -203,7 +203,7 @@ void applyParameters(Context& ctx, const Operation& op, core::Request& request) 
             }
             if (p.required) {
                 const std::string var = paramVariable(ctx, p.name);
-                declareVariable(ctx, var, value, false);
+                declareVariable(ctx, {.name = var, .value = value, .secret = false});
                 request.headers.push_back({p.name, "{{" + var + "}}", true});
             } else {
                 if (value.find("{{") != std::string::npos) {

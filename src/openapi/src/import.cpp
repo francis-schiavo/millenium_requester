@@ -46,12 +46,21 @@ std::string takeExample(Context& ctx, std::string text) {
     return {};
 }
 
-void declareVariable(Context& ctx, const std::string& name, const std::string& value, bool secret) {
+void declareVariable(Context& ctx, core::Variable variable) {
+    const std::string& name = variable.name;
+    const bool secret = variable.secret;
+    std::string value = std::move(variable.value);
     const auto it = ctx.variableIndex.find(name);
     if (it == ctx.variableIndex.end()) {
+        std::string stored = secret ? std::string() : std::move(value);
+        // A stored value ends up in a URL, header or body: no line breaks (header injection).
+        if (stored.find_first_of(std::string("\r\n\0", 3)) != std::string::npos) {
+            ctx.warnings.push_back(
+                {"", "Example of \"" + name + "\" contains a line break; not used"});
+            stored.clear();
+        }
         ctx.variableIndex.emplace(name, ctx.collection.variables.size());
-        ctx.collection.variables.push_back(
-            {name, secret ? std::string() : takeExample(ctx, value), secret});
+        ctx.collection.variables.push_back({name, takeExample(ctx, std::move(stored)), secret});
         return;
     }
     core::Variable& v = ctx.collection.variables[it->second];
@@ -225,7 +234,7 @@ void mapServers(Context& ctx, const Json& root) {
     if (ctx.collection.environments.empty()) {
         ctx.warnings.push_back({"", "No servers; set baseUrl"});
     }
-    detail::declareVariable(ctx, "baseUrl", base, false);
+    detail::declareVariable(ctx, {.name = "baseUrl", .value = base, .secret = false});
 }
 
 void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth,
@@ -288,7 +297,8 @@ ImportResult importSpec(const Spec& spec) {
                 .warnedSchemes = {},
                 .apiKeyVariables = {},
                 .paramVariables = {},
-                .paramVariableNames = {}};
+                .paramVariableNames = {},
+                .bodies = {}};
 
     const auto info = root.find("info");
     std::string title = info != root.end() ? stringMember(*info, "title") : std::string();

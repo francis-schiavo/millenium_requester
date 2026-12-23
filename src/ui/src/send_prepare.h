@@ -44,12 +44,16 @@ struct PreparedRequest {
     std::vector<std::string> unresolved;
     /// The part of `unresolved` that are secrets without a value on this machine.
     std::vector<std::string> missingSecrets;
+    /// Name of the first enabled header whose resolved name or value contains CR, LF or NUL (a
+    /// header-injection attempt, for example through a variable); empty when there is none.
+    std::string badHeader;
 };
 
 /// Why Send must not go ahead, or empty when it may: the missing-secret message
 /// (`Secret variable "token" has no value on this machine; set its current value in Environment
 /// › Manage Environments`, or the plural wording for several) when `prepared.missingSecrets` is
-/// not empty, else `Unresolved variable: a, b`.
+/// not empty, else `Unresolved variable: a, b`, else `Header "<name>" contains a line break; not
+/// sent` when `prepared.badHeader` is not empty.
 QString refusalMessage(const PreparedRequest& prepared);
 
 /// What Send and Copy as curl both do first, in this order: resolve the request, resolve the

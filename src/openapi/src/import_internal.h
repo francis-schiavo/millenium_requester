@@ -39,6 +39,8 @@ struct Context {
     /// Variable names given to parameters, by sanitized parameter name.
     std::map<std::string, std::string, std::less<>> paramVariables;
     std::set<std::string> paramVariableNames;
+    /// Bodies already built, by the media-type node they come from (shared `$ref`s build once).
+    std::unordered_map<const Json*, core::Body> bodies;
     std::uintmax_t producedBytes = 0;
     bool budgetCut = false;
 };
@@ -78,6 +80,11 @@ inline std::string bracesNotUsed(const std::string& name) {
     return R"(Example of ")" + name + R"(" contains "{{"; not used)";
 }
 
+/// Warning text for a name from the spec that contains `{{` and is therefore skipped.
+inline std::string bracesSkipped(const std::string& name) {
+    return R"(Name ")" + name + R"(" contains "{{"; skipped)";
+}
+
 /// True when @p name is an RFC 9110 token (a valid header name).
 bool isHeaderToken(std::string_view name);
 
@@ -87,9 +94,9 @@ bool chargeBytes(Context& ctx, std::size_t bytes);
 /// @p text if it fits the import-wide budget, else empty.
 std::string takeExample(Context& ctx, std::string text);
 
-/// Declares collection variable @p name once. A later secret declaration turns it secret and
+/// Declares collection variable @p variable once. A later secret declaration turns it secret and
 /// drops its stored value; otherwise the first value wins. The value counts against the budget.
-void declareVariable(Context& ctx, const std::string& name, const std::string& value, bool secret);
+void declareVariable(Context& ctx, core::Variable variable);
 
 /// Variable name for a parameter called @p name: trimmed, `{`, `}` and inner whitespace replaced
 /// by `_`, and never one of the names owned by `baseUrl` or the auth variables (`param_<name>`,
