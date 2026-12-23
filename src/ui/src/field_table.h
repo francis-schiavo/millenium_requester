@@ -84,8 +84,6 @@ class FieldTable : public QTableWidget {
 
     int textColumns_;
     bool fileToggle_;
-    VariableLookup lookup_;
-    VariableLister lister_;
     int variableColumns_ = 0;
     VariableDelegate* delegate_ = nullptr;
     bool populating_ = false;

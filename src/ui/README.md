@@ -13,8 +13,10 @@ the request editor share its `AuthEditor` / `OptionsEditor`), `CookieJars` and `
 cookie jar per collection and environment, viewable and clearable from Tools › Cookies…),
 `HistoryStore` / `HistoryDock` (View › History: every sent request, the request as typed with its
 response; written by one background thread, flushed on close), `EnvironmentEditor` and
-`GlobalsDialog` (Environment › Manage Environments, Globals), variable highlighting in the URL and
-body editors (`variable_highlight.h`), `AppState` (open collections and tabs, active environments
+`GlobalsDialog` (Environment › Manage Environments, Globals), variable support in every field that
+resolves `{{variables}}` (URL, body, header/param/form cells, auth and option fields, Properties):
+colouring and hover tooltips (`variable_highlight.h`) and the `{{` / Ctrl+Space completion popup
+fed by `core::listVariables`, secrets masked (`variable_completer.h`; cells via `FieldTable`), `AppState` (open collections and tabs, active environments
 and the recent collections list kept in `QSettings` across runs), the send pipeline
 (`send_pipeline.h`: pre-request scripts, send, tests on a worker thread, shared by the request
 editor and the runner), `RunnerWindow` (Run Folder / Run Collection and its results list),

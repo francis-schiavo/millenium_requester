@@ -57,9 +57,9 @@ class FieldTable::VariableDelegate : public QStyledItemDelegate {
         QList<QTextLayout::FormatRange> formats;
         formats.reserve(static_cast<qsizetype>(spans.size()));
         for (const VariableSpan& span : spans) {
-            formats.append({.start = span.start,
-                            .length = span.length,
-                            .format = variableFormat(span.resolved)});
+            formats.append(QTextLayout::FormatRange{.start = span.start,
+                                                    .length = span.length,
+                                                    .format = variableFormat(span.resolved)});
         }
         layout.setFormats(formats);
         layout.beginLayout();

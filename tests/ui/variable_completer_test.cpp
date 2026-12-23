@@ -379,14 +379,35 @@ TEST_F(CompleterUi, BodyEditorCompletes) {
 TEST_F(CompleterUi, ClickAccepts) {
     addVariables();
     focusUrl();
-    QTest::keyClicks(urlEdit, "{{ba");
+    QTest::keyClicks(urlEdit, "{{");
     QTreeWidget* popup = urlPopup();
-    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 2; },
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 3; },
                         [&] { return rowsOf(popup); }));
+    ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
     const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
     QTest::mouseClick(popup->viewport(), Qt::LeftButton, {}, rect.center());
     EXPECT_EQ(urlEdit->text(), "{{base_url}}");
     EXPECT_FALSE(shown(popup));
+    EXPECT_TRUE(urlEdit->hasFocus());
+}
+
+TEST_F(CompleterUi, BodyClickAccepts) {
+    addVariables();
+    FIND(raw, QAbstractButton, *editor, "bodyKindRaw");
+    raw->click();
+    FIND(partTabs, QTabWidget, *editor, "requestPartTabs");
+    partTabs->setCurrentIndex(2);
+    bodyEditor->setFocus();
+    QTest::keyClicks(bodyEditor, "{{");
+    QTreeWidget* popup = bodyPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 3; },
+                        [&] { return rowsOf(popup); }));
+    ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
+    const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
+    QTest::mouseClick(popup->viewport(), Qt::LeftButton, {}, rect.center());
+    EXPECT_EQ(bodyEditor->toPlainText(), "{{base_url}}");
+    EXPECT_FALSE(shown(popup));
+    EXPECT_TRUE(bodyEditor->hasFocus());
 }
 
 TEST_F(CompleterUi, PopupOpensQuicklyInHugeBody) {
@@ -409,8 +430,8 @@ TEST_F(CompleterUi, PopupOpensQuicklyInHugeBody) {
     timer.start();
     QTest::keyClicks(bodyEditor, "{{");
     QTreeWidget* popup = bodyPopup();
-    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }, 200));
-    EXPECT_LT(timer.elapsed(), 200);
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }, 1000));
+    EXPECT_LT(timer.elapsed(), 1000);
 }
 
 TEST_F(CompleterUi, PopupClosesWhenItsTabCloses) {

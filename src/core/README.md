@@ -1,15 +1,16 @@
 # mr_core
 
 **Owns:** the data model (`model.h`: `Request`, `Response`, `Header`, `Body`, `Timings`),
-`{{variable}}` resolution (`variables.h`), the variable and environment model with scope building
-(`environment.h`: `Variable`, `Environment`, `LocalState`, `Globals`, `buildScopes`) and order-preserving JSON pretty printing
+`{{variable}}` resolution and the snake_case name rule (`variables.h`: `isValidVariableName`), the variable and environment model with scope building
+(`environment.h`: `Variable`, `Environment`, `LocalState`, `Globals`, `buildScopes`, and
+`describeVariable` / `listVariables` for tooltips and completion) and order-preserving JSON pretty printing
 (`json_format.h`).
 
 **Must not:** include or link Qt, touch the network or the file system. Allowed: the standard
 library and nlohmann/json.
 
 **Public entry points** (`include/mr/core/`, namespace `mr::core`): `resolveVariables`,
-`resolveRequest`, `VariableScopes`, `prettyPrintJson`, `kMaxPrettyPrintBytes` (2 MB), `toCurl`
+`resolveRequest`, `VariableScopes`, `isValidVariableName`, `listVariables`, `prettyPrintJson`, `kMaxPrettyPrintBytes` (2 MB), `toCurl`
 (curl_export.h), `effectiveAuth` / `effectiveOptions` / `applyAuth` (inherit.h), URL query helpers
 (url.h), `Cookie` and `cookieHeaderFor` (cookies.h), `HistoryEntry` (history.h). `Response::truncated` marks a body cut at the client's size cap.
 

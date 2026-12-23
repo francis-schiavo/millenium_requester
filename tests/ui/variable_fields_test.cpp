@@ -335,6 +335,36 @@ TEST_F(VariableFields, HeadersCellsColourAndComplete) {
     EXPECT_TRUE(headers->item(2, 1) == nullptr || headers->item(2, 1)->text().isEmpty());
 }
 
+TEST_F(VariableFields, CellEditorClickAcceptsAndKeepsEditing) {
+    showPart(kHeadersTab);
+    FIND(headers, FieldTable, *editor, "headersTable");
+    QLineEdit* edit = editCell(headers, 0, 1);
+    ASSERT_NE(edit, nullptr);
+    const QModelIndex index = headers->model()->index(0, 1);
+    QTest::keyClicks(edit, "{{");
+    QTreeWidget* popup = popupOf(edit);
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 3; },
+                        [&] { return rowsOf(popup); }));
+    ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
+    const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
+    QTest::mouseClick(popup->viewport(), Qt::LeftButton, {}, rect.center());
+    QApplication::processEvents();
+    EXPECT_EQ(edit->text(), "{{base_url}}");
+    EXPECT_FALSE(shown(popup));
+    // The click neither commits nor closes the cell editor, and it keeps the keyboard.
+    EXPECT_EQ(headers->indexWidget(index), edit);
+    EXPECT_EQ(QApplication::focusWidget(), edit);
+    EXPECT_TRUE(headers->item(0, 1) == nullptr || headers->item(0, 1)->text().isEmpty());
+    QTest::keyClick(edit, Qt::Key_Return); // commits the cell
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return headers->item(0, 1) != nullptr && headers->item(0, 1)->text() == "{{base_url}}";
+        },
+        [&] {
+            return headers->item(0, 1) != nullptr ? headers->item(0, 1)->text() : QString("none");
+        }));
+}
+
 TEST_F(VariableFields, ParamsFormMultipartGetSupport) {
     showPart(kParamsTab);
     FIND(params, FieldTable, *editor, "paramsTable");
