@@ -67,11 +67,11 @@ the mock server serves a fake token endpoint so OAuth2 samples work offline.
 
 - A variable name matches `^[a-z][a-z0-9_]*$` (for example `base_url`, `api_key_2`). There are no
   users yet, so there is no migration.
-- **Refused on load:** a collection, environment or globals file that declares a name outside the
-  rule (in the stored or the local file) opens read-only, with a warning naming each bad name and its
-  file; it becomes editable once the files are fixed (by hand or outside the app) and reloaded. Its
-  requests can still be sent with the variables that are valid. Globals with a bad name are not
-  loaded into the scopes; the warning says so.
+- **Refused on load:** a collection whose files (stored or local) declare or hold a name outside the
+  rule does not open; the error names each bad name and its file. Globals with a bad name are not
+  loaded and the Globals dialog will not overwrite the file. Nothing is written. *(Maintainer chose
+  "refuse"; controller's call: refuse to open rather than a read-only mode, which the app does not
+  have.)*
 - **Refused on entry:** the environment, collection and globals editors reject a bad name inline
   (`Use snake_case: lowercase letters, digits and _, starting with a letter`) and keep the row
   unsaved until it is fixed.
