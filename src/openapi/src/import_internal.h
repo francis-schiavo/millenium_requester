@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace mr::openapi::detail {
@@ -25,6 +25,14 @@ inline constexpr std::uintmax_t kMaxImportTextBytes = 128ULL * 1024 * 1024;
 struct SchemeRef {
     const Json* node = nullptr;
     std::string file;
+};
+
+/// How an example body is turned into text (each has its own size once rendered).
+enum class ExampleRendering : std::uint8_t {
+    /// JSON text (`application/json`, `+json`).
+    JsonText,
+    /// The string as is, other values as JSON (raw bodies).
+    RawText,
 };
 
 /// State shared by the import steps.
@@ -44,9 +52,10 @@ struct Context {
     std::unordered_map<const Json*, core::Body> bodies;
     /// Location of the operation being mapped (for warnings raised deep inside).
     std::string where;
-    /// Example nodes (as `exampleSourceOf` gives them) already refused as larger than 1 MB: met
-    /// again, they are skipped without being built, charged or warned about.
-    std::unordered_set<const Json*> refusedExamples;
+    /// Example nodes (as `exampleSourceOf` gives them) already refused as larger than 1 MB, with
+    /// the rendering refused: met again for that rendering, they are skipped without being
+    /// built, charged or warned about.
+    std::set<std::pair<const Json*, ExampleRendering>> refusedExamples;
     std::uintmax_t producedBytes = 0;
     bool budgetCut = false;
 };

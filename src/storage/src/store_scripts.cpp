@@ -1,5 +1,6 @@
 #include "store_internal.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -59,7 +60,7 @@ bool isFolderScriptName(std::string_view fileName) {
     return false;
 }
 
-bool isFolderScriptFile(const fs::path& file) {
+bool isFolderScriptFile(const fs::path& file, const std::vector<fs::path>& siblings) {
     const auto name = utf8(file.filename());
     if (isFolderScriptName(name)) {
         return true;
@@ -68,9 +69,19 @@ bool isFolderScriptFile(const fs::path& file) {
     if (lower == name || !isFolderScriptName(lower)) {
         return false;
     }
-    // Ask the file system itself: on a case-insensitive one the exact name opens this file.
+    // An entry listed under the exact name (a file, a symlink or a hard link to this one) means
+    // the file system tells the names apart: loading reads that entry, never this one.
+    const fs::path exact = pathFromUtf8(lower);
+    if (std::ranges::any_of(siblings, [&](const fs::path& p) { return p.filename() == exact; })) {
+        return false;
+    }
     std::error_code ec;
-    return fs::equivalent(file, file.parent_path() / pathFromUtf8(lower), ec) && !ec;
+    const auto status = fs::symlink_status(file, ec);
+    if (ec || fs::is_symlink(status)) {
+        return false;
+    }
+    // Nothing listed under the exact name, yet opening it reaches this file: it ignores case.
+    return fs::equivalent(file, file.parent_path() / exact, ec) && !ec;
 }
 
 std::vector<std::string_view> requestFileSuffixes(std::string_view slug) {

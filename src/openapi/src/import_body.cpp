@@ -146,21 +146,27 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         request.body = std::move(body);
         return;
     }
-    // An example refused once (larger than 1 MB) is neither built nor charged again.
-    const Json* source = exampleSourceOf(ctx.spec, media, rb.file);
-    const bool refusedBefore = source != nullptr && ctx.refusedExamples.contains(source);
+    std::string type = baseType(*chosen);
+    // An example refused once (larger than 1 MB) as JSON or raw text is neither built nor charged
+    // again for the same rendering. Form and multipart bodies never refuse, so never skip.
+    const bool isForm =
+        type == "application/x-www-form-urlencoded" || type == "multipart/form-data";
+    const ExampleRendering rendering =
+        isJson(type) ? ExampleRendering::JsonText : ExampleRendering::RawText;
+    const Json* source = isForm ? nullptr : exampleSourceOf(ctx.spec, media, rb.file);
+    const bool refusedBefore =
+        source != nullptr && ctx.refusedExamples.contains({source, rendering});
     const auto refuse = [&](std::size_t bytes) {
         std::ignore = chargeBytes(ctx, bytes);
         ctx.warnings.push_back(
             {op.where, "Example body of \"" + op.name + "\" is larger than 1 MB; not used"});
         if (source != nullptr) {
-            ctx.refusedExamples.insert(source);
+            ctx.refusedExamples.insert({source, rendering});
         }
     };
     const Json example = ctx.budgetCut || refusedBefore
                              ? Json()
                              : exampleForMedia(ctx.spec, media, rb.file, ctx.warnings);
-    std::string type = baseType(*chosen);
     core::Body body;
 
     if (isJson(type)) {

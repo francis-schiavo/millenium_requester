@@ -701,6 +701,8 @@ class PlainJson {
                     out_ += ':';
                     ok = writeValue(*member);
                 }
+            } else if (++values_ > kMaxValues) {
+                ok = false; // left out of the text, but still counted: the walk stays bounded
             }
             JS_FreeValue(ctx_, *member);
         }

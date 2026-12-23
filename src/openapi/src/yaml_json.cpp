@@ -204,7 +204,6 @@ class Builder : public YAML::EventHandler {
     void OnSequenceStart(const YAML::Mark&, const std::string&, YAML::anchor_t anchor,
                          YAML::EmitterStyle::value) override {
         tick();
-        tick();
         open(Json::array(), anchor, false);
     }
     void OnSequenceEnd() override {

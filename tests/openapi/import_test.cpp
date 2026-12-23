@@ -658,6 +658,38 @@ TEST(Import, OversizedExampleBehindSchemaRefIsChargedOnce) {
     }
 }
 
+TEST(Import, RefusedJsonExampleIsStillTriedAsRawText) {
+    // 600,000 quotes: 1.2 MB as JSON text (refused), 0.6 MB as raw text (fits).
+    const Json content = {{"schema", {{"$ref", "#/components/schemas/Quotes"}}}};
+    const Json doc = {
+        {"openapi", "3.0.0"},
+        {"info", {{"title", "T"}}},
+        {"paths",
+         {{"/a",
+           {{"post",
+             {{"summary", "A"}, {"requestBody", {{"content", {{"application/json", content}}}}}}}}},
+          {"/b",
+           {{"post",
+             {{"summary", "B"}, {"requestBody", {{"content", {{"text/plain", content}}}}}}}}}}},
+        {"components",
+         {{"schemas",
+           {{"Quotes", {{"type", "string"}, {"example", std::string(600'000, '"')}}}}}}}};
+    const auto r = mr::openapi::importSpec(specWith(doc));
+    ASSERT_EQ(r.collection.root.requests.size(), 2U);
+    for (const auto& item : r.collection.root.requests) {
+        if (item.name == "A") {
+            EXPECT_TRUE(item.request.body.text.empty());
+        } else {
+            EXPECT_EQ(item.request.body.text.size(), 600'000U);
+        }
+    }
+    std::size_t refused = 0;
+    for (const auto& w : r.warnings) {
+        refused += w.message.find("larger than 1 MB") != std::string::npos ? 1 : 0;
+    }
+    EXPECT_EQ(refused, 1U);
+}
+
 TEST(Import, RefusedExampleChargedOnce) {
     // Two distinct 8 MB examples, each used by 100 operations through its own inline media type:
     // one through `examples` + `$ref`, one through a schema `$ref`.

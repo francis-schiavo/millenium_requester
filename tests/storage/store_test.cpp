@@ -869,6 +869,31 @@ TEST_F(Store, DeletingFolderTreatsMixedCaseScriptLikeTheFileSystemDoes) {
     }
 }
 
+TEST_F(Store, DeletingFolderKeepsMixedCaseScriptLinkedUnderTheExactName) {
+#ifdef _WIN32
+    GTEST_SKIP() << "links";
+#else
+    for (const bool symlink : {true, false}) {
+        auto model = sampleCollection();
+        ASSERT_TRUE(save(model).ok);
+        const auto mine = dir / "pets" / "_Folder.pre.js";
+        spit(mine, "user's own");
+        const auto exact = dir / "pets" / "_folder.pre.js";
+        if (fs::exists(exact)) {
+            GTEST_SKIP() << "case-insensitive file system";
+        }
+        if (symlink) {
+            fs::create_symlink("_Folder.pre.js", exact);
+        } else {
+            fs::create_hard_link(mine, exact);
+        }
+        std::ignore = storage::removeItemFiles(dir, {"pets"}, true);
+        EXPECT_EQ(slurp(mine), "user's own") << symlink;
+        fs::remove_all(dir / "pets");
+    }
+#endif
+}
+
 TEST_F(Store, FolderScriptNamesAreInUseAndRequestsKeepTheirFile) {
     const auto names = storage::namesInUse(dir);
     EXPECT_TRUE(std::ranges::binary_search(names, std::string("_folder")));
