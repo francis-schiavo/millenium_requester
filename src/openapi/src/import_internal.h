@@ -77,6 +77,20 @@ inline std::string stringMember(const Json& node, const char* key) {
     return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+/// True when @p text has a CR, LF or NUL (never allowed in a header or URL).
+inline bool hasControlChar(std::string_view text) {
+    return text.find_first_of(std::string_view("\r\n\0", 3)) != std::string_view::npos;
+}
+
+/// @p s without leading and trailing spaces and tabs.
+inline std::string trimBlanks(const std::string& s) {
+    const auto b = s.find_first_not_of(" \t");
+    if (b == std::string::npos) {
+        return {};
+    }
+    return s.substr(b, s.find_last_not_of(" \t") - b + 1);
+}
+
 /// Warning text for an example of @p name that contains `{{` and is therefore not used.
 inline std::string bracesNotUsed(const std::string& name) {
     return R"(Example of ")" + name + R"(" contains "{{"; not used)";

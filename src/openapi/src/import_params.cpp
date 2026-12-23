@@ -106,11 +106,6 @@ std::optional<Param> readParam(Context& ctx, const Operation& op, const Json& ra
 
 std::string storedValue(const Param& p) { return p.value ? *p.value : p.generated; }
 
-bool hasControlChar(const std::string& text) {
-    return std::ranges::any_of(text,
-                               [](char ch) { return ch == '\r' || ch == '\n' || ch == '\0'; });
-}
-
 } // namespace
 
 void applyParameters(Context& ctx, const Operation& op, core::Request& request) {

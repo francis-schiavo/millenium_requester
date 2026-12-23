@@ -313,7 +313,7 @@ TEST(Export, ServerVariableUsesEnvironmentsThenCollection) {
     EXPECT_EQ(params[0]["required"], true);
     EXPECT_EQ(params[0]["example"], "7");
     EXPECT_EQ(params[0]["schema"]["type"], "string");
-    EXPECT_EQ(out.warnings.size(), 1U);
+    EXPECT_EQ(out.warnings.size(), 2U); // no server for {{missing}}; repeated {id}
 }
 
 TEST(Export, InvalidJsonBodyExportsAsText) {
@@ -429,6 +429,96 @@ TEST(Export, ThousandRequestsExportQuickly) {
     EXPECT_EQ(parsedJson(json.text)["paths"].size(), 1000U);
     const auto again = reimport(yaml.text, Format::Yaml);
     EXPECT_EQ(again.operations, 1000U);
+}
+
+TEST(Export, AtSignOutsideTheAuthorityIsNotUserInfo) {
+    mr::core::Collection c;
+    c.name = "At";
+    c.variables.push_back({"baseUrl", "https://api.example.com/users/@me", false});
+    mr::core::addRequest(c, {}, "a", req("GET", "{{baseUrl}}/x"));
+    mr::core::addRequest(c, {}, "b", req("GET", "https://api.example.com/users/@me"));
+    mr::core::addRequest(c, {}, "c", req("GET", "https://u:p@h.example.com/y"));
+    const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
+    const Json doc = parsedJson(out.text);
+    ASSERT_EQ(doc["servers"].size(), 3U);
+    EXPECT_EQ(doc["servers"][0]["url"], "https://api.example.com/users/@me");
+    EXPECT_EQ(doc["servers"][1]["url"], "https://api.example.com");
+    EXPECT_EQ(doc["servers"][2]["url"], "https://h.example.com");
+    ASSERT_EQ(out.warnings.size(), 1U);
+    EXPECT_NE(out.warnings[0].message.find("credentials"), std::string::npos);
+    EXPECT_EQ(out.text.find("u:p"), std::string::npos);
+}
+
+TEST(Export, PathsDifferingInParameterNamesMerge) {
+    mr::core::Collection c;
+    c.name = "Merge";
+    mr::core::addRequest(c, {}, "get", req("GET", "https://h.example.com/users/{{id}}"));
+    mr::core::addRequest(c, {}, "del", req("DELETE", "https://h.example.com/users/{{userId}}"));
+    mr::core::addRequest(c, {}, "get2", req("GET", "https://h.example.com/users/{{other}}"));
+    for (const auto format : {Format::Yaml, Format::Json}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        EXPECT_EQ(out.warnings.size(), 3U); // two renames + repeated GET
+        const auto again = reimport(out.text, format);
+        EXPECT_EQ(again.operations, 2U);
+    }
+    const Json doc = parsedJson(mr::openapi::exportSpec(c, {}, Format::Json).text);
+    ASSERT_EQ(doc["paths"].size(), 1U);
+    const Json& item = doc["paths"]["/users/{id}"];
+    EXPECT_EQ(item["get"]["summary"], "get");
+    EXPECT_EQ(item["delete"]["summary"], "del");
+    ASSERT_EQ(item["delete"]["parameters"].size(), 1U);
+    EXPECT_EQ(item["delete"]["parameters"][0]["name"], "id");
+}
+
+TEST(Export, VeryLongKeysStillRoundTripInJson) {
+    mr::core::Collection c;
+    c.name = "Long";
+    auto r = req("POST", "https://h.example.com/" + std::string(1100, 'p'));
+    mr::core::addRequest(c, {}, "longpath", r);
+    auto b = req("POST", "https://h.example.com/b");
+    b.body.kind = BodyKind::Json;
+    b.body.text = "{\"" + std::string(1500, 'k') + "\": 1}";
+    mr::core::addRequest(c, {}, "longkey", b);
+    for (const auto format : {Format::Yaml, Format::Json}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        EXPECT_EQ(out.warnings.size(), 2U);
+        const auto again = reimport(out.text, format);
+        EXPECT_EQ(again.operations, 1U);
+        const auto* got = byName(again.collection.root, "longkey");
+        ASSERT_NE(got, nullptr);
+        EXPECT_EQ(got->request.body.kind, BodyKind::Json);
+        EXPECT_NE(got->request.body.text.find(std::string(1500, 'k')), std::string::npos);
+    }
+}
+
+TEST(Export, FolderExportUsesTheFoldersEffectiveAuth) {
+    mr::core::Collection c;
+    c.name = "F";
+    const auto f = *mr::core::addFolder(c, {}, "Sec");
+    mr::core::findFolder(c, f)->auth.kind = AuthKind::Bearer;
+    mr::core::addRequest(c, f, "x", req("GET", "https://h.example.com/x"));
+    const Json doc = parsedJson(mr::openapi::exportSpec(c, f, Format::Json).text);
+    EXPECT_EQ(doc["security"][0].begin().key(), "bearerAuth");
+    EXPECT_FALSE(doc["paths"]["/x"]["get"].contains("security"));
+}
+
+TEST(Export, SecretPlaceholdersNeverGetExamples) {
+    mr::core::Collection c;
+    c.name = "Sec";
+    c.variables.push_back({"apiKey", "", true});
+    c.variables.push_back({"pw", "", true});
+    // Current (local) values live outside the collection; the exporter never sees them. The
+    // placeholders are used everywhere a value could be echoed.
+    auto r = req("GET", "https://h.test/a/{{apiKey}}?q={{pw}}");
+    r.headers.push_back({"X-Thing", "{{apiKey}}", true});
+    r.headers.push_back({"X-Other", "{{pw}}", true});
+    mr::core::addRequest(c, {}, "r", r);
+    for (const auto format : {Format::Yaml, Format::Json}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        const auto again = reimport(out.text, format);
+        EXPECT_EQ(again.operations, 1U);
+        EXPECT_EQ(out.text.find("example"), std::string::npos) << out.text;
+    }
 }
 
 TEST(Export, MissingFolderWarns) {

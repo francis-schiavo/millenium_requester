@@ -35,11 +35,6 @@ void put(Json& object, std::string key, Json value) {
     object.get_ref<Json::object_t&>().emplace_back(std::move(key), std::move(value));
 }
 
-bool hasControl(std::string_view text) {
-    return std::ranges::any_of(text,
-                               [](char ch) { return ch == '\r' || ch == '\n' || ch == '\0'; });
-}
-
 bool contains(std::string_view text, std::string_view part) {
     return text.find(part) != std::string_view::npos;
 }
@@ -53,16 +48,19 @@ bool sensitiveName(const std::string& name) {
                                [&](const char* part) { return contains(n, part); });
 }
 
-std::string trimmed(const std::string& s) {
-    std::size_t b = 0;
-    std::size_t e = s.size();
-    while (b < e && (s[b] == ' ' || s[b] == '\t')) {
-        ++b;
+/// Longest JSON key in @p v (the loader reads JSON as YAML flow, which refuses keys over 1,024).
+constexpr std::size_t kMaxKeyBytes = 1000;
+bool hasLongKey(const Json& v) {
+    if (v.is_object()) {
+        for (const auto& [key, value] : v.items()) {
+            if (key.size() > kMaxKeyBytes || hasLongKey(value)) {
+                return true;
+            }
+        }
+    } else if (v.is_array()) {
+        return std::ranges::any_of(v, [](const Json& e) { return hasLongKey(e); });
     }
-    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t')) {
-        --e;
-    }
-    return s.substr(b, e - b);
+    return false;
 }
 
 /// Nesting of brackets in JSON @p text, ignoring strings.
@@ -106,7 +104,7 @@ Json parseExample(const std::string& text, bool& ok) {
 
 /// Media type of @p type without parameters, or @p fallback when it is not a plain token.
 std::string mediaType(const std::string& type, std::string_view fallback) {
-    std::string t = trimmed(type.substr(0, type.find(';')));
+    std::string t = detail::trimBlanks(type.substr(0, type.find(';')));
     const bool plain =
         !t.empty() && t.find('/') != std::string::npos && std::ranges::none_of(t, [](char ch) {
             return static_cast<unsigned char>(ch) <= 0x20 ||
@@ -122,7 +120,7 @@ bool stripUserinfo(std::string& origin) {
         return false;
     }
     const auto at = origin.find('@', scheme + 3);
-    if (at == std::string::npos) {
+    if (at == std::string::npos || at > origin.find_first_of("/?#", scheme + 3)) {
         return false;
     }
     origin.erase(scheme + 3, at - scheme - 2);
@@ -155,7 +153,7 @@ SplitUrl splitUrl(const std::string& url) {
     if (url.starts_with("{{")) {
         const auto close = url.find("}}");
         if (close != std::string::npos) {
-            const std::string name = trimmed(url.substr(2, close - 2));
+            const std::string name = detail::trimBlanks(url.substr(2, close - 2));
             const std::string after = url.substr(close + 2);
             if (!name.empty() && !contains(name, "{") && !contains(name, "}") &&
                 (after.empty() || after[0] == '/' || after[0] == '?' || after[0] == '#')) {
@@ -207,6 +205,11 @@ class Exporter {
 
     Json paths_ = newObject();
     std::unordered_map<std::string, std::size_t> pathIndex_;
+    struct Shape {
+        std::string key;
+        std::vector<std::string> names;
+    };
+    std::map<std::string, Shape> shapes_;
     std::set<std::string> operations_;
     std::set<std::string> operationIds_;
     std::vector<Server> servers_;
@@ -223,7 +226,7 @@ void Exporter::addServer(std::string url, std::string description) {
     if (stripUserinfo(url)) {
         warn("", "Server URL had credentials; they were left out");
     }
-    if (url.empty() || contains(url, "{") || contains(url, "}") || hasControl(url)) {
+    if (url.empty() || contains(url, "{") || contains(url, "}") || detail::hasControlChar(url)) {
         warn("", "Server URL \"" + url + "\" is not usable; skipped");
         return;
     }
@@ -261,7 +264,8 @@ void Exporter::addServerVariable(const std::string& name) {
 std::string Exporter::storedExample(const std::string& name) const {
     for (const auto& v : c_.variables) {
         if (v.name == name) {
-            if (v.secret || contains(v.value, "{{") || hasControl(v.value) || sensitiveName(name)) {
+            if (v.secret || contains(v.value, "{{") || detail::hasControlChar(v.value) ||
+                sensitiveName(name)) {
                 return {};
             }
             return v.value;
@@ -293,7 +297,8 @@ std::string Exporter::schemeKey(const core::Auth& auth, const std::string& reque
         return "basicAuth";
     case core::AuthKind::ApiKey: {
         const std::string in = auth.in == core::ApiKeyIn::Query ? "query" : "header";
-        if (auth.keyName.empty() || contains(auth.keyName, "{{") || hasControl(auth.keyName) ||
+        if (auth.keyName.empty() || contains(auth.keyName, "{{") ||
+            detail::hasControlChar(auth.keyName) ||
             (in == "header" && !detail::isHeaderToken(auth.keyName))) {
             warn(requestName, "API key name \"" + auth.keyName + "\" is not usable; no security");
             return {};
@@ -326,7 +331,7 @@ void Exporter::addQuery(const std::string& rest, std::string_view name, Json& pa
         if (q.name.empty()) {
             continue;
         }
-        if (contains(q.name, "{{") || hasControl(q.name)) {
+        if (contains(q.name, "{{") || detail::hasControlChar(q.name)) {
             warn(std::string(name), "Query parameter \"" + q.name +
                                         "\" has a placeholder or line break in its "
                                         "name; skipped");
@@ -341,7 +346,7 @@ void Exporter::addQuery(const std::string& rest, std::string_view name, Json& pa
         Json schema = newObject();
         put(schema, "type", "string");
         put(p, "schema", std::move(schema));
-        if (!q.value.empty() && !contains(q.value, "{{") && !hasControl(q.value) &&
+        if (!q.value.empty() && !contains(q.value, "{{") && !detail::hasControlChar(q.value) &&
             !sensitiveName(q.name)) {
             put(p, "example", q.value);
         }
@@ -360,8 +365,10 @@ void Exporter::addHeaders(const core::RequestItem& item, Json& parameters) {
             lower == "cookie") {
             continue;
         }
-        if (hasControl(h.name) || hasControl(h.value) || !detail::isHeaderToken(h.name)) {
-            warn(item.name, "Header \"" + std::string(hasControl(h.name) ? "(name)" : h.name) +
+        if (detail::hasControlChar(h.name) || detail::hasControlChar(h.value) ||
+            !detail::isHeaderToken(h.name)) {
+            warn(item.name, "Header \"" +
+                                std::string(detail::hasControlChar(h.name) ? "(name)" : h.name) +
                                 "\" has a line break or an invalid name; skipped");
             continue;
         }
@@ -389,12 +396,17 @@ Json Exporter::formBody(const core::RequestItem& item, bool multipart) {
         if (!f.enabled || f.name.empty() || !seen.insert(f.name).second) {
             continue;
         }
+        if (f.name.size() > kMaxKeyBytes) {
+            warn(item.name,
+                 "A field name of \"" + item.name + "\" is longer than 1,000 characters; skipped");
+            continue;
+        }
         Json prop = newObject();
         put(prop, "type", "string");
         const bool file = multipart && f.isFile;
         if (file) {
             put(prop, "format", "binary");
-        } else if (!sensitiveName(f.name) && !hasControl(f.name)) {
+        } else if (!sensitiveName(f.name) && !detail::hasControlChar(f.name)) {
             put(example, f.name, f.value);
         }
         put(properties, f.name, std::move(prop));
@@ -426,7 +438,11 @@ Json Exporter::bodyOf(const core::RequestItem& item) {
         type = mediaType(b.contentType, "application/json");
         bool ok = false;
         Json parsed = parseExample(b.text, ok);
-        if (ok) {
+        if (ok && hasLongKey(parsed)) {
+            warn(item.name, "Body of \"" + item.name +
+                                "\" has a key longer than 1,000 characters; exported as text");
+            put(media, "example", b.text);
+        } else if (ok) {
             put(media, "example", std::move(parsed));
         } else if (b.text.find_first_not_of(" \t\r\n") != std::string::npos) {
             warn(item.name, "Body of \"" + item.name + "\" is not valid JSON; exported as text");
@@ -488,36 +504,62 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
     // Path template.
     const std::string pathPart = url.rest.substr(0, url.rest.find_first_of("?#"));
     std::string pathKey;
-    std::vector<std::string> pathParams;
+    std::string shape;
+    std::vector<std::string> names;
     for (std::size_t i = 0; i < pathPart.size(); ++i) {
         const char ch = pathPart[i];
         if (ch == '{' && i + 1 < pathPart.size() && pathPart[i + 1] == '{') {
             const auto close = pathPart.find("}}", i + 2);
-            const std::string name = close == std::string::npos
-                                         ? std::string()
-                                         : trimmed(pathPart.substr(i + 2, close - i - 2));
+            const std::string name =
+                close == std::string::npos
+                    ? std::string()
+                    : detail::trimBlanks(pathPart.substr(i + 2, close - i - 2));
             if (!name.empty() && !contains(name, "{") && !contains(name, "}") &&
-                !contains(name, "/") && !hasControl(name)) {
+                !contains(name, "/") && !detail::hasControlChar(name)) {
                 pathKey += "{" + name + "}";
-                if (std::ranges::find(pathParams, name) == pathParams.end()) {
-                    pathParams.push_back(name);
-                }
+                shape += "{}";
+                names.push_back(name);
                 i = close + 1;
                 continue;
             }
         }
-        if (ch == '{') {
-            pathKey += "%7B";
-        } else if (ch == '}') {
-            pathKey += "%7D";
-        } else if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) {
-            pathKey += '_';
-        } else {
-            pathKey += ch;
-        }
+        const std::string literal = ch == '{'   ? "%7B"
+                                    : ch == '}' ? "%7D"
+                                    : (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f)
+                                        ? "_"
+                                        : std::string(1, ch);
+        pathKey += literal;
+        shape += literal;
     }
     if (pathKey.empty() || pathKey[0] != '/') {
         pathKey.insert(0, "/");
+        shape.insert(0, "/");
+    }
+    if (pathKey.size() > kMaxKeyBytes) {
+        warn(item.name,
+             "The path of \"" + item.name + "\" is longer than 1,000 characters; skipped");
+        return;
+    }
+    // Paths that differ only in parameter names are the same path (OpenAPI 3.1 section 4.8.8).
+    std::vector<std::string> finalNames = names;
+    if (const auto known = shapes_.find(shape); known != shapes_.end()) {
+        if (known->second.names != names) {
+            warn(item.name, "Path " + pathKey + " of \"" + item.name + "\" is exported as " +
+                                known->second.key + " (same path, other parameter names)");
+        }
+        pathKey = known->second.key;
+        finalNames = known->second.names;
+    } else {
+        shapes_.emplace(shape, Shape{pathKey, names});
+    }
+    {
+        std::set<std::string> repeated;
+        for (const auto& n : finalNames) {
+            if (!repeated.insert(n).second) {
+                warn(item.name, "Path " + pathKey + " repeats the parameter \"" + n + "\"");
+                break;
+            }
+        }
     }
     if (!operations_.insert(pathKey + "\n" + method).second) {
         warn(item.name,
@@ -547,7 +589,12 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
     put(op, "operationId", id);
 
     Json parameters = Json::array();
-    for (const auto& name : pathParams) {
+    std::set<std::string> doneParams;
+    for (std::size_t n = 0; n < names.size(); ++n) {
+        const std::string& name = finalNames[n];
+        if (!doneParams.insert(name).second) {
+            continue;
+        }
         Json p = newObject();
         put(p, "name", name);
         put(p, "in", "path");
@@ -555,7 +602,7 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
         Json schema = newObject();
         put(schema, "type", "string");
         put(p, "schema", std::move(schema));
-        if (const std::string example = storedExample(name); !example.empty()) {
+        if (const std::string example = storedExample(names[n]); !example.empty()) {
             put(p, "example", example);
         }
         parameters.push_back(std::move(p));
@@ -635,7 +682,10 @@ Json Exporter::build() {
     put(info, "version", "1.0.0");
     put(doc, "info", std::move(info));
 
-    const core::Auth rootAuth = c_.auth;
+    // effectiveAuth reads the folders above a request path: a dummy child stands for the folder.
+    core::ItemPath probe = folderPath_;
+    probe.emplace_back();
+    const core::Auth rootAuth = core::effectiveAuth(c_, probe);
     rootKey_ = schemeKey(rootAuth, "");
 
     if (root != nullptr) {
