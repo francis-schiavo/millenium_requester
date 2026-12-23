@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-namespace mr::scripting {
+namespace mr::core {
 
 /// A hash algorithm for `digest` and `hmac`.
 enum class Algorithm : std::uint8_t { Md5, Sha1, Sha256, Sha512 };
@@ -25,4 +25,4 @@ std::string base64Encode(std::string_view bytes);
 /// The bytes of standard padded base64 @p text; nullopt when it is not valid base64.
 std::optional<std::string> base64Decode(std::string_view text);
 
-} // namespace mr::scripting
+} // namespace mr::core

@@ -1,14 +1,12 @@
 #pragma once
 
 #include <mr/core/collection.h>
+#include <mr/core/digest.h>
 #include <mr/core/model.h>
 #include <string>
 #include <string_view>
 
 namespace mr::core {
-
-/// Standard Base64 (RFC 4648, with padding) of the bytes of `bytes`.
-std::string base64Encode(std::string_view bytes);
 
 /// The auth that applies to the request at `requestPath`, computed from the tree as it is now:
 /// the request's own auth unless it inherits, then the nearest folder above it whose auth is not

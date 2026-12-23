@@ -5,12 +5,12 @@ target_include_directories(mr_test_support INTERFACE support)
 target_link_libraries(mr_test_support INTERFACE httplib::httplib)
 
 add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp core/environment_test.cpp core/json_format_test.cpp core/url_test.cpp
-                         core/curl_export_test.cpp core/inherit_test.cpp core/cookies_test.cpp core/oauth2_test.cpp)
+                         core/curl_export_test.cpp core/inherit_test.cpp core/cookies_test.cpp core/oauth2_test.cpp core/digest_test.cpp)
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_scripting_tests scripting/script_test.cpp scripting/api_test.cpp
-    scripting/expect_test.cpp scripting/digest_test.cpp)
+    scripting/expect_test.cpp)
 # qjs: host_guard.h tests register their own host functions.
 target_link_libraries(mr_scripting_tests PRIVATE mr_scripting qjs GTest::gtest_main)
 target_include_directories(mr_scripting_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/scripting/src)
@@ -26,7 +26,7 @@ add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp s
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 
-add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp http/cookies_test.cpp)
+add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp http/cookies_test.cpp http/oauth2_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
 target_include_directories(mr_http_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/http/src)
 gtest_discover_tests(mr_http_tests DISCOVERY_TIMEOUT 60)

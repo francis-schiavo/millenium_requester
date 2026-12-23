@@ -1,9 +1,9 @@
-#include "mr/scripting/digest.h"
+#include "mr/core/digest.h"
 
 #include <gtest/gtest.h>
 #include <string>
 
-using namespace mr::scripting;
+using namespace mr::core;
 
 namespace {
 

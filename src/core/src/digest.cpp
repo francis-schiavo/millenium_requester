@@ -1,4 +1,4 @@
-#include "mr/scripting/digest.h"
+#include "mr/core/digest.h"
 
 #include <algorithm>
 #include <array>
@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace mr::scripting {
+namespace mr::core {
 namespace {
 
 using Bytes = std::string;
@@ -395,4 +395,4 @@ std::optional<std::string> base64Decode(std::string_view text) {
     return out;
 }
 
-} // namespace mr::scripting
+} // namespace mr::core

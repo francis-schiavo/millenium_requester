@@ -10,7 +10,10 @@ and the response is returned with `truncated` set), cancellation, error classifi
 network.
 
 **Public entry points** (`include/mr/http/client.h`, namespace `mr::http`): `send` (blocking,
-thread-safe), `SendOptions`, `SendResult`, `ErrorKind`, `CancelToken`.
+thread-safe), `SendOptions`, `SendResult`, `ErrorKind`, `CancelToken`; the OAuth 2.0 protocol
+(`include/mr/http/oauth2.h`): `pkceVerifier`, `pkceChallenge` (S256), `oauthState`, `authorizationUrl`,
+`requestToken` (client credentials, authorization code exchange, refresh; 1 MB response cap,
+no cookies) and `parseTokenResponse`.
 
 **Test:** `build/dev/tests/mr_http_tests` (sources in `tests/http`). Tests talk to the in-process
 server in `tests/support/test_server.h` on 127.0.0.1, never the internet.

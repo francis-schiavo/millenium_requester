@@ -1,5 +1,5 @@
 #include "api_internal.h"
-#include "mr/scripting/digest.h"
+#include "mr/core/digest.h"
 
 #include <array>
 #include <cstddef>
@@ -11,6 +11,13 @@
 
 namespace mr::scripting::detail {
 namespace {
+
+using core::Algorithm;
+using core::base64Decode;
+using core::base64Encode;
+using core::digest;
+using core::hmac;
+using core::toHex;
 
 enum Fn : std::uint8_t { Hash, Hmac, Uuid, B64Encode, B64Decode };
 

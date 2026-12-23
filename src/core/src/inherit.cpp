@@ -62,27 +62,6 @@ void fillUnset(Options& into, const Options& from) {
 
 } // namespace
 
-std::string base64Encode(std::string_view bytes) {
-    static constexpr std::string_view kAlphabet =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve((bytes.size() + 2) / 3 * 4);
-    for (std::size_t i = 0; i < bytes.size(); i += 3) {
-        const std::size_t left = bytes.size() - i;
-        const auto b0 = static_cast<unsigned>(static_cast<unsigned char>(bytes[i]));
-        const auto b1 =
-            left > 1 ? static_cast<unsigned>(static_cast<unsigned char>(bytes[i + 1])) : 0U;
-        const auto b2 =
-            left > 2 ? static_cast<unsigned>(static_cast<unsigned char>(bytes[i + 2])) : 0U;
-        const unsigned triple = (b0 << 16U) | (b1 << 8U) | b2;
-        out += kAlphabet[(triple >> 18U) & 0x3FU];
-        out += kAlphabet[(triple >> 12U) & 0x3FU];
-        out += left > 1 ? kAlphabet[(triple >> 6U) & 0x3FU] : '=';
-        out += left > 2 ? kAlphabet[triple & 0x3FU] : '=';
-    }
-    return out;
-}
-
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath) {
     const RequestItem* item = findRequest(c, requestPath);
     return effectiveAuth(c, requestPath, item != nullptr ? item->request.auth : Auth{});
