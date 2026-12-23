@@ -550,13 +550,15 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
         pathKey = known->second.key;
         finalNames = known->second.names;
     } else {
-        shapes_.emplace(shape, Shape{pathKey, names});
+        shapes_.emplace(shape, Shape{.key = pathKey, .names = names});
     }
     {
         std::set<std::string> repeated;
         for (const auto& n : finalNames) {
             if (!repeated.insert(n).second) {
-                warn(item.name, "Path " + pathKey + " repeats the parameter \"" + n + "\"");
+                std::string message = "Path " + pathKey;
+                message += " repeats the parameter \"" + n + "\"";
+                warn(item.name, std::move(message));
                 break;
             }
         }
