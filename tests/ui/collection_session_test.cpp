@@ -874,8 +874,7 @@ TEST_F(CollectionSession, ImportFolderAvoidsNamesOnDisk) {
 }
 
 TEST_F(CollectionSession, ImportFolderSavesOnce) {
-    int saves = 0;
-    QObject::connect(session.get(), &Session::saved, [&] { ++saves; });
+    saves = 0;
     const auto start = std::chrono::steady_clock::now();
     const auto path = session->importFolder({}, importedFolder(1000), {});
     const auto elapsed = std::chrono::steady_clock::now() - start;

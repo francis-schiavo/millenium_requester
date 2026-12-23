@@ -193,7 +193,8 @@ Every script run (one script, not a whole send) is limited to **5 seconds** of w
 **64 MB** of memory: the JavaScript heap plus what the script makes the app keep (variables set
 with `env`/`collection`/`globals`/`vars`, the request it changed, test results, also from the
 earlier scripts of the same send). Host memory counts across the pre-request scripts of one send
-and across its test scripts, not from the pre-request scripts to the tests. Repeated `set`s of one name keep only the last value. Change them in **Tools › Preferences** (1–300 s, 8–1024 MB).
+and across its test scripts, not from the pre-request scripts to the tests. Repeated `set`s of one
+name keep only the last value. Change them in **Tools › Preferences** (1–300 s, 8–1024 MB).
 
 | What happened | Message |
 |---|---|
@@ -219,4 +220,5 @@ A script has no file system, no network, no process access, no modules, no timer
 reach anything of the app but the API above (`require`, `process`, `fetch`, `XMLHttpRequest`,
 `setTimeout` and `WebAssembly` are `undefined`; `import()` is rejected). The only network access
 is the user's own request, sent by the app. Opening a collection from someone else runs nothing.
-A pre-request script can change where a request goes (req.url) and what it carries. Read the scripts of a collection you received before you send its requests.
+A pre-request script can change where a request goes (req.url) and what it carries. Read the scripts
+of a collection you received before you send its requests.
