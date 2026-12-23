@@ -20,8 +20,9 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
 | `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |
-| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
-| `millenium_requester` | `src/app` | `main()` | ui |
+| `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
+| `mr_app_cli` | `src/app` | `--version`, `--smoke-test`, usage (exit codes 0/1/2) | ui |
+| `millenium_requester` | `src/app` | `main()`: CLI, then saved skin and font, then the main window | mr_app_cli |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
 `tests/<module>/`. Each module folder has a `README.md`.
@@ -64,6 +65,12 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   collection. Cookie jars are per collection and environment; session cookies are not saved.
 - History stores requests as typed, with typed credentials emptied (`docs/history.md`); do not add a
   field to it without deciding whether it can hold a secret.
+- A user skin is untrusted input: a broken, huge or hostile one is skipped with a warning and the
+  app still starts (limits and messages in `docs/skins.md`). The saved skin falling back to
+  `win2000` must never crash. Skins are read only at start.
+- Every limit or message quoted in the docs matches the code; change both together.
+- The release tag `vX.Y.Z` must equal `project(VERSION)`. Packaging is in `packaging/`; a packaged
+  build must pass `--version` and `--smoke-test` with Qt dev paths removed (`docs/releasing.md`).
 - Commit with `git commit -s` (DCO).
 
 ## Where things live
@@ -73,8 +80,12 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [docs/architecture.md](docs/architecture.md): layers, request flow, scripting, threading.
 - [docs/openapi.md](docs/openapi.md): OpenAPI import and export rules, warnings, limits.
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.
+- [docs/skins.md](docs/skins.md): skin folders, `skin.json`, limits and warnings.
+- [docs/releasing.md](docs/releasing.md): version bump, tag, release workflow, checksums.
+- [docs/backlog.md](docs/backlog.md): known bugs and deferred items, issue-ready.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
 - `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).
-- `packaging/`: release packaging (AppImage, Windows zip and installer), smoke tests, licence texts;
+- `packaging/`: release packaging (`linux/build-appimage.sh`, `windows/build-zip.ps1`,
+  `windows/installer.iss`), smoke tests, icon, licence texts; `THIRD_PARTY_NOTICES.txt` at the root;
   `.github/workflows/release.yml` builds and publishes on a `v*` tag.
 - `.github/`: CI and release workflows, issue and PR templates.

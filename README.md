@@ -9,9 +9,10 @@ highlighting. Built with C++20, Qt 6 Widgets and libcurl.
 
 ## Status
 
-Early development. Collections and scripting work: requests live in folders of readable YAML files, shown
-as a tree on the left and opened in tabs on the right. Edits are saved automatically, changes
-made by other programs are picked up live, and open collections and tabs come back on restart.
+Early development; v0.1.0 is the first release. Collections and scripting work: requests live in
+folders of readable YAML files, shown as a tree on the left and opened in tabs on the right. Edits
+are saved automatically, changes made by other programs are picked up live, and open collections
+and tabs come back on restart.
 The app makes no network calls except your own requests.
 
 ## What works
@@ -40,8 +41,9 @@ The app makes no network calls except your own requests.
   double-click re-opens one ([docs/history.md](docs/history.md)).
 - **Responses:** HTTP version, coloured status, time (the phases in its tooltip) and size; JSON
   pretty-printed and highlighted with a Raw toggle, hex view for binary bodies, image preview for
-  `image/*`; bodies above 2 MB stay plain until you press Highlight anyway; bodies above 200 MB are
-  cut with a message. Errors are shown in the response pane, and a request in flight can be cancelled.
+  `image/*`; bodies above the highlight limit (2 MB by default, 1 to 8 MB in Tools › Preferences)
+  stay plain until you press Highlight anyway; bodies above 200 MB are cut with a message. Errors
+  are shown in the response pane, and a request in flight can be cancelled.
 - **Copy as curl** (Request menu, `Ctrl+Shift+C`): the request as a `curl` command, resolved like
   Send, ready to paste into bash or zsh.
 - **Scripts and tests:** JavaScript before a request is sent and after the response arrives, at
@@ -58,12 +60,62 @@ The app makes no network calls except your own requests.
   stored or exported. See [docs/openapi.md](docs/openapi.md).
 - **Collections:** see above. File › Recent Collections lists the last 10 opened ones (folders that
   are gone are greyed out and can be forgotten).
+- **Skins:** View › Skin switches between Windows 2000 (the default), Modern Light, Modern Dark and
+  High Contrast without a restart; the code editors' colours follow the skin. You can add your own
+  skins as folders with a `skin.json` ([docs/skins.md](docs/skins.md)). Font and size are set in
+  Tools › Preferences, independently of the skin.
 
-Planned, in order:
+## Planned
 
-1. Skins, performance hardening, packaging and releases
+Plan 8, in order:
+
+1. A good manual and in-app help, especially how to use the scripting system.
+2. Autocomplete of the available variables everywhere `{{var}}` can be used.
+3. Sample requests.
+4. GitHub Pages or a wiki documenting the features.
+
+Known bugs and smaller items are in [docs/backlog.md](docs/backlog.md).
 
 The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
+
+## Download
+
+Packages for Linux and Windows are on the
+[Releases page](https://github.com/francis-schiavo/millenium_requester/releases):
+
+| File | For |
+|---|---|
+| `Millenium_Requester-<version>-x86_64.AppImage` | Linux x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later) |
+| `millenium-requester-<version>-linux-x86_64.tar.gz` | The same, unpacked; run `AppRun` |
+| `millenium-requester-<version>-windows-x64.zip` | Windows 10/11 x64, portable; run `millenium_requester.exe` |
+| `millenium-requester-<version>-windows-x64-setup.exe` | Windows installer (per user, no administrator rights) |
+| `SHA256SUMS` | Checksums of the files above |
+
+Check the download against `SHA256SUMS`. On Linux, in the download folder:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+On Windows, run `Get-FileHash <file> -Algorithm SHA256` in PowerShell and compare the hash with the
+line for that file in `SHA256SUMS`.
+
+On Linux, make the AppImage executable and run it:
+
+```sh
+chmod +x Millenium_Requester-*-x86_64.AppImage
+./Millenium_Requester-*-x86_64.AppImage
+```
+
+It runs on X11 and, through XWayland, on Wayland desktops. If it cannot mount itself (no FUSE on
+the system), run it with `--appimage-extract-and-run`, or use the tar.gz.
+
+The binaries are not signed. On Windows, SmartScreen shows "Windows protected your PC" the first
+time; choose **More info**, then **Run anyway**. Do this only for a file whose checksum matches.
+
+Settings, skins, history and cookies are kept in the platform's config and data folders, so
+replacing or removing the program keeps them. How releases are made is in
+[docs/releasing.md](docs/releasing.md).
 
 ## Build
 
