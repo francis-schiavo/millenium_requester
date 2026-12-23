@@ -1,0 +1,226 @@
+Millenium Requester - third-party notices
+==========================================
+
+Millenium Requester is licensed under the MIT licence (see LICENSE). It uses the
+third-party components listed below. Each is listed with its copyright line and
+licence. Full licence texts that are too long to repeat here are in the
+"licenses" folder next to this file:
+
+  licenses/LGPL-3.0.txt                GNU Lesser General Public License v3
+  licenses/GPL-3.0.txt                 GNU General Public License v3 (the LGPLv3
+                                       is a set of additional permissions on top
+                                       of it)
+  licenses/Apache-2.0.txt              Apache License 2.0
+  licenses/ICU-LICENSE.txt             Unicode licence v3 (ICU)
+  licenses/ksyntaxhighlighting/*.txt   licences of KSyntaxHighlighting files
+
+Which components a package contains depends on the platform; each section says
+where it applies.
+
+
+------------------------------------------------------------------------------
+Qt 6 (all packages)
+------------------------------------------------------------------------------
+
+Copyright (C) The Qt Company Ltd. and other contributors.
+https://www.qt.io/
+
+Qt is used under the GNU Lesser General Public License version 3 (LGPLv3); the
+full text is in licenses/LGPL-3.0.txt and the GPLv3 it refers to is in
+licenses/GPL-3.0.txt.
+
+Qt is dynamically linked. The release packages ship the unmodified Qt shared
+libraries and plugins as separate files:
+
+  - Windows zip and installer: the Qt6*.dll files and the plugin folders
+    (platforms, styles, ...) next to millenium_requester.exe.
+  - Linux AppImage and tar.gz: usr/lib/libQt6*.so.6 and usr/plugins.
+
+You may replace the Qt libraries with your own build of a binary-compatible
+Qt 6 version (same major version, same or newer minor version, same compiler
+ABI): put your libraries in place of the shipped ones (for the AppImage,
+extract it with --appimage-extract, replace the files under
+squashfs-root/usr/lib and usr/plugins, and run squashfs-root/AppRun). The Qt
+source code is available from https://download.qt.io/ and
+https://code.qt.io/; the version used is printed in the Qt library file names
+and in the release notes. If you need the Qt source used for a release and
+cannot get it from these sites, open an issue on the project's GitHub page and
+it will be provided.
+
+Qt itself contains third-party code (for example HarfBuzz, FreeType, libpng,
+PCRE2, double-conversion); their notices are listed at
+https://doc.qt.io/qt-6/licenses-used-in-qt.html.
+
+The Linux packages also bundle the ICU libraries that the Qt build uses,
+Copyright (C) 2016 and later Unicode, Inc. and others, under the Unicode
+licence v3 (licenses/ICU-LICENSE.txt).
+
+
+------------------------------------------------------------------------------
+KDE Frameworks 6 SyntaxHighlighting (all packages)
+------------------------------------------------------------------------------
+
+SPDX-FileCopyrightText: 2016 Volker Krause <vkrause@kde.org>
+SPDX-FileCopyrightText: 2016-2018 Dominik Haumann <dhaumann@kde.org>
+SPDX-FileCopyrightText: 2018 Christoph Cullmann <cullmann@kde.org>
+SPDX-FileCopyrightText: 2020-2024 Jonathan Poelen <jonathan.poelen@gmail.com>
+and other KDE contributors.
+https://invent.kde.org/frameworks/syntax-highlighting
+
+The library is licensed under the MIT licence (licenses/ksyntaxhighlighting/
+MIT.txt, also reproduced below for the other MIT components). It carries
+syntax definition and colour theme files as data; each file states its own
+author and licence (MIT, LGPL, GPL and others). The licence texts the project
+ships with are in licenses/ksyntaxhighlighting/ (CC0-1.0, GPL-2.0-only,
+LGPL-2.0-or-later, LGPL-2.1-or-later, MIT); GPLv3 and LGPLv3 texts are in
+licenses/. The source of every definition is at the URL above.
+
+
+------------------------------------------------------------------------------
+QuickJS-ng (all packages; compiled in)
+------------------------------------------------------------------------------
+
+The MIT License (MIT)
+
+Copyright (c) 2017-2026 Fabrice Bellard
+Copyright (c) 2017-2024 Charlie Gordon
+Copyright (c) 2023-2026 Ben Noordhuis
+Copyright (c) 2023-2026 Saúl Ibarra Corretgé
+
+https://github.com/quickjs-ng/quickjs - MIT licence (text below).
+
+
+------------------------------------------------------------------------------
+yaml-cpp (all packages; compiled in)
+------------------------------------------------------------------------------
+
+Copyright (c) 2008-2015 Jesse Beder.
+
+https://github.com/jbeder/yaml-cpp - MIT licence (text below).
+
+
+------------------------------------------------------------------------------
+JSON for Modern C++ (nlohmann/json) (all packages; compiled in)
+------------------------------------------------------------------------------
+
+Copyright (c) 2013-2022 Niels Lohmann
+
+https://github.com/nlohmann/json - MIT licence (text below).
+
+
+------------------------------------------------------------------------------
+MIT licence text (QuickJS-ng, yaml-cpp, nlohmann/json, KSyntaxHighlighting,
+nghttp2)
+------------------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+------------------------------------------------------------------------------
+libcurl (all packages)
+------------------------------------------------------------------------------
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright (c) 1996 - 2026, Daniel Stenberg, <daniel@haxx.se>, and many
+contributors, see the THANKS file.
+
+All rights reserved.
+
+Permission to use, copy, modify, and distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright
+notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall not
+be used in advertising or otherwise to promote the sale, use or other dealings
+in this Software without prior written authorization of the copyright holder.
+
+https://curl.se/
+
+On Linux the AppImage and tar.gz bundle libcurl and the libraries it links to
+from the build system (Ubuntu 22.04: OpenSSL 3, nghttp2, libssh, libidn2,
+libpsl, brotli, zstd, Kerberos, OpenLDAP, ...). The Debian/Ubuntu copyright
+files of those packages, with their licences, are under usr/share/doc/ in the
+package.
+
+
+------------------------------------------------------------------------------
+OpenSSL 3 (Windows packages; Linux packages, see libcurl)
+------------------------------------------------------------------------------
+
+Copyright 1995-2025 The OpenSSL Project Authors. All Rights Reserved.
+
+https://www.openssl.org/ - Apache License 2.0 (licenses/Apache-2.0.txt).
+
+
+------------------------------------------------------------------------------
+nghttp2 (Windows packages; Linux packages, see libcurl)
+------------------------------------------------------------------------------
+
+The MIT License
+
+Copyright (c) 2012, 2014, 2015, 2016 Tatsuhiro Tsujikawa
+Copyright (c) 2012, 2014, 2015, 2016 nghttp2 contributors
+
+https://nghttp2.org/ - MIT licence (text above).
+
+
+------------------------------------------------------------------------------
+zlib (Windows packages)
+------------------------------------------------------------------------------
+
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  Jean-loup Gailly        Mark Adler
+  jloup@gzip.org          madler@alumni.caltech.edu
+
+https://zlib.net/
+
+
+------------------------------------------------------------------------------
+Microsoft Visual C++ runtime (Windows packages)
+------------------------------------------------------------------------------
+
+The Windows packages include the Visual C++ runtime DLLs (msvcp140.dll,
+vcruntime140.dll, vcruntime140_1.dll) as redistributable files under the
+Microsoft Visual Studio licence terms for redistributable code.

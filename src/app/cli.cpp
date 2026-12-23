@@ -2,6 +2,7 @@
 
 #include "mr/ui/app_paths.h"
 #include "mr/ui/appearance.h"
+#include "mr/ui/code_editor.h"
 #include "mr/ui/main_window.h"
 #include "mr/ui/skin.h"
 
@@ -123,6 +124,15 @@ int runSmokeTest(QApplication& app) {
     }
     if (window.windowHandle() == nullptr || !window.windowHandle()->isExposed()) {
         print(stderr, "smoke-test failed: the main window was not exposed\n");
+        return kExitFailure;
+    }
+    // The syntax definitions and themes are compiled into KSyntaxHighlighting as resources; a
+    // package that lost them would show every body and script without colours.
+    ui::CodeEditor editor;
+    editor.setLanguage("JSON");
+    editor.setContent(QStringLiteral("{\"ok\": true}"));
+    if (!editor.isHighlighting()) {
+        print(stderr, "smoke-test failed: the JSON syntax definition is missing\n");
         return kExitFailure;
     }
     QCoreApplication::processEvents();

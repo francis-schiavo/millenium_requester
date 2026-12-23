@@ -75,4 +75,6 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
 - `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).
-- `.github/`: CI workflow, issue and PR templates.
+- `packaging/`: release packaging (AppImage, Windows zip and installer), smoke tests, licence texts;
+  `.github/workflows/release.yml` builds and publishes on a `v*` tag.
+- `.github/`: CI and release workflows, issue and PR templates.

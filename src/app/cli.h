@@ -45,7 +45,8 @@ int runPrintVersion();
 int runUsage();
 
 /// Builds the main window on a temporary `QSettings` file and temporary `AppPaths` (the user's
-/// settings, collections and data are never touched), shows it, waits until it is exposed, prints
+/// settings, collections and data are never touched), shows it, waits until it is exposed, checks
+/// that a code editor finds the JSON syntax definition (KSyntaxHighlighting's data), prints
 /// `smoke-test ok <ms> ms` and returns 0. On failure prints the reason to stderr and returns
 /// `kExitFailure`.
 int runSmokeTest(QApplication& app);

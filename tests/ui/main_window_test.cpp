@@ -3,12 +3,15 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QTemporaryDir>
 #include <QTest>
 #include <atomic>
 #include <gtest/gtest.h>
@@ -186,6 +189,27 @@ TEST(MainWindow, SendActionTextFollowsBusyState) {
     clickSend(send);
     ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Send"; },
                         [&] { return sendAction->text(); }, 1000));
+}
+
+TEST(MainWindow, ThirdPartyNoticesNextToBinaryThenInShareDoc) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const QDir dir(root.path());
+    ASSERT_TRUE(dir.mkpath("bin"));
+    ASSERT_TRUE(dir.mkpath("share/doc/millenium-requester"));
+    const QString appDir = dir.filePath("bin");
+    EXPECT_EQ(mr::ui::thirdPartyNoticesPath(appDir), QString()); // none installed
+    const auto touch = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly);
+    };
+    const QString shareDoc = dir.filePath("share/doc/millenium-requester/THIRD_PARTY_NOTICES.txt");
+    ASSERT_TRUE(touch(shareDoc));
+    EXPECT_EQ(QDir::cleanPath(mr::ui::thirdPartyNoticesPath(appDir)), shareDoc); // Linux layout
+    const QString nextToBinary = dir.filePath("bin/THIRD_PARTY_NOTICES.txt");
+    ASSERT_TRUE(touch(nextToBinary));
+    EXPECT_EQ(QDir::cleanPath(mr::ui::thirdPartyNoticesPath(appDir)),
+              nextToBinary); // Windows first
 }
 
 TEST(MainWindow, AboutShowsVersionLicenceAndNoticesFallback) {

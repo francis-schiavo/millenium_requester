@@ -34,6 +34,12 @@ class HistoryDock;
 class HistoryStore;
 class RequestTabs;
 
+/// Where the About box reads the third-party notices, given the directory of the executable:
+/// `<appDir>/THIRD_PARTY_NOTICES.txt` (Windows packages), else
+/// `<appDir>/../share/doc/millenium-requester/THIRD_PARTY_NOTICES.txt` (the Linux install layout,
+/// AppImage and tar.gz). Returns the first that exists, or an empty string when neither does.
+QString thirdPartyNoticesPath(const QString& appDir);
+
 /// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
 /// the right, menus, toolbar and status bar. Owns the open collections.
 class MainWindow : public QMainWindow {

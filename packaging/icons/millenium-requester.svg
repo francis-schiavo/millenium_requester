@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Millenium Requester icon: an envelope with an outgoing arrow. Flat, four colours.
+     SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="28" fill="#0a246a"/>
+  <rect x="32" y="72" width="160" height="116" rx="8" fill="#d4d0c8"/>
+  <path d="M32 80 Q32 72 40 72 L184 72 Q192 72 192 80 L112 136 Z" fill="#ffffff"/>
+  <path d="M36 78 L112 132 L188 78" fill="none" stroke="#0a246a" stroke-width="6"
+        stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M137 205 L203 139 L214 152 L226 102 L176 114 L189 125 L123 191 Z" fill="#f0a030"
+        stroke="#0a246a" stroke-width="6" stroke-linejoin="round"/>
+</svg>

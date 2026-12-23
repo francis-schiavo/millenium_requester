@@ -687,9 +687,20 @@ void MainWindow::showAbout() {
     box->open();
 }
 
+QString thirdPartyNoticesPath(const QString& appDir) {
+    const QDir dir(appDir);
+    for (const QString& candidate :
+         {dir.filePath("THIRD_PARTY_NOTICES.txt"),
+          dir.filePath("../share/doc/millenium-requester/THIRD_PARTY_NOTICES.txt")}) {
+        if (QFileInfo(candidate).isFile()) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
 void MainWindow::showThirdPartyNotices() {
-    const QString path =
-        QDir(QCoreApplication::applicationDirPath()).filePath("THIRD_PARTY_NOTICES.txt");
+    const QString path = thirdPartyNoticesPath(QCoreApplication::applicationDirPath());
     QFile file(path);
     auto* dialog = new QDialog(this);
     dialog->setObjectName("noticesDialog");
