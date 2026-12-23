@@ -197,4 +197,26 @@ std::optional<VariableSource> describeVariable(std::string_view name, const Coll
     return std::nullopt;
 }
 
+std::vector<NamedVariable> listVariables(const Collection& c, const std::string* activeEnvSlug,
+                                         const LocalState& local, const Globals& globals) {
+    std::set<std::string, std::less<>> names;
+    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
+        for (const auto& variable : *view.variables) {
+            names.insert(variable.name);
+        }
+        for (const auto& entry : *view.current) {
+            names.insert(entry.first);
+        }
+    }
+    std::vector<NamedVariable> list;
+    for (const auto& name : names) {
+        if (auto source = describeVariable(name, c, activeEnvSlug, local, globals)) {
+            list.push_back({name, std::move(*source)});
+        } else if (!missingSecrets(c, activeEnvSlug, local, globals, {name}).empty()) {
+            list.push_back({name, VariableSource{.value = "", .scope = "", .secret = true}});
+        }
+    }
+    return list;
+}
+
 } // namespace mr::core

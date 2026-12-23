@@ -282,3 +282,32 @@ TEST(Environment, ApplyEditSetAndUnset) {
     applyEdit(none, {EditScope::Environment, "b", "z"}, c, nullptr, local, g);
     EXPECT_FALSE(none.environment);
 }
+
+TEST(Environment, ListVariablesPrecedenceAndOnce) {
+    Collection c;
+    c.name = "c";
+    c.variables = {{"shared", "c", false}, {"cur", "stored", false}, {"tok", "", true}};
+    c.environments = {{"dev", "Dev", {{"shared", "e", false}}}};
+    Globals g;
+    g.variables = {{"shared", "g", false}, {"only_g", "1", false}};
+    LocalState local;
+    local.collection["cur"] = "typed";
+    local.collection["ghost"] = "x";
+    const std::string dev = "dev";
+
+    const auto list = listVariables(c, &dev, local, g);
+    std::vector<std::string> names;
+    for (const auto& v : list) {
+        names.push_back(v.name);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"cur", "ghost", "only_g", "shared", "tok"}));
+    EXPECT_EQ(list[0].source, (VariableSource{"typed", "Collection", false}));
+    EXPECT_EQ(list[1].source, (VariableSource{"x", "Collection (local only)", false}));
+    EXPECT_EQ(list[2].source, (VariableSource{"1", "Globals", false}));
+    EXPECT_EQ(list[3].source, (VariableSource{"e", "Environment: Dev", false}));
+    EXPECT_EQ(list[4].source, (VariableSource{"", "", true}));
+
+    const auto none = listVariables(c, nullptr, local, g);
+    ASSERT_EQ(none.size(), 5U);
+    EXPECT_EQ(none[3].source.scope, "Collection");
+}
