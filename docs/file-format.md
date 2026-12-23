@@ -11,6 +11,7 @@ my-collection/
   .gitignore               contains *.local.yaml (created with new collections, or before the
                            first local file is written if the collection has none)
   collection.local.yaml    optional, local only: current values of the collection variables
+  tokens.local.yaml        optional, local only: OAuth 2.0 tokens (see "Token store")
   environments/            optional: one file per environment
     dev.yaml               environment "dev" (tracked)
     dev.local.yaml         its current values (local only)
@@ -237,6 +238,39 @@ auth:
 As with the other credentials, put the client secret in a **secret variable**
 (`clientSecret: '{{client_secret}}'`) so its value stays out of the collection. Tokens are never
 written to `collection.yaml`, `folder.yaml` or a request file.
+
+#### Token store
+
+The app keeps the OAuth 2.0 tokens it fetches in `tokens.local.yaml` at the collection root, one
+entry per owner (the collection, a folder or a request) and environment:
+
+```yaml
+tokens:
+  - owner: ""              # "" = the collection; else the item path, e.g. pets or pets/list-pets
+    environment: dev       # "" = no environment active
+    grant: client_credentials
+    tokenUrl: https://auth.example.com/token   # resolved values the token was fetched with
+    authUrl: https://id.example.com/authorize  # only when not empty
+    clientId: my-app
+    scope: read write
+    accessToken: eyJ...
+    refreshToken: ...      # omitted when none
+    expiresAt: 2026-12-23T18:04:00Z            # UTC; omitted when the server sent no expiry
+```
+
+- The client secret is never stored here.
+- Like the other `*.local.yaml` files it is kept out of git by the `.gitignore` (created before the
+  first local file when the collection has none; the same warning when an existing one does not
+  cover it). It is created only when the first token is saved; clearing the last token leaves
+  `tokens: []`, the file is never deleted.
+- Every save re-reads the file and changes only its own entry (same owner and environment), so two
+  windows can share it; other entries are kept as read, also those of folders, requests or
+  environments that no longer exist. The file is written only when its meaning changes.
+- A file that cannot be parsed (a malformed `expiresAt` included) is reported and never overwritten;
+  tokens then live in memory for the session.
+- It is not a request or an environment: loading ignores it and it reserves no name.
+- Renaming or moving a folder or request changes its owner path, so its token is not found and a new
+  one is needed.
 
 ### Options
 

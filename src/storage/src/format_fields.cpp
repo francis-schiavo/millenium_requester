@@ -59,11 +59,9 @@ void emitScalar(std::string& out, const char* key, const std::string& text) {
 /// Reads the OAuth 2.0 keys of the `auth:` map `n` into `o`; an unknown `grant` or `clientAuth`
 /// refuses the file, like an unknown `kind`.
 void readOAuth2(const YAML::Node& n, core::OAuth2Settings& o) {
-    const std::string grant = readText(n, "grant", "client_credentials", "auth.");
-    if (grant == "client_credentials") {
-        o.grant = core::OAuth2Grant::ClientCredentials;
-    } else if (grant == "authorization_code") {
-        o.grant = core::OAuth2Grant::AuthorizationCode;
+    const auto grant = grantFromName(readText(n, "grant", "client_credentials", "auth."));
+    if (grant) {
+        o.grant = *grant;
     } else {
         throw FormatError(
             problem("auth.grant", "expected client_credentials or authorization_code", n["grant"]));
@@ -85,6 +83,21 @@ void readOAuth2(const YAML::Node& n, core::OAuth2Settings& o) {
 }
 
 } // namespace
+
+const char* grantName(core::OAuth2Grant grant) {
+    return grant == core::OAuth2Grant::AuthorizationCode ? "authorization_code"
+                                                         : "client_credentials";
+}
+
+std::optional<core::OAuth2Grant> grantFromName(std::string_view name) {
+    if (name == "client_credentials") {
+        return core::OAuth2Grant::ClientCredentials;
+    }
+    if (name == "authorization_code") {
+        return core::OAuth2Grant::AuthorizationCode;
+    }
+    return std::nullopt;
+}
 
 std::string yamlPath(const std::string& path) {
     std::string out = path;
@@ -126,7 +139,7 @@ void emitAuth(std::string& out, const core::Auth& auth, AuthKind defaultKind) {
     case AuthKind::OAuth2: {
         const core::OAuth2Settings& o = auth.oauth2;
         if (o.grant == core::OAuth2Grant::AuthorizationCode) {
-            emitScalar(out, "grant", "authorization_code");
+            emitScalar(out, "grant", grantName(o.grant));
         }
         emitIfSet(out, 2, "authUrl", o.authUrl);
         emitIfSet(out, 2, "tokenUrl", o.tokenUrl);

@@ -22,7 +22,7 @@ target_include_directories(mr_openapi_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/op
 target_compile_definitions(mr_openapi_tests PRIVATE MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures")
 gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60)
 
-add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp)
+add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp storage/tokens_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 

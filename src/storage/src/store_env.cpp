@@ -157,25 +157,6 @@ bool gitignoreCovers(const std::string& text, std::string_view rel) {
     return covered;
 }
 
-/// Before a local file is created: writes `.gitignore` when there is none, otherwise leaves it
-/// alone and sets the result's warning when it does not cover `file`.
-/// False when the `.gitignore` could not be written (the result is then failed).
-bool ensureLocalIgnored(SaveCtx& ctx, const fs::path& file) {
-    const auto ignore = ctx.root / ".gitignore";
-    if (!pathExists(ignore)) {
-        writeIfChanged(ctx, ignore, "*.local.yaml\n");
-        return pathExists(ignore);
-    }
-    std::string text;
-    const auto rel = relPath(ctx.root, file);
-    if (!isRegularFile(ignore) || !readFile(ignore, text) || !gitignoreCovers(text, rel)) {
-        ctx.result.warning = relPath(ctx.root, ignore) +
-                             ": .gitignore does not exclude *.local.yaml; current and secret "
-                             "values may be committed";
-    }
-    return true;
-}
-
 /// Writes one local file unless it would be created empty; an unparseable file is left alone.
 void saveLocalFile(SaveCtx& ctx, const fs::path& file, const core::LocalValues& values) {
     if (values.empty() && !pathExists(file)) {
@@ -205,6 +186,22 @@ void saveLocalFile(SaveCtx& ctx, const fs::path& file, const core::LocalValues& 
 }
 
 } // namespace
+
+bool ensureLocalIgnored(SaveCtx& ctx, const fs::path& file) {
+    const auto ignore = ctx.root / ".gitignore";
+    if (!pathExists(ignore)) {
+        writeIfChanged(ctx, ignore, "*.local.yaml\n");
+        return pathExists(ignore);
+    }
+    std::string text;
+    const auto rel = relPath(ctx.root, file);
+    if (!isRegularFile(ignore) || !readFile(ignore, text) || !gitignoreCovers(text, rel)) {
+        ctx.result.warning = relPath(ctx.root, ignore) +
+                             ": .gitignore does not exclude *.local.yaml; current and secret "
+                             "values may be committed";
+    }
+    return true;
+}
 
 void loadEnvironments(LoadCtx& ctx) {
     if (!ctx.result.collection) {
