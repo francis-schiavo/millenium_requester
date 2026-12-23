@@ -21,7 +21,10 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -29,6 +32,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QShowEvent>
@@ -650,10 +654,50 @@ void MainWindow::buildMenus() {
     });
     QMenu* help = menuBar()->addMenu("&Help");
     QAction* about = help->addAction("&About");
-    connect(about, &QAction::triggered, this, [this] {
-        QMessageBox::about(this, "About Millenium Requester",
-                           "Millenium Requester\nA desktop HTTP client.");
-    });
+    about->setObjectName("aboutAction");
+    connect(about, &QAction::triggered, this, [this] { showAbout(); });
+}
+
+void MainWindow::showAbout() {
+    auto* box = new QMessageBox(this);
+    box->setObjectName("aboutBox");
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle("About Millenium Requester");
+    box->setIcon(QMessageBox::Information);
+    box->setText(QString("<b>Millenium Requester %1</b>").arg(QStringLiteral(MR_VERSION)));
+    box->setInformativeText("A desktop HTTP client.\n\nMIT licence.");
+    auto* notices = box->addButton("Third-party licences…", QMessageBox::ActionRole);
+    notices->setObjectName("thirdPartyButton");
+    // Keep the About box open when the notices button is pressed.
+    disconnect(notices, &QAbstractButton::clicked, nullptr, nullptr);
+    connect(notices, &QAbstractButton::clicked, this, [this] { showThirdPartyNotices(); });
+    box->addButton(QMessageBox::Ok);
+    box->open();
+}
+
+void MainWindow::showThirdPartyNotices() {
+    const QString path =
+        QDir(QCoreApplication::applicationDirPath()).filePath("THIRD_PARTY_NOTICES.txt");
+    QFile file(path);
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName("noticesDialog");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("Third-party licences");
+    auto* layout = new QVBoxLayout(dialog);
+    auto* text = new QPlainTextEdit(dialog);
+    text->setObjectName("noticesText");
+    text->setReadOnly(true);
+    if (file.open(QIODevice::ReadOnly)) {
+        text->setPlainText(QString::fromUtf8(file.readAll()));
+    } else {
+        text->setPlainText("Third-party notices are not included in this build.");
+    }
+    layout->addWidget(text);
+    auto* close = new QPushButton("Close", dialog);
+    connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+    layout->addWidget(close);
+    dialog->resize(640, 480);
+    dialog->open();
 }
 
 } // namespace mr::ui

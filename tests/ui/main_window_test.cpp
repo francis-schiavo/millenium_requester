@@ -5,6 +5,8 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QTest>
@@ -184,4 +186,20 @@ TEST(MainWindow, SendActionTextFollowsBusyState) {
     clickSend(send);
     ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Send"; },
                         [&] { return sendAction->text(); }, 1000));
+}
+
+TEST(MainWindow, AboutShowsVersionLicenceAndNoticesFallback) {
+    MainWindow window;
+    window.show();
+    FIND(about, QAction, window, "aboutAction");
+    about->trigger();
+    FIND(box, QMessageBox, window, "aboutBox");
+    EXPECT_TRUE(box->text().contains(MR_EXPECTED_VERSION));
+    EXPECT_TRUE(box->informativeText().contains("MIT licence"));
+    FIND(button, QPushButton, *box, "thirdPartyButton");
+    EXPECT_EQ(button->text(), "Third-party licences…");
+    button->click();
+    EXPECT_TRUE(box->isVisible()); // the About box stays open
+    FIND(text, QPlainTextEdit, window, "noticesText");
+    EXPECT_EQ(text->toPlainText(), "Third-party notices are not included in this build.");
 }

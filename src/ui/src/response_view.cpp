@@ -308,8 +308,12 @@ void ResponseView::render() {
     case Mode::Raw: {
         const std::size_t shown = std::min(size, detail::kMaxDisplayBytes);
         editor_->setLanguage(json_ && !binary_ ? "JSON" : "");
-        editor_->setContent(QString::fromUtf8(response.body.data(), static_cast<qsizetype>(shown)),
-                            forced_);
+        QString text = QString::fromUtf8(response.body.data(), static_cast<qsizetype>(shown));
+        if (shown > detail::kWrapLongLinesBytes && !forced_) {
+            text = detail::wrapLongLines(text);
+            notes << "Long lines are wrapped for display";
+        }
+        editor_->setContent(text, forced_);
         if (shown < size) {
             notes << QString("Showing the first 8 MiB of %1").arg(detail::formatSize(size));
         } else if (forceButton_->isVisible()) {
@@ -372,8 +376,25 @@ void ResponseView::onPrettyDone() {
     }
     const std::optional<std::string> pretty = prettyWatcher_.result();
     editor_->setLanguage("JSON");
-    editor_->setContent(QString::fromStdString(pretty ? *pretty : response_->body), forced_);
-    showModeNote({});
+    if (pretty) {
+        editor_->setContent(QString::fromStdString(*pretty), forced_);
+        showModeNote({});
+        return;
+    }
+    // Not formattable (too large or invalid): show the start of the raw body, as Raw mode does.
+    const std::size_t size = response_->body.size();
+    const std::size_t shown = std::min(size, detail::kMaxDisplayBytes);
+    QString text = QString::fromUtf8(response_->body.data(), static_cast<qsizetype>(shown));
+    QStringList notes;
+    if (shown > detail::kWrapLongLinesBytes && !forced_) {
+        text = detail::wrapLongLines(text);
+        notes << "Long lines are wrapped for display";
+    }
+    if (shown < size) {
+        notes << QString("Showing the first 8 MiB of %1").arg(detail::formatSize(size));
+    }
+    editor_->setContent(text, forced_);
+    showModeNote(notes);
 }
 
 } // namespace mr::ui

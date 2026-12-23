@@ -97,6 +97,8 @@ class MainWindow : public QMainWindow {
     void updateSkinChecks();
     void chooseSkin(const QString& id);
     void reapplyAppearance();
+    void showAbout();
+    void showThirdPartyNotices();
     /// The File › Recent Collections submenu (last 10 opened; missing folders disabled).
     void buildRecentMenu(QMenu* file);
     void rebuildRecentMenu();

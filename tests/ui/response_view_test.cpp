@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTest>
+#include <QTextDocument>
 #include <QTimer>
 #include <algorithm>
 #include <chrono>
@@ -194,6 +195,27 @@ TEST(ResponseView, LargeBodyIsPlainUntilForced) {
         },
         [&] { return editor->toPlainText().left(40); }, 20000));
     EXPECT_FALSE(force->isVisible());
+}
+
+TEST(ResponseView, WrapLongLinesBreaksOnlyLongRuns) {
+    const QString shortText = "ab\ncd\n";
+    EXPECT_EQ(mr::ui::detail::wrapLongLines(shortText), shortText);
+    const QString longRun(mr::ui::detail::kMaxLineChars * 2 + 5, 'x');
+    const QString wrapped = mr::ui::detail::wrapLongLines(longRun + "\nend");
+    EXPECT_EQ(QString(wrapped).remove('\n'), longRun + "end");
+    for (const QString& line : wrapped.split('\n')) {
+        EXPECT_LE(line.size(), mr::ui::detail::kMaxLineChars);
+    }
+}
+
+TEST(ResponseView, HugeSingleLineBodyIsWrappedForDisplay) {
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    view.showResponse(makeResponse(200, std::string(5 * 1024 * 1024, 'a'), "text/plain"));
+    EXPECT_TRUE(note->text().contains("Long lines are wrapped for display"));
+    EXPECT_GT(editor->document()->blockCount(), 100);
 }
 
 TEST(ResponseView, ErrorClearsTheView) {

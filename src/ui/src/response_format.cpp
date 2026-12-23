@@ -5,6 +5,24 @@
 
 namespace mr::ui::detail {
 
+QString wrapLongLines(const QString& text) {
+    QString out;
+    out.reserve(text.size() + text.size() / kMaxLineChars + 1);
+    qsizetype pos = 0;
+    while (pos < text.size()) {
+        const qsizetype eol = text.indexOf('\n', pos);
+        const qsizetype end = eol < 0 ? text.size() : eol + 1;
+        while (end - pos > kMaxLineChars) {
+            out.append(QStringView(text).mid(pos, kMaxLineChars));
+            out.append('\n');
+            pos += kMaxLineChars;
+        }
+        out.append(QStringView(text).mid(pos, end - pos));
+        pos = end;
+    }
+    return out;
+}
+
 QString formatSize(std::size_t bytes) {
     constexpr double kKb = 1024.0;
     const auto size = static_cast<double>(bytes);

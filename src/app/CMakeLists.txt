@@ -1,4 +1,10 @@
+add_library(mr_app_cli STATIC cli.cpp)
+target_include_directories(mr_app_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(mr_app_cli PRIVATE MR_APP_VERSION="${PROJECT_VERSION}")
+target_link_libraries(mr_app_cli PUBLIC mr_ui)
+mr_target_defaults(mr_app_cli)
+
 add_executable(millenium_requester main.cpp)
-target_link_libraries(millenium_requester PRIVATE mr_ui)
+target_link_libraries(millenium_requester PRIVATE mr_app_cli)
 set_target_properties(millenium_requester PROPERTIES WIN32_EXECUTABLE ON)
 mr_target_defaults(millenium_requester)
