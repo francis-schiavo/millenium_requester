@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -96,6 +97,9 @@ TokenResult run(const TokenRequest& r) {
 std::chrono::seconds expiresIn(const std::string& json) {
     const TokenResult r = mr::http::parseTokenResponse(200, json);
     EXPECT_TRUE(r.token.has_value()) << r.error;
+    if (!r.token) {
+        return -1s;
+    }
     EXPECT_TRUE(r.token->expiresIn.has_value()) << json;
     return r.token->expiresIn.value_or(-1s);
 }
@@ -103,7 +107,7 @@ std::chrono::seconds expiresIn(const std::string& json) {
 bool hasExpiry(const std::string& json) {
     const TokenResult r = mr::http::parseTokenResponse(200, json);
     EXPECT_TRUE(r.token.has_value()) << r.error;
-    return r.token->expiresIn.has_value();
+    return r.token && r.token->expiresIn.has_value();
 }
 
 constexpr std::string_view kNoToken = "Token request failed: the response has no access_token";
@@ -280,6 +284,11 @@ TEST(OAuth2, TokenErrors) {
                   200, R"({"error":"e","error_description":"d","access_token":"a"})")
                   .error,
               "Token request failed: e: d");
+    // An empty or non-string error member is no error member.
+    EXPECT_EQ(mr::http::parseTokenResponse(400, R"({"error":""})").error,
+              "Token request failed: HTTP 400");
+    EXPECT_EQ(mr::http::parseTokenResponse(400, R"({"error":5})").error,
+              "Token request failed: HTTP 400");
     EXPECT_EQ(mr::http::parseTokenResponse(500, "<html>oops</html>").error,
               "Token request failed: HTTP 500");
     EXPECT_EQ(mr::http::parseTokenResponse(401, "").error, "Token request failed: HTTP 401");
@@ -331,9 +340,6 @@ TEST(OAuth2, TokenTransportErrors) {
 
     SendOptions quick;
     quick.timeout = 200ms;
-    mr::core::Request same;
-    same.method = "POST";
-    same.url = r.settings.tokenUrl;
     const TokenResult timedOut = mr::http::requestToken(r, quick, CancelToken{});
     EXPECT_FALSE(timedOut.token.has_value());
     EXPECT_TRUE(timedOut.error.starts_with("Request to 127.0.0.1:" + std::to_string(server.port()) +
@@ -344,6 +350,9 @@ TEST(OAuth2, TokenTransportErrors) {
     cancelled.cancel();
     const TokenResult c = mr::http::requestToken(r, SendOptions{}, cancelled);
     EXPECT_FALSE(c.token.has_value());
+    mr::core::Request same;
+    same.method = "POST";
+    same.url = r.settings.tokenUrl;
     const auto direct = mr::http::send(same, SendOptions{}, cancelled);
     ASSERT_EQ(direct.error, mr::http::ErrorKind::Cancelled);
     EXPECT_EQ(c.error, direct.message);

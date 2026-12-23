@@ -181,14 +181,15 @@ std::string pkceVerifier() {
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
     // The largest multiple of the alphabet size that fits a byte: bytes above it are rejected so
     // every character is equally likely.
-    constexpr unsigned kLimit = 256U - (256U % kAlphabet.size());
+    constexpr auto kAlphabetSize = static_cast<unsigned>(kAlphabet.size());
+    constexpr unsigned kLimit = 256U - (256U % kAlphabetSize);
     std::random_device rd;
     std::string out;
     out.reserve(64);
     while (out.size() < 64) {
         const unsigned byte = randomByte(rd);
         if (byte < kLimit) {
-            out += kAlphabet[byte % kAlphabet.size()];
+            out += kAlphabet[byte % kAlphabetSize];
         }
     }
     return out;
@@ -253,14 +254,14 @@ TokenResult requestToken(const TokenRequest& request, SendOptions options,
         fields.emplace_back("scope", s.scope);
     }
 
-    core::Request http;
-    http.method = "POST";
-    http.url = s.tokenUrl;
-    http.headers.push_back({"Content-Type", "application/x-www-form-urlencoded"});
-    http.headers.push_back({"Accept", "application/json"});
+    core::Request post;
+    post.method = "POST";
+    post.url = s.tokenUrl;
+    post.headers.push_back({"Content-Type", "application/x-www-form-urlencoded"});
+    post.headers.push_back({"Accept", "application/json"});
     const bool basic = s.clientAuth == core::OAuth2ClientAuth::Basic && !s.clientSecret.empty();
     if (basic) {
-        http.headers.push_back(
+        post.headers.push_back(
             {"Authorization",
              "Basic " + core::base64Encode(encode(s.clientId) + ':' + encode(s.clientSecret))});
     } else {
@@ -269,12 +270,12 @@ TokenResult requestToken(const TokenRequest& request, SendOptions options,
             fields.emplace_back("client_secret", s.clientSecret);
         }
     }
-    http.body.kind = core::BodyKind::Raw;
-    http.body.text = formEncode(fields);
+    post.body.kind = core::BodyKind::Raw;
+    post.body.text = formEncode(fields);
 
     options.maxResponseBytes = kMaxTokenResponseBytes + 1;
     options.cookies = {};
-    SendResult sent = send(http, options, cancel);
+    SendResult sent = send(post, options, cancel);
     if (!sent.response) {
         return failure(std::move(sent.message));
     }
