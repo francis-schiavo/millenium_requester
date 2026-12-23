@@ -134,11 +134,6 @@ void writeIfChanged(
     SaveCtx& ctx, const fs::path& file, const std::string& contents,
     const std::function<std::optional<std::string>(const std::string&)>& canonical) {
     std::string existing;
-    if (isSymlink(file)) {
-        // Never replace a link this app did not create, nor write through it.
-        fail(ctx.result, "Refusing to write through a symbolic link: " + relPath(ctx.root, file));
-        return;
-    }
     if (pathExists(file)) {
         if (!isRegularFile(file) || !readFile(file, existing)) {
             markSkipped(ctx, file);
@@ -150,6 +145,12 @@ void writeIfChanged(
         if (canonical && canonical(existing) == contents) {
             return;
         }
+    }
+    if (isSymlink(file)) {
+        // Unchanged content was left alone above; a change never replaces a link this app did
+        // not create, nor writes through it.
+        fail(ctx.result, "Refusing to write through a symbolic link: " + relPath(ctx.root, file));
+        return;
     }
     std::string error;
     if (!writeFileAtomically(file, contents, error)) {

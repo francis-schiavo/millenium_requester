@@ -520,16 +520,26 @@ TEST_F(Store, SaveRefusesToWriteThroughASymlinkedFile) {
     auto model = sampleCollection();
     ASSERT_TRUE(save(model).ok);
     const auto outside = dir / "outside.yaml";
-    spit(outside, "name: Outside\n");
+    const std::string original = slurp(dir / "collection.yaml");
+    spit(outside, original);
     fs::remove(dir / "collection.yaml");
     std::error_code ec;
     fs::create_symlink(outside, dir / "collection.yaml", ec);
     ASSERT_FALSE(ec);
+
+    // An unrelated edit leaves the unchanged collection.yaml alone: no error.
+    model.root.folders[0].requests[0].request.url = "https://example.com/changed";
+    const auto unrelated = save(model);
+    EXPECT_TRUE(unrelated.ok) << unrelated.error;
+    EXPECT_EQ(slurp(outside), original);
+    EXPECT_TRUE(fs::is_symlink(dir / "collection.yaml"));
+
+    // A change that needs collection.yaml rewritten is refused; link and target are kept.
     model.name = "Renamed";
     const auto result = save(model);
     EXPECT_FALSE(result.ok);
     EXPECT_NE(result.error.find("symbolic link"), std::string::npos) << result.error;
-    EXPECT_EQ(slurp(outside), "name: Outside\n");
+    EXPECT_EQ(slurp(outside), original);
     EXPECT_TRUE(fs::is_symlink(dir / "collection.yaml"));
 #endif
 }

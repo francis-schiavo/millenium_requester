@@ -88,7 +88,8 @@ class RequestController : public QObject {
 
     /// Cancels the request in flight, waits for its worker to finish and applies the variable
     /// edits its scripts made (`SendContext::applyEdits`); nothing else is delivered (no signal).
-    /// Does nothing when idle.
+    /// Does nothing when idle. For teardown only: the controller must not be used afterwards
+    /// (no result of that send is ever delivered, so a caller would wait for one).
     void settle();
 
     RequestController(const RequestController&) = delete;
