@@ -1,0 +1,330 @@
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <mr/core/collection.h>
+#include <mr/core/environment.h>
+#include <mr/core/variables.h>
+#include <mr/openapi/import.h>
+#include <string>
+#include <vector>
+
+namespace {
+
+using mr::core::AuthKind;
+using mr::core::BodyKind;
+using mr::openapi::ImportResult;
+using mr::openapi::Json;
+using mr::openapi::Spec;
+
+Spec specWith(const Json& root) {
+    Spec spec;
+    spec.mainFile = "main.json";
+    spec.files["main.json"] = root;
+    spec.version = "3.1.0";
+    return spec;
+}
+
+ImportResult importJson(const std::string& text) {
+    return mr::openapi::importSpec(specWith(Json::parse(text)));
+}
+
+const mr::core::Variable* findVar(const mr::core::Collection& c, const std::string& name) {
+    for (const auto& v : c.variables) {
+        if (v.name == name) {
+            return &v;
+        }
+    }
+    return nullptr;
+}
+
+TEST(Import, PetstoreMapsToFoldersAndRequests) {
+    const auto loaded =
+        mr::openapi::loadSpec(std::filesystem::path(MR_OPENAPI_FIXTURES) / "petstore-30.yaml");
+    ASSERT_TRUE(loaded.spec) << loaded.error;
+    const auto r = mr::openapi::importSpec(*loaded.spec);
+    const auto& c = r.collection;
+    EXPECT_EQ(c.name, "Pet Store");
+    EXPECT_EQ(r.operations, 2U);
+    ASSERT_EQ(c.root.folders.size(), 1U);
+    EXPECT_EQ(c.root.folders[0].name, "pets");
+    EXPECT_EQ(c.root.folders[0].slug, "pets");
+    EXPECT_TRUE(c.root.requests.empty());
+    ASSERT_EQ(c.root.folders[0].requests.size(), 2U);
+    const auto& list = c.root.folders[0].requests[0];
+    EXPECT_EQ(list.name, "List pets");
+    EXPECT_EQ(list.request.method, "GET");
+    EXPECT_EQ(list.request.url, "{{baseUrl}}/pets");
+    EXPECT_EQ(list.request.body.kind, BodyKind::None);
+    EXPECT_TRUE(list.request.headers.empty());
+    const auto& create = c.root.folders[0].requests[1];
+    EXPECT_EQ(create.name, "Create a pet");
+    EXPECT_EQ(create.request.method, "POST");
+    EXPECT_EQ(create.request.body.kind, BodyKind::Json);
+    EXPECT_EQ(create.request.body.text, "{\n  \"name\": \"string\",\n  \"tag\": \"string\"\n}");
+    EXPECT_TRUE(create.preRequestScript.empty());
+    EXPECT_TRUE(create.testScript.empty());
+    ASSERT_NE(findVar(c, "baseUrl"), nullptr);
+    EXPECT_EQ(findVar(c, "baseUrl")->value, "https://pets.example.com/v1");
+    ASSERT_EQ(c.environments.size(), 1U);
+    EXPECT_EQ(c.environments[0].name, "https://pets.example.com/v1");
+}
+
+TEST(Import, ParamsBecomePlaceholdersAndVariables) {
+    const auto r = importJson(R"({
+      "openapi":"3.1.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{"/pets/{id}":{"get":{"summary":"Get","parameters":[
+        {"name":"id","in":"path","required":true,"schema":{"type":"integer","example":7}},
+        {"name":"q","in":"query","required":true,"schema":{"type":"string","default":"cat"}},
+        {"name":"limit","in":"query","schema":{"type":"integer","example":10}},
+        {"name":"skip","in":"query","schema":{"type":"integer"}},
+        {"name":"X-Trace","in":"header","required":true,"example":"abc"},
+        {"name":"X-Opt","in":"header","example":"o"},
+        {"name":"Accept","in":"header","required":true},
+        {"name":"sid","in":"cookie"}
+      ]}}}})");
+    const auto& req = r.collection.root.requests.at(0).request;
+    EXPECT_EQ(req.url, "{{baseUrl}}/pets/{{id}}?q={{q}}&limit=10");
+    ASSERT_EQ(req.headers.size(), 2U);
+    EXPECT_EQ(req.headers[0].name, "X-Trace");
+    EXPECT_EQ(req.headers[0].value, "{{X-Trace}}");
+    EXPECT_TRUE(req.headers[0].enabled);
+    EXPECT_EQ(req.headers[1].name, "X-Opt");
+    EXPECT_EQ(req.headers[1].value, "o");
+    EXPECT_FALSE(req.headers[1].enabled);
+    EXPECT_EQ(findVar(r.collection, "id")->value, "7");
+    EXPECT_EQ(findVar(r.collection, "q")->value, "cat");
+    EXPECT_EQ(findVar(r.collection, "X-Trace")->value, "abc");
+    EXPECT_EQ(findVar(r.collection, "limit"), nullptr);
+    ASSERT_EQ(r.warnings.size(), 1U);
+    EXPECT_EQ(r.warnings[0].message, "Cookie parameter \"sid\" is not imported");
+}
+
+TEST(Import, OptionalQueryParamsNeverUnresolved) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{"/a":{"get":{"parameters":[
+        {"name":"opt","in":"query","schema":{"type":"string"}}]}}}})");
+    EXPECT_EQ(r.collection.root.requests.at(0).request.url, "{{baseUrl}}/a");
+}
+
+TEST(Import, ImportedRequestsHaveNoUnresolvedPlaceholders) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},
+      "servers":[{"url":"https://{host}/v1","variables":{"host":{"default":"h.example"}}}],
+      "security":[{"b":[]}],
+      "components":{"securitySchemes":{"b":{"type":"http","scheme":"bearer"},
+        "k":{"type":"apiKey","in":"query","name":"key"}}},
+      "paths":{"/a/{id}":{"parameters":[{"name":"id","in":"path","required":true,
+          "schema":{"type":"string"}}],
+        "get":{"parameters":[{"name":"q","in":"query","required":true,"schema":{"type":"integer"}},
+          {"name":"o","in":"query","schema":{"type":"string"}}],"security":[{"k":[]}]},
+        "post":{"requestBody":{"content":{"application/json":{"schema":{"type":"object",
+          "properties":{"a":{"type":"string"}}}}}}}}}})");
+    const std::string env = r.collection.environments.at(0).slug;
+    mr::core::LocalState local;
+    local.collection["bearerToken"] = "t";
+    local.collection["apiKey"] = "k";
+    const auto scopes = mr::core::buildScopes(r.collection, &env, local, {});
+    for (const auto& item : r.collection.root.requests) {
+        std::vector<std::string> unresolved;
+        (void)mr::core::resolveRequest(item.request, scopes, unresolved);
+        (void)mr::core::resolveAuth(item.request.auth, scopes, unresolved);
+        EXPECT_TRUE(unresolved.empty()) << item.name;
+    }
+    std::vector<std::string> unresolved;
+    (void)mr::core::resolveAuth(r.collection.auth, scopes, unresolved);
+    EXPECT_TRUE(unresolved.empty());
+    EXPECT_EQ(findVar(r.collection, "baseUrl")->value, "https://h.example/v1");
+}
+
+TEST(Import, ServersBecomeEnvironments) {
+    auto r = importJson(R"({
+      "openapi":"3.1.0","info":{"title":"T"},"servers":[
+        {"url":"https://prod.example","description":"Production"},
+        {"url":"https://stage.example","description":"Production"},
+        {"url":"https://dev.example"}],"paths":{}})");
+    const auto& c = r.collection;
+    EXPECT_EQ(findVar(c, "baseUrl")->value, "https://prod.example");
+    ASSERT_EQ(c.environments.size(), 3U);
+    EXPECT_EQ(c.environments[0].name, "Production");
+    EXPECT_EQ(c.environments[0].slug, "production");
+    EXPECT_EQ(c.environments[1].slug, "production-2");
+    EXPECT_EQ(c.environments[2].name, "https://dev.example");
+    EXPECT_EQ(c.environments[2].variables.at(0).value, "https://dev.example");
+    EXPECT_TRUE(r.warnings.empty());
+
+    r = importJson(R"({"openapi":"3.1.0","info":{"title":"T"},"paths":{}})");
+    EXPECT_EQ(findVar(r.collection, "baseUrl")->value, "");
+    EXPECT_TRUE(r.collection.environments.empty());
+    ASSERT_EQ(r.warnings.size(), 1U);
+    EXPECT_EQ(r.warnings[0].message, "No servers; set baseUrl");
+}
+
+TEST(Import, SecuritySchemesMapToAuth) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "security":[{"bearer":[]}],
+      "components":{"securitySchemes":{
+        "bearer":{"type":"http","scheme":"bearer"},
+        "basic":{"type":"http","scheme":"basic"},
+        "hk":{"type":"apiKey","in":"header","name":"X-Key"},
+        "qk":{"type":"apiKey","in":"query","name":"k"},
+        "ck":{"type":"apiKey","in":"cookie","name":"c"},
+        "oa":{"type":"oauth2","flows":{}}}},
+      "paths":{"/a":{
+        "get":{"summary":"inherit"},
+        "put":{"summary":"same","security":[{"bearer":[]}]},
+        "post":{"summary":"none","security":[]},
+        "delete":{"summary":"basic","security":[{"basic":[]}]},
+        "options":{"summary":"hk","security":[{"hk":[]}]},
+        "head":{"summary":"qk","security":[{"qk":[]}]},
+        "patch":{"summary":"ck","security":[{"ck":[]}]},
+        "trace":{"summary":"oa","security":[{"oa":[]}]}}}})");
+    const auto& c = r.collection;
+    EXPECT_EQ(c.auth.kind, AuthKind::Bearer);
+    EXPECT_EQ(c.auth.token, "{{bearerToken}}");
+    const auto at = [&](std::size_t i) -> const mr::core::Auth& {
+        return c.root.requests.at(i).request.auth;
+    };
+    EXPECT_EQ(at(0).kind, AuthKind::Inherit);
+    EXPECT_EQ(at(1).kind, AuthKind::Inherit);
+    EXPECT_EQ(at(2).kind, AuthKind::None);
+    EXPECT_EQ(at(3).kind, AuthKind::Basic);
+    EXPECT_EQ(at(3).username, "{{username}}");
+    EXPECT_EQ(at(3).password, "{{password}}");
+    EXPECT_EQ(at(4).kind, AuthKind::ApiKey);
+    EXPECT_EQ(at(4).keyName, "X-Key");
+    EXPECT_EQ(at(4).keyValue, "{{apiKey}}");
+    EXPECT_EQ(at(4).in, mr::core::ApiKeyIn::Header);
+    EXPECT_EQ(at(5).keyValue, "{{apiKey2}}");
+    EXPECT_EQ(at(5).in, mr::core::ApiKeyIn::Query);
+    EXPECT_EQ(at(6).kind, AuthKind::None);
+    EXPECT_EQ(at(7).kind, AuthKind::None);
+    for (const char* name : {"bearerToken", "password", "apiKey", "apiKey2"}) {
+        ASSERT_NE(findVar(c, name), nullptr) << name;
+        EXPECT_TRUE(findVar(c, name)->secret) << name;
+        EXPECT_TRUE(findVar(c, name)->value.empty()) << name;
+    }
+    ASSERT_NE(findVar(c, "username"), nullptr);
+    EXPECT_FALSE(findVar(c, "username")->secret);
+    ASSERT_EQ(r.warnings.size(), 2U);
+    EXPECT_EQ(r.warnings[0].message,
+              "Security scheme \"ck\" (apiKey) is not supported; set the auth by hand");
+    EXPECT_EQ(r.warnings[1].message,
+              "Security scheme \"oa\" (oauth2) is not supported; set the auth by hand");
+}
+
+TEST(Import, DuplicateAndUnsafeNamesGetUniqueSlugs) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{
+        "/a":{"get":{"summary":"List pets","tags":["environments"]}},
+        "/b":{"get":{"summary":"List pets","tags":["environments"]}},
+        "/c":{"get":{"summary":"List pets","tags":["../x"]}},
+        "/pets/{id}":{"get":{}},
+        "/d":{"get":{"summary":"Zażółć gęślą"}}}})");
+    const auto& root = r.collection.root;
+    ASSERT_EQ(root.folders.size(), 2U);
+    EXPECT_EQ(root.folders[0].name, "environments");
+    EXPECT_EQ(root.folders[0].slug, "environments-2");
+    EXPECT_EQ(root.folders[1].name, "../x");
+    EXPECT_EQ(root.folders[1].slug, "x");
+    ASSERT_EQ(root.folders[0].requests.size(), 2U);
+    EXPECT_EQ(root.folders[0].requests[0].slug, "list-pets");
+    EXPECT_EQ(root.folders[0].requests[1].slug, "list-pets-2");
+    EXPECT_EQ(root.folders[0].requests[1].name, "List pets");
+    ASSERT_EQ(root.requests.size(), 2U);
+    EXPECT_EQ(root.requests[0].name, "GET /pets/{id}");
+    EXPECT_EQ(root.requests[0].slug, "get-pets-id");
+    EXPECT_EQ(root.requests[1].name, "Zażółć gęślą");
+}
+
+TEST(Import, PathLevelParamsMerge) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{"/p/{id}":{
+        "parameters":[{"name":"id","in":"path","schema":{"type":"string","example":"a"}},
+                      {"name":"v","in":"query","required":true,"schema":{"type":"string","example":"1"}}],
+        "get":{"parameters":[{"name":"v","in":"query","required":false,"schema":{"type":"string","example":"2"}}]},
+        "post":{}}}})");
+    EXPECT_EQ(r.collection.root.requests.at(0).request.url, "{{baseUrl}}/p/{{id}}?v=2");
+    EXPECT_EQ(r.collection.root.requests.at(1).request.url, "{{baseUrl}}/p/{{id}}?v={{v}}");
+    EXPECT_EQ(findVar(r.collection, "id")->value, "a");
+}
+
+TEST(Import, BodiesByContentType) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://x"}],
+      "paths":{
+        "/form":{"post":{"summary":"form","requestBody":{"content":{
+          "text/plain":{"example":"hi"},
+          "application/x-www-form-urlencoded":{"example":{"a":1,"b":"x"}}}}}},
+        "/multi":{"post":{"summary":"multi","requestBody":{"content":{"multipart/form-data":{
+          "schema":{"type":"object","properties":{"file":{"type":"string","format":"binary"},
+            "n":{"type":"string","example":"v"}}}}}}}},
+        "/raw":{"post":{"summary":"raw","requestBody":{"content":{"text/plain":{"example":"hi"}}}}},
+        "/vnd":{"post":{"summary":"vnd","requestBody":{"content":{"application/vnd.a+json":{"example":{"k":1}}}}}}}})");
+    const auto& rs = r.collection.root.requests;
+    ASSERT_EQ(rs.size(), 4U);
+    EXPECT_EQ(rs[0].request.body.kind, BodyKind::Form);
+    ASSERT_EQ(rs[0].request.body.fields.size(), 2U);
+    EXPECT_EQ(rs[0].request.body.fields[0].value, "1");
+    EXPECT_EQ(rs[1].request.body.kind, BodyKind::Multipart);
+    ASSERT_EQ(rs[1].request.body.fields.size(), 2U);
+    EXPECT_TRUE(rs[1].request.body.fields[0].isFile);
+    EXPECT_FALSE(rs[1].request.body.fields[0].enabled);
+    EXPECT_EQ(rs[1].request.body.fields[1].value, "v");
+    EXPECT_EQ(rs[2].request.body.kind, BodyKind::Raw);
+    EXPECT_EQ(rs[2].request.body.contentType, "text/plain");
+    EXPECT_EQ(rs[2].request.body.text, "hi");
+    EXPECT_EQ(rs[3].request.body.kind, BodyKind::Json);
+    EXPECT_EQ(rs[3].request.body.contentType, "application/vnd.a+json");
+}
+
+TEST(Import, FolderOrderFollowsTagsThenAppearance) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"tags":[{"name":"b"},{"name":"a"}],
+      "paths":{"/1":{"get":{"tags":["c"]}},"/2":{"get":{"tags":["a"]}},"/3":{"get":{"tags":["b"]}}}})");
+    const auto& f = r.collection.root.folders;
+    ASSERT_EQ(f.size(), 3U);
+    EXPECT_EQ(f[0].name, "b");
+    EXPECT_EQ(f[1].name, "a");
+    EXPECT_EQ(f[2].name, "c");
+}
+
+TEST(Import, ThousandOperationsImportQuickly) {
+    Json paths = Json::object();
+    for (int i = 0; i < 1000; ++i) {
+        paths["/r" + std::to_string(i) + "/{id}"] = {{"get",
+                                                      {{"summary", "Op " + std::to_string(i)},
+                                                       {"tags", {"tag" + std::to_string(i % 50)}},
+                                                       {"parameters",
+                                                        {{{"name", "id"},
+                                                          {"in", "path"},
+                                                          {"required", true},
+                                                          {"schema", {{"type", "string"}}}}}}}}};
+    }
+    const Json doc = {{"openapi", "3.0.0"},
+                      {"info", {{"title", "Big"}}},
+                      {"servers", {{{"url", "https://x"}}}},
+                      {"paths", paths}};
+    const auto dir = std::filesystem::temp_directory_path() / "mr_import_big";
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "big.json";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << doc.dump();
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto loaded = mr::openapi::loadSpec(file);
+    ASSERT_TRUE(loaded.spec) << loaded.error;
+    const auto r = mr::openapi::importSpec(*loaded.spec);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    std::filesystem::remove_all(dir);
+    EXPECT_EQ(r.operations, 1000U);
+    EXPECT_EQ(r.collection.root.folders.size(), 50U);
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+}
+
+} // namespace

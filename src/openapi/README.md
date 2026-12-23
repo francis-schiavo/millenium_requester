@@ -2,7 +2,9 @@
 
 **Owns:** reading OpenAPI 3.0/3.1 files (`spec.h`): `loadSpec` parses a YAML or JSON file into an
 order-preserving `nlohmann::ordered_json` tree, loads the relative files its `$ref`s name, and
-`resolve` follows `$ref` chains. Later tasks add example generation, import mapping and export.
+`resolve` follows `$ref` chains. `importSpec` (`import.h`) maps a loaded spec to a `core::Collection` (folders per first tag, requests per
+operation, `{{var}}` placeholders, `servers` as `baseUrl` + environments, `security` as auth with secret
+variables); no scripts. Later tasks add export.
 
 **Must not:** include or link Qt; touch the network; read any file outside the spec's folder.
 Depends on `mr_core` (nothing from it is used yet), yaml-cpp and nlohmann/json only; it does not
@@ -33,6 +35,6 @@ range); decimal and exponent forms are floats. `.inf` and `.nan` stay strings (J
 infinity). Non-scalar mapping keys become `<complex key N>` (N counts per mapping); `<<` merge keys are not expanded.
 
 **Public entry points** (namespace `mr::openapi`): `loadSpec`, `resolve`, `Spec`, `LoadLimits`,
-`LoadResult`, `Problem`, `Resolved`, `Json`.
+`LoadResult`, `Problem`, `Resolved`, `Json`, `importSpec`, `ImportResult`.
 
 **Test:** `build/dev/tests/mr_openapi_tests` (sources and fixtures in `tests/openapi`).
