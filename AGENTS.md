@@ -22,7 +22,7 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |
 | `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
 | `mr_app_cli` | `src/app` | `--version`, `--smoke-test`, usage (exit codes 0/1/2) | ui |
-| `millenium_requester` | `src/app` | `main()`: CLI, then saved skin and font, then the main window | mr_app_cli |
+| `millenium_requester` | `src/app` | `main()`: CLI, then saved skin and font, then the main window | app_cli |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
 `tests/<module>/`. Each module folder has a `README.md`.

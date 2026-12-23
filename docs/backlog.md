@@ -4,28 +4,31 @@ Known bugs, gaps and costs left after v0.1.0. Each entry is ready to become a Gi
 the title, the text and the labels. Entries marked `good first issue` are small and need no deep
 knowledge of the code. Remove an entry in the PR that fixes it.
 
-Sources: the deferred lists of PRs #3, #5 and #6 and the review notes of Plan 7. Items fixed in
-Plan 7 are not listed.
+Sources: the deferred lists of PRs #2 to #6 and the review notes of Plan 7. Every entry was checked
+against the code of v0.1.0; items already fixed are not listed. File and line references are to
+that version.
 
 ## Packaging and releases
 
-### Windows exe has no icon
+### Windows exe has no icon; no window icon anywhere
 
 - **What happens:** `millenium_requester.exe`, its Start-menu shortcut and the taskbar show the
   default Windows program icon. Linux has `packaging/icons/millenium-requester.svg` for the desktop
   file, but the app never calls `setWindowIcon`, so title bars show a generic icon everywhere.
-- **Where:** `src/app/CMakeLists.txt`, `packaging/icons/`, `packaging/windows/installer.iss`.
+- **Where:** `src/app/CMakeLists.txt`, `src/app/main.cpp`, `packaging/icons/`,
+  `packaging/windows/installer.iss` (no `SetupIconFile`).
 - **Fix:** add a `.ico` made from the SVG and a `.rc` file with an `IDI_ICON1 ICON` line to the
   Windows sources of the executable; set `SetupIconFile` in the installer; call
   `QApplication::setWindowIcon` with the SVG from Qt resources.
-- **Done when:** Explorer, the installer and the Start menu show the app icon. `good first issue`
+- **Done when:** Explorer, the installer, the Start menu and the title bar show the app icon.
+  `good first issue`
 
 ### Linux packages ship libcurl 7.81
 
 - **What happens:** the AppImage and tar.gz are built on Ubuntu 22.04 and bundle its libcurl 7.81.
   Redirects follow 7.81's rules, and 7.81 lacks the fixes and options of later versions (the client
   falls back from `CURLOPT_PROTOCOLS_STR` to the older bit masks).
-- **Where:** `.github/workflows/release.yml` (`linux` job), `src/http/src/client.cpp`.
+- **Where:** `.github/workflows/release.yml` (`linux` job), `src/http/src/client.cpp:377-382`.
 - **Fix:** build a current libcurl (with OpenSSL and nghttp2) in the release job and bundle it, or
   move the build to a newer base once glibc 2.35 is no longer the target.
 - **Done when:** the `libcurl.so` inside the AppImage is 8.x and the smoke test passes.
@@ -34,7 +37,7 @@ Plan 7 are not listed.
 
 - **What happens:** on a Wayland desktop the app runs through XWayland. There is no native Wayland
   window (no fractional scaling from the compositor, blurrier text on HiDPI).
-- **Where:** `packaging/linux/build-appimage.sh` (`EXTRA_PLATFORM_PLUGINS`).
+- **Where:** `packaging/linux/build-appimage.sh` (`EXTRA_PLATFORM_PLUGINS=libqoffscreen.so`).
 - **Fix:** add `libqwayland-generic.so` (and the Wayland client libraries) to the AppImage; keep xcb
   as the default and let `QT_QPA_PLATFORM=wayland` pick Wayland.
 - **Done when:** `QT_QPA_PLATFORM=wayland ./Millenium_Requester-*.AppImage` opens a native window.
@@ -43,7 +46,7 @@ Plan 7 are not listed.
 
 - **What happens:** the packages are built on Ubuntu 22.04, so they do not start on older
   distributions (Debian 11, Ubuntu 20.04, RHEL 8).
-- **Where:** `.github/workflows/release.yml`.
+- **Where:** `.github/workflows/release.yml` (`runs-on: ubuntu-22.04`).
 - **Fix:** build in an older container (for example a manylinux-style image) with Qt 6.8 from aqt.
 - **Done when:** the AppImage starts on Debian 11.
 
@@ -57,28 +60,342 @@ Plan 7 are not listed.
   open-source projects) and publish a signature for `SHA256SUMS` (GPG or Sigstore).
 - **Done when:** the release has signed Windows binaries and a verifiable checksum signature.
 
-### Release workflow untested on MSVC Release until the first tag
+### CI never builds the `release` preset
 
-- **What happens:** the `release` preset (MSVC `/W4 /WX`, Release) is first built by the release dry
-  run on a PR; a warning only seen in Release breaks the release, not CI.
-- **Where:** `.github/workflows/ci.yml`.
-- **Fix:** let the Windows CI job build the `release` preset as well, or document that a packaging
-  PR must have a green dry run.
-- **Done when:** a Release-only MSVC warning fails CI. `good first issue`
+- **What happens:** CI builds the `ci` preset (RelWithDebInfo) only. The `release` preset (Release,
+  `-O3` with GCC, MSVC `/O2`, warnings as errors) is built only by the release workflow, which runs
+  on a tag or on PRs that touch packaging paths. A warning that appears only in Release breaks the
+  release, not CI.
+- **Where:** `.github/workflows/ci.yml`, `.github/workflows/release.yml` (`pull_request.paths`).
+- **Fix:** let one CI job build the `release` preset, or add `src/**` to the release dry-run paths.
+- **Done when:** a Release-only warning fails a normal PR. `good first issue`
 
 ### Long line in THIRD_PARTY_NOTICES.txt
 
 - **What happens:** line 46 is 119 characters; the rest of the file wraps at about 80.
-- **Where:** `THIRD_PARTY_NOTICES.txt`.
+- **Where:** `THIRD_PARTY_NOTICES.txt:46`.
 - **Done when:** every line fits in 80 columns. `good first issue`
 
-## Skins (`mr_ui`)
+## Core (`mr_core`)
+
+### Duplicated variable names: secret flag lost; quadratic check
+
+- **What happens:** when a scope declares a name twice, `entriesOf` takes the first declaration
+  *that has a value*. If the first is a secret without a local value and the second is not secret,
+  the second's stored value is used and the entry is not marked secret. The duplicate check scans
+  all entries for each variable (O(n²)).
+- **Where:** `src/core/src/environment.cpp:63-82` (`entriesOf`).
+- **Fix:** let the first declaration win even without a value; track seen names in the existing
+  `std::set`.
+- **Done when:** a test with `[secret a, a: "x"]` gives no value for `a`, and the check uses the
+  set.
+
+### `displayOrder` is quadratic
+
+- **What happens:** for each slug in `order` it scans all folders and requests and the result list,
+  so a folder with n items costs O(n²).
+- **Where:** `src/core/src/collection.cpp:93-123` (`displayOrder`).
+- **Fix:** build a set of existing slugs and a set of listed slugs once.
+- **Done when:** a test with 10,000 items in one folder runs in well under 100 ms.
+  `good first issue`
+
+## Storage (`mr_storage`)
+
+### Collection saves run on the UI thread and re-read the collection
+
+- **What happens:** every save first re-reads the collection from disk, on the UI thread: about
+  0.1 s per save at 1,000 requests (stated as a known limit in `AGENTS.md`).
+- **Where:** `src/storage/src/store.cpp` (`saveCollection`), `src/ui/src/collection_session.cpp`.
+- **Fix:** keep a stat snapshot (size, mtime) per file and skip re-reading files that have not
+  changed, or skip the re-read while the file watcher has reported nothing.
+- **Done when:** a save of an unchanged 1,000-request collection takes under 20 ms.
+
+### A request rename that fails half way is not rolled back
+
+- **What happens:** renaming a request renames `<slug>.request.yaml`, then `.pre.js`, then
+  `.test.js`. If a later rename fails, the earlier ones stay done, so the request and its scripts
+  end up under different names.
+- **Where:** `src/storage/src/store.cpp:592-603` (`renameItemOnDisk`).
+- **Fix:** on failure, rename the files already moved back to the old slug, then report the error.
+- **Done when:** a test that makes the second rename fail (POSIX: read-only target) leaves all files
+  under the old name.
+
+### Windows renames retry on every error
+
+- **What happens:** on Windows a failed rename is retried 5 times with a growing pause (about 0.3 s
+  in all), whatever the error. The retry is meant for sharing violations from virus scanners and
+  indexers; a permanent error (access denied by permissions, name too long) also waits.
+- **Where:** `src/storage/src/store_common.cpp:164-178` (`renamePath`),
+  `src/storage/src/store.cpp:339-348` (atomic write).
+- **Fix:** retry only for `ERROR_SHARING_VIOLATION` and `ERROR_ACCESS_DENIED` caused by a pending
+  delete (check `ec.value()`).
+- **Done when:** a permanent rename error returns at once (Windows CI test).
+
+### Values with invalid UTF-8 or U+0085 are written raw
+
+- **What happens:** the YAML writer escapes ASCII control characters and the BOM, but copies other
+  bytes as they are. A value with invalid UTF-8 makes the file invalid YAML for other tools, and
+  U+0085 (NEL) in a plain scalar is a line break for YAML 1.1 parsers. yaml-cpp reads both back
+  unchanged, so the app itself is not affected.
+- **Where:** `src/storage/src/format_common.cpp` (`doubleQuoted`, `isPlainSafe`).
+- **Fix:** quote and escape U+0085 (`\N`), U+2028 and U+2029. YAML cannot hold invalid UTF-8 (a
+  `\xNN` escape is a code point, not a byte), so replace it with U+FFFD on save and warn.
+- **Done when:** `KeywordLikeValuesRoundTrip` also covers NUL, NEL, U+2028 and invalid UTF-8, and
+  the written files pass a strict YAML parser.
+
+### `y` and `n` are quoted
+
+- **What happens:** the writer quotes `y`, `n`, `on`, `off`, `yes` and `no` because YAML 1.1 reads
+  them as booleans. yaml-cpp (YAML 1.2) does not need it; the quotes make hand-written files and
+  written files look different.
+- **Where:** `src/storage/src/format_common.cpp` (`isPlainSafe`, the word list).
+- **Fix:** decide: keep the quotes for YAML 1.1 tools (and say so in `docs/file-format.md`), or
+  drop `y` and `n` from the list.
+- **Done when:** the choice is in the code comment and in `docs/file-format.md`. `good first issue`
+
+### Folder-script and request-script messages are worded differently
+
+- **What happens:** an unreadable request script gives `Skipped <request.yaml>: could not read
+  <script>`. An unreadable folder script gives `Skipped <script>: could not read it; the folder
+  loads without it and the file is kept`.
+- **Where:** `src/storage/src/store.cpp:80-86` (request scripts),
+  `src/storage/src/store_scripts.cpp:106-113` (folder scripts).
+- **Done when:** both use one sentence pattern, with a test for each. `good first issue`
+
+### Symlinked `collection.yaml` cannot save changes
+
+- **What happens:** by design the app never writes through a symlink. An unchanged symlinked file is
+  left alone, but a real change is refused with `Refusing to write through a symbolic link: …`, so
+  such collections cannot save edits to `collection.yaml`. `docs/file-format.md` does not mention
+  it.
+- **Where:** `src/storage/src/store_common.cpp:152` (`writeIfChanged`), `docs/file-format.md`.
+- **Fix:** none planned in the code; document the error and how to replace the link with a file.
+- **Done when:** `docs/file-format.md` explains the error. `good first issue`
+
+## HTTP (`mr_http`)
+
+### A Cancel exactly at the 200 MB cap reads as a truncated success
+
+- **What happens:** when the body reaches `kMaxResponseBytes`, the write callback stops the
+  transfer and the client turns the error into success with `truncated = true`, without checking
+  the cancel token. A Cancel pressed at that moment shows a truncated response instead of
+  "Request cancelled".
+- **Where:** `src/http/src/client.cpp:503-505`.
+- **Fix:** check `cancel.isCancelled()` before treating the cap as success.
+- **Done when:** a test that cancels while the cap is hit gets `ErrorKind::Cancelled`.
+  `good first issue`
+
+### Two string allocations per header for the line-break check
+
+- **What happens:** `hasControl` builds `std::string("\r\n\0", 3)` on every call, twice per header.
+- **Where:** `src/http/src/client.cpp:465-467`.
+- **Fix:** use a `static constexpr std::string_view`.
+- **Done when:** the check allocates nothing. `good first issue`
+
+### Non-ASCII client certificate and key paths on Windows
+
+- **What happens:** the client passes the certificate and key paths to libcurl as UTF-8
+  (`CURLOPT_SSLCERT`, `CURLOPT_SSLKEY`). Whether libcurl opens a UTF-8 path with non-ASCII
+  characters on Windows depends on how the vcpkg libcurl was built (Unicode file name support); this
+  cannot be checked from the code or on Linux.
+- **Where:** `src/http/src/client.cpp:435-445`.
+- **Fix:** add a Windows-only test with a certificate under a non-ASCII folder name; if it fails,
+  read the files and pass them as blobs (`CURLOPT_SSLCERT_BLOB`, `CURLOPT_SSLKEY_BLOB`).
+- **Done when:** that test passes on Windows CI.
+
+## Scripting (`mr_scripting`, send pipeline)
+
+### The response is copied for tests
+
+- **What happens:** the send pipeline copies the whole response into the test script's input, so
+  memory use near the 200 MB body cap can reach about twice the body size.
+- **Where:** `src/ui/src/send_pipeline.cpp:114` (`tests.response = *sent.response`).
+- **Fix:** move the response into the test input and back into the result after the run, or share
+  it through a `std::shared_ptr<const core::Response>`.
+- **Done when:** a test checks that the body buffer is the same before and after the test run (no
+  copy).
+
+### `stored` snapshot is a caller contract only
+
+- **What happens:** `unset` falls back to the stored values in the script input. The header says
+  the caller must fill them; nothing checks it.
+- **Where:** `src/scripting/include/mr/scripting/api.h:18`, `docs/scripting-api.md`.
+- **Fix:** build the snapshot inside `mr_scripting` from the scope values, or assert in debug builds
+  that it matches.
+- **Done when:** a test fails when a caller leaves the snapshot empty for a declared variable.
+
+## OpenAPI (`mr_openapi`)
+
+### Loader edge cases
+
+- **What happens:**
+  - On Windows, `$ref` paths that differ only in case load the same file twice: the file key is the
+    path as written (`spec.cpp:139`, `safeKey`). The value budget still applies.
+  - An unquoted `openapi: 3.10` is a YAML number, read as 3.1 and accepted as 3.1
+    (`spec.cpp:257-274`).
+  - The "512 MB" in `The document expands to more than 512 MB` is typed, not taken from the limit
+    (`yaml_json.cpp:350`).
+  - An alias used as a mapping key becomes `<complex key N>` (`yaml_json.cpp:313`).
+  - No test counts the `safeKey` calls (each `$ref` should cost one).
+- **Where:** `src/openapi/src/spec.cpp`, `src/openapi/src/yaml_json.cpp`,
+  `tests/openapi/spec_test.cpp`.
+- **Done when:** each point has a test and either a fix or a sentence in `docs/openapi.md`.
+
+### Example warnings and types
+
+- **What happens:** example warnings are de-duplicated with a linear search per warning (O(k²)); the
+  `Example cut short: not enough memory` warning has an empty `where`; `typeOf` returns `"null"` for
+  `type: ["null"]` and `""` for `type: []`, which no caller documents; the `bad_alloc` path has no
+  test. Required parameters get type-generated examples (an accepted deviation; document it).
+- **Where:** `src/openapi/src/examples.cpp:141-160` (`typeOf`), `:307-330` (`dedupe`, `guarded`).
+- **Done when:** de-duplication uses a set, the warning names the schema, `typeOf` is documented and
+  the memory path is tested (with an injected allocation failure).
+
+### Export: a request skipped for a long path has already added its server
+
+- **What happens:** the exporter adds a request's server before it checks the path length, so a
+  request skipped because its path is longer than 1,000 characters still adds its server.
+- **Where:** `src/openapi/src/export.cpp:566-619`.
+- **Fix:** check the path first, then add the server.
+- **Done when:** a test exports only such a request and gets no `servers`. `good first issue`
+
+### Export: YAML turns U+FFFE into U+FFFD
+
+- **What happens:** strings that are not plain-safe are written with yaml-cpp's double-quoted style,
+  which writes U+FFFE as U+FFFD. The JSON export keeps it. The YAML emitter also lives in
+  `export.cpp`, away from the parser in `yaml_json.cpp`.
+- **Where:** `src/openapi/src/export.cpp:844-885` (`emitString`, `emitYaml`).
+- **Fix:** escape non-characters as `\uFFFE` ourselves, and move the emitter to `yaml_json.cpp`.
+- **Done when:** a value with U+FFFE survives a YAML export and re-import.
+
+### New-collection import: partial files and no cancel
+
+- **What happens:** when writing a new collection fails half way, the files already written stay;
+  the wizard says so (`The folder may now hold partial files …`). The write cannot be cancelled.
+  The sentence has no test.
+- **Where:** `src/storage/src/store.cpp:445-471` (`writeNewCollection`),
+  `src/ui/src/import_wizard.cpp:480-492`.
+- **Fix:** write into a temporary folder next to the target and rename it at the end.
+- **Done when:** a failed write leaves no new files, and a test covers the message.
+
+### Import into an open collection keeps a clashing `username`
+
+- **What happens:** on import into an open collection, only *secret* variables that clash are
+  renamed (`token2`, ...). The Basic auth `username` is not secret, so a clashing `username` is kept
+  and the imported auth uses the existing value; the note lists it as kept.
+- **Where:** `src/ui/src/import_wizard.cpp:108-128`, `src/openapi/src/import_auth.cpp:40-42`.
+- **Fix:** rename every auth variable that clashes, not only secrets, or say in `docs/openapi.md`
+  that `username` is shared.
+- **Done when:** a test imports Basic auth into a collection that has `username` and gets the chosen
+  behaviour.
+
+### `sensitiveName` blanks harmless names
+
+- **What happens:** export and import redact by strong substrings (`token`, `secret`, `session`,
+  ...) or exact words, so names like `tokenizer` are blanked; non-ASCII letters count as separators.
+  This is the chosen side: never under-redact.
+- **Where:** `src/openapi/src/export.cpp:75-101` (`sensitiveName`), `docs/openapi.md`.
+- **Fix:** an allow-list of common harmless words, with tests that no credential name slips through.
+- **Done when:** `tokenizer` is exported and every name in the current redaction tests is still
+  blanked.
+
+### OpenAPI test gaps
+
+- **What happens:** `FolderExportUsesTheFoldersEffectiveAuth` covers one folder level only (auth on
+  a grandparent is untested); `ExportFileDialogAddsTheSuffix` checks the dialog's properties but
+  never saves a file.
+- **Where:** `tests/openapi/export_test.cpp:545`, `tests/ui/openapi_ui_test.cpp:644`.
+- **Done when:** a two-level folder test and a test that saves through the dialog exist.
+  `good first issue`
+
+## UI: request editor and Copy as curl (`mr_ui`, `mr_core`)
+
+### CR LF in a body becomes LF
+
+- **What happens:** the body editor is a `QPlainTextEdit`; `setPlainText` and `toPlainText` turn
+  `\r\n` and a lone `\r` into `\n` (checked with Qt 6). Opening and editing a request whose raw body
+  has CR LF line ends saves it with LF.
+- **Where:** `src/ui/src/body_tab.cpp:239-266`.
+- **Fix:** remember the line-end style when loading and restore it in `body()`, or keep the
+  original text while the user has not edited it.
+- **Done when:** a raw body with CR LF survives open, edit elsewhere in the request, and save.
+
+### Switching the body kind clears undo
+
+- **What happens:** changing the body kind calls `setContent(toPlainText())`, which calls
+  `setPlainText` and empties the editor's undo history.
+- **Where:** `src/ui/src/body_tab.cpp:184-188` (`showKind`).
+- **Fix:** change only the highlighting language; do not reset the text.
+- **Done when:** a test types, switches JSON → Raw, and `undo()` still works. `good first issue`
+
+### Copy as curl leaves out the default 30 s timeout
+
+- **What happens:** Send uses a 30 s timeout when none is set (`send_prepare.cpp:65`). Copy as curl
+  fills in the defaults for redirects and TLS but not for the timeout, so the command has no
+  `--max-time`.
+- **Where:** `src/ui/src/request_editor.cpp:412-414`, `src/core/src/curl_export.cpp:216`.
+- **Fix:** also set `timeoutMs = value_or(30000)` before `toCurl`.
+- **Done when:** Copy as curl of a request without options contains `--max-time 30`.
+  `good first issue`
+
+### HEAD with a body is exported as `--request HEAD`
+
+- **What happens:** a HEAD request with a body becomes `--request HEAD` plus `--data`. curl then
+  waits for a response body that never comes, until the timeout.
+- **Where:** `src/core/src/curl_export.cpp:165-171`.
+- **Fix:** export `--head` and leave the body out with a note, or refuse a body on HEAD in the
+  editor.
+- **Done when:** the exported command for HEAD with a body returns at once.
+
+### `proxyUrl` is saved in every proxy mode
+
+- **What happens:** a typed proxy URL is saved even when the mode is System or None. It is not used
+  (only Manual reads it, `send_prepare.cpp:130-134`), but it stays in the file.
+- **Where:** `src/ui/src/options_tab.cpp:237-243`, `src/storage/src/format_fields.cpp:171-173`.
+- **Fix:** decide: keep it (so switching back to Manual restores it) and document it, or drop it
+  when the mode is not Manual.
+- **Done when:** the choice is tested and in `docs/file-format.md`. `good first issue`
+
+## UI: response view (`mr_ui`)
+
+### Large single-line bodies stall the UI briefly
+
+- **What happens:** Qt's layout of one long line costs about 0.3 s per MB. Long lines are wrapped
+  for display only above 2 MB (`kWrapLongLinesBytes`), so a 1–2 MB single-line body stalls the UI
+  for about 0.3–0.6 s. A forced highlight of an 8 MB body runs on the UI thread, with no warning.
+  A forced highlight of display-wrapped JSON can colour strings oddly across the inserted breaks.
+- **Where:** `src/ui/src/response_format.h:22`, `src/ui/src/response_view.cpp:379-395`,
+  `src/ui/src/code_editor.cpp`.
+- **Fix:** wrap long lines from a lower size (for example 256 KB); warn before a forced highlight
+  above the limit.
+- **Done when:** a 2 MB single-line JSON body shows without a stall over 100 ms.
+
+### The 8 MB display cut can split a character; invalid UTF-8 is replaced silently
+
+- **What happens:** the Raw view decodes the first 8 MB with `QString::fromUtf8`. A multi-byte
+  character cut at that point, and any invalid UTF-8 in a body shown as Raw, become U+FFFD without a
+  note (checked with Qt 6).
+- **Where:** `src/ui/src/response_view.cpp:379-382` (`showRawBody`).
+- **Fix:** move the cut back to a character boundary; add the note "Invalid UTF-8 shown as �" when
+  the decoded text contains replacements the body did not.
+- **Done when:** tests cover a cut inside a character and a body with an invalid byte.
+  `good first issue`
+
+### Response view test gaps
+
+- **What happens:** `wrapLongLines` never splits a CR LF pair (`response_format.cpp:41`), but no
+  test has a `\r` at the wrap column. `LargeJsonAboveTwoMbStillFormatsOffTheUiThread` starts its
+  clock after `showResponse` returns, so it cannot catch work done on the UI thread inside the call.
+- **Where:** `tests/ui/response_view_test.cpp`, `tests/ui/appearance_test.cpp:236-252`.
+- **Done when:** a CR LF test exists and the clock starts before `showResponse`. `good first issue`
+
+## UI: skins (`mr_ui`)
 
 ### A stylesheet with syntax errors is accepted silently
 
 - **What happens:** Qt drops broken rules without a message, so a skin author gets no hint.
 - **Where:** `src/ui/src/skin.cpp` (`loadOne`).
-- **Fix:** check the stylesheet by applying it to a hidden widget and watching Qt's "Could not parse
+- **Fix:** check the stylesheet by applying it to a hidden widget and catching Qt's "Could not parse
   stylesheet" message (`qInstallMessageHandler`), then add a warning.
 - **Done when:** a skin whose `.qss` has a syntax error loads with a warning in the status bar.
 
@@ -91,232 +408,131 @@ Plan 7 are not listed.
 - **Fix:** reject `url(` values outside the skin's folder, and cap the number of rules.
 - **Done when:** a stylesheet with `url(/etc/...)` loads with a warning and without that rule.
 
-### Skin warning order and placeholder built-ins
+### Skin warnings: late non-UTF-8 folders and built-in warnings are dropped
 
-- **What happens:** with more than 64 skin folders, the cap warning can come before a non-UTF-8
-  folder warning for a folder that sorts earlier. `builtInSkins` uses `Q_ASSERT` for a broken
-  built-in, which is compiled out in the `ci` and `release` presets, so a broken built-in shows as a
-  plain Fusion skin named after its id. The lone-surrogate folder-name test does not run on Windows.
-- **Where:** `src/ui/src/skin.cpp`, `tests/ui/skin_test.cpp`.
-- **Fix:** add a unit test that loads every built-in manifest and fails on a warning.
-- **Done when:** a broken built-in manifest fails `ctest`. `good first issue`
+- **What happens:** the loader stops at the 64th loaded user skin, so a non-UTF-8 folder name that
+  sorts after it is never reported. `builtInSkins` loads with `warnings == nullptr`, so a warning in
+  a built-in manifest (an unknown palette role, a bad colour) is dropped. A built-in that fails to
+  load already fails `BuiltInSkinsLoad`.
+- **Where:** `src/ui/src/skin.cpp:233-245`, `:272-282`; `tests/ui/skin_test.cpp:88`.
+- **Fix:** collect the built-ins' warnings in the test; keep listing folders after the cap to report
+  bad names.
+- **Done when:** a warning from a built-in manifest fails `ctest`. `good first issue`
 
-## Response view (`mr_ui`)
+## UI: collections, sessions and shutdown (`mr_ui`)
 
-### Large single-line bodies stall the UI briefly
+### Logout does not save state
 
-- **What happens:** a 1–2 MB single-line body (below the highlight limit) stalls the UI for about
-  0.3–0.6 s while it is laid out. A forced highlight of an 8 MB single line is slow, with no
-  warning. A forced highlight of display-wrapped JSON may colour strings oddly across the inserted
-  breaks.
-- **Where:** `src/ui/src/response_view.cpp`, `src/ui/src/code_editor.cpp`.
-- **Fix:** wrap long lines for display from a lower size; highlight in chunks or warn before a
-  forced highlight of a long line.
-- **Done when:** a 2 MB single-line JSON body shows without a stall over 100 ms.
+- **What happens:** the app never handles `QGuiApplication::commitDataRequest`, so when the session
+  ends (logout, shutdown) pending edits, open tabs and cookie jars are saved only if Qt closes the
+  main window normally first.
+- **Where:** `src/ui/src/main_window.cpp`, `src/app/main.cpp`.
+- **Fix:** connect `commitDataRequest` to flush every session, the cookie jars, history and
+  `AppState`.
+- **Done when:** a test emits `commitDataRequest` and finds the pending edit on disk.
 
-### Display wrapping: CR LF rule untested
+### The file watcher holds directory handles on Windows
 
-- **What happens:** the rule that a display break never splits a CR LF pair has no test.
-- **Where:** `tests/ui/response_view_test.cpp`.
-- **Done when:** a test covers a CR LF at the wrap column. `good first issue`
-
-### Async pretty-print test is weak
-
-- **What happens:** the test starts its clock after `showResponse` returns, so it cannot catch work
-  done on the UI thread inside the call.
-- **Where:** `tests/ui/response_view_test.cpp`.
-- **Done when:** the clock starts before `showResponse`. `good first issue`
-
-## Scripting (`mr_scripting`, send pipeline)
-
-### The response is copied for tests
-
-- **What happens:** test scripts get a copy of the response, so memory use near the 200 MB body cap
-  can reach about twice the body size.
-- **Where:** `src/ui/src/send_pipeline.cpp`, `src/scripting/src/api_req_res.cpp`.
-- **Fix:** pass the response by shared pointer or `std::move` it into the test run and back.
-- **Done when:** a 200 MB response with a test script peaks at about one body size.
-
-### Time and cancel refusal also applies during API setup
-
-- **What happens:** the allocator refuses memory once the deadline has passed or Cancel was pressed.
-  This also applies while the host sets up the script API, before any user code runs.
-- **Where:** `src/scripting/src/script.cpp`, `src/scripting/src/api_run.cpp`.
-- **Fix:** turn the time/cancel refusal on only once user code starts.
-- **Done when:** a test cancels during API setup and gets the normal Cancelled result.
-
-### `stored` snapshot is not enforced
-
-- **What happens:** script inputs carry a snapshot of stored values (used when a script unsets a
-  value). That the snapshot stays unchanged is documented, not enforced.
-- **Where:** `src/scripting/src/api_vars.cpp`, `docs/scripting-api.md`.
-- **Done when:** the snapshot is read-only in code (const or a separate type), or a test pins the
-  documented behaviour.
-
-### Unreadable folder-script message wording
-
-- **What happens:** the message for an unreadable `_folder.pre.js` / `_folder.test.js` is worded
-  differently from the other unreadable-file messages.
-- **Where:** `src/storage/src/store_scripts.cpp`.
-- **Done when:** it names the script file in the same style as the request-file messages. `good
-  first issue`
-
-### Case-insensitive folder-script branch runs only on Windows and macOS CI
-
-- **What happens:** the delete path that takes `_Folder.pre.js` as the folder's script is only
-  exercised where the file system is case-insensitive; Linux CI skips it.
-- **Where:** `tests/storage/store_test.cpp`.
-- **Fix:** test it on Linux with a case-insensitive mount (for example a `vfat` loop image) when
-  available.
-- **Done when:** the branch has a test that runs on Linux CI, or the skip is stated in the test.
-
-## Core and storage
-
-### Duplicate-name secret edge in `entriesOf`; O(n²) duplicate check
-
-- **What happens:** a scope that declares the same name twice, one of them secret, hits an edge case
-  in `entriesOf`; the duplicate-name check compares every pair.
-- **Where:** `src/core/src/environment.cpp`.
-- **Fix:** decide which declaration wins for both value and secret flag; use a hash set for the
-  check.
-- **Done when:** a test covers a duplicated secret name and the check is linear.
-
-### Symlinked `collection.yaml` cannot save changes
-
-- **What happens:** by design the app never writes through a symlink. An unchanged symlinked file is
-  left alone, but a real change is refused with a link error, so such collections cannot save edits
-  to `collection.yaml`.
-- **Where:** `src/storage/src/store_common.cpp` (`writeIfChanged`).
-- **Fix:** none planned; document the error and how to replace the link with a file.
-- **Done when:** `docs/file-format.md` explains the error. `good first issue`
-
-## Cookies and runner (`mr_ui`)
-
-### No test for a failed old-jar removal
-
-- **What happens:** renaming an environment moves its cookie jar; a failed removal of the old file
-  has no test.
-- **Where:** `src/ui/src/cookie_jars.cpp`, `tests/ui/cookies_dialog_test.cpp`.
-- **Done when:** a test makes the removal fail (read-only folder, POSIX) and checks the message.
-  `good first issue`
-
-### Idle-runner retarget test uses the same folder
-
-- **What happens:** the test that reuses an idle runner window for a new target runs the same folder
-  twice, so it cannot tell a retarget from a rerun.
-- **Where:** `tests/ui/runner_test.cpp`.
-- **Done when:** the test retargets to a different folder and checks the new results. `good first
-  issue`
+- **What happens:** `QFileSystemWatcher` watches every collection directory. On Windows it keeps a
+  change-notification handle open per directory, which can stop other programs (Explorer, git)
+  from renaming or deleting those directories while the collection is open. This is Qt's Windows
+  behaviour and cannot be checked from this code or on Linux.
+- **Where:** `src/ui/src/collection_session_watch.cpp:87`, `:325`, `:346` (`watcher_.addPaths`).
+- **Fix:** on Windows, watch only the collection root with `ReadDirectoryChangesW` (recursive), or
+  release the watcher while the app is in the background.
+- **Done when:** on Windows, a watched sub-folder can be renamed in Explorer while the collection is
+  open.
 
 ### Pipeline drain test cannot fail
 
-- **What happens:** the test for closing the window during a running pre-request script passes even
-  without the drain in `~MainWindow`; it only guards the prompt close.
-- **Where:** `tests/ui/main_window_test.cpp`.
-- **Done when:** removing the drain makes the test fail.
+- **What happens:** `ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker` still passes
+  with `detail::pipelinePool().waitForDone()` removed from `~MainWindow` (checked). It guards the
+  prompt close, not the drain.
+- **Where:** `tests/ui/script_send_test.cpp:379`, `src/ui/src/main_window.cpp:231`.
+- **Done when:** removing the drain makes a test fail.
 
-## OpenAPI (`mr_openapi`)
+## Tests and build
 
-### Loader edge cases
+### Test gaps from earlier plans
 
 - **What happens:**
-  - On Windows, `$ref` paths that differ only in case load the same file twice (within the budget).
-  - An unquoted `openapi: 3.10` is read by YAML as the number 3.1 and accepted as 3.1.
-  - The "512 MB" in `The document expands to more than 512 MB` is typed, not taken from the limit.
-  - An alias used as a mapping key becomes `<complex key N>`.
-  - A `null` key and an `""` key both become `""`.
-  - No test counts the `safeKey` calls.
+  - `MissingFolderYamlReportedOnce` says "a later loss is reported again" but never removes
+    `folder.yaml` a second time (`tests/ui/collection_session_test.cpp:734-758`).
+  - Nothing tests the "Too many files to watch" message (`collection_session_watch.cpp:353`).
+  - No test round-trips a disabled header or an empty-valued header through the request editor
+    (`RequestEditor::setItem` then `item()`).
+  - No test switches the body kind away and back and checks that the form rows are kept.
+  - No test sends a body file path with `..` (`send_prepare.cpp:17-29` joins it to the collection
+    folder as is).
+  - No test sends a custom method (for example `PURGE`) and checks what the server receives.
+  - The renaming of an environment's cookie jar has no test for a failed removal of the old file
+    (`cookie_jars.cpp:157-161`).
+  - `SecondRunOfIdleRunnerRetargets` runs the collection twice, so it cannot tell a retarget from a
+    rerun (`tests/ui/runner_test.cpp:371`).
+  - The case-insensitive branch of folder-script deletion only runs on a case-insensitive file
+    system (Windows and macOS CI); Linux skips it (`tests/storage/store_test.cpp:845-890`).
+- **Where:** `tests/`.
+- **Done when:** each point has a test (the last one: a vfat or ciopfs mount on Linux when
+  available). Each point can be its own `good first issue`.
 
-- **Where:** `src/openapi/src/spec.cpp`, `src/openapi/src/yaml_json.cpp`,
-  `tests/openapi/spec_test.cpp`.
-- **Done when:** each point has a test and either a fix or a sentence in `docs/openapi.md`.
+### Test server: atomics declared after the server
 
-### Import warnings and types
+- **What happens:** several tests declare `TestServer server;` and then the `std::atomic` counters
+  its handlers write. Locals are destroyed in reverse order, so the counters go before the server
+  thread stops; a late request would write to a destroyed object.
+- **Where:** for example `tests/ui/main_window_test.cpp:76-77`,
+  `tests/ui/request_tabs_test.cpp:136-138`, `tests/ui/request_controller_test.cpp:294`.
+- **Fix:** declare the counters before the server.
+- **Done when:** no test declares state used by a handler after its `TestServer`.
+  `good first issue`
 
-- **What happens:** warning de-duplication is O(k²); the `Not enough memory to load the spec`
-  warning has an empty `where`; `typeOf` for `["null"]` is obscure; the `bad_alloc` catch has no
-  test; required parameters get type-generated examples (an accepted deviation).
-- **Where:** `src/openapi/src/import.cpp`, `src/openapi/src/examples.cpp`.
-- **Done when:** de-duplication uses a set, the warning names the file, and the catch is tested.
+### Test server: 200 ms read timeout
 
-### A request skipped for a long path has already added its server
+- **What happens:** the test server's read timeout is 200 ms (`tests/support/test_server.h:25`). A
+  slow CI machine that pauses a client for longer can fail a test.
+- **Where:** `tests/support/test_server.h:23-25`.
+- **Fix:** raise it to a few seconds, keeping only the TLS-mismatch test fast with its own timeout.
+- **Done when:** the suite passes under `stress` on a loaded machine. `good first issue`
 
-- **What happens:** an operation skipped because its path is too long still leaves its server in the
-  environments.
-- **Where:** `src/openapi/src/import.cpp`.
-- **Done when:** a skipped operation adds no server. `good first issue`
+### Send-shortcut test helper takes the last match
 
-### YAML output turns U+FFFE into U+FFFD
+- **What happens:** `MainWindow` tests look for the action with `Ctrl+Return` and keep the last one
+  found, while `request_tabs_test.cpp` stops at the first.
+- **Where:** `tests/ui/main_window_test.cpp:176-181`.
+- **Done when:** both use one helper that fails when more than one action has the shortcut.
+  `good first issue`
 
-- **What happens:** exporting a value that contains U+FFFE writes U+FFFD. The YAML emitter also
-  still lives in `export.cpp` instead of `yaml_json.cpp`.
-- **Where:** `src/openapi/src/export.cpp`, `src/openapi/src/yaml_json.cpp`.
-- **Done when:** U+FFFE round-trips (escaped) and the emitter sits with the parser.
+### `qt_wait.h` needs gtest and Qt6::Test from its users
 
-### New-collection import: partial files and no cancel
+- **What happens:** `mr_test_support` links only httplib, but `qt_wait.h` includes `<QTest>` and
+  `<gtest/gtest.h>`; every target that includes it must link both itself.
+- **Where:** `tests/CMakeLists.txt:3-5`, `tests/support/qt_wait.h`.
+- **Fix:** add a `mr_qt_test_support` interface target that links `GTest::gtest` and `Qt6::Test`.
+- **Done when:** `mr_ui_tests` gets them through that target. `good first issue`
 
-- **What happens:** a failed write of a new collection can leave partial files (the message asks for
-  another folder); the write cannot be cancelled.
-- **Where:** `src/storage/src/store.cpp` (`writeNewCollection`), `src/ui/src/import_wizard.cpp`.
-- **Fix:** write into a temporary folder next to the target and rename it at the end.
-- **Done when:** a failed write leaves no new files.
+### yaml-cpp could build as a shared library
 
-### Import into an open collection keeps `username`
+- **What happens:** the build sets `BUILD_SHARED_LIBS OFF` around yaml-cpp, but yaml-cpp reads its
+  own cached option `YAML_BUILD_SHARED_LIBS`. A user who sets it to ON gets a shared yaml-cpp that
+  the packages do not install.
+- **Where:** `cmake/Dependencies.cmake:38-48`.
+- **Fix:** `set(YAML_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)`.
+- **Done when:** `-DYAML_BUILD_SHARED_LIBS=ON` still gives a static yaml-cpp. `good first issue`
 
-- **What happens:** on import into an open collection, a plain `username` variable is not renamed
-  when it clashes; the import note names it.
-- **Where:** `src/openapi/src/import_auth.cpp`.
-- **Done when:** it is renamed like the other clashing names, or the behaviour is in
-  `docs/openapi.md`.
+### No include checking
 
-### `sensitiveName` blanks harmless names
-
-- **What happens:** export and import redact by strong substrings (`token`, `secret`, `session`,
-  ...) or exact words, so names like `tokenizer` are blanked; non-ASCII letters count as separators.
-  This is the chosen side: never under-redact.
-- **Where:** `src/openapi/src/export.cpp` (`sensitiveName`), `docs/openapi.md`.
-- **Fix:** an allow-list of common harmless words, with tests that no credential name slips through.
-- **Done when:** `tokenizer` is exported and every name in the current redaction tests is still
-  blanked.
-
-### OpenAPI test gaps
-
-- **What happens:** the folder effective-auth test covers one level only; the suffix test checks
-  properties only; a restarted, not-deleted wizard could race the cancel flag (unreachable today);
-  the M5 sentence in `docs/openapi.md` has no test; the clamp test lacks explicit includes.
-- **Where:** `tests/openapi/`, `tests/ui/openapi_ui_test.cpp`.
-- **Done when:** each gap has a test. `good first issue`
-
-### The HTTP client allocates a string per header
-
-- **What happens:** each request header is built as its own `std::string` before it goes to libcurl.
-- **Where:** `src/http/src/client.cpp`.
-- **Done when:** headers are built in one buffer, with a benchmark showing no regression.
-
-## Carried from PR #3 (not re-checked against the code)
-
-These were deferred to Plan 7 in PR #3 and not taken up. Check each against the code before
-opening an issue.
-
-- CR LF becomes LF when a body passes through the body editor.
-- The Raw view replaces invalid UTF-8; say so in the view.
-- The 8 MiB text cut can split a UTF-8 character.
-- A Cancel at the instant the 200 MB cap is hit reads as a truncated success.
-- Copy as curl omits the default 30 s `--max-time`.
-- Non-ASCII client certificate and key paths on Windows.
-- HEAD with a body exports as `--request HEAD`.
-- Switching the body kind resets undo.
-- The 200 ms test-server read timeout could flake; add a raw-socket test for custom methods.
-- Test gaps: `MissingFolderYamlReportedOnce` re-report, disabled and empty-value header
-  round-trip, kind toggle keeps form data, `..` escape, non-ASCII body paths, a tighter
-  responsiveness test.
+- **What happens:** missing includes that compile by accident on one standard library break on
+  another (they were found by hand in earlier reviews). `.clang-tidy` has no include check.
+- **Where:** `.clang-tidy`.
+- **Fix:** enable `misc-include-cleaner` and fix what it reports.
+- **Done when:** CI runs it with warnings as errors.
 
 ## Docs
 
 ### Lines over the wrap width
 
-- **What happens:** a few lines in `docs/architecture.md`, `src/http/README.md`,
-  `docs/file-format.md` and the scripting docs are longer than 100 characters.
-- **Done when:** no Markdown line outside tables and links is over 100 characters. `good first
-  issue`
-
+- **What happens:** many Markdown lines are longer than 100 characters, for example
+  `docs/architecture.md:32`, `docs/file-format.md:279`, `src/http/README.md:4`,
+  `src/openapi/README.md:7` and `README.md:27`.
+- **Done when:** no Markdown line outside tables, code and links is over 100 characters.
+  `good first issue`

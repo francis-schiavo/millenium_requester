@@ -113,9 +113,18 @@ the system), run it with `--appimage-extract-and-run`, or use the tar.gz.
 The binaries are not signed. On Windows, SmartScreen shows "Windows protected your PC" the first
 time; choose **More info**, then **Run anyway**. Do this only for a file whose checksum matches.
 
-Settings, skins, history and cookies are kept in the platform's config and data folders, so
-replacing or removing the program keeps them. How releases are made is in
-[docs/releasing.md](docs/releasing.md).
+The app keeps its own data outside the program folder, so replacing or removing the program keeps
+it. Collections stay wherever you put them.
+
+| | Settings (skin, font, recent and open collections, limits) | Config folder (globals, skins) | Data folder (history, cookie jars) |
+|---|---|---|---|
+| Linux | `~/.config/MilleniumRequester/Millenium Requester.conf` | `~/.config/MilleniumRequester/Millenium Requester/` | `~/.local/share/MilleniumRequester/Millenium Requester/` |
+| Windows | registry key `HKEY_CURRENT_USER\Software\MilleniumRequester\Millenium Requester` | `%LOCALAPPDATA%\MilleniumRequester\Millenium Requester\` | `%APPDATA%\MilleniumRequester\Millenium Requester\` |
+| macOS | a `com.milleniumrequester.*.plist` file in `~/Library/Preferences/` | `~/Library/Preferences/MilleniumRequester/Millenium Requester/` | `~/Library/Application Support/MilleniumRequester/Millenium Requester/` |
+
+Settings use Qt's `QSettings` in its native format; the folders are Qt's `AppConfigLocation` and
+`AppDataLocation` (on Linux they follow `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME`). How releases are
+made is in [docs/releasing.md](docs/releasing.md).
 
 ## Build
 

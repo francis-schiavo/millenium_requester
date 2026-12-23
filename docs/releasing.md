@@ -61,11 +61,14 @@ shipped as separate shared libraries under the LGPLv3). The binaries are not sig
 
 ## Checking a download
 
-Linux and macOS, in the folder with the downloads:
+Linux, in the folder with the downloads:
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 ```
+
+(macOS has no package; there, `shasum -a 256 --check --ignore-missing SHA256SUMS` does the same
+with a recent `shasum`.)
 
 Windows (PowerShell):
 
@@ -78,7 +81,8 @@ and compare the hash with the line for that file in `SHA256SUMS`.
 ## Building packages locally
 
 Only needed to debug packaging. Configure and build with the `release` preset (warnings as errors;
-on Linux add `-DMR_FETCH_KSYNTAXHIGHLIGHTING=ON` to match CI), then:
+add `-DMR_FETCH_KSYNTAXHIGHLIGHTING=ON` to match the workflow, which passes it on Linux and
+Windows), then:
 
 ```sh
 packaging/linux/build-appimage.sh build/release dist

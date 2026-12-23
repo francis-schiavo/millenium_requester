@@ -2,7 +2,8 @@
 
 A skin sets the Qt style, the colour palette, the font, an optional Qt stylesheet and the colour
 theme of the code editors. View › Skin switches skins while the app runs; there is no restart.
-The choice is saved in the app settings (`ui/skin`).
+The choice is saved in the app settings under `ui/skin` (where settings live per platform is in
+the [README](../README.md#download)).
 
 Four skins are built in:
 
