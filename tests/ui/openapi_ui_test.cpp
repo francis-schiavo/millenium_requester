@@ -530,8 +530,11 @@ TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
     // Whatever the platform takes as the home folder; the paths below are built from it.
     const QString home = QDir::homePath();
     ASSERT_TRUE(QDir(home).exists());
-    ASSERT_TRUE(QFileInfo(home).canonicalFilePath() == QFileInfo(fakeHome).canonicalFilePath())
-        << home.toStdString();
+    // Qt on Windows asks the OS for the profile folder and ignores HOME and USERPROFILE, so the
+    // home folder cannot be redirected there; never write into the real one.
+    if (QFileInfo(home).canonicalFilePath() != QFileInfo(fakeHome).canonicalFilePath()) {
+        GTEST_SKIP() << "home folder cannot be redirected on this platform: " << home.toStdString();
+    }
     ASSERT_TRUE(QFile::copy(fixture("petstore-30.yaml"), home + "/spec.yaml"));
 
     ImportWizard* wizard = startImport();
