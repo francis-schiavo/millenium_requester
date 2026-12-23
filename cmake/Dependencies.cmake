@@ -12,23 +12,29 @@ option(MR_FETCH_KSYNTAXHIGHLIGHTING
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent Test)
 find_package(CURL REQUIRED)
 
+# Every fetched dependency is SYSTEM: its headers are system includes for our targets, so our
+# warning flags (-Wshadow, ...) never fire inside third-party code.
 FetchContent_Declare(nlohmann_json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
     GIT_TAG v3.11.3
-    GIT_SHALLOW ON)
+    GIT_SHALLOW ON
+    SYSTEM)
 FetchContent_Declare(googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
     GIT_TAG v1.15.2
-    GIT_SHALLOW ON)
+    GIT_SHALLOW ON
+    SYSTEM)
 FetchContent_Declare(httplib
     GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
     GIT_TAG v0.18.3
-    GIT_SHALLOW ON)
+    GIT_SHALLOW ON
+    SYSTEM)
 
 FetchContent_Declare(yaml_cpp
     GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
     GIT_TAG 0.8.0
-    GIT_SHALLOW ON)
+    GIT_SHALLOW ON
+    SYSTEM)
 
 set(JSON_Install OFF CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
@@ -104,7 +110,8 @@ if(MR_FETCH_KSYNTAXHIGHLIGHTING)
         GIT_SHALLOW ON
         # Skip its translations: building them needs Qt LinguistTools (lrelease), which we do not
         # otherwise require.
-        PATCH_COMMAND ${CMAKE_COMMAND} -E remove_directory poqm)
+        PATCH_COMMAND ${CMAKE_COMMAND} -E remove_directory poqm
+        SYSTEM)
     FetchContent_MakeAvailable(extra_cmake_modules)
 
     set(_mr_ecm_prefix "${CMAKE_BINARY_DIR}/ecm-install")
