@@ -156,3 +156,20 @@ TEST_F(AppData, UnreadableCookieJarIsKeptAndReported) {
     EXPECT_NE(error, "");
     EXPECT_EQ(slurp(file), "{ not json");
 }
+
+TEST_F(AppData, BadGlobalNameRefusesGlobals) {
+    const auto file = dir / "globals.yaml";
+    const std::string text = "version: 1\nvariables:\n  - name: baseUrl\n    value: h\n  - name: "
+                             "ok\nvalues:\n  Token: t\n";
+    std::ofstream(file, std::ios::binary) << text;
+    std::string error;
+    const auto g = storage::loadGlobals(file, error);
+    EXPECT_EQ(g, core::Globals{});
+    EXPECT_EQ(error, "Variable names must be snake_case (lowercase letters, digits and _, starting "
+                     "with a letter): baseUrl (globals.yaml), Token (globals.yaml)");
+    core::Globals good;
+    good.variables = {{.name = "base_url", .value = "h", .secret = false}};
+    EXPECT_FALSE(storage::saveGlobals(file, good, error));
+    EXPECT_NE(error.find("baseUrl"), std::string::npos) << error;
+    EXPECT_EQ(slurp(file), text);
+}

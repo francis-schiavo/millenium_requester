@@ -1,3 +1,5 @@
+#include "variable_names.h"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +38,15 @@ bool fileExists(const fs::path& file) {
     return fs::exists(fs::symlink_status(file, ec));
 }
 
+/// The refusal text for names in `globals` (read from `file`) that are not snake_case, or empty.
+std::string badGlobalNames(const core::Globals& globals, const fs::path& file) {
+    detail::BadNames bad;
+    const auto name = utf8(file.filename());
+    bad.addDeclared(globals.variables, name);
+    bad.addCurrent(globals.current, name);
+    return bad.error();
+}
+
 } // namespace
 
 core::Globals loadGlobals(const fs::path& file, std::string& error) {
@@ -53,6 +64,10 @@ core::Globals loadGlobals(const fs::path& file, std::string& error) {
         error = utf8(file) + ": " + parsed.error;
         return {};
     }
+    if (auto bad = badGlobalNames(*parsed.value, file); !bad.empty()) {
+        error = std::move(bad);
+        return {};
+    }
     return std::move(*parsed.value);
 }
 
@@ -68,6 +83,10 @@ bool saveGlobals(const fs::path& file, const core::Globals& globals, std::string
         const auto parsed = parseGlobalsYaml(text);
         if (!parsed.value) {
             error = "Not saved: " + utf8(file) + " cannot be read (" + parsed.error + ")";
+            return false;
+        }
+        if (const auto bad = badGlobalNames(*parsed.value, file); !bad.empty()) {
+            error = "Not saved: " + utf8(file) + " cannot be read (" + bad + ")";
             return false;
         }
         if (text == contents || writeGlobalsYaml(*parsed.value) == contents) {

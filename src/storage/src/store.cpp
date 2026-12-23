@@ -1,4 +1,5 @@
 #include "store_internal.h"
+#include "variable_names.h"
 
 #include <algorithm>
 #include <cctype>
@@ -356,6 +357,36 @@ bool writeFileAtomically(const fs::path& file, std::string_view contents, std::s
     return true;
 }
 
+namespace {
+
+/// The refusal text for the variable names of `c` and `local` that are not snake_case, or empty:
+/// names declared in collection.yaml and environments/<slug>.yaml and keys of the local files, in
+/// file order (collection.yaml, collection.local.yaml, then each environment slug in order, its
+/// stored file before its local file; orphan local files count too).
+std::string badVariableNamesOf(const core::Collection& c, const core::LocalState& local) {
+    detail::BadNames bad;
+    bad.addDeclared(c.variables, "collection.yaml");
+    bad.addCurrent(local.collection, "collection.local.yaml");
+    std::map<std::string, const core::Environment*, std::less<>> slugs;
+    for (const auto& env : c.environments) {
+        slugs.emplace(env.slug, &env);
+    }
+    for (const auto& entry : local.environments) {
+        slugs.emplace(entry.first, nullptr);
+    }
+    for (const auto& [slug, env] : slugs) {
+        if (env != nullptr) {
+            bad.addDeclared(env->variables, "environments/" + slug + ".yaml");
+        }
+        if (const auto it = local.environments.find(slug); it != local.environments.end()) {
+            bad.addCurrent(it->second, "environments/" + slug + ".local.yaml");
+        }
+    }
+    return bad.error();
+}
+
+} // namespace
+
 LoadResult loadCollection(const fs::path& dir) {
     LoadResult r;
     const auto yamlPath = dir / "collection.yaml";
@@ -381,6 +412,11 @@ LoadResult loadCollection(const fs::path& dir) {
     }
     LoadCtx ctx{.result = r, .root = dir};
     loadEnvironments(ctx);
+    if (std::string bad = badVariableNamesOf(*r.collection, r.local); !bad.empty()) {
+        LoadResult refused;
+        refused.error = std::move(bad);
+        return refused;
+    }
     loadChildren(ctx, dir, r.collection->root);
     return r;
 }
@@ -393,7 +429,8 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
         return r;
     }
     if (existingIsUnreadable(yamlPath, [](const std::string& t) {
-            return parseCollectionYaml(t).value.has_value();
+            const auto parsed = parseCollectionYaml(t);
+            return parsed.value && allSnakeCase(parsed.value->variables);
         })) {
         fail(r, "Not saved: " + utf8(yamlPath) +
                     " cannot be read (broken or saved by a newer version)");

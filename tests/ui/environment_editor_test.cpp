@@ -11,6 +11,7 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
@@ -20,7 +21,9 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <atomic>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <qt_wait.h>
@@ -325,28 +328,28 @@ TEST_F(EnvironmentEditorTest, ExternalChangeToTheSameVariableReplacesTheDraft) {
 TEST_F(EnvironmentEditorTest, NoopApplyKeepsOrphanLocalValues) {
     ASSERT_TRUE(session->addEnvironment("Dev").has_value());
     ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("a", "x")}));
-    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "orphanC", "1"));
-    ASSERT_TRUE(session->setCurrentValue("dev", "orphanE", "2"));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "orphan_c", "1"));
+    ASSERT_TRUE(session->setCurrentValue("dev", "orphan_e", "2"));
     ASSERT_TRUE(session->setCurrentValue("dev", "a", "cur"));
     openEditor("");
     select("dev"); // visit both lists, change nothing
     select("");
     ASSERT_TRUE(editor->apply());
-    EXPECT_EQ(session->localState().collection.count("orphanC"), 1U);
+    EXPECT_EQ(session->localState().collection.count("orphan_c"), 1U);
     ASSERT_NE(localOf("dev"), nullptr);
-    EXPECT_EQ(localOf("dev")->count("orphanE"), 1U);
+    EXPECT_EQ(localOf("dev")->count("orphan_e"), 1U);
     EXPECT_EQ(localOf("dev")->at("a"), "cur");
     // The same through OK, with only the collection list visited.
     openEditor("");
     editor->accept();
-    EXPECT_EQ(session->localState().collection.count("orphanC"), 1U);
-    EXPECT_EQ(localOf("dev")->count("orphanE"), 1U);
+    EXPECT_EQ(session->localState().collection.count("orphan_c"), 1U);
+    EXPECT_EQ(localOf("dev")->count("orphan_e"), 1U);
     // A deliberate row delete clears that variable's value, and only that.
     openEditor("dev");
     table->deleteRow(0);
     ASSERT_TRUE(editor->apply());
     EXPECT_EQ(localOf("dev")->count("a"), 0U);
-    EXPECT_EQ(localOf("dev")->count("orphanE"), 1U);
+    EXPECT_EQ(localOf("dev")->count("orphan_e"), 1U);
 }
 
 TEST_F(EnvironmentEditorTest, CancelWritesNothing) {
@@ -455,6 +458,39 @@ TEST(GlobalsDialogTest, GlobalsDialogSaves) {
     EXPECT_EQ(loaded.variables[0].value, "stored");
     EXPECT_EQ(loaded.current.at("g"), "current");
     EXPECT_EQ(emitted, loaded);
+}
+
+TEST(GlobalsDialogTest, RefusedGlobalsAreNotOverwritten) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const auto file = pathOf(tmp.path() + "/globals.yaml");
+    const std::string text = "version: 1\nvariables:\n  - name: baseUrl\n    value: h\n";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << text;
+    }
+    std::string error;
+    const core::Globals refused = mr::storage::loadGlobals(file, error);
+    ASSERT_FALSE(error.empty());
+    GlobalsDialog dialog(refused, file);
+    dialog.show();
+    FIND(message, QLabel, dialog, "editorError");
+    EXPECT_EQ(message->text().toStdString(), error);
+    FIND(table, VariableTable, dialog, "variableTable");
+    table->item(0, VariableTable::Name)->setText("base_url");
+    table->item(0, VariableTable::Stored)->setText("other");
+    bool saved = false;
+    QObject::connect(&dialog, &GlobalsDialog::saved, &dialog, [&] { saved = true; });
+    auto* buttons = dialog.findChild<QDialogButtonBox*>();
+    ASSERT_NE(buttons, nullptr);
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+    EXPECT_FALSE(saved);
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_NE(message->text().toStdString().find("baseUrl"), std::string::npos)
+        << message->text().toStdString();
+    std::ifstream in(file, std::ios::binary);
+    const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(after, text);
 }
 
 namespace {
