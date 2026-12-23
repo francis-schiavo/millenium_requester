@@ -87,8 +87,10 @@ class CollectionWiring : public QObject {
     void
     setGlobalsEditor(std::function<std::string(const std::vector<core::VariableEdit>&)> editor);
 
-    /// The key of a collection directory: its canonical path (symbolic links resolved) when it
-    /// exists, else `dir` made absolute and clean.
+    /// The key of a collection directory: its canonical path (symbolic links resolved). When
+    /// `dir` does not exist, its nearest existing ancestor is resolved and the rest appended, so
+    /// a missing folder keeps one key however its parent is spelled; when nothing of it exists,
+    /// `dir` made absolute and clean.
     [[nodiscard]] static QString key(const QString& dir);
 
     /// The key `session` was adopted under (stable even if its directory disappears later); the
