@@ -20,7 +20,12 @@ makes the existing features discoverable. It adds no new request features.
    app that the samples send to, so every sample works offline and gives the same answers.
 4. **8d GitHub Pages** — the same manual published as a website on each release.
 
-Order: 8a, 8b, 8c, 8d — one plan, one branch, one PR each.
+5. **OAuth2 auth (Postman-style)** — added by the maintainer 2026-12-23: a new auth type with its own
+   design pass and plan (grant types, Get New Access Token, stored tokens, refresh, inheritance).
+
+Order (maintainer, 2026-12-23): 8a autocomplete + snake_case names, then OAuth2, then 8b manual, 8c
+samples and mock server, 8d Pages — one plan, one branch, one PR each. The manual teaches OAuth2;
+the mock server serves a fake token endpoint so OAuth2 samples work offline.
 
 ## Non-goals
 
@@ -58,6 +63,28 @@ Order: 8a, 8b, 8c, 8d — one plan, one branch, one PR each.
 
 ## 8a Variable autocomplete — design
 
+### Variable names are snake_case (maintainer, 2026-12-23)
+
+- A variable name matches `^[a-z][a-z0-9_]*$` (for example `base_url`, `api_key_2`). There are no
+  users yet, so there is no migration.
+- **Refused on load:** a collection, environment or globals file that declares a name outside the
+  rule (in the stored or the local file) opens read-only, with a warning naming each bad name and its
+  file; it becomes editable once the files are fixed (by hand or outside the app) and reloaded. Its
+  requests can still be sent with the variables that are valid. Globals with a bad name are not
+  loaded into the scopes; the warning says so.
+- **Refused on entry:** the environment, collection and globals editors reject a bad name inline
+  (`Use snake_case: lowercase letters, digits and _, starting with a letter`) and keep the row
+  unsaved until it is fixed.
+- **Scripts:** `env.set`, `env.unset` (and any other API that names a variable) with a bad name
+  throw `Variable name "<name>" is not snake_case`; the test fails like any script error.
+- **OpenAPI import** creates `base_url`, `bearer_token`, `api_key`, `username`, `password`, and
+  converts server-variable names to snake_case (camelCase split into words, every other character
+  becomes `_`, repeats collapsed, a leading digit gets `v_`; a clash gets `_2`, `_3`, …). The
+  credential-looking-name list in export follows the new names.
+- A placeholder whose name is not snake_case (`{{baseUrl}}`) is never resolvable: it is reported as
+  an unresolved variable at send and coloured as unresolved.
+- `docs/file-format.md`, `docs/scripting-api.md` and `docs/openapi.md` state the rule.
+
 ### Where
 
 Every field whose text `core::resolveRequest`, `resolveAuth` or `prepareRequest` resolves:
@@ -93,8 +120,7 @@ URL  [ https://{{ba|                                 ]
 - Typing narrows the list: names starting with the typed text first, then names containing it, each
   group in alphabetical order, case-insensitive.
 - Enter or Tab inserts the name and `}}` (no second `}}` if the text after the cursor already starts
-  with `}}`); Esc closes; typing a character that can't be in a name (anything but letters, digits,
-  `_`, `-`, `.`) closes it. Arrow keys move; the mouse works.
+  with `}}`); Esc closes; typing a character that can't be in a snake_case name closes it. Arrow keys move; the mouse works.
 - With no variables, the popup shows one greyed row: `No variables defined — add some in
   Environments`.
 - The list reflects the active environment at the moment it opens.
@@ -113,9 +139,6 @@ URL  [ https://{{ba|                                 ]
   options editors and their values are resolved at send through inheritance, so they get the same
   colouring, tooltips and popup, with the lookup of the collection being edited (active environment,
   collection, globals). *(Controller's call.)*
-- Names that contain characters outside letters, digits, `_`, `-` and `.` (names are not validated)
-  are still listed and inserted as they are; typing such a character closes the popup, so they are
-  reached by the arrow keys or the mouse. *(Controller's call.)*
 - Bodies above the highlight limit are not coloured (existing rule); completion still works there,
   looking only at the text before the cursor on the current line.
 
