@@ -330,3 +330,32 @@ TEST_F(History, OldIntegerKindsStillLoad) {
     EXPECT_EQ(loaded[1].request.body.kind, core::BodyKind::None);
     EXPECT_EQ(loaded[1].request.auth.kind, core::AuthKind::Inherit);
 }
+
+TEST_F(History, OAuth2ClientSecretEmptied) {
+    core::HistoryEntry e = entry(0);
+    core::Auth& a = e.request.auth;
+    a.kind = core::AuthKind::OAuth2;
+    a.oauth2.grant = core::OAuth2Grant::AuthorizationCode;
+    a.oauth2.authUrl = "https://id.test/authorize";
+    a.oauth2.tokenUrl = "https://id.test/token";
+    a.oauth2.clientId = "app";
+    a.oauth2.clientSecret = "typed-secret-xyz";
+    a.oauth2.scope = "openid profile";
+    a.oauth2.callbackUrl = "http://127.0.0.1:8765/callback";
+    a.oauth2.clientAuth = core::OAuth2ClientAuth::Body;
+    ASSERT_TRUE(storage::appendHistory(dir, e, {}, error));
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    core::OAuth2Settings expected = a.oauth2;
+    expected.clientSecret.clear();
+    EXPECT_EQ(loaded[0].request.auth.kind, core::AuthKind::OAuth2);
+    EXPECT_EQ(loaded[0].request.auth.oauth2, expected);
+    EXPECT_EQ(slurp(storage::historyFile(dir)).find("typed-secret-xyz"), std::string::npos);
+
+    // Like the other credentials, a secret made only of placeholders is kept as typed.
+    a.oauth2.clientSecret = "{{client_secret}}";
+    ASSERT_TRUE(storage::appendHistory(dir, e, {}, error));
+    const auto again = storage::loadHistory(dir, error);
+    ASSERT_EQ(again.size(), 2U);
+    EXPECT_EQ(again[1].request.auth.oauth2.clientSecret, "{{client_secret}}");
+}

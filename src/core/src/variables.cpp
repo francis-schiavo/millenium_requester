@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <initializer_list>
 #include <mr/core/variables.h>
 #include <ranges>
 #include <utility>
@@ -107,6 +108,13 @@ Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
     case AuthKind::ApiKey:
         out.keyName = resolveInto(out.keyName, scopes, unresolved);
         out.keyValue = resolveInto(out.keyValue, scopes, unresolved);
+        break;
+    case AuthKind::OAuth2:
+        for (std::string* field :
+             {&out.oauth2.authUrl, &out.oauth2.tokenUrl, &out.oauth2.clientId,
+              &out.oauth2.clientSecret, &out.oauth2.scope, &out.oauth2.callbackUrl}) {
+            *field = resolveInto(*field, scopes, unresolved);
+        }
         break;
     case AuthKind::Inherit:
     case AuthKind::None:

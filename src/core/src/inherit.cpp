@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <mr/core/inherit.h>
+#include <mr/core/oauth2.h>
 #include <mr/core/url.h>
 #include <vector>
 
@@ -87,15 +89,29 @@ Auth effectiveAuth(const Collection& c, const ItemPath& requestPath) {
 }
 
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath, const Auth& own) {
+    return effectiveAuthSource(c, requestPath, own).auth;
+}
+
+AuthSource effectiveAuthSource(const Collection& c, const ItemPath& requestPath, const Auth& own) {
     if (own.kind != AuthKind::Inherit) {
-        return own;
+        return {.auth = own, .owner = ownerKey(requestPath), .ownerLabel = "request"};
     }
-    for (const Folder* folder : foldersAbove(c, requestPath)) {
+    const std::vector<const Folder*> chain = foldersAbove(c, requestPath);
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        const Folder* folder = chain[i];
         if (folder->auth.kind != AuthKind::Inherit) {
-            return folder->auth;
+            // The chain is nearest first and starts below the root, so this folder's path is the
+            // first `chain.size() - i` slugs of the request's path.
+            const auto depth = static_cast<std::ptrdiff_t>(chain.size() - i);
+            const ItemPath folderPath(requestPath.begin(), requestPath.begin() + depth);
+            return {.auth = folder->auth,
+                    .owner = ownerKey(folderPath),
+                    .ownerLabel = "folder \"" + folder->name + '"'};
         }
     }
-    return c.auth.kind == AuthKind::Inherit ? noAuth() : c.auth;
+    return {.auth = c.auth.kind == AuthKind::Inherit ? noAuth() : c.auth,
+            .owner = "",
+            .ownerLabel = "collection"};
 }
 
 Options effectiveOptions(const Collection& c, const ItemPath& requestPath) {
@@ -151,6 +167,7 @@ void applyAuth(Request& resolved, const Auth& auth) {
         break;
     case AuthKind::Inherit:
     case AuthKind::None:
+    case AuthKind::OAuth2:
         break;
     }
 }

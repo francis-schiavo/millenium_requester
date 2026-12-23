@@ -59,8 +59,10 @@ std::vector<Placeholder> findPlaceholders(std::string_view text);
 /// `unresolved`; an unterminated `{{` is literal text.
 Resolved resolveVariables(std::string_view input, const VariableScopes& scopes);
 
-/// Resolves the `{{variables}}` in every text field of `auth`, appending unresolved names to
-/// `unresolved` without duplicates.
+/// Resolves the `{{variables}}` in the text fields that `auth`'s kind uses (for OAuth2, every text
+/// field of `oauth2`), appending unresolved names to `unresolved` without duplicates. Fields of
+/// other kinds are left as typed. For OAuth2 the caller decides which unresolved names stop the
+/// current step (matching a stored token needs fewer fields than fetching one).
 Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
                  std::vector<std::string>& unresolved);
 

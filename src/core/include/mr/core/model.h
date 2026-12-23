@@ -44,10 +44,33 @@ struct Body {
 };
 
 /// Kind of authentication.
-enum class AuthKind : std::uint8_t { Inherit, None, Basic, Bearer, ApiKey };
+enum class AuthKind : std::uint8_t { Inherit, None, Basic, Bearer, ApiKey, OAuth2 };
 
 /// Where an API key is sent.
 enum class ApiKeyIn : std::uint8_t { Header, Query };
+
+/// The OAuth 2.0 grant used to get an access token.
+enum class OAuth2Grant : std::uint8_t { ClientCredentials, AuthorizationCode };
+
+/// How the client authenticates to the token endpoint: an HTTP Basic header, or
+/// `client_id` / `client_secret` form fields in the body.
+enum class OAuth2ClientAuth : std::uint8_t { Basic, Body };
+
+/// OAuth 2.0 settings as typed (every text may hold `{{variables}}`). An empty client secret means
+/// a public client; an empty scope sends no `scope`; an empty callback URL means
+/// `http://127.0.0.1:<random port>/callback`. The auth URL and callback URL are used only by the
+/// Authorization Code grant.
+struct OAuth2Settings {
+    OAuth2Grant grant = OAuth2Grant::ClientCredentials;
+    std::string authUrl;
+    std::string tokenUrl;
+    std::string clientId;
+    std::string clientSecret;
+    std::string scope;
+    std::string callbackUrl;
+    OAuth2ClientAuth clientAuth = OAuth2ClientAuth::Basic;
+    bool operator==(const OAuth2Settings&) const = default;
+};
 
 /// Authentication settings; only the fields of the chosen kind are used.
 struct Auth {
@@ -58,6 +81,7 @@ struct Auth {
     std::string keyName;
     std::string keyValue;
     ApiKeyIn in = ApiKeyIn::Header;
+    OAuth2Settings oauth2;
     bool operator==(const Auth&) const = default;
 };
 

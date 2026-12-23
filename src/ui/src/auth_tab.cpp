@@ -40,6 +40,8 @@ QString authKindLabel(core::AuthKind kind) {
         return "Bearer token";
     case core::AuthKind::ApiKey:
         return "API key";
+    case core::AuthKind::OAuth2:
+        return "OAuth 2.0";
     }
     return {};
 }
@@ -143,6 +145,7 @@ core::Auth AuthEditor::auth() const {
         break;
     case core::AuthKind::Inherit:
     case core::AuthKind::None:
+    case core::AuthKind::OAuth2:
         break;
     }
     return result;

@@ -174,3 +174,29 @@ TEST(Variables, NameRule) {
         EXPECT_FALSE(isValidVariableName(bad)) << bad;
     }
 }
+
+TEST(Variables, ResolveAuthCoversOAuth2) {
+    VariableScopes s;
+    s.push({{"x", "v"}});
+    Auth auth;
+    auth.kind = AuthKind::OAuth2;
+    auth.oauth2.grant = OAuth2Grant::AuthorizationCode;
+    auth.oauth2.authUrl = "https://{{x}}/a";
+    auth.oauth2.tokenUrl = "https://{{x}}/t";
+    auth.oauth2.clientId = "id-{{x}}";
+    auth.oauth2.clientSecret = "{{x}}{{missing}}";
+    auth.oauth2.scope = "{{x}} {{missing}}";
+    auth.oauth2.callbackUrl = "http://127.0.0.1/{{x}}";
+    auth.oauth2.clientAuth = OAuth2ClientAuth::Body;
+    std::vector<std::string> unresolved;
+    const Auth out = resolveAuth(auth, s, unresolved);
+    EXPECT_EQ(out.oauth2.authUrl, "https://v/a");
+    EXPECT_EQ(out.oauth2.tokenUrl, "https://v/t");
+    EXPECT_EQ(out.oauth2.clientId, "id-v");
+    EXPECT_EQ(out.oauth2.clientSecret, "v{{missing}}");
+    EXPECT_EQ(out.oauth2.scope, "v {{missing}}");
+    EXPECT_EQ(out.oauth2.callbackUrl, "http://127.0.0.1/v");
+    EXPECT_EQ(out.oauth2.grant, OAuth2Grant::AuthorizationCode);
+    EXPECT_EQ(out.oauth2.clientAuth, OAuth2ClientAuth::Body);
+    EXPECT_EQ(unresolved, std::vector<std::string>{"missing"});
+}

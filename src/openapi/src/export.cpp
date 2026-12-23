@@ -392,6 +392,7 @@ std::string Exporter::schemeKey(const core::Auth& auth, const std::string& reque
     }
     case core::AuthKind::Inherit:
     case core::AuthKind::None:
+    case core::AuthKind::OAuth2: // no scheme yet
         break;
     }
     return {};

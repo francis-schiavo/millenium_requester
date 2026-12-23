@@ -136,7 +136,8 @@ body:
 
 ### Auth
 
-`auth` is `{kind, ...}` with `kind` one of `inherit`, `none`, `basic`, `bearer`, `apikey`:
+`auth` is `{kind, ...}` with `kind` one of `inherit`, `none`, `basic`, `bearer`, `apikey`,
+`oauth2`:
 
 | Kind | Keys |
 |---|---|
@@ -145,6 +146,7 @@ body:
 | `basic` | `username`, `password` |
 | `bearer` | `token` |
 | `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
+| `oauth2` | `grant`, `authUrl`, `tokenUrl`, `clientId`, `clientSecret`, `scope`, `callbackUrl`, `clientAuth`; see [OAuth 2.0](#oauth-20) |
 
 Requests and folders default to `inherit`, the collection to `none`; the default is not written.
 Values may contain `{{variables}}`, defined in an environment, the collection or the globals (see
@@ -189,15 +191,51 @@ defaults:
 ```
 
 **Secrets in auth fields are stored exactly as typed**, in the file that is committed to git. Put
-`{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values
-out of the collection: define each as a **secret variable** (Environment › Manage Environments, tick
-Secret). A secret has no stored value; its value is typed once per machine and lives only in
+`{{variables}}` in `password`, `token`, `value`, `clientSecret` and `clientKeyPassphrase` and keep
+the real values out of the collection: define each as a **secret variable** (Environment › Manage
+Environments, tick Secret). A secret has no stored value; its value is typed once per machine and lives only in
 `*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each secret is set:
 `Secret variable "token" has no value on this machine; set its current value in Environment ›
 Manage Environments`.
 
 `in` is read only when `kind: apikey`; a stray `in:` next to another kind is ignored (and dropped
 the next time the file is rewritten).
+
+#### OAuth 2.0
+
+`kind: oauth2` gets an access token from the token endpoint and sends it as
+`Authorization: Bearer <token>`. Its keys (none is written when it has its default):
+
+| Key | Meaning | Default (not written) |
+|---|---|---|
+| `grant` | `client_credentials` or `authorization_code` | `client_credentials` |
+| `authUrl` | Authorization endpoint (Authorization Code only) | empty |
+| `tokenUrl` | Token endpoint | empty |
+| `clientId` | Client ID | empty |
+| `clientSecret` | Client secret; empty means a public client | empty |
+| `scope` | Space-separated scopes, sent as typed; empty sends no `scope` | empty |
+| `callbackUrl` | Redirect URI (Authorization Code only); empty means `http://127.0.0.1:<random port>/callback` | empty |
+| `clientAuth` | `basic` (HTTP Basic header) or `body` (`client_id`/`client_secret` form fields) | `basic` |
+
+Every value may hold `{{variables}}`. An unknown `grant` or `clientAuth` refuses the file, like an
+unknown `kind`; these keys are read only when `kind: oauth2`.
+
+```yaml
+auth:
+  kind: oauth2
+  grant: authorization_code
+  authUrl: https://id.example.com/authorize
+  tokenUrl: https://id.example.com/token
+  clientId: '{{client_id}}'
+  clientSecret: '{{client_secret}}'
+  scope: openid profile
+  callbackUrl: http://127.0.0.1:8765/callback
+  clientAuth: body
+```
+
+As with the other credentials, put the client secret in a **secret variable**
+(`clientSecret: '{{client_secret}}'`) so its value stays out of the collection. Tokens are never
+written to `collection.yaml`, `folder.yaml` or a request file.
 
 ### Options
 

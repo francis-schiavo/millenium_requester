@@ -20,6 +20,21 @@ Auth effectiveAuth(const Collection& c, const ItemPath& requestPath);
 /// request that is not in `c` any more); the folders above `requestPath` are still read from `c`.
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath, const Auth& own);
 
+/// The auth that applies to a request, with the item it comes from.
+struct AuthSource {
+    /// The effective auth; its kind is never Inherit.
+    Auth auth;
+    /// `ownerKey` of the item whose auth was used: `""` for the collection, the folder's path or
+    /// the request's path. Meaningless when nothing above sets an auth (None from the default).
+    std::string owner;
+    /// For messages: `collection`, `folder "<display name>"` or `request`.
+    std::string ownerLabel;
+};
+
+/// Like `effectiveAuth(c, requestPath, own)` (the same walk), but also says which item's auth was
+/// used, because an OAuth 2.0 token belongs to that item.
+AuthSource effectiveAuthSource(const Collection& c, const ItemPath& requestPath, const Auth& own);
+
 /// The options that apply to the request at `requestPath`: field by field, the request's value,
 /// else the nearest folder's default, else the collection's. A field set nowhere stays unset.
 Options effectiveOptions(const Collection& c, const ItemPath& requestPath);
@@ -33,7 +48,8 @@ Options effectiveOptions(const Collection& c, const ItemPath& requestPath, const
 /// ApiKey adds a header `<name>: <value>` or appends `name=value` (percent-encoded) to the URL's
 /// query, keeping the rest of the URL as typed. An enabled header already in the request with the
 /// name that would be added (`Authorization`, or the API key's header name, any letter case) wins:
-/// nothing is added. None and Inherit change nothing.
+/// nothing is added. None, Inherit and OAuth2 change nothing (the OAuth2 header is added by the
+/// send pipeline, which owns the token).
 void applyAuth(Request& resolved, const Auth& auth);
 
 } // namespace mr::core
