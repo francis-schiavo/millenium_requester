@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mr::http {
@@ -70,6 +71,9 @@ struct SendOptions {
     /// added to them in memory. Nothing is read from or written to disk.
     std::vector<core::Cookie> cookies;
 };
+
+/// Message of a cancelled transfer (`ErrorKind::Cancelled`); the one wording for any cancel.
+inline constexpr std::string_view kCancelledMessage = "Request cancelled";
 
 /// Classification of a failed request.
 enum class ErrorKind : std::uint8_t {

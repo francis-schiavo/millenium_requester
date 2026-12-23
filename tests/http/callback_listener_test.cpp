@@ -1,0 +1,430 @@
+#include "mr/http/callback_listener.h"
+#include "mr/http/client.h"
+
+#include <chrono>
+#include <cstdint>
+#include <future>
+#include <gtest/gtest.h>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace {
+
+using namespace std::chrono_literals;
+using mr::core::Header;
+using mr::core::Request;
+using mr::http::CallbackOptions;
+using mr::http::CallbackResult;
+using mr::http::CancelToken;
+
+#ifdef _WIN32
+using RawSocket = SOCKET;
+constexpr RawSocket kNoSocket = INVALID_SOCKET;
+void closeRaw(RawSocket s) { closesocket(s); }
+/// Keeps Winsock started for the test process.
+struct WinsockInit {
+    WinsockInit() {
+        WSADATA data{};
+        WSAStartup(MAKEWORD(2, 2), &data);
+    }
+    ~WinsockInit() { WSACleanup(); }
+    WinsockInit(const WinsockInit&) = delete;
+    WinsockInit& operator=(const WinsockInit&) = delete;
+};
+const WinsockInit winsockInit;
+#else
+using RawSocket = int;
+constexpr RawSocket kNoSocket = -1;
+void closeRaw(RawSocket s) { ::close(s); }
+#endif
+
+/// An IPv4 TCP socket closed on destruction.
+class TcpSocket {
+  public:
+    TcpSocket() : s_(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)) {}
+    TcpSocket(const TcpSocket&) = delete;
+    TcpSocket& operator=(const TcpSocket&) = delete;
+    ~TcpSocket() {
+        if (s_ != kNoSocket) {
+            closeRaw(s_);
+        }
+    }
+    RawSocket get() const { return s_; }
+
+    /// Connects to @p address:@p port; true on success.
+    bool connectTo(const char* address, int port) const {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(static_cast<std::uint16_t>(port));
+        inet_pton(AF_INET, address, &addr.sin_addr);
+        return ::connect(s_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
+    }
+
+  private:
+    RawSocket s_;
+};
+
+/// A non-loopback IPv4 address of this machine, found without sending anything (a UDP
+/// "connect" only picks a route), or nullopt when there is none.
+std::optional<std::string> nonLoopbackAddress() {
+#ifdef _WIN32
+    const RawSocket s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#else
+    const RawSocket s = ::socket(AF_INET, SOCK_DGRAM, 0);
+#endif
+    if (s == kNoSocket) {
+        return std::nullopt;
+    }
+    sockaddr_in remote{};
+    remote.sin_family = AF_INET;
+    remote.sin_port = htons(9);
+    inet_pton(AF_INET, "192.0.2.1", &remote.sin_addr); // TEST-NET-1; nothing is sent
+    std::optional<std::string> result;
+    if (::connect(s, reinterpret_cast<const sockaddr*>(&remote), sizeof(remote)) == 0) {
+        sockaddr_in local{};
+        socklen_t length = sizeof(local);
+        if (::getsockname(s, reinterpret_cast<sockaddr*>(&local), &length) == 0) {
+            char text[INET_ADDRSTRLEN] = {};
+            inet_ntop(AF_INET, &local.sin_addr, text, sizeof(text));
+            const std::string address = text;
+            if (address.rfind("127.", 0) != 0 && address != "0.0.0.0") {
+                result = address;
+            }
+        }
+    }
+    closeRaw(s);
+    return result;
+}
+
+/// Runs `listenForCallback` on a thread; `port()` waits until it is listening.
+class Listening {
+  public:
+    explicit Listening(CallbackOptions options) {
+        auto ready = std::make_shared<std::promise<int>>();
+        portFuture_ = ready->get_future();
+        result_ = std::async(std::launch::async, [this, options = std::move(options), ready] {
+            bool called = false;
+            auto r = mr::http::listenForCallback(options, cancel_, [&](int p) {
+                called = true;
+                ready->set_value(p);
+            });
+            if (!called) {
+                ready->set_value(-1);
+            }
+            return r;
+        });
+        port_ = portFuture_.get();
+    }
+    Listening(const Listening&) = delete;
+    Listening& operator=(const Listening&) = delete;
+    ~Listening() {
+        cancel_.cancel();
+        if (result_.valid()) {
+            result_.wait();
+        }
+    }
+
+    int port() const { return port_; }
+    void cancel() { cancel_.cancel(); }
+    std::string url(const std::string& pathAndQuery) const {
+        return "http://127.0.0.1:" + std::to_string(port_) + pathAndQuery;
+    }
+    /// Whether the listener returned within @p wait.
+    bool finishedWithin(std::chrono::milliseconds wait) {
+        return result_.wait_for(wait) == std::future_status::ready;
+    }
+    CallbackResult result() { return result_.get(); }
+
+  private:
+    CancelToken cancel_;
+    std::future<int> portFuture_;
+    std::future<CallbackResult> result_;
+    int port_ = -1;
+};
+
+CallbackOptions options(std::string state = "S") {
+    CallbackOptions o;
+    o.state = std::move(state);
+    return o;
+}
+
+mr::http::SendResult get(const std::string& url, std::vector<Header> headers = {},
+                         std::string method = "GET") {
+    Request r;
+    r.method = std::move(method);
+    r.url = url;
+    r.headers = std::move(headers);
+    mr::http::SendOptions so;
+    so.proxy = mr::http::SendOptions::Proxy::None;
+    so.timeout = 5s;
+    return mr::http::send(r, so, CancelToken{});
+}
+
+int status(const mr::http::SendResult& r) { return r.response ? r.response->status : -1; }
+
+TEST(Listener, BindsLoopbackOnly) {
+    Listening l(options());
+    ASSERT_GT(l.port(), 0);
+    {
+        const TcpSocket loopback;
+        EXPECT_TRUE(loopback.connectTo("127.0.0.1", l.port()));
+    }
+    if (const auto other = nonLoopbackAddress()) {
+        const TcpSocket outside;
+        EXPECT_FALSE(outside.connectTo(other->c_str(), l.port())) << *other;
+    }
+    EXPECT_FALSE(l.finishedWithin(0ms));
+}
+
+TEST(Listener, GoodReplyReturnsCode) {
+    Listening l(options());
+    const auto reply = get(l.url("/callback?code=abc&state=S"));
+    ASSERT_TRUE(reply.response) << reply.message;
+    EXPECT_EQ(reply.response->status, 200);
+    EXPECT_NE(reply.response->body.find(mr::http::kLoginCompleteText), std::string::npos);
+    EXPECT_NE(reply.response->body.find(
+                  "Login complete. You can close this tab and return to Millenium Requester."),
+              std::string::npos);
+    bool htmlType = false;
+    for (const auto& h : reply.response->headers) {
+        if (h.name == "Content-Type") {
+            htmlType = h.value == "text/html; charset=utf-8";
+        }
+    }
+    EXPECT_TRUE(htmlType);
+    EXPECT_EQ(reply.response->body.find("<script"), std::string::npos);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    const auto r = l.result();
+    EXPECT_EQ(r.code, "abc");
+    EXPECT_TRUE(r.message.empty());
+    EXPECT_TRUE(r.error.empty());
+}
+
+TEST(Listener, WrongStateKeepsWaiting) {
+    Listening l(options());
+    EXPECT_EQ(status(get(l.url("/callback?code=abc&state=X"))), 400);
+    EXPECT_EQ(status(get(l.url("/callback?code=abc"))), 400);
+    EXPECT_EQ(status(get(l.url("/callback?state=S"))), 400);
+    EXPECT_EQ(status(get(l.url("/callback?code=abc&state=S"), {}, "POST")), 405);
+    EXPECT_FALSE(l.finishedWithin(0ms));
+    EXPECT_EQ(status(get(l.url("/callback?code=good&state=S"))), 200);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    EXPECT_EQ(l.result().code, "good");
+}
+
+TEST(Listener, FaviconThenCallback) {
+    Listening l(options());
+    EXPECT_EQ(status(get(l.url("/favicon.ico"))), 404);
+    EXPECT_FALSE(l.finishedWithin(0ms));
+    EXPECT_EQ(status(get(l.url("/callback?code=abc&state=S"))), 200);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    EXPECT_EQ(l.result().code, "abc");
+}
+
+TEST(Listener, IdleConnectionDoesNotDelayReply) {
+    Listening l(options());
+    const TcpSocket idle;
+    ASSERT_TRUE(idle.connectTo("127.0.0.1", l.port()));
+    std::this_thread::sleep_for(50ms);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(status(get(l.url("/callback?code=abc&state=S"))), 200);
+    ASSERT_TRUE(l.finishedWithin(1s));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 1s);
+    EXPECT_EQ(l.result().code, "abc");
+}
+
+TEST(Listener, ProviderError) {
+    Listening l(options());
+    const auto reply = get(l.url("/callback?error=access_denied&error_description=nope&state=S"));
+    EXPECT_EQ(status(reply), 200);
+    ASSERT_TRUE(reply.response);
+    EXPECT_NE(reply.response->body.find("Login failed"), std::string::npos);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    const auto r = l.result();
+    EXPECT_EQ(r.message, "Login failed: access_denied: nope");
+    EXPECT_EQ(r.error, "access_denied");
+    EXPECT_EQ(r.errorDescription, "nope");
+    EXPECT_TRUE(r.code.empty());
+}
+
+TEST(Listener, ProviderErrorDescriptionIsCutAndEscaped) {
+    Listening l(options());
+    const std::string longText(300, 'x');
+    const auto reply =
+        get(l.url("/callback?error=%3Cb%3E&error_description=" + longText + "&state=S"));
+    ASSERT_TRUE(reply.response);
+    EXPECT_EQ(reply.response->body.find("<b>"), std::string::npos);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    EXPECT_EQ(l.result().message, "Login failed: <b>: " + std::string(200, 'x'));
+}
+
+TEST(Listener, TimesOut) {
+    auto o = options();
+    o.timeout = 200ms;
+    Listening l(o);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    EXPECT_EQ(l.result().message, "Login timed out after 5 minutes");
+}
+
+TEST(Listener, Cancel) {
+    Listening l(options());
+    std::this_thread::sleep_for(100ms);
+    const auto start = std::chrono::steady_clock::now();
+    l.cancel();
+    ASSERT_TRUE(l.finishedWithin(500ms));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 500ms);
+    const auto r = l.result();
+    EXPECT_EQ(r.message, mr::http::kCancelledMessage);
+    EXPECT_EQ(r.message, "Request cancelled");
+    EXPECT_TRUE(r.code.empty());
+}
+
+TEST(Listener, BusyPort) {
+    const TcpSocket busy;
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0;
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    ASSERT_EQ(::bind(busy.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)), 0);
+    ASSERT_EQ(::listen(busy.get(), 1), 0);
+    socklen_t length = sizeof(addr);
+    ASSERT_EQ(::getsockname(busy.get(), reinterpret_cast<sockaddr*>(&addr), &length), 0);
+    const int port = ntohs(addr.sin_port);
+
+    auto o = options();
+    o.port = port;
+    bool called = false;
+    const auto r = mr::http::listenForCallback(o, CancelToken{}, [&](int) { called = true; });
+    EXPECT_FALSE(called);
+    EXPECT_EQ(r.message, "Port " + std::to_string(port) + " is in use; change the Callback URL");
+}
+
+TEST(Listener, FixedPortIsUsed) {
+    int port = 0;
+    {
+        // Find a free port, then release it.
+        const TcpSocket probe;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        ASSERT_EQ(::bind(probe.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)), 0);
+        socklen_t length = sizeof(addr);
+        ASSERT_EQ(::getsockname(probe.get(), reinterpret_cast<sockaddr*>(&addr), &length), 0);
+        port = ntohs(addr.sin_port);
+    }
+    auto o = options();
+    o.port = port;
+    Listening l(o);
+    EXPECT_EQ(l.port(), port);
+}
+
+TEST(Listener, HeadCap) {
+    Listening l(options());
+    const auto big =
+        get(l.url("/callback?code=abc&state=S"), {Header{"X-Big", std::string(9000, 'a')}});
+    EXPECT_EQ(status(big), 431) << big.message;
+    EXPECT_FALSE(l.finishedWithin(0ms));
+    EXPECT_EQ(status(get(l.url("/callback?code=abc&state=S"))), 200);
+    ASSERT_TRUE(l.finishedWithin(2s));
+    EXPECT_EQ(l.result().code, "abc");
+}
+
+TEST(Listener, SlowConnectionIsDropped) {
+    auto o = options();
+    o.readTimeout = 100ms;
+    Listening l(o);
+    const TcpSocket slow;
+    ASSERT_TRUE(slow.connectTo("127.0.0.1", l.port()));
+    std::this_thread::sleep_for(400ms);
+    char byte = 0;
+    // The listener closed the idle connection: recv sees end of stream (0) or a reset (< 0).
+    EXPECT_LE(::recv(slow.get(), &byte, 1, 0), 0);
+    EXPECT_FALSE(l.finishedWithin(0ms));
+}
+
+TEST(CallbackUrl, Parse) {
+    auto t = mr::http::parseCallbackUrl("");
+    EXPECT_TRUE(t.local);
+    EXPECT_EQ(t.port, 0);
+    EXPECT_EQ(t.path, "/callback");
+
+    t = mr::http::parseCallbackUrl("http://127.0.0.1:8765/callback");
+    EXPECT_TRUE(t.local);
+    EXPECT_EQ(t.port, 8765);
+    EXPECT_EQ(t.path, "/callback");
+
+    t = mr::http::parseCallbackUrl("http://localhost:9000/cb");
+    EXPECT_TRUE(t.local);
+    EXPECT_EQ(t.port, 9000);
+    EXPECT_EQ(t.path, "/cb");
+
+    t = mr::http::parseCallbackUrl("http://LocalHost/cb?x=1#f");
+    EXPECT_TRUE(t.local);
+    EXPECT_EQ(t.port, 80);
+    EXPECT_EQ(t.path, "/cb");
+
+    t = mr::http::parseCallbackUrl("http://127.0.0.1:8765");
+    EXPECT_TRUE(t.local);
+    EXPECT_EQ(t.path, "/");
+
+    EXPECT_FALSE(mr::http::parseCallbackUrl("https://app.example.com/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("http://192.168.1.2:80/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("https://127.0.0.1:8765/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("http://127.0.0.1.example.com/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("http://user@127.0.0.1:8765/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("http://127.0.0.1:99999/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("http://127.0.0.1:12ab/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("http://[::1]:8765/cb").local);
+    EXPECT_FALSE(mr::http::parseCallbackUrl("myapp://callback").local);
+}
+
+TEST(CallbackUrl, CodeFromPastedUrl) {
+    std::string message;
+    auto code = mr::http::codeFromRedirectUrl(
+        "  http://127.0.0.1:8765/callback?code=a%2Fb&state=S \n", "S", message);
+    ASSERT_TRUE(code);
+    EXPECT_EQ(*code, "a/b");
+    EXPECT_TRUE(message.empty());
+
+    code = mr::http::codeFromRedirectUrl("http://127.0.0.1:8765/callback?code=abc&state=X", "S",
+                                         message);
+    EXPECT_FALSE(code);
+    EXPECT_EQ(message, "The pasted URL has no code for this login");
+
+    message.clear();
+    code = mr::http::codeFromRedirectUrl("https://app.example.com/cb", "S", message);
+    EXPECT_FALSE(code);
+    EXPECT_EQ(message, "The pasted URL has no code for this login");
+
+    code = mr::http::codeFromRedirectUrl(
+        "https://app.example.com/cb?error=access_denied&error_description=User+said+no&state=S",
+        "S", message);
+    EXPECT_FALSE(code);
+    EXPECT_EQ(message, "Login failed: access_denied: User said no");
+
+    code = mr::http::codeFromRedirectUrl("https://app.example.com/cb?error=access_denied&state=S",
+                                         "S", message);
+    EXPECT_FALSE(code);
+    EXPECT_EQ(message, "Login failed: access_denied");
+}
+
+} // namespace

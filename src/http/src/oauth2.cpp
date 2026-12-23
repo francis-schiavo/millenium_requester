@@ -1,6 +1,7 @@
 #include "mr/http/oauth2.h"
 
 #include "mr/core/digest.h"
+#include "text.h"
 
 #include <array>
 #include <cmath>
@@ -75,21 +76,6 @@ std::string base64Url(std::string_view bytes) {
 /// One byte from the operating system's random source.
 unsigned char randomByte(std::random_device& rd) {
     return static_cast<unsigned char>(rd() & 0xFFU);
-}
-
-/// @p text cut to its first @p limit UTF-8 code points.
-std::string cutCodePoints(std::string_view text, std::size_t limit) {
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const auto byte = static_cast<unsigned char>(text[i]);
-        if ((byte & 0xC0U) != 0x80U) {
-            if (count == limit) {
-                return std::string(text.substr(0, i));
-            }
-            ++count;
-        }
-    }
-    return std::string(text);
 }
 
 /// The string member @p name of @p object, or empty when missing or not a string.
@@ -292,10 +278,10 @@ TokenResult parseTokenResponse(int status, std::string_view body) {
         const std::string error = stringMember(json, "error");
         if (!error.empty()) {
             std::string message =
-                "Token request failed: " + cutCodePoints(error, kMaxErrorDescriptionChars);
+                "Token request failed: " + detail::cutCodePoints(error, kMaxErrorDescriptionChars);
             const std::string description = stringMember(json, "error_description");
             if (!description.empty()) {
-                message += ": " + cutCodePoints(description, kMaxErrorDescriptionChars);
+                message += ": " + detail::cutCodePoints(description, kMaxErrorDescriptionChars);
             }
             return failure(std::move(message));
         }

@@ -216,7 +216,8 @@ in history (the `Authorization` header value is already emptied).
   `This callback URL is not on this machine; paste the redirect URL after logging in`.
 - A fixed port that is in use fails with `Port <port> is in use; change the Callback URL`.
 - Reads at most 8 KB of request line and headers per connection, with a 5-second read timeout per
-  connection; one connection at a time is enough.
+  connection. Connections are served concurrently (or polled), so a browser's idle preconnect or a
+  `/favicon.ico` request never delays the real callback.
 - `GET` to the callback path with the expected `state`: answers a small built-in HTML page
   ("Login complete. You can close this tab and return to Millenium Requester.", no external
   resources, no script), then stops. With an `error` parameter: answers a page saying the login
