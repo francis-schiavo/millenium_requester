@@ -432,8 +432,20 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
             const auto parsed = parseCollectionYaml(t);
             return parsed.value && allSnakeCase(parsed.value->variables);
         })) {
-        fail(r, "Not saved: " + utf8(yamlPath) +
-                    " cannot be read (broken or saved by a newer version)");
+        std::string text;
+        std::optional<core::Collection> parsedOk;
+        if (readFile(yamlPath, text)) {
+            parsedOk = parseCollectionYaml(text).value;
+        }
+        if (parsedOk) {
+            // It parses, so the only reason left is a variable name that is not snake_case.
+            BadNames bad;
+            bad.addDeclared(parsedOk->variables, "collection.yaml");
+            fail(r, "Not saved: " + bad.error());
+        } else {
+            fail(r, "Not saved: " + utf8(yamlPath) +
+                        " cannot be read (broken or saved by a newer version)");
+        }
         return r;
     }
     SaveCtx ctx{.result = r, .root = dir};

@@ -47,7 +47,9 @@ class VariableTable : public QTableWidget {
     /// The current values that are set (an empty string counts as set), by variable name.
     [[nodiscard]] core::LocalValues currentValues() const;
 
-    /// Why the table cannot be saved (a duplicate name, a value without a name); empty if it can.
+    /// Why the table cannot be saved (a duplicate name, a value without a name,
+    /// then a name that is not snake_case: `Variable "<name>": <rule>`; local-only rows count);
+    /// empty if it can.
     [[nodiscard]] QString problem() const;
 
     /// Shows secret values in clear text (true) or masked.
@@ -87,6 +89,7 @@ class VariableTable : public QTableWidget {
     void onItemChanged(QTableWidgetItem* item);
     void applySecret(int row);
     void markLocalOnly(int row, bool localOnly);
+    void refreshNameCell(int row);
 
     QString scopeName_ = "the collection";
     bool loading_ = false;

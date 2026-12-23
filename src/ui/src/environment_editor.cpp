@@ -1,5 +1,6 @@
 #include "mr/ui/environment_editor.h"
 
+#include "mr/core/variables.h"
 #include "mr/ui/collection_session.h"
 #include "variable_table.h"
 
@@ -28,6 +29,21 @@ QString duplicateName(const std::vector<core::Variable>& variables) {
     for (const core::Variable& v : variables) {
         if (!seen.insert(v.name).second) {
             return QString::fromStdString(v.name);
+        }
+    }
+    return {};
+}
+
+/// The first name in `draft` (declared or current) that is not snake_case, or an empty string.
+QString badName(const auto& draft) {
+    for (const core::Variable& v : draft.variables) {
+        if (!core::isValidVariableName(v.name)) {
+            return QString::fromStdString(v.name);
+        }
+    }
+    for (const auto& entry : draft.current) {
+        if (!core::isValidVariableName(entry.first)) {
+            return QString::fromStdString(entry.first);
         }
     }
     return {};
@@ -388,6 +404,12 @@ bool EnvironmentEditor::apply() {
     for (const auto& [key, draft] : drafts_) {
         if (const QString dup = duplicateName(draft.variables); !dup.isEmpty()) {
             setError("The variable \"" + dup + "\" is listed twice");
+            return false;
+        }
+        if (const QString bad = badName(draft); !bad.isEmpty()) {
+            setError("Variable \"" + bad + "\": " +
+                     QString::fromUtf8(core::kVariableNameRule.data(),
+                                       static_cast<qsizetype>(core::kVariableNameRule.size())));
             return false;
         }
     }

@@ -1066,7 +1066,10 @@ TEST_F(Store, BadVariableNameRefusesLoad) {
     // A save never overwrites the refused file.
     core::Collection c;
     c.name = "x";
-    EXPECT_FALSE(storage::saveCollection(dir, c).ok);
+    const auto saved = storage::saveCollection(dir, c);
+    EXPECT_FALSE(saved.ok);
+    EXPECT_EQ(saved.error,
+              std::string("Not saved: ") + kSnakeCasePrefix + "baseUrl (collection.yaml)");
     EXPECT_EQ(snapshotFiles(dir), before);
 }
 

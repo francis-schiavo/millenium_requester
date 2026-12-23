@@ -1,4 +1,5 @@
 #include "collection_wiring.h"
+#include "mr/core/variables.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_paths.h"
 #include "mr/ui/collection_session.h"
@@ -11,6 +12,7 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QColor>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -310,6 +312,44 @@ TEST_F(EnvironmentEditorTest, DuplicateNamesAreRefused) {
     setCell(1, VariableTable::Name, "a");
     EXPECT_FALSE(editor->apply());
     EXPECT_TRUE(session->collection().environments[0].variables.empty());
+}
+
+TEST(VariableTableTest, BadNameIsAProblem) {
+    VariableTable t;
+    const QString rule = QString::fromUtf8(core::kVariableNameRule.data());
+    t.item(0, VariableTable::Name)->setText("baseUrl");
+    EXPECT_EQ(t.problem(), "Variable \"baseUrl\": " + rule);
+    EXPECT_EQ(t.item(0, VariableTable::Name)->toolTip(), rule);
+    EXPECT_EQ(t.item(0, VariableTable::Name)->foreground().color(), QColor(Qt::red));
+    t.item(0, VariableTable::Name)->setText("base_url");
+    EXPECT_TRUE(t.problem().isEmpty());
+    EXPECT_TRUE(t.item(0, VariableTable::Name)->toolTip().isEmpty());
+}
+
+TEST(VariableTableTest, BadLocalOnlyNameIsAProblem) {
+    VariableTable t;
+    t.load({}, {{"myVar", "v"}});
+    ASSERT_TRUE(t.isLocalOnly(0));
+    EXPECT_FALSE(t.problem().isEmpty());
+    EXPECT_EQ(t.item(0, VariableTable::Name)->toolTip(),
+              QString::fromUtf8(core::kVariableNameRule.data()));
+}
+
+TEST_F(EnvironmentEditorTest, BadNameIsNotSaved) {
+    ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    const QString file = dir + "/environments/dev.yaml";
+    const QString before = readText(file);
+    openEditor("dev");
+    setCell(0, VariableTable::Name, "apiKey");
+    EXPECT_FALSE(editor->apply());
+    EXPECT_TRUE(editor->isVisible());
+    EXPECT_TRUE(session->collection().environments[0].variables.empty());
+    EXPECT_EQ(readText(file), before);
+    const auto* error = editor->findChild<QLabel*>("editorError");
+    ASSERT_NE(error, nullptr);
+    EXPECT_TRUE(error->text().contains("snake_case")) << error->text().toStdString();
+    setCell(0, VariableTable::Name, "api_key");
+    EXPECT_TRUE(editor->apply());
 }
 
 TEST_F(EnvironmentEditorTest, ExternalChangeToTheSameVariableReplacesTheDraft) {
