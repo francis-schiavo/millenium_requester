@@ -23,6 +23,9 @@ namespace mr::ui {
 /// Finds the value (and scope) a variable resolves to; empty result means it is not defined.
 using VariableLookup = std::function<std::optional<core::VariableSource>(std::string_view)>;
 
+/// Lists every variable in scope (see `core::listVariables`); secrets come without their value.
+using VariableLister = std::function<std::vector<core::NamedVariable>()>;
+
 /// The answer of a `VariableLookup` for a secret declared in a scope that applies but without a
 /// value on this machine (secret, no scope): it does not resolve.
 inline bool isMissingSecret(const core::VariableSource& source) {

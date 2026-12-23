@@ -2,6 +2,7 @@
 
 #include "field_table.h"
 #include "mr/ui/code_editor.h"
+#include "variable_completer.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -224,6 +225,11 @@ void BodyTab::onBodyTextChanged() {
 void BodyTab::setVariableLookup(VariableLookup lookup) {
     delete variables_;
     variables_ = new BodyVariableHighlighter(editor_, std::move(lookup));
+}
+
+void BodyTab::setVariableLister(VariableLister lister) {
+    delete completer_;
+    completer_ = new VariableCompleter(editor_, std::move(lister));
 }
 
 void BodyTab::refreshVariables() {

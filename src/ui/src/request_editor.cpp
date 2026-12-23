@@ -11,6 +11,7 @@
 #include "options_editor.h"
 #include "params_tab.h"
 #include "send_prepare.h"
+#include "variable_completer.h"
 #include "variable_highlight.h"
 
 #include <QButtonGroup>
@@ -66,6 +67,10 @@ QWidget* RequestEditor::buildRequestPane() {
     };
     urlVariables_ = new UrlVariableHighlighter(urlEdit_, lookup);
     urlVariables_->setObjectName("urlVariables");
+    const VariableLister lister = [this] {
+        return lister_ ? lister_() : std::vector<core::NamedVariable>();
+    };
+    new VariableCompleter(urlEdit_, lister);
     connect(urlEdit_, &QLineEdit::returnPressed, this, &RequestEditor::sendOrCancel);
     connect(methodCombo_, &QComboBox::currentTextChanged, this, [this] { markEdited(); });
     connect(urlEdit_, &QLineEdit::textEdited, this, &RequestEditor::onUrlEdited);
@@ -105,6 +110,7 @@ QWidget* RequestEditor::buildRequestPane() {
     headersTable_->setWarnNamelessRows(true);
 
     bodyTab_->setVariableLookup(lookup);
+    bodyTab_->setVariableLister(lister);
     connect(paramsTable_, &FieldTable::changed, this, &RequestEditor::onParamsEdited);
     connect(headersTable_, &FieldTable::changed, this, [this] {
         updateHeadersTitle();
@@ -270,6 +276,10 @@ void RequestEditor::setVariableDescriber(
     std::function<std::optional<core::VariableSource>(std::string_view)> describer) {
     describer_ = std::move(describer);
     refreshVariables();
+}
+
+void RequestEditor::setVariableLister(std::function<std::vector<core::NamedVariable>()> lister) {
+    lister_ = std::move(lister);
 }
 
 void RequestEditor::refreshVariables() {

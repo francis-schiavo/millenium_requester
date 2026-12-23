@@ -170,7 +170,7 @@ options:
   verifyTls: true
   clientCert: certs/client.pem
   clientKey: certs/client.key
-  clientKeyPassphrase: '{{keyPassphrase}}'
+  clientKeyPassphrase: '{{key_passphrase}}'
   proxy: manual
   proxyUrl: http://127.0.0.1:8080
 ```
