@@ -455,7 +455,12 @@ SendResult send(const core::Request& request, const SendOptions& options,
         // boundary.
         const bool skipped = request.body.kind == core::BodyKind::Multipart && hasBody &&
                              equalsIgnoreCase(trim(header.name), "Content-Type");
-        if (header.enabled && !header.name.empty() && !skipped) {
+        // A line break in a header would smuggle another header; such a header is never sent.
+        const auto hasControl = [](const std::string& text) {
+            return text.find_first_of(std::string("\r\n\0", 3)) != std::string::npos;
+        };
+        if (header.enabled && !header.name.empty() && !skipped && !hasControl(header.name) &&
+            !hasControl(header.value)) {
             // "Name:" with an empty value would make libcurl drop the header; ";" sends it empty.
             append(header.value.empty() ? header.name + ";" : header.name + ": " + header.value);
         }

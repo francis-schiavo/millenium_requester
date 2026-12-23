@@ -1,0 +1,30 @@
+parameters:
+  - $ref: "#/components/parameters/Id"
+get:
+  summary: Get pet
+  parameters:
+    - $ref: "../common.yaml#/Q"
+  requestBody:
+    $ref: "#/components/requestBodies/Body"
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        example: 7
+  requestBodies:
+    Body:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Pet"
+  schemas:
+    Pet:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Rex

@@ -650,6 +650,25 @@ TEST(ScratchTab, ScratchTabSendsItsOwnBearerAuth) {
     EXPECT_EQ(other.authorization(), "Bearer bare-token");
 }
 
+TEST(ScratchTab, CopyAsCurlLeavesOutHeadersWithLineBreaks) {
+    core::RequestItem item = makeItem();
+    item.request.url = "http://127.0.0.1:1/x";
+    item.request.headers.push_back({"X-Ok", "fine", true});
+    item.request.headers.push_back({"X-Bad", "a\r\nX-Evil: 1", true});
+    RequestEditor editor;
+    QString status;
+    QObject::connect(&editor, &RequestEditor::statusMessage, &editor,
+                     [&status](const QString& message) { status = message; });
+    editor.setItem(item);
+    editor.copyAsCurl();
+    const QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("X-Ok: fine")) << text.toStdString();
+    EXPECT_FALSE(text.contains("X-Bad")) << text.toStdString();
+    EXPECT_FALSE(text.contains("X-Evil")) << text.toStdString();
+    EXPECT_TRUE(status.contains("Header \"X-Bad\" contains a line break; left out"))
+        << status.toStdString();
+}
+
 TEST(ScratchTab, ScratchTabCopyAsCurlUsesOwnOptions) {
     core::Options options;
     options.verifyTls = false;

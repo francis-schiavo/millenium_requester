@@ -6,8 +6,10 @@
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
+#include "mr/ui/export_dialog.h"
 #include "mr/ui/history_dock.h"
 #include "mr/ui/history_store.h"
+#include "mr/ui/import_wizard.h"
 #include "mr/ui/preferences_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
@@ -16,6 +18,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -28,8 +31,12 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QTreeWidgetItem>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <algorithm>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace mr::ui {
@@ -37,6 +44,26 @@ namespace mr::ui {
 namespace {
 
 constexpr auto kAppTitle = "Millenium Requester";
+
+/// The first request of `folder` (at `prefix`) in display order, depth first; nullopt if none.
+std::optional<core::ItemPath> firstRequest(const core::Folder& folder,
+                                           const core::ItemPath& prefix) {
+    for (const std::string& slug : core::displayOrder(folder)) {
+        core::ItemPath path = prefix;
+        path.push_back(slug);
+        if (std::ranges::any_of(folder.requests,
+                                [&](const core::RequestItem& r) { return r.slug == slug; })) {
+            return path;
+        }
+        const auto sub = std::ranges::find(folder.folders, slug, &core::Folder::slug);
+        if (sub != folder.folders.end()) {
+            if (auto found = firstRequest(*sub, path)) {
+                return found;
+            }
+        }
+    }
+    return std::nullopt;
+}
 
 QString joinPath(const core::ItemPath& path) {
     QStringList parts;
@@ -92,9 +119,19 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
             editor->copyAsCurl();
         }
     });
+    importAction_ = new QAction("&Import OpenAPI…", this);
+    importAction_->setObjectName("importOpenApiAction");
+    connect(importAction_, &QAction::triggered, this, [this] { openImportWizard(); });
+    exportAction_ = new QAction("&Export…", this);
+    exportAction_->setObjectName("exportAction");
+    exportAction_->setToolTip("Export the selected collection or folder to OpenAPI");
+    connect(exportAction_, &QAction::triggered, this, [this] { exportCurrent(); });
     buildMenus();
     QToolBar* toolbar = addToolBar("Main");
     toolbar->addAction(sendAction_);
+    toolbar->addSeparator();
+    toolbar->addAction(importAction_);
+    toolbar->addAction(exportAction_);
     buildEnvironmentToolbar(toolbar);
 
     statusMessage_ = new QLabel("Ready");
@@ -136,6 +173,10 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     connect(tree_, &CollectionTree::runRequested, this,
             [this](CollectionSession* session, const core::ItemPath& folder) {
                 wiring_->runFolder(session, folder);
+            });
+    connect(tree_, &CollectionTree::exportRequested, this,
+            [this](CollectionSession* session, const core::ItemPath& folder) {
+                openExportDialog(session, folder);
             });
     connect(tree_, &CollectionTree::closeRequested, this,
             [this](CollectionSession* session) { askCloseCollection(session); });
@@ -424,6 +465,71 @@ void MainWindow::closeCurrentCollection() {
     askCloseCollection(session);
 }
 
+void MainWindow::openImportWizard() {
+    CollectionSession* target = nullptr;
+    if (RequestEditor* editor = tabs_->currentEditor()) {
+        target = wiring_->sessionOf(editor);
+    }
+    if (target == nullptr) {
+        target = tree_->currentSession();
+    }
+    auto* wizard = new ImportWizard(target, this);
+    wizard->setAttribute(Qt::WA_DeleteOnClose);
+    connect(wizard, &ImportWizard::collectionWritten, this, [this](const QString& dir) {
+        CollectionSession* session = openCollection(dir);
+        if (session == nullptr) {
+            return;
+        }
+        // Its first request in a tab makes it the current collection (environment combo, title),
+        // the same path a tab switch takes.
+        if (const auto first = firstRequest(session->collection().root, {})) {
+            wiring_->openRequest(session, *first);
+        }
+        tree_->selectSession(session);
+        statusMessage_->setText(
+            QString(R"(Imported "%1")").arg(QString::fromStdString(session->collection().name)));
+    });
+    connect(wizard, &ImportWizard::folderImported, this,
+            [this](CollectionSession* session, const core::ItemPath& path, const QString& notes) {
+                if (QTreeWidgetItem* item = tree_->itemFor(session, path)) {
+                    tree_->setCurrentItem(item);
+                }
+                const core::Folder* folder = core::findFolder(session->collection(), path);
+                QString text =
+                    QString(R"(Imported "%1" into "%2")")
+                        .arg(QString::fromStdString(folder != nullptr ? folder->name : path.back()),
+                             QString::fromStdString(session->collection().name));
+                if (!notes.isEmpty()) {
+                    text += ". " + notes;
+                }
+                statusMessage_->setText(text);
+            });
+    wizard->open(); // window-modal without blocking
+}
+
+void MainWindow::exportCurrent() {
+    if (CollectionSession* selected = tree_->currentSession()) {
+        openExportDialog(selected, tree_->currentFolderPath().value_or(core::ItemPath{}));
+        return;
+    }
+    if (RequestEditor* editor = tabs_->currentEditor()) {
+        if (CollectionSession* session = wiring_->sessionOf(editor)) {
+            openExportDialog(session, {});
+            return;
+        }
+    }
+    statusMessage_->setText("No collection selected");
+}
+
+void MainWindow::openExportDialog(CollectionSession* session, const core::ItemPath& folder) {
+    auto* dialog = new ExportDialog(session, folder, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &ExportDialog::exported, this, [this](const QString& file) {
+        statusMessage_->setText("Exported to " + QDir::toNativeSeparators(file));
+    });
+    dialog->open();
+}
+
 void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu("&File");
     connect(file->addAction("&New Collection..."), &QAction::triggered, this,
@@ -433,6 +539,9 @@ void MainWindow::buildMenus() {
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
     buildRecentMenu(file);
+    file->addSeparator();
+    file->addAction(importAction_);
+    file->addAction(exportAction_);
     file->addSeparator();
     QAction* exit = file->addAction("E&xit");
     connect(exit, &QAction::triggered, this, &QWidget::close);

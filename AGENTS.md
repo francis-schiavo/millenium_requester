@@ -19,7 +19,8 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation | core, libcurl |
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
-| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), main window | core, http, storage, scripting, Qt 6, KSyntaxHighlighting |
+| `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |
+| `mr_ui` | `src/ui` | Qt Widgets: Win2000 skin, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
 | `millenium_requester` | `src/app` | `main()` | ui |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
@@ -27,13 +28,13 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 ## Rules that bite
 
-- No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http` or `mr_scripting`; `mr_core` uses only std and nlohmann/json.
+- No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`; `mr_core` uses only std and nlohmann/json.
 - No network access outside `mr_http`, and none except the user's own requests.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
 - Every public class and function has a `///` doc comment.
-- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::ui`; naming per `.clang-tidy`.
+- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
 - The app never deletes or overwrites a file it did not write: files it cannot parse, stray scripts,
   plain directories and unknown files are kept. New slugs avoid every name in use on disk
@@ -51,6 +52,10 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   runs a folder or collection. Scripts have no host access: no file system, network, process,
   modules or timers (`docs/scripting-api.md`, `SandboxHasNoHostAccess`). Do not add a host function
   that reaches outside the script's own data.
+- OpenAPI import never reads outside the spec's folder, never fetches a URL, never runs scripts and
+  never stores a credential value for auth; export never writes secrets, auth values, URL userinfo
+  or values of credential-looking names (including JSON body members; raw bodies go as typed)
+  (`docs/openapi.md`).
 - Variable precedence is script-local, environment, collection, global; a current value (even `""`)
   beats the stored one. Current values of names no scope declares (local-only values, e.g. set by
   a script) resolve too and show as italic rows with Declare; they are not unused leftovers. The
@@ -66,6 +71,7 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [README.md](README.md): what it is, how to build.
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
 - [docs/architecture.md](docs/architecture.md): layers, request flow, scripting, threading.
+- [docs/openapi.md](docs/openapi.md): OpenAPI import and export rules, warnings, limits.
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
 - `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).

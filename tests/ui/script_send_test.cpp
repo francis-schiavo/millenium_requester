@@ -266,7 +266,7 @@ TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
     Echo echo;
     echo.attach(server);
     makeWindow();
-    settings->setValue("scripts/timeLimitMs", 500);
+    settings->setValue("scripts/timeLimitMs", 1000);
     openCollection(server.url("/echo"), {.requestPre = "while (true) {}"});
     int ticks = 0;
     QTimer timer;
@@ -277,14 +277,14 @@ TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
     elapsed.start();
     sendAndSettle();
     const qint64 took = elapsed.elapsed();
-    EXPECT_GE(took, 450);
+    EXPECT_GE(took, 950);
     // The event loop kept turning while the script ran: most 20 ms ticks happened.
-    EXPECT_GE(ticks, 10) << "ticks " << ticks << " in " << took << " ms";
+    EXPECT_GE(ticks, 20) << "ticks " << ticks << " in " << took << " ms";
     EXPECT_EQ(echo.count.load(), 0);
     EXPECT_TRUE(editor->statusText().startsWith("Pre-request script error (Request pre-request"))
         << editor->statusText().toStdString();
     EXPECT_TRUE(editor->statusText().endsWith(
-        QString::fromUtf8("Script stopped after 0.5 s (limit in Tools \u203A Preferences)")))
+        QString::fromUtf8("Script stopped after 1 s (limit in Tools \u203A Preferences)")))
         << editor->statusText().toStdString();
 }
 

@@ -103,6 +103,24 @@ TEST(HttpClient, DisabledHeadersAreNotSent) {
     EXPECT_TRUE(on);
 }
 
+TEST(HttpClient, HeadersWithLineBreaksAreNeverSent) {
+    TestServer s;
+    std::atomic<bool> evil{false};
+    std::atomic<bool> good{false};
+    s.server().Get("/h", [&](const httplib::Request& req, httplib::Response& res) {
+        evil = req.has_header("X-Evil");
+        good = req.has_header("X-Good");
+        res.set_content("ok", "text/plain");
+    });
+    Request r = get(s.url("/h"));
+    r.headers = {Header{"X-A", "1\r\nX-Evil: 1", true}, Header{"X-B\nX-Evil", "1", true},
+                 Header{"X-Good", "1", true}};
+    const auto result = mr::http::send(r, {}, CancelToken{});
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_FALSE(evil);
+    EXPECT_TRUE(good);
+}
+
 TEST(HttpClient, AddsHttpSchemeWhenMissing) {
     TestServer s;
     addHello(s);

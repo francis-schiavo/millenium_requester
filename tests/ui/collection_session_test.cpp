@@ -817,3 +817,106 @@ TEST_F(CollectionSession, FailedSaveRetriesPendingEdits) {
     EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/retried"));
 }
 #endif
+
+namespace {
+
+core::Folder importedFolder(int requests) {
+    core::Folder f;
+    f.name = "Imported";
+    f.auth.kind = core::AuthKind::Bearer;
+    f.auth.token = "{{bearerToken}}";
+    for (int i = 0; i < requests; ++i) {
+        core::RequestItem item;
+        item.slug = "op-" + std::to_string(i);
+        item.name = "Op " + std::to_string(i);
+        item.request.url = "{{baseUrl}}/op/" + std::to_string(i);
+        f.requests.push_back(std::move(item));
+        f.order.push_back(f.requests.back().slug);
+    }
+    return f;
+}
+
+} // namespace
+
+TEST_F(CollectionSession, ImportFolderKeepsExistingVariables) {
+    ASSERT_TRUE(session->updateCollectionVariables({{.name = "baseUrl", .value = "http://mine"}}));
+    const auto path =
+        session->importFolder({}, importedFolder(2),
+                              {{.name = "baseUrl", .value = "http://spec"},
+                               {.name = "bearerToken", .value = "oops", .secret = true},
+                               {.name = "other", .value = "1"}});
+    ASSERT_TRUE(path.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*path, (core::ItemPath{"imported"}));
+    const auto& vars = session->collection().variables;
+    ASSERT_EQ(vars.size(), 3U);
+    EXPECT_EQ(vars[0].value, "http://mine");
+    EXPECT_TRUE(vars[1].secret);
+    EXPECT_TRUE(vars[1].value.empty());
+    EXPECT_FALSE(QFile::exists(file("collection.local.yaml")));
+    const auto* folder = core::findFolder(session->collection(), *path);
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->auth.token, "{{bearerToken}}");
+    EXPECT_EQ(session->collection().root.order.back(), "imported");
+    // A second import gets a fresh slug.
+    const auto again = session->importFolder({}, importedFolder(1), {});
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(*again, (core::ItemPath{"imported-2"}));
+}
+
+TEST_F(CollectionSession, ImportFolderAvoidsNamesOnDisk) {
+    ASSERT_TRUE(QDir().mkpath(file("imported")));
+    writeText(file("imported/keep.txt"), "mine");
+    const auto path = session->importFolder({}, importedFolder(1), {});
+    ASSERT_TRUE(path.has_value());
+    EXPECT_NE(path->back(), "imported");
+    EXPECT_EQ(readText(file("imported/keep.txt")), "mine");
+    EXPECT_FALSE(session->importFolder({"nope"}, importedFolder(1), {}).has_value());
+}
+
+TEST_F(CollectionSession, ImportFolderSavesOnce) {
+    saves = 0;
+    const auto start = std::chrono::steady_clock::now();
+    const auto path = session->importFolder({}, importedFolder(1000), {});
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    ASSERT_TRUE(path.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(saves, 1);
+    EXPECT_LT(elapsed, std::chrono::seconds(5));
+    EXPECT_FALSE(session->hasPendingSave());
+    QString error;
+    const auto reopened = Session::open(dir, error);
+    ASSERT_NE(reopened, nullptr) << error.toStdString();
+    const auto* a = core::findFolder(reopened->collection(), *path);
+    const auto* b = core::findFolder(session->collection(), *path);
+    ASSERT_TRUE(a != nullptr && b != nullptr);
+    EXPECT_EQ(a->requests.size(), b->requests.size());
+    EXPECT_EQ(a->order, b->order);
+    EXPECT_EQ(a->auth, b->auth);
+    auto left = a->requests; // the load order of requests is by slug; `order` carries the display
+    auto right = b->requests;
+    const auto bySlug = [](const core::RequestItem& x, const core::RequestItem& y) {
+        return x.slug < y.slug;
+    };
+    std::ranges::sort(left, bySlug);
+    std::ranges::sort(right, bySlug);
+    EXPECT_EQ(left, right);
+    EXPECT_EQ(reopened->collection().root.order, session->collection().root.order);
+    EXPECT_EQ(reopened->collection().variables, session->collection().variables);
+    EXPECT_EQ(core::findFolder(reopened->collection(), *path)->requests.size(), 1000U);
+}
+
+#ifndef Q_OS_WIN
+TEST_F(CollectionSession, ImportFolderRollsBackOnFailure) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    const core::Collection before = session->collection();
+    const QFileDevice::Permissions normal = QFileInfo(dir).permissions();
+    ASSERT_TRUE(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const auto path = session->importFolder({}, importedFolder(2), {{.name = "x", .value = "1"}});
+    ASSERT_TRUE(QFile::setPermissions(dir, normal));
+    EXPECT_FALSE(path.has_value());
+    EXPECT_FALSE(problems.isEmpty());
+    EXPECT_EQ(session->collection(), before);
+    EXPECT_FALSE(session->hasPendingSave());
+}
+#endif

@@ -1,4 +1,5 @@
 #include "collection_wiring.h"
+#include "collection_wiring_scripts.h"
 #include "mr/core/collection.h"
 #include "mr/storage/app_data.h"
 #include "mr/storage/store.h"
@@ -28,7 +29,9 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QVariant>
 #include <atomic>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -574,3 +577,24 @@ TEST_F(ScriptUi, SendFailureKeepsTheVariablesProblemOnTheStatusBar) {
     EXPECT_TRUE(found);
 }
 #endif
+
+TEST(ScriptLimits, HandEditedLimitsAreClamped) {
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath("s.ini"), QSettings::IniFormat);
+    const auto limits = [&](const QVariant& timeMs, const QVariant& memoryMb) {
+        settings.setValue("scripts/timeLimitMs", timeMs);
+        settings.setValue("scripts/memoryLimitMb", memoryMb);
+        return mr::ui::detail::scriptLimits(&settings);
+    };
+    constexpr std::size_t mb = 1024 * 1024;
+    auto l = limits(2000000000, 64);
+    EXPECT_EQ(l.wallTime.count(), 300000);
+    l = limits(0, 1);
+    EXPECT_EQ(l.wallTime.count(), 1000);
+    EXPECT_EQ(l.memoryBytes, 8 * mb);
+    l = limits(5000, 99999);
+    EXPECT_EQ(l.memoryBytes, 1024 * mb);
+    l = limits("abc", "abc");
+    EXPECT_EQ(l.wallTime.count(), 5000);
+    EXPECT_EQ(l.memoryBytes, 64 * mb);
+}

@@ -226,3 +226,62 @@ TEST(SendPrepare, UnusedFieldsDoNotBlockSend) {
         detail::prepareRequest(core::Request{}, core::VariableScopes{}, auth, options, QString());
     EXPECT_EQ(manual.unresolved, std::vector<std::string>{"gone"});
 }
+
+TEST(RequestController, HeaderValueWithLineBreakFromVariableIsRefused) {
+    TestServer s;
+    Seen seen;
+    addEcho(s, seen);
+    core::Request request;
+    request.method = "POST";
+    request.url = s.url("/echo");
+    request.headers.push_back({"X-Ok", "{{evil}}", true});
+    RequestController controller;
+    Outcome outcome;
+    track(controller, outcome);
+    controller.send(request, contextWith(core::Auth{}, core::Options{}, {},
+                                         core::VariableMap{{"evil", "a\r\nX-Evil: 1"}}));
+    ASSERT_TRUE(outcome.done);
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_EQ(outcome.message,
+              "Header \"X-Ok\" contains a line break; not sent (check the variables it uses)");
+    EXPECT_EQ(seen.count.load(), 0);
+}
+
+TEST(SendPrepare, HeaderNameOrValueWithControlCharacterIsReported) {
+    namespace detail = mr::ui::detail;
+    core::Request request;
+    request.headers.push_back({"X-Off", "a\nb", false});
+    auto prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                           core::Options{}, QString());
+    EXPECT_TRUE(prepared.badHeader.empty());
+    request.headers.push_back({"X-Nul", std::string("a\0b", 3), true});
+    prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                      core::Options{}, QString());
+    EXPECT_EQ(prepared.badHeader, "X-Nul");
+    EXPECT_EQ(detail::refusalMessage(prepared), "Header \"X-Nul\" contains a line break; not sent");
+}
+
+TEST(SendPrepare, BadHeaderNameIsShownOnOneLine) {
+    namespace detail = mr::ui::detail;
+    core::Request request;
+    request.headers.push_back({"X-A\r\nX-B", "v", true});
+    const auto prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                                 core::Options{}, QString());
+    EXPECT_FALSE(prepared.badHeaderUsesVariables);
+    EXPECT_EQ(detail::refusalMessage(prepared),
+              QString("Header \"X-A\u23CEX-B\" contains a line break; not sent"));
+}
+
+TEST(SendPrepare, BadAuthHeaderFromVariableSaysToCheckTheVariables) {
+    namespace detail = mr::ui::detail;
+    core::Request request;
+    core::Auth auth;
+    auth.kind = core::AuthKind::Bearer;
+    auth.token = "{{token}}";
+    core::VariableScopes scopes;
+    scopes.push(core::VariableMap{{"token", "abc\n"}});
+    const auto prepared = detail::prepareRequest(request, scopes, auth, core::Options{}, QString());
+    EXPECT_EQ(prepared.badHeader, "Authorization");
+    EXPECT_EQ(detail::refusalMessage(prepared), "Header \"Authorization\" contains a line break; "
+                                                "not sent (check the variables it uses)");
+}

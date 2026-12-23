@@ -31,8 +31,10 @@ class PropertiesDialog : public QDialog {
     /// Destroys the dialog.
     ~PropertiesDialog() override;
 
-    /// Saves the edited auth, options and scripts through the session. False when the folder
-    /// vanished or the save failed (the session reports why through its `problem` signal).
+    /// Saves the edited auth, options and scripts through the session: the settings are saved
+    /// first, then the scripts. If the scripts fail, the settings stay saved and the dialog stays
+    /// open. False when the folder vanished or a save failed (the session reports why through its
+    /// `problem` signal).
     bool apply();
 
     /// Applies, then closes the dialog when that worked.

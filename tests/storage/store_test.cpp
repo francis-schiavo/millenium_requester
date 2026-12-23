@@ -880,3 +880,44 @@ TEST_F(Store, ReservedStemsIgnoreAsciiCase) {
     EXPECT_FALSE(fs::exists(dir / "pets" / "_FOLDER.request.yaml"));
     EXPECT_EQ(slurp(dir / "pets" / "_FOLDER.pre.js"), "not the request's");
 }
+
+TEST_F(Store, WriteNewCollectionRefusesNonEmptyDir) {
+    spit(dir / "notes.txt", "mine");
+    const auto r = storage::writeNewCollection(dir, sampleCollection());
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, "Choose an empty folder for the new collection");
+    EXPECT_FALSE(fs::exists(dir / "collection.yaml"));
+    EXPECT_EQ(slurp(dir / "notes.txt"), "mine");
+}
+
+TEST_F(Store, WriteNewCollectionLoadsBack) {
+    core::Collection c = sampleCollection();
+    c.variables = {{.name = "baseUrl", .value = "https://api.example.com"},
+                   {.name = "token", .value = "leaked", .secret = true}};
+    core::Environment staging{.slug = "staging",
+                              .name = "Staging",
+                              .variables = {{.name = "baseUrl", .value = "https://s.example.com"},
+                                            {.name = "key", .value = "x", .secret = true}}};
+    c.environments.push_back(staging);
+    const fs::path target = dir / "fresh"; // does not exist yet
+    const auto r = storage::writeNewCollection(target, c);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(slurp(target / ".gitignore"), "*.local.yaml\n");
+    EXPECT_FALSE(fs::exists(target / "collection.local.yaml"));
+    EXPECT_FALSE(fs::exists(target / "environments" / "staging.local.yaml"));
+    EXPECT_EQ(slurp(target / "collection.yaml").find("leaked"), std::string::npos);
+    const auto loaded = storage::loadCollection(target);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_TRUE(loaded.warnings.empty());
+    EXPECT_EQ(loaded.collection->name, "Petstore");
+    ASSERT_EQ(loaded.collection->variables.size(), 2U);
+    EXPECT_EQ(loaded.collection->variables[0].value, "https://api.example.com");
+    EXPECT_TRUE(loaded.collection->variables[1].secret);
+    EXPECT_TRUE(loaded.collection->variables[1].value.empty());
+    ASSERT_EQ(loaded.collection->environments.size(), 1U);
+    EXPECT_EQ(loaded.collection->environments[0].variables.size(), 2U);
+    EXPECT_NE(core::findRequest(*loaded.collection, {"pets", "create-pet"}), nullptr);
+    // An empty existing directory is fine too.
+    fs::create_directories(dir / "empty");
+    EXPECT_TRUE(storage::writeNewCollection(dir / "empty", c).ok);
+}

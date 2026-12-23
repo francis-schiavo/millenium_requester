@@ -438,6 +438,35 @@ SaveResult createCollection(const fs::path& dir, const std::string& name) {
     return r;
 }
 
+SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
+    std::error_code ec;
+    if (pathExists(dir) && !(isDirectory(dir) && fs::is_empty(dir, ec) && !ec)) {
+        SaveResult r;
+        fail(r, "Choose an empty folder for the new collection");
+        return r;
+    }
+    SaveResult created = createCollection(dir, c.name);
+    if (!created.ok) {
+        return created;
+    }
+    core::Collection toWrite = c;
+    for (auto& v : toWrite.variables) {
+        if (v.secret) {
+            v.value.clear();
+        }
+    }
+    for (auto& env : toWrite.environments) {
+        for (auto& v : env.variables) {
+            if (v.secret) {
+                v.value.clear();
+            }
+        }
+    }
+    SaveResult saved = saveCollection(dir, toWrite);
+    saved.written.insert(saved.written.begin(), created.written.begin(), created.written.end());
+    return saved;
+}
+
 SaveResult removeItemFiles(const fs::path& dir, const core::ItemPath& path, bool isFolder) {
     SaveResult r;
     if (path.empty()) {

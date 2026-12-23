@@ -396,6 +396,18 @@ void RequestEditor::copyAsCurl() {
         detail::prepareRequest(currentRequest(), core::toScopes(context.scopeValues), context.auth,
                                context.options, context.collectionDir);
     prepared.request.options = prepared.options;
+    // A line break in a header would add another header when the command runs: leave it out.
+    std::vector<std::string> leftOut;
+    std::erase_if(prepared.request.headers, [&leftOut](const core::Header& header) {
+        const auto bad = [](const std::string& text) {
+            return text.find_first_of(std::string("\r\n\0", 3)) != std::string::npos;
+        };
+        const bool drop = header.enabled && (bad(header.name) || bad(header.value));
+        if (drop) {
+            leftOut.push_back(header.name);
+        }
+        return drop;
+    });
     detail::addJarCookies(prepared.request, context.cookies, QDateTime::currentSecsSinceEpoch());
     // What Send does when an option is unset, so the command behaves like the app.
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
@@ -408,6 +420,10 @@ void RequestEditor::copyAsCurl() {
             names << QString::fromStdString(name);
         }
         message += " (unresolved: " + names.join(", ") + ")";
+    }
+    if (!leftOut.empty()) {
+        message += " — Header \"" + detail::shownHeaderName(leftOut.front()) +
+                   "\" contains a line break; left out";
     }
     emitStatus(message);
 }

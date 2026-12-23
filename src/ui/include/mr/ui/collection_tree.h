@@ -43,6 +43,10 @@ class CollectionTree : public QTreeWidget {
     /// The session of the current item, or nullptr.
     [[nodiscard]] CollectionSession* currentSession() const;
 
+    /// The path of the current item when it is a collection (empty path) or a folder; nullopt
+    /// for a request or no current item.
+    [[nodiscard]] std::optional<core::ItemPath> currentFolderPath() const;
+
     /// Makes the root item of `session` the current item.
     void selectSession(CollectionSession* session);
 
@@ -81,6 +85,9 @@ class CollectionTree : public QTreeWidget {
     /// "Run Folder" or "Run Collection" was chosen: run the requests below `folder` (empty for the
     /// whole collection) of `session`.
     void runRequested(mr::ui::CollectionSession* session, mr::core::ItemPath folder);
+    /// "Export…" (object name `treeExportAction`; collection and folders only) was chosen:
+    /// export `folder` (empty for the whole collection) of `session`.
+    void exportRequested(mr::ui::CollectionSession* session, mr::core::ItemPath folder);
     /// A one-line message for the status bar.
     void statusMessage(QString message);
 
@@ -116,6 +123,7 @@ class CollectionTree : public QTreeWidget {
     QAction* runFolderAction_ = nullptr;
     QAction* runCollectionAction_ = nullptr;
     QAction* closeAction_ = nullptr;
+    QAction* exportAction_ = nullptr;
 };
 
 } // namespace mr::ui

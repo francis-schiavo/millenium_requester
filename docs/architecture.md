@@ -3,7 +3,6 @@
 ## Modules
 
 Each module is a CMake library with its own tests; lower layers know nothing of higher ones.
-Rows marked *planned* do not exist yet.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
@@ -11,8 +10,8 @@ Rows marked *planned* do not exist yet.
 | `storage` | Collections as YAML + JS files on disk: format, environments and local files, atomic writes, directory load/save; app-level globals, cookie jars and history | core, yaml-cpp |
 | `http` | Execute requests with libcurl; timings, timeouts, cancel, cookies | core, libcurl |
 | `scripting` | QuickJS-ng sandbox, the `req`/`res`/`env`/`test`/`expect` API and the time and memory limits ([scripting-api.md](scripting-api.md)) | core, QuickJS-ng |
-| `openapi` *(planned)* | Import/export | core, yaml-cpp |
-| `ui` | Qt Widgets: main window, collection tree, tabs, editors, sessions, skin, request controller, send pipeline, runner | core, storage, http, scripting, Qt 6, KSyntaxHighlighting |
+| `openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import to and export from a collection ([openapi.md](openapi.md)) | core, yaml-cpp, nlohmann/json |
+| `ui` | Qt Widgets: main window, import wizard and export dialog, collection tree, tabs, editors, sessions, skin, request controller, send pipeline, runner | core, storage, http, scripting, openapi, Qt 6, KSyntaxHighlighting |
 | `app` | `main()` | ui |
 
 ## Dependency direction
@@ -21,10 +20,11 @@ Rows marked *planned* do not exist yet.
 app -> ui -> http -> core
         |  \-> storage -> core
         |  \-> scripting -> core
+        |  \-> openapi -> core
         \---------> core
 ```
 
-Only `ui` and `app` may use Qt. `core`, `storage`, `http` and `scripting` stay Qt-free so they can
+Only `ui` and `app` may use Qt. `core`, `storage`, `http`, `scripting` and `openapi` stay Qt-free so they can
 be tested alone and reused (for example by a future CLI runner).
 
 ## Request flow
@@ -45,6 +45,11 @@ be tested alone and reused (for example by a future CLI runner).
    passphrase is not exported. Only the fields in use are resolved: the auth fields of the chosen
    kind and the proxy URL in Manual mode. A scratch tab (no collection) sends with its own auth and
    options.
+   A header whose name or value has a line break is refused on Send (`Header "<name>" contains a
+   line break; not sent`, followed by ` (check the variables it uses)` when the typed header, or
+   the auth that makes it, uses a variable: a value that ends in a newline, for example) and left
+   out of Copy as curl (the status line says so), since it would add another header. A line break
+   in the name is shown as `⏎`.
 4. It emits `started()` and runs the send pipeline (`detail::runPipeline`, `send_pipeline.h`) on a
    worker thread of its own pool (8 MiB stacks, at most `QThread::idealThreadCount()` threads),
    passing a shared `http::CancelToken`: the pre-request scripts (collection, folders outermost
@@ -180,3 +185,15 @@ call) and cancellation is cooperative through `CancelToken`.
 - `src/storage/include/mr/storage/store.h`: the on-disk contract.
 - `src/ui/include/mr/ui/collection_session.h`, `request_controller.h`, then `main_window.h`.
 - `tests/`: each test file shows how its module is meant to be used.
+
+## OpenAPI import and export
+
+`mr_openapi` is Qt-free. `loadSpec` parses a file (YAML or JSON) through yaml-cpp's event API into
+an order-preserving JSON tree under the size limits, and loads relative `$ref` files inside the
+spec's folder. `importSpec` maps it to a `core::Collection`; `exportSpec` maps a collection or
+folder to a document. In `mr_ui`, `ImportWizard` reads and maps the spec off the UI thread
+(`QtConcurrent`) and writes a new collection off it too; an import into an open collection saves on
+the UI thread like any collection save (`CollectionSession::importFolder`: one sync and one save,
+with the spec's credential variables renamed when the collection already uses their names).
+`ExportDialog` maps and writes off the UI thread. A new collection is written by `mr_storage` into a missing or empty folder. See
+[openapi.md](openapi.md).

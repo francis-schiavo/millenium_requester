@@ -1,0 +1,40 @@
+openapi: 3.0.3
+info:
+  title: Braces
+  version: "1"
+servers:
+  - url: https://braces.example.com
+paths:
+  /search:
+    get:
+      summary: Search
+      parameters:
+        - name: o
+          in: query
+          example: "{{secretThing}}"
+        - name: X-Opt
+          in: header
+          example: "{{hdr}}"
+    post:
+      summary: Post
+      requestBody:
+        content:
+          application/json:
+            example:
+              t: "{{nope}}"
+              "{{key}}": "{{{x}}}"
+  /form:
+    post:
+      summary: Form
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            example:
+              a: "{{form}}"
+  /raw:
+    post:
+      summary: Raw
+      requestBody:
+        content:
+          text/plain:
+            example: "hello {{raw}}"

@@ -1,0 +1,9 @@
+openapi: 3.0.3
+info:
+  title: Split paths
+  version: "1"
+servers:
+  - url: https://split.example.com
+paths:
+  /pets/{id}:
+    $ref: paths/pets.yaml
