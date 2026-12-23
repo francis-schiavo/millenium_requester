@@ -4,7 +4,7 @@
 order-preserving `nlohmann::ordered_json` tree, loads the relative files its `$ref`s name, and
 `resolve` follows `$ref` chains. `importSpec` (`import.h`) maps a loaded spec to a `core::Collection` (folders per first tag, requests per
 operation, `{{var}}` placeholders, `servers` as `baseUrl` + environments, `security` as auth with secret
-variables); no scripts. Later tasks add export.
+variables); no scripts. `exportSpec` (`export.h`) maps a collection or one folder to an OpenAPI 3.1 document (YAML or JSON): folders as tags, servers from `{{var}}` prefixes and literal origins, path/query/header parameters, example bodies, auth as `securitySchemes`; it never writes credentials, secret values or URL user info (values of credential-looking header, query and form names are not used as examples).
 
 **Must not:** include or link Qt; touch the network; read any file outside the spec's folder.
 Depends on `mr_core` (collection model, URL encoding), yaml-cpp and nlohmann/json only; it does not
@@ -35,6 +35,6 @@ range); decimal and exponent forms are floats. `.inf` and `.nan` stay strings (J
 infinity). Non-scalar mapping keys become `<complex key N>` (N counts per mapping); `<<` merge keys are not expanded.
 
 **Public entry points** (namespace `mr::openapi`): `loadSpec`, `resolve`, `Spec`, `LoadLimits`,
-`LoadResult`, `Problem`, `Resolved`, `Json`, `importSpec`, `ImportResult`.
+`LoadResult`, `Problem`, `Resolved`, `Json`, `importSpec`, `ImportResult`, `exportSpec`, `ExportResult`, `Format`.
 
 **Test:** `build/dev/tests/mr_openapi_tests` (sources and fixtures in `tests/openapi`).
