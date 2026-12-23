@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <mr/core/model.h>
+#include <mr/core/url.h>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -80,7 +81,8 @@ bool hasScheme(std::string_view url) {
 
 /// The URL member @p key of an OAuth2 flow, resolved against the first server URL when it is
 /// relative and that server is absolute; empty (with one warning for the scheme) when it holds
-/// `{{` or a line break.
+/// `{{` or a line break, and empty (with one warning for the field) when its scheme is not
+/// `http` or `https`.
 std::string flowUrl(Context& ctx, const Json& flow, const char* key, const std::string& name,
                     std::string_view where) {
     std::string url = stringMember(flow, key);
@@ -93,20 +95,33 @@ std::string flowUrl(Context& ctx, const Json& flow, const char* key, const std::
         }
         return {};
     }
-    if (url.empty() || hasScheme(url)) {
+    const bool isTokenUrl = std::string_view(key) == "tokenUrl";
+    if (url.empty()) {
         return url;
     }
-    if (!hasScheme(ctx.firstServer)) {
-        if (ctx.warnedSchemes.insert(name).second) {
-            const std::string field =
-                std::string_view(key) == "tokenUrl" ? "Token URL" : "Auth URL";
-            ctx.warnings.push_back(
-                {std::string(where), "Security scheme \"" + name + "\" has a relative " + field +
-                                         " and no absolute server; set it by hand"});
+    if (!hasScheme(url)) {
+        if (!hasScheme(ctx.firstServer)) {
+            if (ctx.warnedSchemes.insert(name).second) {
+                ctx.warnings.push_back(
+                    {std::string(where), "Security scheme \"" + name + "\" has a relative " +
+                                             (isTokenUrl ? "Token URL" : "Auth URL") +
+                                             " and no absolute server; set it by hand"});
+            }
+            return url;
         }
-        return url;
+        url = resolveReference(ctx.firstServer, url);
     }
-    return resolveReference(ctx.firstServer, url);
+    if (!core::isHttpUrl(url)) {
+        // Never a file, a share or a protocol handler: the Auth URL opens in the browser.
+        if (ctx.warnedSchemes.insert(name + '\n' + key).second) {
+            ctx.warnings.push_back(
+                {std::string(where), "Security scheme \"" + name + "\" has " +
+                                         (isTokenUrl ? "a Token URL" : "an Auth URL") +
+                                         " that is not http or https; set it by hand"});
+        }
+        return {};
+    }
+    return url;
 }
 
 core::Auth fromOAuth2(Context& ctx, const Json& scheme, const std::string& name,

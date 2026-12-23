@@ -101,7 +101,8 @@ are not mapped.
 - A relative URL is resolved against the first server URL (RFC 3986: `/oauth/token` with server
   `https://api.example.com/v1` gives `https://api.example.com/oauth/token`). When there is no
   absolute server it stays as written, with a warning. A URL that contains `{{` or a line break
-  is left empty.
+  is left empty. A URL (after that resolution) that does not start with `http://` or `https://`
+  (`file:`, `ftp:`, a protocol handler, ...) is not used: the field is left empty, with a warning.
 - Scope: every scope that any security requirement in the spec lists for the scheme (top level and
   operations, alternatives included), without repeats, in first-seen order, joined by spaces.
 - Placement: the scheme is set once on the collection, so one login covers the API. Operations
@@ -124,6 +125,8 @@ The import goes on and lists what it skipped. Messages, with the part of the spe
   `Security requirement combines several schemes; only "<name>" is used`;
   `Security scheme "<name>" has a URL with "{{" or a line break; set it by hand`;
   `Security scheme "<name>" has a relative <Token URL|Auth URL> and no absolute server; set it by
+  hand`;
+  `Security scheme "<name>" has <an Auth URL|a Token URL> that is not http or https; set it by
   hand`
 - `Cookie parameter "<name>" is not imported`; `Path parameter "<name>" is not declared`;
   `A parameter without name or location is not imported`

@@ -39,14 +39,14 @@ using mr::http::CancelToken;
 #ifdef _WIN32
 using RawSocket = SOCKET;
 constexpr RawSocket kNoSocket = INVALID_SOCKET;
-void closeRaw(RawSocket s) { closesocket(s); }
+void closeRaw(RawSocket s) { ::closesocket(s); }
 /// Keeps Winsock started for the test process.
 struct WinsockInit {
     WinsockInit() {
         WSADATA data{};
-        WSAStartup(MAKEWORD(2, 2), &data);
+        ::WSAStartup(MAKEWORD(2, 2), &data);
     }
-    ~WinsockInit() { WSACleanup(); }
+    ~WinsockInit() { ::WSACleanup(); }
     WinsockInit(const WinsockInit&) = delete;
     WinsockInit& operator=(const WinsockInit&) = delete;
 };
@@ -75,7 +75,7 @@ class TcpSocket {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(static_cast<std::uint16_t>(port));
-        inet_pton(AF_INET, address, &addr.sin_addr);
+        ::inet_pton(AF_INET, address, &addr.sin_addr);
         return ::connect(s_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
     }
 
@@ -97,14 +97,14 @@ std::optional<std::string> nonLoopbackAddress() {
     sockaddr_in remote{};
     remote.sin_family = AF_INET;
     remote.sin_port = htons(9);
-    inet_pton(AF_INET, "192.0.2.1", &remote.sin_addr); // TEST-NET-1; nothing is sent
+    ::inet_pton(AF_INET, "192.0.2.1", &remote.sin_addr); // TEST-NET-1; nothing is sent
     std::optional<std::string> result;
     if (::connect(s, reinterpret_cast<const sockaddr*>(&remote), sizeof(remote)) == 0) {
         sockaddr_in local{};
         socklen_t length = sizeof(local);
         if (::getsockname(s, reinterpret_cast<sockaddr*>(&local), &length) == 0) {
             char text[INET_ADDRSTRLEN] = {};
-            inet_ntop(AF_INET, &local.sin_addr, text, sizeof(text));
+            ::inet_ntop(AF_INET, &local.sin_addr, text, sizeof(text));
             const std::string address = text;
             if (address.rfind("127.", 0) != 0 && address != "0.0.0.0") {
                 result = address;
@@ -303,7 +303,7 @@ TEST(Listener, BusyPort) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = 0;
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
     ASSERT_EQ(::bind(busy.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)), 0);
     ASSERT_EQ(::listen(busy.get(), 1), 0);
     socklen_t length = sizeof(addr);
@@ -325,7 +325,7 @@ TEST(Listener, FixedPortIsUsed) {
         const TcpSocket probe;
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
-        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
         ASSERT_EQ(::bind(probe.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)), 0);
         socklen_t length = sizeof(addr);
         ASSERT_EQ(::getsockname(probe.get(), reinterpret_cast<sockaddr*>(&addr), &length), 0);
@@ -342,7 +342,7 @@ int freePort() {
     const TcpSocket probe;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
     if (::bind(probe.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
         return -1;
     }

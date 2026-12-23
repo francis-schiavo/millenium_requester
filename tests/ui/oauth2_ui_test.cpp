@@ -3,6 +3,7 @@
 #include "auth_editor.h"
 #include "collection_wiring.h"
 #include "mr/core/oauth2.h"
+#include "mr/core/url.h"
 #include "mr/http/client.h"
 #include "mr/http/oauth2.h"
 #include "mr/storage/store.h"
@@ -756,4 +757,90 @@ TEST(OAuth2UiStatus, Texts) {
     t.refreshToken = "R";
     EXPECT_EQ(tokenStatusText(t, core::OAuth2Grant::AuthorizationCode, now),
               "Expired; Send will refresh it");
+}
+
+TEST_F(OAuth2Ui, NonHttpAuthUrlIsRefusedAndNeverOpened) {
+    int round = 0;
+    for (const char* url : {"file:///tmp/x.exe", "search-ms:query=x", "ms-msdt:/id", "/auth"}) {
+        SCOPED_TRACE(url);
+        dir = tmp.path() + "/pets" + QString::number(++round);
+        FakeBrowser browser;
+        browser.reply = false;
+        browser.install();
+        core::OAuth2Settings s = authorizationCode();
+        s.authUrl = url;
+        open(core::noAuth(), oauth2(s));
+        QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+        EXPECT_TRUE(statusBecomes("The Auth URL must start with http:// or https://"));
+        QApplication::processEvents();
+        EXPECT_TRUE(browser.urls().empty());
+        EXPECT_EQ(loginDialog(), nullptr);
+        EXPECT_EQ(editor->findChild<mr::ui::detail::OAuth2Login*>(), nullptr);
+        EXPECT_EQ(button("oauth2GetToken")->text(), "Get New Access Token");
+        EXPECT_EQ(endpoint.hits.load(), 0);
+    }
+}
+
+TEST_F(OAuth2Ui, NonHttpAuthUrlFromVariableIsRefused) {
+    FakeBrowser browser;
+    browser.reply = false;
+    browser.install();
+    core::OAuth2Settings s = authorizationCode();
+    s.authUrl = "{{login_url}}";
+    open(core::noAuth(), oauth2(s), [](core::Collection& c) {
+        core::Variable v;
+        v.name = "login_url";
+        v.value = "FILE:///tmp/x.exe";
+        c.variables.push_back(v);
+    });
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    EXPECT_TRUE(statusBecomes("The Auth URL must start with http:// or https://"));
+    QApplication::processEvents();
+    EXPECT_TRUE(browser.urls().empty());
+}
+
+TEST_F(OAuth2Ui, OpenedUrlIsTheAuthUrlPlusOurParameters) {
+    FakeBrowser browser;
+    browser.reply = false;
+    browser.install();
+    core::OAuth2Settings s = authorizationCode();
+    s.authUrl = "HTTP://127.0.0.1:" + std::to_string(server.port()) + "/auth?tenant=t1";
+    s.scope = "openid";
+    open(core::noAuth(), oauth2(s));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return browser.urls().size() == 1; },
+                        [] { return QString("browser not opened"); }));
+    const QUrl opened = browser.urls()[0];
+    const QUrlQuery query(opened);
+    const std::string redirect =
+        query.queryItemValue("redirect_uri", QUrl::FullyDecoded).toStdString();
+    const std::string state = query.queryItemValue("state", QUrl::FullyDecoded).toStdString();
+    const std::string challenge =
+        query.queryItemValue("code_challenge", QUrl::FullyDecoded).toStdString();
+    const std::string expected = s.authUrl + "&response_type=code&client_id=app&redirect_uri=" +
+                                 core::percentEncode(redirect) + "&scope=openid&state=" + state +
+                                 "&code_challenge=" + challenge + "&code_challenge_method=S256";
+    EXPECT_EQ(opened, QUrl::fromEncoded(QByteArray::fromStdString(expected)))
+        << opened.toEncoded().toStdString() << "\n"
+        << expected;
+    EXPECT_EQ(QUrlQuery(opened).queryItems().size(), 8);
+}
+
+TEST_F(OAuth2Ui, CallbackPortZeroUsesTheRealPort) {
+    FakeBrowser browser;
+    browser.install();
+    core::OAuth2Settings s = authorizationCode();
+    s.callbackUrl = " http://127.0.0.1:0/cb ";
+    open(core::noAuth(), oauth2(s));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    ASSERT_TRUE(statusBecomes("Expires in 60 min", 10000));
+    const std::vector<QUrl> urls = browser.urls();
+    ASSERT_EQ(urls.size(), 1U);
+    const QString redirect = QUrlQuery(urls[0]).queryItemValue("redirect_uri", QUrl::FullyDecoded);
+    const QRegularExpressionMatch match =
+        QRegularExpression("^http://127\\.0\\.0\\.1:(\\d+)/cb$").match(redirect);
+    ASSERT_TRUE(match.hasMatch()) << redirect.toStdString();
+    EXPECT_NE(match.captured(1).toInt(), 0);
+    EXPECT_EQ(formValue(endpoint.body(), "redirect_uri"), redirect.toStdString());
+    EXPECT_EQ(browser.replies.load(), 1);
 }

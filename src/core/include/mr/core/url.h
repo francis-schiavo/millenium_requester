@@ -29,4 +29,7 @@ std::vector<QueryParam> splitQuery(std::string_view url);
 /// verbatim) and keeps the fragment. No enabled parameter removes the query.
 std::string withQuery(std::string_view url, const std::vector<QueryParam>& params);
 
+/// Whether @p url starts with `http://` or `https://` (the scheme in any case; nothing before it).
+bool isHttpUrl(std::string_view url);
+
 } // namespace mr::core

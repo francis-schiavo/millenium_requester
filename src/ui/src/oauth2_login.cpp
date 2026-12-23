@@ -1,5 +1,6 @@
 #include "oauth2_login.h"
 
+#include "mr/core/url.h"
 #include "token_broker.h"
 
 #include <QDesktopServices>
@@ -9,9 +10,12 @@
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -24,11 +28,39 @@ std::function<bool(const QUrl&)>& urlOpener() {
     return opener;
 }
 
+/// The redirect URI for a local Callback URL @p url that asks for any free port, once the
+/// listener got @p port: `http://127.0.0.1:<port>/callback` for an empty URL, else @p url with
+/// its explicit port (`:0`) replaced by @p port. Surrounding whitespace is dropped.
+std::string withPort(std::string_view url, int port) {
+    const std::size_t begin = url.find_first_not_of(" \t\r\n");
+    url = begin == std::string_view::npos ? std::string_view() : url.substr(begin);
+    url = url.substr(0, url.find_last_not_of(" \t\r\n") + 1);
+    if (url.empty()) {
+        return "http://127.0.0.1:" + std::to_string(port) + "/callback";
+    }
+    const std::size_t authority = url.find("://");
+    if (authority == std::string_view::npos) {
+        return std::string(url);
+    }
+    const std::size_t hostBegin = authority + 3;
+    const std::size_t hostEnd = std::min(url.find_first_of("/?#", hostBegin), url.size());
+    const std::size_t colon = url.find(':', hostBegin);
+    if (colon == std::string_view::npos || colon > hostEnd) {
+        return std::string(url);
+    }
+    return std::string(url.substr(0, colon + 1)) + std::to_string(port) +
+           std::string(url.substr(hostEnd));
+}
+
 } // namespace
 
 void setUrlOpener(std::function<bool(const QUrl&)> opener) { urlOpener() = std::move(opener); }
 
 bool openUrl(const QUrl& url) {
+    const QString scheme = url.scheme().toLower();
+    if (scheme != "http" && scheme != "https") {
+        return false; // never a file, a share or a protocol handler
+    }
     if (const auto& opener = urlOpener()) {
         return opener(url);
     }
@@ -195,6 +227,10 @@ void OAuth2Login::start() {
 }
 
 void OAuth2Login::startLogin() {
+    if (!core::isHttpUrl(request_.resolved.authUrl)) {
+        finish(kAuthUrlNotHttp); // the auth editor refuses it first; this is a second check
+        return;
+    }
     verifier_ = http::pkceVerifier();
     state_ = http::oauthState();
     auto* waiting = new LoginDialog(dialogParent_.data());
@@ -247,9 +283,12 @@ void OAuth2Login::onListening(int port) {
         return;
     }
     const http::CallbackTarget target = http::parseCallbackUrl(request_.resolved.callbackUrl);
-    redirectUri_ = request_.resolved.callbackUrl.empty()
-                       ? "http://127.0.0.1:" + std::to_string(port) + "/callback"
-                       : request_.resolved.callbackUrl;
+    if (target.port == 0) {
+        // No Callback URL, or one with port 0: the redirect URI names the port we got.
+        redirectUri_ = withPort(request_.resolved.callbackUrl, port);
+    } else {
+        redirectUri_ = request_.resolved.callbackUrl;
+    }
     dialog_->setStatus(QString("Log in in your browser. Waiting for the reply on "
                                "http://127.0.0.1:%1%2")
                            .arg(port)

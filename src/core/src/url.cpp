@@ -1,5 +1,7 @@
 #include <cstddef>
 #include <mr/core/url.h>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace mr::core {
@@ -147,6 +149,17 @@ std::string withQuery(std::string_view url, const std::vector<QueryParam>& param
     }
     out.append(fragment);
     return out;
+}
+
+bool isHttpUrl(std::string_view url) {
+    constexpr std::string_view kHttps = "https://";
+    std::string head(url.substr(0, kHttps.size()));
+    for (char& c : head) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return head.starts_with("http://") || head.starts_with(kHttps);
 }
 
 } // namespace mr::core

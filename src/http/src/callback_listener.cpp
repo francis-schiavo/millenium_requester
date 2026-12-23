@@ -47,20 +47,20 @@ using Clock = std::chrono::steady_clock;
 using NativeSocket = SOCKET;
 const NativeSocket kInvalidSocket = INVALID_SOCKET;
 
-void closeNative(NativeSocket s) { closesocket(s); }
+void closeNative(NativeSocket s) { ::closesocket(s); }
 
 /// Starts Winsock for the lifetime of the object (reference-counted by Windows).
 class NetworkInit {
   public:
     NetworkInit() {
         WSADATA data{};
-        ok_ = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+        ok_ = ::WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }
     NetworkInit(const NetworkInit&) = delete;
     NetworkInit& operator=(const NetworkInit&) = delete;
     ~NetworkInit() {
         if (ok_) {
-            WSACleanup();
+            ::WSACleanup();
         }
     }
 
@@ -70,29 +70,30 @@ class NetworkInit {
 
 /// Whether the last socket call failed only because it would block.
 bool wouldBlock() {
-    const int e = WSAGetLastError();
+    const int e = ::WSAGetLastError();
     return e == WSAEWOULDBLOCK || e == WSAEINTR || e == WSAEINPROGRESS;
 }
 
 bool makeNonBlocking(NativeSocket s) {
     u_long on = 1;
-    return ioctlsocket(s, FIONBIO, &on) == 0;
+    return ::ioctlsocket(s, static_cast<long>(FIONBIO), &on) == 0;
 }
 
 /// Exclusive use of the address, so a port another process bound really fails to bind.
 void prepareListener(NativeSocket s) {
     const BOOL on = TRUE;
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof(on));
+    ::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on),
+                 sizeof(on));
 }
 
 void prepareAccepted(NativeSocket /*s*/) {}
 
 /// The error code of the last failed socket call.
-int lastSocketError() { return WSAGetLastError(); }
+int lastSocketError() { return ::WSAGetLastError(); }
 
 /// Whether the last failed `accept` only means no connection is waiting.
 bool noPendingConnection() {
-    const int e = WSAGetLastError();
+    const int e = ::WSAGetLastError();
     return e == WSAEWOULDBLOCK || e == WSAEINTR || e == WSAECONNRESET;
 }
 
@@ -103,15 +104,15 @@ NativeSocket newTcpSocket() { return ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
 NativeSocket acceptOne(NativeSocket listener) { return ::accept(listener, nullptr, nullptr); }
 
 int pollSockets(std::vector<pollfd>& fds, int timeoutMs) {
-    return WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), timeoutMs);
+    return ::WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), timeoutMs);
 }
 
 long long receiveSome(NativeSocket s, char* buffer, std::size_t size) {
-    return recv(s, buffer, static_cast<int>(size), 0);
+    return ::recv(s, buffer, static_cast<int>(size), 0);
 }
 
 long long sendSome(NativeSocket s, const char* data, std::size_t size) {
-    return send(s, data, static_cast<int>(std::min<std::size_t>(size, 1U << 20U)), 0);
+    return ::send(s, data, static_cast<int>(std::min<std::size_t>(size, 1U << 20U)), 0);
 }
 #else
 using NativeSocket = int;
@@ -198,7 +199,7 @@ void makeCloseAbortive(NativeSocket s) {
     linger option{};
     option.l_onoff = 1;
     option.l_linger = 0;
-    setsockopt(s, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&option), sizeof(option));
+    ::setsockopt(s, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&option), sizeof(option));
 }
 
 /// Owns one socket; closes it on destruction.

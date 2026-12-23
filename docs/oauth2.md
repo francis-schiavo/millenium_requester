@@ -53,7 +53,9 @@ A token counts as expired 30 seconds before its expiry time.
 saved; while it runs the button reads **Cancel**. **Clear Token** removes the token of this auth
 for the active environment. Before anything starts, an empty Token URL gives
 `Set the Token URL first`, and an empty Auth URL (Authorization Code) gives
-`Set the Auth URL first`. Errors show in red in the token line's place until the next action.
+`Set the Auth URL first`. An Auth URL that, with its variables resolved, does not start with
+`http://` or `https://` (any letter case) gives `The Auth URL must start with http:// or https://`
+and opens nothing. Errors show in red in the token line's place until the next action.
 
 A request whose auth is Inherit and resolves to OAuth 2.0 shows the same token line and buttons
 under "inherited from"; they act on the token of the collection or folder that owns the auth.
@@ -83,7 +85,9 @@ redirect: a Callback URL whose scheme is not `http`, or whose host is not `127.0
 `This callback URL is not on this machine; paste the redirect URL after logging in`.
 
 The browser opens only when you press Get New Access Token, and only at the Auth URL you
-configured. Send never opens it.
+configured. Send never opens it. Only an `http` or `https` Auth URL is ever opened: a `file:` URL,
+a network share or another protocol handler (`search-ms:`, `ms-msdt:`, ...) could start a program,
+so it is refused (see above), and OpenAPI import leaves such a URL empty.
 
 ### Registering the redirect URI with your provider
 
@@ -94,7 +98,8 @@ Register a loopback redirect URI (RFC 8252):
   `http://127.0.0.1:<port>/callback`.
 - A provider that requires an exact match needs a fixed port: register for example
   `http://127.0.0.1:8765/callback` and type the same URL into Callback URL. `localhost` works too;
-  the listener still binds `127.0.0.1` only.
+  the listener still binds `127.0.0.1` only. Port `0` (`http://127.0.0.1:0/callback`) means any
+  free port, as with an empty Callback URL: the redirect URI names the port the listener got.
 - A Callback URL without a port means port 80. On Linux a port below 1024 needs privileges, so
   the listener cannot bind it and reports `Port 80 is in use; change the Callback URL` (the port
   is not really in use): give the URL a port above 1024.
@@ -102,6 +107,8 @@ Register a loopback redirect URI (RFC 8252):
 ### The listener
 
 - It binds `127.0.0.1` only, never another address, so no other machine can reach it.
+- The browser it waits for is opened only at an `http` or `https` Auth URL, never at another
+  scheme.
 - It starts only when you press Get New Access Token for an Authorization Code auth, and stops
   after the first reply that carries the expected `state`, on Cancel, when the waiting dialog
   closes, when the app quits, or after 5 minutes (`Login timed out after 5 minutes`).

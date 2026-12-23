@@ -1,4 +1,5 @@
 #include "auth_editor.h"
+#include "mr/core/url.h"
 #include "oauth2_login.h"
 #include "send_pipeline.h"
 #include "token_broker.h"
@@ -407,6 +408,9 @@ void AuthEditor::onGetToken() {
     } else if (resolved.settings.grant == core::OAuth2Grant::AuthorizationCode &&
                resolved.settings.authUrl.empty()) {
         tokenError_ = "Set the Auth URL first";
+    } else if (resolved.settings.grant == core::OAuth2Grant::AuthorizationCode &&
+               !core::isHttpUrl(resolved.settings.authUrl)) {
+        tokenError_ = detail::kAuthUrlNotHttp; // never a file, a share or a protocol handler
     }
     if (!tokenError_.isEmpty()) {
         updateTokenLine();

@@ -1019,3 +1019,41 @@ TEST(Import, OAuth2UnusableUrlWarns) {
 }
 
 } // namespace
+
+TEST(Import, OAuth2NonHttpFlowUrlsAreNotUsed) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com"}],
+      "security":[{"o":[]}],
+      "components":{"securitySchemes":{"o":{"type":"oauth2","flows":{
+        "authorizationCode":{"authorizationUrl":"file:///C:/Windows/x.exe",
+          "tokenUrl":"ftp://a/token","scopes":{}}}}}},
+      "paths":{}})");
+    ASSERT_EQ(r.collection.auth.kind, AuthKind::OAuth2);
+    EXPECT_TRUE(r.collection.auth.oauth2.authUrl.empty());
+    EXPECT_TRUE(r.collection.auth.oauth2.tokenUrl.empty());
+    const auto messages = messagesOf(r);
+    EXPECT_NE(std::ranges::find(messages, "Security scheme \"o\" has an Auth URL that is not http "
+                                          "or https; set it by hand"),
+              messages.end());
+    EXPECT_NE(std::ranges::find(messages, "Security scheme \"o\" has a Token URL that is not http "
+                                          "or https; set it by hand"),
+              messages.end());
+}
+
+TEST(Import, OAuth2HttpFlowUrlsAnyCaseAreKept) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"search-ms:query=x"}],
+      "security":[{"o":[]}],
+      "components":{"securitySchemes":{"o":{"type":"oauth2","flows":{
+        "authorizationCode":{"authorizationUrl":"HTTPS://a/auth","tokenUrl":"/token",
+          "scopes":{}}}}}},
+      "paths":{}})");
+    ASSERT_EQ(r.collection.auth.kind, AuthKind::OAuth2);
+    EXPECT_EQ(r.collection.auth.oauth2.authUrl, "HTTPS://a/auth");
+    // Resolved against a server that is not http(s): not used either.
+    EXPECT_TRUE(r.collection.auth.oauth2.tokenUrl.empty());
+    const auto messages = messagesOf(r);
+    EXPECT_NE(std::ranges::find(messages, "Security scheme \"o\" has a Token URL that is not http "
+                                          "or https; set it by hand"),
+              messages.end());
+}

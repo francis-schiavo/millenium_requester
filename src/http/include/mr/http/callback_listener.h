@@ -81,7 +81,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
 struct CallbackTarget {
     /// Whether the listener can serve it (`http` on `127.0.0.1` or `localhost`).
     bool local = true;
-    /// The port; 80 when a local URL has none; 0 for an empty URL (any free port).
+    /// The port; 80 when a local URL has none; 0 for an empty URL or an explicit `:0` (any free
+    /// port).
     int port = 0;
     /// The path, `/` when the URL has none.
     std::string path = "/callback";

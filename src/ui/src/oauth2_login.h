@@ -28,10 +28,14 @@ namespace mr::ui {
 void setUrlOpener(std::function<bool(const QUrl&)> opener);
 
 /// Opens `url` in the system browser with the opener `setUrlOpener` set; false when it could
-/// not. UI thread.
+/// not. Only `http` and `https` URLs are ever opened: any other scheme returns false without
+/// calling the opener. UI thread.
 bool openUrl(const QUrl& url);
 
 namespace detail {
+
+/// The refusal for an Auth URL that does not start with `http://` or `https://`.
+inline constexpr const char* kAuthUrlNotHttp = "The Auth URL must start with http:// or https://";
 
 class TokenBroker;
 

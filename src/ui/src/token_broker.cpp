@@ -120,10 +120,14 @@ TokenBroker::Outcome TokenBroker::obtain(const Need& need, const http::CancelTok
 
     // However this ends (an exception included), the flight is finished and its waiters woken,
     // or every later send for this key would wait until cancelled.
+    // It shares `lock`: an exception thrown while `lock` is held (after `lock.lock()` below)
+    // must not lock `mutex_` again.
     struct Landing {
-        Landing(TokenBroker& owner, const Key& slot, Flight& running)
-            : broker(owner), key(slot), flight(running) {}
+        Landing(TokenBroker& owner, std::unique_lock<std::mutex>& shared, const Key& slot,
+                Flight& running)
+            : broker(owner), held(shared), key(slot), flight(running) {}
         TokenBroker& broker;
+        std::unique_lock<std::mutex>& held;
         const Key& key;
         Flight& flight;
         bool landed = false;
@@ -135,17 +139,18 @@ TokenBroker::Outcome TokenBroker::obtain(const Need& need, const http::CancelTok
             if (landed) {
                 return;
             }
-            {
-                const std::scoped_lock guard(broker.mutex_);
-                flight.outcome = {.token = std::nullopt,
-                                  .note = {},
-                                  .error = QStringLiteral("Token request failed: internal error")};
-                flight.done = true;
-                broker.flights_.erase(key);
+            if (!held.owns_lock()) {
+                held.lock();
             }
+            flight.outcome = {.token = std::nullopt,
+                              .note = {},
+                              .error = QStringLiteral("Token request failed: internal error")};
+            flight.done = true;
+            broker.flights_.erase(key);
+            held.unlock();
             broker.flightDone_.notify_all();
         }
-    } landing(*this, key, *flight);
+    } landing(*this, lock, key, *flight);
 
     Outcome outcome = fetch(need, cancel);
 
