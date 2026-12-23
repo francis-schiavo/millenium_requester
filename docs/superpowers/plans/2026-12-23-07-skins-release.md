@@ -321,5 +321,10 @@ Fix each, with the test named. Read the cited code first.
 - [ ] **Step 1:** `docs/backlog.md` lists every deferred item from PR #2–#6 descriptions not fixed in
   Tasks 4–5, grouped by module, each as an issue-ready entry: title, scope (files), done-criteria
   (spec §11.1 "issues … describing scope and done-criteria"). Mark small ones `good first issue`.
-- [ ] **Step 2:** Check every limit and message quoted in the docs against the code (grep).
-- [ ] **Step 3: Commit** `docs: skins, releasing, backlog`.
+- [ ] **Step 2:** Roadmap (maintainer, 2026-12-23): README "Planned" lists Plan 8, in this order:
+  1. A good manual and in-app help, especially how to use the scripting system.
+  2. Autocomplete of the available variables everywhere `{{var}}` can be used.
+  3. Sample requests.
+  4. GitHub Pages or a wiki documenting the features.
+- [ ] **Step 3:** Check every limit and message quoted in the docs against the code (grep).
+- [ ] **Step 4: Commit** `docs: skins, releasing, backlog, roadmap`.
