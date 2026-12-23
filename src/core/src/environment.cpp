@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <map>
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
 #include <ranges>
@@ -63,12 +64,11 @@ struct ScopeEntry {
 std::vector<ScopeEntry> entriesOf(const ScopeView& view) {
     std::vector<ScopeEntry> entries;
     std::set<std::string, std::less<>> declared;
+    std::set<std::string, std::less<>> emitted;
     for (const auto& variable : *view.variables) {
         declared.insert(variable.name);
         if (auto value = valueOf(variable, view)) {
-            const bool seen = std::ranges::any_of(
-                entries, [&](const ScopeEntry& e) { return e.name == variable.name; });
-            if (!seen) {
+            if (emitted.insert(variable.name).second) {
                 entries.push_back({variable.name, std::move(*value), variable.secret, false});
             }
         }
@@ -199,22 +199,36 @@ std::optional<VariableSource> describeVariable(std::string_view name, const Coll
 
 std::vector<NamedVariable> listVariables(const Collection& c, const std::string* activeEnvSlug,
                                          const LocalState& local, const Globals& globals) {
-    std::set<std::string, std::less<>> names;
+    std::map<std::string, NamedVariable, std::less<>> found;
+    std::set<std::string, std::less<>> secretNames;
     for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
-        for (const auto& variable : *view.variables) {
-            names.insert(variable.name);
+        for (auto& entry : entriesOf(view)) {
+            const std::string scope = view.label + (entry.localOnly ? " (local only)" : "");
+            // A secret's value never leaves this function.
+            found.try_emplace(
+                entry.name,
+                NamedVariable{.name = entry.name,
+                              .source = VariableSource{
+                                  .value = entry.secret ? std::string() : std::move(entry.value),
+                                  .scope = scope,
+                                  .secret = entry.secret}});
         }
-        for (const auto& entry : *view.current) {
-            names.insert(entry.first);
+        for (const auto& variable : *view.variables) {
+            if (variable.secret) {
+                secretNames.insert(variable.name);
+            }
         }
     }
+    // Declared secrets with no value anywhere (the `isMissingSecret` convention).
+    for (const auto& name : secretNames) {
+        found.try_emplace(name, NamedVariable{.name = name,
+                                              .source = VariableSource{
+                                                  .value = "", .scope = "", .secret = true}});
+    }
     std::vector<NamedVariable> list;
-    for (const auto& name : names) {
-        if (auto source = describeVariable(name, c, activeEnvSlug, local, globals)) {
-            list.push_back({name, std::move(*source)});
-        } else if (!missingSecrets(c, activeEnvSlug, local, globals, {name}).empty()) {
-            list.push_back({name, VariableSource{.value = "", .scope = "", .secret = true}});
-        }
+    list.reserve(found.size());
+    for (auto& entry : found) {
+        list.push_back(std::move(entry.second));
     }
     return list;
 }

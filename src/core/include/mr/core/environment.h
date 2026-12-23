@@ -126,8 +126,9 @@ struct NamedVariable {
 };
 
 /// Every variable name in scope once, with the winning scope (same precedence and wording as
-/// `describeVariable`), sorted by name. A declared secret without a value is listed with empty
-/// value and scope and `secret` set.
+/// `describeVariable`), sorted by name. The value of a secret is never returned: `value` is always
+/// empty when `secret` is set (the UI shows the flag only). A declared secret without a value
+/// anywhere is also listed with empty scope.
 std::vector<NamedVariable> listVariables(const Collection& c, const std::string* activeEnvSlug,
                                          const LocalState& local, const Globals& globals);
 

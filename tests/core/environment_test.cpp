@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <gtest/gtest.h>
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
@@ -309,5 +310,33 @@ TEST(Environment, ListVariablesPrecedenceAndOnce) {
 
     const auto none = listVariables(c, nullptr, local, g);
     ASSERT_EQ(none.size(), 5U);
-    EXPECT_EQ(none[3].source.scope, "Collection");
+    EXPECT_EQ(none[0].source, (VariableSource{"typed", "Collection", false}));
+    EXPECT_EQ(none[1].source, (VariableSource{"x", "Collection (local only)", false}));
+    EXPECT_EQ(none[2].source, (VariableSource{"1", "Globals", false}));
+    EXPECT_EQ(none[3].source, (VariableSource{"c", "Collection", false}));
+    EXPECT_EQ(none[4].source, (VariableSource{"", "", true}));
+}
+
+TEST(Environment, ListVariablesNeverReturnsSecretValue) {
+    Collection c;
+    c.variables = {{"tok", "", true}};
+    LocalState local;
+    local.collection["tok"] = "hunter2";
+    const auto list = listVariables(c, nullptr, local, {});
+    ASSERT_EQ(list.size(), 1U);
+    EXPECT_EQ(list[0].source, (VariableSource{"", "Collection", true}));
+}
+
+TEST(Environment, ListVariablesIsFastWithManyNames) {
+    Collection c;
+    Globals g;
+    for (int i = 0; i < 2000; ++i) {
+        c.variables.push_back({"c_" + std::to_string(i), "v", false});
+        g.variables.push_back({"g_" + std::to_string(i), "v", false});
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto list = listVariables(c, nullptr, {}, g);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_EQ(list.size(), 4000U);
+    EXPECT_LT(elapsed, std::chrono::milliseconds(50));
 }
