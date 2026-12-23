@@ -83,6 +83,7 @@ class ResponseView : public QWidget {
     void forceHighlight();
     void onImageDecoded();
     void onPrettyDone();
+    void showRawBody(QStringList& notes);
     void fillHeaders(const std::vector<core::Header>& headers);
     void resetLabels();
     [[nodiscard]] Mode currentMode() const;

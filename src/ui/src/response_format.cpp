@@ -5,19 +5,54 @@
 
 namespace mr::ui::detail {
 
-QString wrapLongLines(const QString& text) {
+namespace {
+
+/// How many text blocks (paragraph separators of a QTextDocument) `text` ends.
+int countBlockBreaks(QStringView text) {
+    int count = 0;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') {
+            ++i;
+            ++count;
+        } else if (c == '\n' || c == '\r' || c == QChar::ParagraphSeparator) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+} // namespace
+
+QString wrapLongLines(const QString& text, QList<int>* continuationBlocks) {
     QString out;
     out.reserve(text.size() + text.size() / kMaxLineChars + 1);
+    if (continuationBlocks != nullptr) {
+        continuationBlocks->clear();
+    }
+    int block = 0; // the block the next appended text starts in
     qsizetype pos = 0;
     while (pos < text.size()) {
         const qsizetype eol = text.indexOf('\n', pos);
         const qsizetype end = eol < 0 ? text.size() : eol + 1;
         while (end - pos > kMaxLineChars) {
-            out.append(QStringView(text).mid(pos, kMaxLineChars));
+            qsizetype len = kMaxLineChars;
+            // Never split a surrogate pair or a CR LF pair.
+            if (text[pos + len - 1].isHighSurrogate() || text[pos + len - 1] == '\r') {
+                --len;
+            }
+            const QStringView part = QStringView(text).mid(pos, len);
+            out.append(part);
             out.append('\n');
-            pos += kMaxLineChars;
+            block += countBlockBreaks(part) + 1;
+            if (continuationBlocks != nullptr) {
+                continuationBlocks->append(block);
+            }
+            pos += len;
         }
-        out.append(QStringView(text).mid(pos, end - pos));
+        const QStringView rest = QStringView(text).mid(pos, end - pos);
+        out.append(rest);
+        block += countBlockBreaks(rest);
         pos = end;
     }
     return out;

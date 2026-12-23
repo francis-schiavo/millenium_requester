@@ -5,9 +5,12 @@
 #include <QApplication>
 #include <QEvent>
 #include <QFontDatabase>
+#include <QMimeData>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QTextBlock>
+#include <QTextCursor>
+#include <algorithm>
 #include <mr/ui/appearance.h>
 #include <mr/ui/code_editor.h>
 
@@ -63,9 +66,36 @@ void CodeEditor::setContent(const QString& text, bool forceHighlight) {
     // Detach first so a huge document is never highlighted while loading.
     tooLarge_ = !forceHighlight && static_cast<std::size_t>(text.toUtf8().size()) >
                                        (hasLimit_ ? limit_ : currentHighlightLimit());
+    continuationBlocks_.clear();
     applyHighlighting(false);
     setPlainText(text);
     applyHighlighting(!tooLarge_);
+}
+
+void CodeEditor::markBreaksInserted(const QList<int>& continuationBlocks) {
+    continuationBlocks_ = continuationBlocks;
+}
+
+QMimeData* CodeEditor::createMimeDataFromSelection() const {
+    if (continuationBlocks_.isEmpty()) {
+        return QPlainTextEdit::createMimeDataFromSelection();
+    }
+    const QTextCursor cursor = textCursor();
+    const QStringList parts = cursor.selectedText().split(QChar::ParagraphSeparator);
+    int block = document()->findBlock(cursor.selectionStart()).blockNumber();
+    QString text;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        if (i > 0) {
+            ++block;
+            if (!std::ranges::binary_search(continuationBlocks_, block)) {
+                text += '\n';
+            }
+        }
+        text += parts[i];
+    }
+    auto* mime = new QMimeData;
+    mime->setText(text);
+    return mime;
 }
 
 void CodeEditor::setHighlightLimit(std::size_t bytes) {

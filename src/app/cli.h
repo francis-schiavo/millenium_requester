@@ -3,7 +3,11 @@
 ///
 /// On Windows the executable is a GUI program without a console, so output of these options is
 /// attached to the parent console on a best-effort basis; scripts should check the exit code
-/// (0 ok, 1 failure, 2 usage error), not the text.
+/// (0 ok, 1 failure, 2 usage error), not the text. The output is attached to the parent console
+/// only when stdout/stderr are not redirected already. A GUI executable is not waited on by cmd
+/// or PowerShell, so from PowerShell run it as
+/// `Start-Process -Wait -PassThru -RedirectStandardOutput out.txt exe --smoke-test` (or
+/// `& exe ... | Out-String` and read `$LASTEXITCODE`).
 #pragma once
 
 #include <QApplication>

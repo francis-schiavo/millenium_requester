@@ -2,6 +2,7 @@
 /// Read/write text editor with a line-number gutter and optional syntax highlighting.
 #pragma once
 
+#include <QList>
 #include <QPlainTextEdit>
 #include <QString>
 #include <cstddef>
@@ -30,6 +31,11 @@ class CodeEditor : public QPlainTextEdit {
     /// `forceHighlight` the size limit is ignored (the user asked for it).
     void setContent(const QString& text, bool forceHighlight = false);
 
+    /// Declares that the text blocks with these indices (ascending) start at a newline inserted
+    /// for display only (see `detail::wrapLongLines`): copying a selection leaves those newlines
+    /// out. Reset by the next `setContent`.
+    void markBreaksInserted(const QList<int>& continuationBlocks);
+
     /// Sets the size in bytes above which `setContent` skips highlighting. Without a call the
     /// limit is `currentHighlightLimit()` (the Preferences value, else
     /// `mr::core::kMaxPrettyPrintBytes`).
@@ -49,6 +55,9 @@ class CodeEditor : public QPlainTextEdit {
     [[nodiscard]] int gutterWidth() const;
 
   protected:
+    /// Copies the selection; when display-only breaks were inserted they are left out.
+    [[nodiscard]] QMimeData* createMimeDataFromSelection() const override;
+
     /// Re-picks the syntax theme when the palette (the skin) changes; a no-op when the chosen
     /// theme is the one already set.
     void changeEvent(QEvent* event) override;
@@ -71,6 +80,7 @@ class CodeEditor : public QPlainTextEdit {
     bool tooLarge_ = false;
     std::size_t limit_ = 0;
     bool hasLimit_ = false;
+    QList<int> continuationBlocks_;
     int themeChanges_ = 0;
 };
 

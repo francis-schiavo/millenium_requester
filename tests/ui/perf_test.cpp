@@ -5,10 +5,12 @@
 #include <QAbstractAnimation>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QLabel>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <qt_wait.h>
 #include <string>
@@ -84,19 +86,20 @@ TEST(Perf, FiftyMegabyteResponseOpens) {
 
     mr::ui::ResponseView view;
     view.show();
+    FIND(editor, mr::ui::CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
     QElapsedTimer clock;
     clock.start();
     view.showResponse(response);
+    // The formatter runs off the UI thread; wait for its result (the fallback display) too.
+    ASSERT_TRUE(waitFor([&] { return note->text().contains("Showing the first 8 MiB"); },
+                        [&] { return note->text(); }, 10000));
     EXPECT_LT(clock.elapsed(), kBigBodyLimitMs);
-
-    FIND(editor, mr::ui::CodeEditor, view, "responseEditor");
     EXPECT_FALSE(editor->isHighlighting());
 
+    // The UI thread is free: a 0 ms single-shot fires within 200 ms.
     bool fired = false;
-    QElapsedTimer afterShow;
-    afterShow.start();
     QTimer::singleShot(0, [&] { fired = true; });
-    ASSERT_TRUE(
+    EXPECT_TRUE(
         waitFor([&] { return fired; }, [] { return QString("single-shot did not fire"); }, 200));
-    EXPECT_LT(afterShow.elapsed(), 200);
 }

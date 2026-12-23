@@ -306,19 +306,8 @@ void ResponseView::render() {
         }
         break;
     case Mode::Raw: {
-        const std::size_t shown = std::min(size, detail::kMaxDisplayBytes);
         editor_->setLanguage(json_ && !binary_ ? "JSON" : "");
-        QString text = QString::fromUtf8(response.body.data(), static_cast<qsizetype>(shown));
-        if (shown > detail::kWrapLongLinesBytes && !forced_) {
-            text = detail::wrapLongLines(text);
-            notes << "Long lines are wrapped for display";
-        }
-        editor_->setContent(text, forced_);
-        if (shown < size) {
-            notes << QString("Showing the first 8 MiB of %1").arg(detail::formatSize(size));
-        } else if (forceButton_->isVisible()) {
-            notes << "Large body: shown without highlighting";
-        }
+        showRawBody(notes);
         break;
     }
     }
@@ -382,19 +371,33 @@ void ResponseView::onPrettyDone() {
         return;
     }
     // Not formattable (too large or invalid): show the start of the raw body, as Raw mode does.
+    QStringList notes;
+    showRawBody(notes);
+    showModeNote(notes);
+}
+
+void ResponseView::showRawBody(QStringList& notes) {
     const std::size_t size = response_->body.size();
     const std::size_t shown = std::min(size, detail::kMaxDisplayBytes);
     QString text = QString::fromUtf8(response_->body.data(), static_cast<qsizetype>(shown));
-    QStringList notes;
-    if (shown > detail::kWrapLongLinesBytes && !forced_) {
-        text = detail::wrapLongLines(text);
+    // Qt's text layout needs about 0.3 s per MB of one unbroken line, highlighted or not (measured:
+    // 1 MB 0.3 s, 4 MB 1.2 s), so above `kWrapLongLinesBytes` long lines are broken for display
+    // whatever the highlight limit (copying a selection gives the original text again).
+    const bool plain = !forced_ && shown > currentHighlightLimit();
+    if (shown > detail::kWrapLongLinesBytes) {
+        QList<int> continuation;
+        text = detail::wrapLongLines(text, &continuation);
+        editor_->setContent(text, forced_);
+        editor_->markBreaksInserted(continuation);
         notes << "Long lines are wrapped for display";
+    } else {
+        editor_->setContent(text, forced_);
     }
     if (shown < size) {
         notes << QString("Showing the first 8 MiB of %1").arg(detail::formatSize(size));
+    } else if (plain && json_ && !binary_) {
+        notes << "Large body: shown without highlighting";
     }
-    editor_->setContent(text, forced_);
-    showModeNote(notes);
 }
 
 } // namespace mr::ui

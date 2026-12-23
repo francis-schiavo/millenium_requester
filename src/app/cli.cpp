@@ -17,6 +17,9 @@
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
@@ -49,10 +52,22 @@ QString usageText() {
 
 void attachConsole() {
 #ifdef _WIN32
-    if (AttachConsole(ATTACH_PARENT_PROCESS) != 0) {
+    // A redirected or captured stream keeps its handle; only a missing one goes to the console.
+    const auto missing = [](DWORD id) {
+        const HANDLE handle = GetStdHandle(id);
+        return handle == nullptr || handle == INVALID_HANDLE_VALUE ||
+               GetFileType(handle) == FILE_TYPE_UNKNOWN;
+    };
+    const bool noOut = missing(STD_OUTPUT_HANDLE);
+    const bool noErr = missing(STD_ERROR_HANDLE);
+    if ((noOut || noErr) && AttachConsole(ATTACH_PARENT_PROCESS) != 0) {
         std::FILE* stream = nullptr;
-        (void)freopen_s(&stream, "CONOUT$", "w", stdout);
-        (void)freopen_s(&stream, "CONOUT$", "w", stderr);
+        if (noOut) {
+            (void)freopen_s(&stream, "CONOUT$", "w", stdout);
+        }
+        if (noErr) {
+            (void)freopen_s(&stream, "CONOUT$", "w", stderr);
+        }
     }
 #endif
 }
