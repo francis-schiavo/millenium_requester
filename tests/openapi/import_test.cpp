@@ -860,33 +860,77 @@ TEST(Import, OAuth2AuthorizationCode) {
 TEST(Import, OAuth2ClientCredentials) {
     const auto r = importJson(R"({
       "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com"}],
-      "components":{"securitySchemes":{"cc":{"type":"oauth2","flows":{
-        "clientCredentials":{"tokenUrl":"https://auth.example.com/token",
-          "scopes":{"a":"","b":""}}}}}},
+      "components":{"securitySchemes":{
+        "cc":{"type":"oauth2","flows":{
+          "clientCredentials":{"tokenUrl":"https://auth.example.com/token",
+            "scopes":{"a":"","b":""}}}},
+        "bearer":{"type":"http","scheme":"bearer"}}},
       "paths":{"/x/{client_id}":{
         "parameters":[{"name":"client_id","in":"path","required":true,
           "schema":{"type":"string"}}],
-        "get":{"security":[{"cc":["a"]}]},
-        "put":{"security":[{"cc":["b","a"]}]}}}})");
+        "get":{"summary":"g","security":[{"cc":["a"]}]},
+        "put":{"summary":"p","security":[{"cc":["b","a"]}]},
+        "post":{"summary":"public"},
+        "delete":{"summary":"empty","security":[]},
+        "patch":{"summary":"other","security":[{"bearer":[]}]}}}})");
     const auto& c = r.collection;
-    EXPECT_EQ(c.auth.kind, AuthKind::None);
-    ASSERT_EQ(c.root.requests.size(), 2U);
-    for (const auto& item : c.root.requests) {
-        const auto& auth = item.request.auth;
-        ASSERT_EQ(auth.kind, AuthKind::OAuth2);
-        EXPECT_EQ(auth.oauth2.grant, mr::core::OAuth2Grant::ClientCredentials);
-        EXPECT_TRUE(auth.oauth2.authUrl.empty());
-        EXPECT_EQ(auth.oauth2.tokenUrl, "https://auth.example.com/token");
-        EXPECT_EQ(auth.oauth2.scope, "a b");
-        EXPECT_EQ(auth.oauth2.clientId, "{{client_id}}");
-        EXPECT_EQ(auth.oauth2.clientSecret, "{{client_secret}}");
-    }
+    ASSERT_EQ(c.auth.kind, AuthKind::OAuth2);
+    const auto& o = c.auth.oauth2;
+    EXPECT_EQ(o.grant, mr::core::OAuth2Grant::ClientCredentials);
+    EXPECT_TRUE(o.authUrl.empty());
+    EXPECT_EQ(o.tokenUrl, "https://auth.example.com/token");
+    EXPECT_EQ(o.scope, "a b");
+    EXPECT_EQ(o.clientId, "{{client_id}}");
+    EXPECT_EQ(o.clientSecret, "{{client_secret}}");
+    const auto auth = [&](const std::string& name) {
+        const auto it = std::ranges::find_if(c.root.requests,
+                                             [&](const auto& item) { return item.name == name; });
+        EXPECT_NE(it, c.root.requests.end()) << name;
+        return it == c.root.requests.end() ? mr::core::Auth{} : it->request.auth;
+    };
+    EXPECT_EQ(auth("g").kind, AuthKind::Inherit);
+    EXPECT_EQ(auth("p").kind, AuthKind::Inherit);
+    EXPECT_EQ(auth("public").kind, AuthKind::None);
+    EXPECT_EQ(auth("empty").kind, AuthKind::None);
+    EXPECT_EQ(auth("other").kind, AuthKind::Bearer);
     ASSERT_NE(findVar(c, "client_secret"), nullptr);
     EXPECT_TRUE(findVar(c, "client_secret")->secret);
     EXPECT_TRUE(findVar(c, "client_secret")->value.empty());
     ASSERT_NE(findVar(c, "client_id"), nullptr);
     EXPECT_FALSE(findVar(c, "client_id")->secret);
     EXPECT_NE(findVar(c, "param_client_id"), nullptr); // the path parameter never takes it
+}
+
+TEST(Import, OAuth2PublicOperationGetsNone) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"https://api.example.com"}],
+      "components":{"securitySchemes":{"o":{"type":"oauth2","flows":{
+        "authorizationCode":{"authorizationUrl":"https://a/auth","tokenUrl":"https://a/token",
+          "scopes":{}}}}}},
+      "paths":{"/open":{"get":{"summary":"open"}},
+               "/closed":{"get":{"summary":"closed","security":[{"o":["s"]}]}}}})");
+    const auto& c = r.collection;
+    ASSERT_EQ(c.auth.kind, AuthKind::OAuth2);
+    EXPECT_EQ(c.auth.oauth2.scope, "s");
+    ASSERT_EQ(c.root.requests.size(), 2U);
+    EXPECT_EQ(c.root.requests[0].name, "open");
+    EXPECT_EQ(c.root.requests[0].request.auth.kind, AuthKind::None);
+    EXPECT_EQ(c.root.requests[1].request.auth.kind, AuthKind::Inherit);
+}
+
+TEST(Import, OAuth2RelativeUrlWithoutAbsoluteServerWarns) {
+    const auto r = importJson(R"({
+      "openapi":"3.0.0","info":{"title":"T"},"servers":[{"url":"/v1"}],
+      "security":[{"o":[]}],
+      "components":{"securitySchemes":{"o":{"type":"oauth2","flows":{
+        "clientCredentials":{"tokenUrl":"/oauth/token","scopes":{}}}}}},
+      "paths":{}})");
+    ASSERT_EQ(r.collection.auth.kind, AuthKind::OAuth2);
+    EXPECT_EQ(r.collection.auth.oauth2.tokenUrl, "/oauth/token");
+    const auto messages = messagesOf(r);
+    EXPECT_NE(std::ranges::find(messages, "Security scheme \"o\" has a relative Token URL and no "
+                                          "absolute server; set it by hand"),
+              messages.end());
 }
 
 TEST(Import, OAuth2SecondSchemeGetsOwnVariables) {
@@ -898,7 +942,11 @@ TEST(Import, OAuth2SecondSchemeGetsOwnVariables) {
       "paths":{"/x":{"get":{"security":[{"one":[]}]},"put":{"security":[{"two":[]}]}}}})");
     const auto& c = r.collection;
     ASSERT_EQ(c.root.requests.size(), 2U);
-    EXPECT_EQ(c.root.requests[0].request.auth.oauth2.clientId, "{{client_id}}");
+    // The first scheme goes on the collection; the other keeps its own auth.
+    EXPECT_EQ(c.auth.oauth2.clientId, "{{client_id}}");
+    EXPECT_EQ(c.auth.oauth2.tokenUrl, "https://a/t");
+    EXPECT_EQ(c.root.requests[0].request.auth.kind, AuthKind::Inherit);
+    ASSERT_EQ(c.root.requests[1].request.auth.kind, AuthKind::OAuth2);
     EXPECT_EQ(c.root.requests[1].request.auth.oauth2.clientId, "{{client_id_2}}");
     EXPECT_EQ(c.root.requests[1].request.auth.oauth2.clientSecret, "{{client_secret_2}}");
     ASSERT_NE(findVar(c, "client_secret_2"), nullptr);

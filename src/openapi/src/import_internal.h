@@ -163,6 +163,13 @@ void collectScopes(Context& ctx, const Json& security);
 /// Indexes `components/securitySchemes` of the main file once.
 void indexSecuritySchemes(Context& ctx);
 
+/// True when scheme @p name is `type: oauth2` with an `authorizationCode` or `clientCredentials`
+/// flow (one import maps).
+bool isMappableOAuth2(const Context& ctx, const std::string& name);
+
+/// Auth for the scheme called @p name (as one requirement naming only it would give).
+core::Auth authFromScheme(Context& ctx, const std::string& name, std::string_view where);
+
 /// Auth for a `security` array (first requirement, first scheme); unsupported schemes warn once.
 core::Auth authFromSecurity(Context& ctx, const Json& security, std::string_view where);
 

@@ -247,6 +247,40 @@ SplitUrl splitUrl(const std::string& url) {
     return out;
 }
 
+/// True when @p v is variable @p name with a stored value an exported URL may use: not secret,
+/// not empty, and not of a credential-looking name.
+bool urlVariable(const core::Variable& v, const std::string& name) {
+    return v.name == name && !v.secret && !v.value.empty() && !sensitiveName(name);
+}
+
+/// Removes from the query of @p url every parameter with a credential-looking name; true when one
+/// was removed.
+bool dropSensitiveQuery(std::string& url) {
+    const auto q = url.find('?');
+    if (q == std::string::npos) {
+        return false;
+    }
+    const auto hash = url.find('#', q);
+    const std::string query = url.substr(q + 1, hash == std::string::npos ? hash : hash - q - 1);
+    std::string kept;
+    bool dropped = false;
+    for (std::size_t pos = 0; pos <= query.size();) {
+        const std::size_t amp = std::min(query.find('&', pos), query.size());
+        const std::string pair = query.substr(pos, amp - pos);
+        if (sensitiveName(pair.substr(0, pair.find('=')))) {
+            dropped = true;
+        } else if (!pair.empty()) {
+            kept += (kept.empty() ? "" : "&") + pair;
+        }
+        pos = amp + 1;
+    }
+    if (dropped) {
+        url = url.substr(0, q) + (kept.empty() ? "" : "?" + kept) +
+              (hash == std::string::npos ? "" : url.substr(hash));
+    }
+    return dropped;
+}
+
 /// The scopes of @p scope (space-separated), without empty ones, repeats or `{{` placeholders.
 std::vector<std::string> oauth2Scopes(const std::string& scope) {
     std::vector<std::string> out;
@@ -359,7 +393,7 @@ void Exporter::addServerVariable(const std::string& name) {
     bool any = false;
     for (const auto& env : c_.environments) {
         for (const auto& v : env.variables) {
-            if (v.name == name && !v.secret && !v.value.empty()) {
+            if (urlVariable(v, name)) {
                 addServer(v.value, env.name);
                 any = true;
             }
@@ -367,7 +401,7 @@ void Exporter::addServerVariable(const std::string& name) {
     }
     if (!any) {
         for (const auto& v : c_.variables) {
-            if (v.name == name && !v.secret && !v.value.empty()) {
+            if (urlVariable(v, name)) {
                 addServer(v.value, "");
                 any = true;
             }
@@ -447,13 +481,13 @@ std::string Exporter::schemeKey(const core::Auth& auth, const std::string& reque
 std::string Exporter::variableValue(const std::string& name) const {
     for (const auto& env : c_.environments) {
         for (const auto& v : env.variables) {
-            if (v.name == name && !v.secret && !v.value.empty()) {
+            if (urlVariable(v, name)) {
                 return v.value;
             }
         }
     }
     for (const auto& v : c_.variables) {
-        if (v.name == name && !v.secret && !v.value.empty()) {
+        if (urlVariable(v, name)) {
             return v.value;
         }
     }
@@ -470,6 +504,7 @@ std::optional<std::string> Exporter::oauth2Url(const std::string& url, const std
     };
     std::string shown = url;
     stripUserinfo(shown);
+    dropSensitiveQuery(shown);
     std::string out = url;
     if (const SplitUrl split = splitUrl(url); !split.serverVariable.empty()) {
         const std::string value = variableValue(split.serverVariable);
@@ -478,28 +513,9 @@ std::optional<std::string> Exporter::oauth2Url(const std::string& url, const std
     if (stripUserinfo(out)) {
         warnOnce("OAuth2 " + what + " had credentials; they were left out");
     }
-    if (const auto q = out.find('?'); q != std::string::npos) {
-        const auto hash = out.find('#', q);
-        const std::string query =
-            out.substr(q + 1, hash == std::string::npos ? hash : hash - q - 1);
-        std::string kept;
-        bool dropped = false;
-        for (std::size_t pos = 0; pos <= query.size();) {
-            const std::size_t amp = std::min(query.find('&', pos), query.size());
-            const std::string pair = query.substr(pos, amp - pos);
-            if (sensitiveName(pair.substr(0, pair.find('=')))) {
-                dropped = true;
-            } else if (!pair.empty()) {
-                kept += (kept.empty() ? "" : "&") + pair;
-            }
-            pos = amp + 1;
-        }
-        if (dropped) {
-            warnOnce("OAuth2 " + what +
-                     ": values of credential-looking query parameters were left out");
-            out = out.substr(0, q) + (kept.empty() ? "" : "?" + kept) +
-                  (hash == std::string::npos ? "" : out.substr(hash));
-        }
+    if (dropSensitiveQuery(out)) {
+        warnOnce("OAuth2 " + what +
+                 ": values of credential-looking query parameters were left out");
     }
     if (out.empty() || contains(out, "{") || contains(out, "}") || detail::hasControlChar(out)) {
         warnOnce("OAuth2 " + what + " \"" + shown + "\" is not usable; no security");

@@ -93,7 +93,17 @@ std::string flowUrl(Context& ctx, const Json& flow, const char* key, const std::
         }
         return {};
     }
-    if (url.empty() || hasScheme(url) || !hasScheme(ctx.firstServer)) {
+    if (url.empty() || hasScheme(url)) {
+        return url;
+    }
+    if (!hasScheme(ctx.firstServer)) {
+        if (ctx.warnedSchemes.insert(name).second) {
+            const std::string field =
+                std::string_view(key) == "tokenUrl" ? "Token URL" : "Auth URL";
+            ctx.warnings.push_back(
+                {std::string(where), "Security scheme \"" + name + "\" has a relative " + field +
+                                         " and no absolute server; set it by hand"});
+        }
         return url;
     }
     return resolveReference(ctx.firstServer, url);
@@ -302,6 +312,28 @@ void indexSecuritySchemes(Context& ctx) {
             ctx.schemes[name] = {.node = r.node, .file = r.file};
         }
     }
+}
+
+bool isMappableOAuth2(const Context& ctx, const std::string& name) {
+    const auto found = ctx.schemes.find(name);
+    if (found == ctx.schemes.end() || !found->second.node->is_object() ||
+        stringMember(*found->second.node, "type") != "oauth2") {
+        return false;
+    }
+    const Json& scheme = *found->second.node;
+    const auto flows = scheme.find("flows");
+    if (flows == scheme.end() || !flows->is_object()) {
+        return false;
+    }
+    const auto has = [&](const char* flow) {
+        const auto it = flows->find(flow);
+        return it != flows->end() && it->is_object();
+    };
+    return has("authorizationCode") || has("clientCredentials");
+}
+
+core::Auth authFromScheme(Context& ctx, const std::string& name, std::string_view where) {
+    return fromScheme(ctx, name, where);
 }
 
 core::Auth authFromSecurity(Context& ctx, const Json& security, std::string_view where) {

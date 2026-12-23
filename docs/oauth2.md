@@ -132,10 +132,10 @@ auth):
 
 The note shows in the response pane's status line. Sends that need the same token wait for one
 fetch instead of starting several. A failed fetch is the send's error and no request is sent; in a
-run, that request fails and the run goes on. Token requests run off the UI thread, can be
-cancelled (a Send cancelled while it waits for a token shows `Cancelled`), use the effective options of the request (proxy, TLS
-verification, client certificate, timeout), and send and store no cookies. Scripts never run for a
-token request.
+run, that request fails and the run goes on. Token requests run off the UI thread and can be
+cancelled (a Send cancelled while it waits for a token shows `Cancelled`). They use the effective
+options of the request (proxy, TLS verification, client certificate, timeout), and send and store
+no cookies. Scripts never run for a token request.
 
 The token is always sent as `Bearer`, whatever `token_type` the provider returns.
 

@@ -660,11 +660,11 @@ TEST(Export, OAuth2AuthorizationCodeRoundTrip) {
     mr::core::Environment env;
     env.name = "Prod";
     env.slug = "prod";
-    env.variables.push_back({"auth_base", "https://auth.example.com", false});
+    env.variables.push_back({"login_base", "https://auth.example.com", false});
     c.environments.push_back(env);
     c.auth.kind = AuthKind::OAuth2;
     c.auth.oauth2.grant = mr::core::OAuth2Grant::AuthorizationCode;
-    c.auth.oauth2.authUrl = "{{auth_base}}/authorize?audience=api&client_secret=QSECRET";
+    c.auth.oauth2.authUrl = "{{login_base}}/authorize?audience=api&client_secret=QSECRET";
     c.auth.oauth2.tokenUrl = "https://user:PASSWORD@auth.example.com/token";
     c.auth.oauth2.clientId = "{{client_id}}";
     c.auth.oauth2.scope = "read:pets openid";
@@ -703,6 +703,35 @@ TEST(Export, OAuth2UnusableTokenUrlGivesNoScheme) {
     ASSERT_FALSE(out.warnings.empty());
     EXPECT_EQ(out.warnings.back().message,
               "OAuth2 Token URL \"{{nowhere}}/token\" is not usable; no security");
+}
+
+TEST(Export, OAuth2UrlNeverUsesCredentialVariables) {
+    mr::core::Collection c;
+    c.name = "OAuth";
+    mr::core::Environment env;
+    env.name = "Prod";
+    env.slug = "prod";
+    env.variables.push_back({"api_key", "https://APIKEYVALUE.example.com", false});
+    env.variables.push_back({"hidden_base", "https://HIDDENVALUE.example.com", true});
+    c.environments.push_back(env);
+    c.variables.push_back({"api_key", "https://APIKEYCOLLECTION.example.com", false});
+    c.auth.kind = AuthKind::OAuth2;
+    c.auth.oauth2.grant = mr::core::OAuth2Grant::AuthorizationCode;
+    c.auth.oauth2.tokenUrl = "{{api_key}}/token";
+    c.auth.oauth2.authUrl = "{{hidden_base}}/authorize?client_secret=WARNSECRET";
+    mr::core::addRequest(c, {}, "a", req("GET", "{{api_key}}/a"));
+    mr::core::addRequest(c, {}, "b", req("GET", "{{hidden_base}}/b"));
+    for (const auto format : {Format::Yaml, Format::Json}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        for (const char* secret :
+             {"APIKEYVALUE", "APIKEYCOLLECTION", "HIDDENVALUE", "WARNSECRET"}) {
+            EXPECT_EQ(out.text.find(secret), std::string::npos) << secret << "\n" << out.text;
+            for (const auto& w : out.warnings) {
+                EXPECT_EQ(w.message.find(secret), std::string::npos) << w.message;
+            }
+        }
+        EXPECT_EQ(out.text.find("oauth2Auth"), std::string::npos) << out.text;
+    }
 }
 
 } // namespace
