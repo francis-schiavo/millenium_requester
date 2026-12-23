@@ -13,12 +13,14 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -173,15 +175,16 @@ TEST_F(OpenApiUi, ImportIntoNewCollection) {
     EXPECT_TRUE(childTexts(root).contains("pets")) << childTexts(root).join(", ").toStdString();
     EXPECT_EQ(tree->currentItem(), root);
 
-    // With one of its requests open, the environment combo lists its servers.
     const core::Folder* pets = core::findFolder(session->collection(), {"pets"});
     ASSERT_NE(pets, nullptr);
     EXPECT_TRUE(pets->preRequestScript.empty());
-    ASSERT_FALSE(pets->requests.empty());
-    emit tree->requestActivated(session, {"pets", pets->requests.front().slug});
+
+    // Its first request is opened, so the environment combo already lists its servers.
     FIND(combo, QComboBox, *window, "environmentCombo");
-    ASSERT_TRUE(waitFor([&] { return combo->findText("https://pets.example.com/v1") >= 0; },
-                        [&] { return QString("%1 items").arg(combo->count()); }));
+    EXPECT_TRUE(combo->isEnabled());
+    EXPECT_GE(combo->findText("https://pets.example.com/v1"), 0) << combo->count();
+    FIND(status, QLabel, *window, "statusMessage");
+    EXPECT_EQ(status->text(), "Imported \"Pet Store\"");
 }
 
 TEST_F(OpenApiUi, ImportIntoOpenCollection) {
@@ -192,7 +195,7 @@ TEST_F(OpenApiUi, ImportIntoOpenCollection) {
     tree->selectSession(session);
     const QString spec = tmp.path() + "/secure.yaml";
     writeText(spec, kSecureSpec);
-    const QByteArray envBefore = readBytes(dir + "/collection.yaml");
+    const QByteArray collectionBefore = readBytes(dir + "/collection.yaml");
 
     ImportWizard* wizard = startImport();
     ASSERT_NE(wizard, nullptr);
@@ -222,9 +225,74 @@ TEST_F(OpenApiUi, ImportIntoOpenCollection) {
     const auto token = std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name);
     ASSERT_NE(token, vars.end());
     EXPECT_TRUE(token->secret);
-    EXPECT_TRUE(session->collection().environments.empty());   // environments are never touched
-    EXPECT_NE(readBytes(dir + "/collection.yaml"), envBefore); // the variables were added
+    EXPECT_TRUE(session->collection().environments.empty()); // environments are never touched
+    EXPECT_NE(readBytes(dir + "/collection.yaml"), collectionBefore); // the variables were added
     EXPECT_EQ(tree->currentItem(), tree->itemFor(session, path));
+}
+
+TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
+    const QString dir = tmp.path() + "/mine";
+    core::Collection mine;
+    mine.name = "Mine";
+    mine.variables.push_back(
+        {.name = "baseUrl", .value = "https://mine.example.com", .secret = false});
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/secure.yaml";
+    writeText(spec, kSecureSpec); // has a server
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(note, QLabel, *wizard, "importIntoOpenNote");
+    EXPECT_FALSE(note->isVisible()); // New collection is chosen
+    intoRadio->setChecked(true);
+    EXPECT_TRUE(note->isVisible());
+    const QString kept = "Kept the collection's value for: baseUrl.";
+    const QString servers = "The spec's servers are not added as environments; use Import as a "
+                            "new collection to get them.";
+    EXPECT_EQ(note->text(), kept + "\n" + servers);
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+    FIND(status, QLabel, *window, "statusMessage");
+    EXPECT_EQ(status->text(), "Imported \"Secure API\" into \"Mine\". " + kept + " " + servers);
+    const auto& vars = session->collection().variables;
+    const auto base = std::ranges::find(vars, std::string("baseUrl"), &core::Variable::name);
+    ASSERT_NE(base, vars.end());
+    EXPECT_EQ(base->value, "https://mine.example.com");
+}
+
+TEST_F(OpenApiUi, ImportIntoOpenWithoutClashesHasNoNote) {
+    const QString dir = tmp.path() + "/mine";
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), "Mine").ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/plain.yaml";
+    writeText(spec, R"(openapi: "3.1.0"
+info: {title: Plain, version: "1"}
+paths:
+  /ping:
+    get: {summary: Ping, responses: {"200": {description: ok}}}
+)");
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(note, QLabel, *wizard, "importIntoOpenNote");
+    intoRadio->setChecked(true);
+    EXPECT_FALSE(note->isVisible()) << note->text().toStdString();
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+    FIND(status, QLabel, *window, "statusMessage");
+    EXPECT_EQ(status->text(), "Imported \"Plain\" into \"Mine\"");
 }
 
 TEST_F(OpenApiUi, ImportErrorStaysOnSourcePage) {
@@ -295,16 +363,25 @@ TEST_F(OpenApiUi, ImportRunsOffTheUiThread) {
 }
 
 TEST_F(OpenApiUi, CancelWhileReadingIgnoresTheResult) {
-    ImportWizard* wizard = startImport();
-    ASSERT_NE(wizard, nullptr);
-    FIND(field, QLineEdit, *wizard, "importFile");
+    // Not deleted on close, so a result arriving after Cancel would be seen.
+    ImportWizard wizard(nullptr);
+    wizard.show();
+    FIND(field, QLineEdit, wizard, "importFile");
+    FIND(status, QLabel, wizard, "importStatus");
+    FIND(title, QLabel, wizard, "importTitle");
+    FIND(summary, QLabel, wizard, "importSummary");
     field->setText(fixture("petstore-30.yaml"));
-    wizard->next();
-    wizard->reject();
-    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
-                        [] { return QString("wizard still open"); }));
-    QTest::qWait(200); // the worker finishes into nothing
-    EXPECT_EQ(tree->topLevelItemCount(), 0);
+    wizard.next();
+    ASSERT_EQ(status->text(), "Reading…");
+    wizard.reject();
+    EXPECT_FALSE(wizard.isVisible());
+    EXPECT_TRUE(status->text().isEmpty());
+    QTest::qWait(500); // the worker finishes into nothing
+    EXPECT_NE(wizard.currentId(), ImportWizard::PreviewPage);
+    EXPECT_TRUE(title->text().isEmpty()) << title->text().toStdString();
+    EXPECT_TRUE(summary->text().isEmpty());
+    EXPECT_FALSE(wizard.isVisible());
+    EXPECT_TRUE(field->isEnabled());
 }
 
 TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
@@ -348,6 +425,11 @@ TEST_F(OpenApiUi, ExportWritesFile) {
     core::Request request;
     request.url = "{{baseUrl}}/pets";
     ASSERT_TRUE(core::addRequest(c, *folder, "List pets", request).has_value());
+    const auto owners = core::addFolder(c, {}, "Owners");
+    ASSERT_TRUE(owners.has_value());
+    core::Request ownersRequest;
+    ownersRequest.url = "{{baseUrl}}/owners";
+    ASSERT_TRUE(core::addRequest(c, *owners, "List owners", ownersRequest).has_value());
     ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
     CollectionSession* session = window->openCollection(dir);
     ASSERT_NE(session, nullptr);
@@ -377,7 +459,61 @@ TEST_F(OpenApiUi, ExportWritesFile) {
         const QByteArray text = readBytes(file);
         EXPECT_EQ(text.trimmed().startsWith('{'), format == "JSON");
         EXPECT_TRUE(text.contains("/pets"));
+        EXPECT_FALSE(text.contains("/owners")); // only the folder is exported
     }
+}
+
+TEST_F(OpenApiUi, ExportCannotBeCancelledWhileWriting) {
+    const QString dir = tmp.path() + "/c";
+    core::Collection c;
+    c.name = "C";
+    core::Request request;
+    request.url = "https://x.example.com/a";
+    ASSERT_TRUE(core::addRequest(c, {}, "A", request).has_value());
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    window->findChild<QAction*>("exportAction")->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(cancel, QPushButton, *dialog, "exportCancel");
+    const QString file = tmp.path() + "/c.openapi.yaml";
+    dialog->exportTo(file);
+    EXPECT_FALSE(cancel->isEnabled());
+    dialog->reject(); // Escape and Cancel end here
+    EXPECT_TRUE(dialog->isVisible());
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                        [] { return QString("dialog still open"); }));
+    EXPECT_TRUE(QFile::exists(file));
+    FIND(status, QLabel, *window, "statusMessage");
+    EXPECT_TRUE(status->text().startsWith("Exported to ")) << status->text().toStdString();
+}
+
+TEST_F(OpenApiUi, ExportFileDialogAddsTheSuffix) {
+    const QString dir = tmp.path() + "/c";
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), "C").ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    window->findChild<QAction*>("exportAction")->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(combo, QComboBox, *dialog, "exportFormat");
+    FIND(button, QPushButton, *dialog, "exportButton");
+    for (const QString& format : QStringList{"YAML", "JSON"}) {
+        combo->setCurrentText(format);
+        button->click();
+        auto* files = dialog->findChild<QFileDialog*>("exportFileDialog");
+        ASSERT_NE(files, nullptr);
+        EXPECT_EQ(files->acceptMode(), QFileDialog::AcceptSave);
+        EXPECT_FALSE(files->testOption(QFileDialog::DontConfirmOverwrite));
+        EXPECT_EQ(files->defaultSuffix(), format == "YAML" ? "yaml" : "json");
+        files->reject();
+        ASSERT_TRUE(waitFor([&] { return dialog->findChild<QFileDialog*>() == nullptr; },
+                            [] { return QString("file dialog still open"); }));
+    }
+    dialog->reject();
 }
 
 TEST_F(OpenApiUi, ToolbarAndMenusHaveActions) {

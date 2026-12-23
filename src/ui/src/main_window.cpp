@@ -34,6 +34,9 @@
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <algorithm>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace mr::ui {
@@ -41,6 +44,26 @@ namespace mr::ui {
 namespace {
 
 constexpr auto kAppTitle = "Millenium Requester";
+
+/// The first request of `folder` (at `prefix`) in display order, depth first; nullopt if none.
+std::optional<core::ItemPath> firstRequest(const core::Folder& folder,
+                                           const core::ItemPath& prefix) {
+    for (const std::string& slug : core::displayOrder(folder)) {
+        core::ItemPath path = prefix;
+        path.push_back(slug);
+        if (std::ranges::any_of(folder.requests,
+                                [&](const core::RequestItem& r) { return r.slug == slug; })) {
+            return path;
+        }
+        const auto sub = std::ranges::find(folder.folders, slug, &core::Folder::slug);
+        if (sub != folder.folders.end()) {
+            if (auto found = firstRequest(*sub, path)) {
+                return found;
+            }
+        }
+    }
+    return std::nullopt;
+}
 
 QString joinPath(const core::ItemPath& path) {
     QStringList parts;
@@ -453,15 +476,33 @@ void MainWindow::openImportWizard() {
     auto* wizard = new ImportWizard(target, this);
     wizard->setAttribute(Qt::WA_DeleteOnClose);
     connect(wizard, &ImportWizard::collectionWritten, this, [this](const QString& dir) {
-        if (CollectionSession* session = openCollection(dir)) {
-            tree_->selectSession(session);
+        CollectionSession* session = openCollection(dir);
+        if (session == nullptr) {
+            return;
         }
+        // Its first request in a tab makes it the current collection (environment combo, title),
+        // the same path a tab switch takes.
+        if (const auto first = firstRequest(session->collection().root, {})) {
+            wiring_->openRequest(session, *first);
+        }
+        tree_->selectSession(session);
+        statusMessage_->setText(
+            QString(R"(Imported "%1")").arg(QString::fromStdString(session->collection().name)));
     });
     connect(wizard, &ImportWizard::folderImported, this,
-            [this](CollectionSession* session, const core::ItemPath& path) {
+            [this](CollectionSession* session, const core::ItemPath& path, const QString& notes) {
                 if (QTreeWidgetItem* item = tree_->itemFor(session, path)) {
                     tree_->setCurrentItem(item);
                 }
+                const core::Folder* folder = core::findFolder(session->collection(), path);
+                QString text =
+                    QString(R"(Imported "%1" into "%2")")
+                        .arg(QString::fromStdString(folder != nullptr ? folder->name : path.back()),
+                             QString::fromStdString(session->collection().name));
+                if (!notes.isEmpty()) {
+                    text += ". " + notes;
+                }
+                statusMessage_->setText(text);
             });
     wizard->open(); // window-modal without blocking
 }

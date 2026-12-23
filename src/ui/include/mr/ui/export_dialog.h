@@ -19,8 +19,9 @@ class CollectionSession;
 
 /// The Export OpenAPI dialog (object name `exportDialog`): `Export:` with the collection or folder
 /// name (`exportSubject`), `Format:` `YAML` / `JSON` (`exportFormat`) and `Export…`
-/// (`exportButton`), which asks for a file in a save dialog (it confirms an overwrite) and calls
-/// `exportTo`. Unsaved edits are included: the session's model is exported.
+/// (`exportButton`), which asks for a file in a save dialog (`exportFileDialog`: it confirms an
+/// overwrite and adds `.yaml` / `.json` to a name without a suffix) and calls `exportTo`. Unsaved
+/// edits are included: the session's model is exported.
 class ExportDialog : public QDialog {
     Q_OBJECT
   public:
@@ -44,6 +45,9 @@ class ExportDialog : public QDialog {
     /// and closes; a failure shows `exportErrorBox` and the dialog stays open.
     void exportTo(const QString& file);
 
+    /// Closes the dialog, except while an export is running (Cancel is disabled meanwhile).
+    void reject() override;
+
   signals:
     /// `file` was written.
     void exported(QString file);
@@ -60,6 +64,7 @@ class ExportDialog : public QDialog {
     QLabel* subject_;
     QComboBox* format_;
     QPushButton* exportButton_;
+    QPushButton* cancelButton_ = nullptr;
 };
 
 } // namespace mr::ui

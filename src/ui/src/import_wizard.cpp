@@ -16,9 +16,11 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QStringList>
 #include <QVBoxLayout>
 #include <QWizardPage>
 #include <QtConcurrent>
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -86,6 +88,8 @@ struct ImportWizard::State {
     QString readFile;
     QString writingDir;
     bool reading = false;
+    /// Cancel was pressed while reading: the result that arrives is dropped.
+    bool readCancelled = false;
     bool writing = false;
     /// The import succeeded; Finish may close the wizard.
     bool done = false;
@@ -93,6 +97,8 @@ struct ImportWizard::State {
     Page* destination = nullptr;
     QPushButton* browseFile = nullptr;
     QPushButton* browseFolder = nullptr;
+    /// What an import into the open collection leaves out (`intoOpenNotes`).
+    QLabel* intoOpenNote = nullptr;
 };
 
 ImportWizard::ImportWizard(CollectionSession* openSession, QWidget* parent)
@@ -175,16 +181,22 @@ ImportWizard::ImportWizard(CollectionSession* openSession, QWidget* parent)
         intoOpen_->setText("Into the open collection");
         intoOpen_->setEnabled(false);
     }
+    state_->intoOpenNote = new QLabel;
+    state_->intoOpenNote->setObjectName("importIntoOpenNote");
+    state_->intoOpenNote->setWordWrap(true);
+    state_->intoOpenNote->setVisible(false);
     writing_->setObjectName("importWriting");
     auto* destinationLayout = new QVBoxLayout(destination);
     destinationLayout->addWidget(newCollection_);
     destinationLayout->addLayout(folderRow);
     destinationLayout->addWidget(intoOpen_);
+    destinationLayout->addWidget(state_->intoOpenNote);
     destinationLayout->addWidget(writing_);
     destinationLayout->addStretch(1);
     connect(newCollection_, &QRadioButton::toggled, this, [this](bool on) {
         destination_->setEnabled(on && !state_->writing);
         state_->browseFolder->setEnabled(on && !state_->writing);
+        refreshIntoOpenNote();
     });
     connect(state_->browseFolder, &QPushButton::clicked, this, [this] {
         const QString chosen = QFileDialog::getExistingDirectory(
@@ -198,6 +210,7 @@ ImportWizard::ImportWizard(CollectionSession* openSession, QWidget* parent)
     setPage(PreviewPage, preview);
     setPage(DestinationPage, destination);
     setStartId(SourcePage);
+    connect(this, &QWizard::currentIdChanged, this, [this] { refreshIntoOpenNote(); });
 
     connect(&state_->reader, &QFutureWatcher<ReadOutcome>::finished, this,
             [this] { finishReading(); });
@@ -247,6 +260,12 @@ void ImportWizard::reject() {
     if (state_->writing) {
         return; // half a collection would be left behind
     }
+    if (state_->reading) {
+        state_->reading = false;
+        state_->readCancelled = true;
+        status_->clear();
+        setBusy(false);
+    }
     QWizard::reject();
 }
 
@@ -275,6 +294,7 @@ void ImportWizard::startReading() {
         return;
     }
     state_->reading = true;
+    state_->readCancelled = false;
     state_->readFile = file_->text();
     status_->setText("Reading…");
     setBusy(true);
@@ -282,6 +302,10 @@ void ImportWizard::startReading() {
 }
 
 void ImportWizard::finishReading() {
+    if (state_->readCancelled) {
+        state_->readCancelled = false;
+        return; // Cancel was pressed meanwhile
+    }
     ReadOutcome out = state_->reader.result();
     state_->reading = false;
     status_->clear();
@@ -355,6 +379,7 @@ bool ImportWizard::importIntoOpen() {
         return false;
     }
     const core::Collection& imported = result->collection;
+    const QStringList notes = intoOpenNotes(); // before the import adds the variables
     core::Folder folder = imported.root;
     folder.name = imported.name;
     // Requests that inherit get the spec's auth, not the open collection's.
@@ -376,8 +401,39 @@ bool ImportWizard::importIntoOpen() {
         return false;
     }
     state_->done = true;
-    emit folderImported(session, *path);
+    emit folderImported(session, *path, notes.join(' '));
     return true;
+}
+
+QStringList ImportWizard::intoOpenNotes() const {
+    QStringList notes;
+    const CollectionSession* session = openSession_;
+    const std::optional<openapi::ImportResult>& result = state_->result;
+    if (!result || session == nullptr) {
+        return notes;
+    }
+    const core::Collection& imported = result->collection;
+    QStringList kept;
+    for (const core::Variable& v : imported.variables) {
+        if (std::ranges::any_of(session->collection().variables,
+                                [&](const core::Variable& e) { return e.name == v.name; })) {
+            kept << QString::fromStdString(v.name);
+        }
+    }
+    if (!kept.isEmpty()) {
+        notes << "Kept the collection's value for: " + kept.join(", ") + ".";
+    }
+    if (!imported.environments.empty()) {
+        notes << "The spec's servers are not added as environments; use Import as a new "
+                 "collection to get them.";
+    }
+    return notes;
+}
+
+void ImportWizard::refreshIntoOpenNote() {
+    const QStringList notes = intoOpen_->isChecked() ? intoOpenNotes() : QStringList();
+    state_->intoOpenNote->setText(notes.join('\n'));
+    state_->intoOpenNote->setVisible(!notes.isEmpty());
 }
 
 void ImportWizard::showError(const QString& text) {

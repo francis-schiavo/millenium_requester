@@ -7,6 +7,7 @@
 
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QWizard>
 #include <cstdint>
 #include <memory>
@@ -35,8 +36,11 @@ class CollectionSession;
 ///    meanwhile) and emits `collectionWritten`; or imports a folder named after the title through
 ///    `CollectionSession::importFolder` on the UI thread (the spec's collection auth becomes the
 ///    folder's, so requests that inherit get it; environments are not imported) and emits
-///    `folderImported`. A failure is shown in a message box (`importErrorBox`) and the wizard
-///    stays open; nothing written is ever deleted.
+///    `folderImported`. While `importIntoOpen` is chosen, `importIntoOpenNote` lists what that
+///    leaves out: `Kept the collection's value for: <names>.` (variables the collection already
+///    declares win over the spec's) and, when the spec has servers, `The spec's servers are not
+///    added as environments; use Import as a new collection to get them.`. A failure is shown in a
+///    message box (`importErrorBox`) and the wizard stays open; nothing written is ever deleted.
 ///
 /// No script is created or run.
 class ImportWizard : public QWizard {
@@ -59,14 +63,16 @@ class ImportWizard : public QWizard {
     /// import (returns false until it is done).
     bool validateCurrentPage() override;
 
-    /// Closes the wizard, except while a new collection is being written.
+    /// Closes the wizard, except while a new collection is being written. A read in progress is
+    /// dropped.
     void reject() override;
 
   signals:
     /// A new collection was written to `dir`; the window should open it.
     void collectionWritten(QString dir);
-    /// A folder was imported into `session` at `path`.
-    void folderImported(mr::ui::CollectionSession* session, mr::core::ItemPath path);
+    /// A folder was imported into `session` at `path`; `notes` repeats the Destination page's note
+    /// (empty when nothing was left out).
+    void folderImported(mr::ui::CollectionSession* session, mr::core::ItemPath path, QString notes);
 
   private:
     struct State;
@@ -77,6 +83,8 @@ class ImportWizard : public QWizard {
     void finishWriting();
     bool importIntoOpen();
     void showError(const QString& text);
+    [[nodiscard]] QStringList intoOpenNotes() const;
+    void refreshIntoOpenNote();
     void setBusy(bool busy);
 
     std::unique_ptr<State> state_;

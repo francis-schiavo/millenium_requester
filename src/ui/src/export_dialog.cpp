@@ -68,7 +68,8 @@ ExportDialog::ExportDialog(CollectionSession* session, core::ItemPath folder, QW
     form->addRow("Format:", format_);
     auto* buttons = new QDialogButtonBox;
     buttons->addButton(exportButton_, QDialogButtonBox::AcceptRole);
-    buttons->addButton(QDialogButtonBox::Cancel);
+    cancelButton_ = buttons->addButton(QDialogButtonBox::Cancel);
+    cancelButton_->setObjectName("exportCancel");
     connect(exportButton_, &QPushButton::clicked, this, [this] { chooseFile(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto* layout = new QVBoxLayout(this);
@@ -97,12 +98,26 @@ QString ExportDialog::defaultFileName() const {
 
 void ExportDialog::chooseFile() {
     const bool json = format_->currentText() == "JSON";
-    const QString file = QFileDialog::getSaveFileName(
-        this, "Export OpenAPI", QDir::home().filePath(defaultFileName()),
-        json ? "OpenAPI JSON (*.json)" : "OpenAPI YAML (*.yaml *.yml)");
-    if (!file.isEmpty()) {
-        exportTo(file);
+    auto* dialog = new QFileDialog(this, "Export OpenAPI", QDir::home().filePath(defaultFileName()),
+                                   json ? "OpenAPI JSON (*.json)" : "OpenAPI YAML (*.yaml *.yml)");
+    dialog->setObjectName("exportFileDialog");
+    dialog->setAcceptMode(QFileDialog::AcceptSave); // confirms an overwrite
+    // Added to a typed name without one, before the overwrite question.
+    dialog->setDefaultSuffix(json ? "json" : "yaml");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QFileDialog::fileSelected, this, [this](const QString& file) {
+        if (!file.isEmpty()) {
+            exportTo(file);
+        }
+    });
+    dialog->open();
+}
+
+void ExportDialog::reject() {
+    if (state_->running) {
+        return; // the file is being written; the dialog closes when it is done
     }
+    QDialog::reject();
 }
 
 void ExportDialog::exportTo(const QString& file) {
@@ -120,6 +135,7 @@ void ExportDialog::exportTo(const QString& file) {
     state_->running = true;
     state_->file = file;
     exportButton_->setEnabled(false);
+    cancelButton_->setEnabled(false);
     format_->setEnabled(false);
     const openapi::Format format =
         format_->currentText() == "JSON" ? openapi::Format::Json : openapi::Format::Yaml;
@@ -142,6 +158,7 @@ void ExportDialog::finish() {
     const ExportOutcome out = state_->watcher.result();
     state_->running = false;
     exportButton_->setEnabled(true);
+    cancelButton_->setEnabled(true);
     format_->setEnabled(true);
     if (!out.error.empty()) {
         auto* box = new QMessageBox(QMessageBox::Warning, "Export OpenAPI",
