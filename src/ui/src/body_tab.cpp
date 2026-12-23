@@ -222,20 +222,27 @@ void BodyTab::onBodyTextChanged() {
     }
 }
 
-void BodyTab::setVariableLookup(VariableLookup lookup) {
+void BodyTab::setVariableSupport(VariableLookup lookup, VariableLister lister) {
     delete variables_;
-    variables_ = new BodyVariableHighlighter(editor_, std::move(lookup));
-}
-
-void BodyTab::setVariableLister(VariableLister lister) {
+    variables_ = new BodyVariableHighlighter(editor_, lookup);
     delete completer_;
-    completer_ = new VariableCompleter(editor_, std::move(lister));
+    completer_ = new VariableCompleter(editor_, lister);
+    attachVariableSupport(filePath_, lookup, lister);
+    formTable_->setVariableSupport(lookup, lister);
+    // Multipart: name and value / file path; the content type is not resolved.
+    multipartTable_->setVariableSupport(std::move(lookup), std::move(lister), 2);
 }
 
 void BodyTab::refreshVariables() {
     if (variables_ != nullptr) {
         variables_->refresh();
     }
+    if (auto* path =
+            filePath_->findChild<UrlVariableHighlighter*>(QString(), Qt::FindDirectChildrenOnly)) {
+        path->refresh();
+    }
+    formTable_->refreshVariables();
+    multipartTable_->refreshVariables();
 }
 
 void BodyTab::setBody(const core::Body& body) {

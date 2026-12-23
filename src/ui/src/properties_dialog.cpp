@@ -20,7 +20,9 @@ namespace mr::ui {
 PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath path, QWidget* parent)
     : QDialog(parent), session_(session), path_(std::move(path)),
       auth_(new AuthEditor(!path_.empty())),
-      options_(new OptionsEditor([session] { return session->directory(); })),
+      options_(new OptionsEditor([guard = QPointer<CollectionSession>(session)] {
+          return guard != nullptr ? guard->directory() : QString();
+      })),
       preScript_(new CodeEditor), testScript_(new CodeEditor) {
     const core::Collection& collection = session->collection();
     const core::Folder* folder = path_.empty() ? nullptr : core::findFolder(collection, path_);
@@ -73,6 +75,8 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     layout->addWidget(tabs, 1);
     layout->addWidget(buttons);
     resize(520, 420);
+    // The editors' variable support reads the session: nothing is left open without it.
+    connect(session, &QObject::destroyed, this, &QDialog::reject);
 }
 
 PropertiesDialog::~PropertiesDialog() = default;
@@ -112,6 +116,21 @@ bool PropertiesDialog::apply() {
     shownPre_ = pre;
     shownTest_ = test;
     return true;
+}
+
+void PropertiesDialog::setVariableSupport(
+    std::function<std::optional<core::VariableSource>(std::string_view)> lookup,
+    std::function<std::vector<core::NamedVariable>()> lister) {
+    const QPointer<CollectionSession> session = session_;
+    const VariableLookup guardedLookup = [session,
+                                          find = std::move(lookup)](std::string_view name) {
+        return session != nullptr && find ? find(name) : std::optional<core::VariableSource>();
+    };
+    const VariableLister guardedLister = [session, list = std::move(lister)] {
+        return session != nullptr && list ? list() : std::vector<core::NamedVariable>();
+    };
+    auth_->setVariableSupport(guardedLookup, guardedLister);
+    options_->setVariableSupport(guardedLookup, guardedLister);
 }
 
 void PropertiesDialog::accept() {

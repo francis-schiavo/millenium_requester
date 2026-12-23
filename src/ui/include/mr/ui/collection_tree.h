@@ -15,6 +15,7 @@ class QMenu;
 namespace mr::ui {
 
 class CollectionSession;
+class PropertiesDialog;
 
 /// One root item per open collection, then its folders and requests in `core::displayOrder`.
 /// Requests read "<METHOD> <name>" (`DELETE` shows as `DEL`, `OPTIONS` as `OPT`); folders carry
@@ -90,6 +91,10 @@ class CollectionTree : public QTreeWidget {
     void exportRequested(mr::ui::CollectionSession* session, mr::core::ItemPath folder);
     /// A one-line message for the status bar.
     void statusMessage(QString message);
+    /// The Properties dialog of `session` was built and is about to be shown (modal); a direct
+    /// connection may finish setting it up (variable support).
+    void propertiesDialogOpening(mr::ui::PropertiesDialog* dialog,
+                                 mr::ui::CollectionSession* session);
 
   protected:
     /// Enter activates a request, F2 renames, Delete deletes (both after a dialog).

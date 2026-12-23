@@ -7,6 +7,7 @@
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/cookie_jars.h"
 #include "mr/ui/history_store.h"
+#include "mr/ui/properties_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
@@ -112,6 +113,10 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     : QObject(parent), tabs_(tabs), tree_(tree) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
+    connect(tree_, &CollectionTree::propertiesDialogOpening, this,
+            [this](PropertiesDialog* dialog, CollectionSession* session) {
+                dialog->setVariableSupport(lookupFor(session), listerFor(session));
+            });
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         CollectionSession* session = sessionOf(editor);
         if (session == nullptr) {

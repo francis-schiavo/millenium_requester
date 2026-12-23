@@ -109,8 +109,11 @@ QWidget* RequestEditor::buildRequestPane() {
             [this] { onScriptTextChanged(testScriptEditor_); });
     headersTable_->setWarnNamelessRows(true);
 
-    bodyTab_->setVariableLookup(lookup);
-    bodyTab_->setVariableLister(lister);
+    bodyTab_->setVariableSupport(lookup, lister);
+    paramsTable_->setVariableSupport(lookup, lister);
+    headersTable_->setVariableSupport(lookup, lister);
+    authEditor_->setVariableSupport(lookup, lister);
+    optionsEditor_->setVariableSupport(lookup, lister);
     connect(paramsTable_, &FieldTable::changed, this, &RequestEditor::onParamsEdited);
     connect(headersTable_, &FieldTable::changed, this, [this] {
         updateHeadersTitle();
@@ -284,7 +287,11 @@ void RequestEditor::setVariableLister(std::function<std::vector<core::NamedVaria
 
 void RequestEditor::refreshVariables() {
     urlVariables_->refresh();
+    paramsTable_->refreshVariables();
+    headersTable_->refreshVariables();
     bodyTab_->refreshVariables();
+    authEditor_->refreshVariables();
+    optionsEditor_->refreshVariables();
 }
 
 void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {

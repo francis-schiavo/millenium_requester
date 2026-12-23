@@ -106,6 +106,7 @@ void CollectionTree::askProperties(CollectionSession* session, const core::ItemP
         return;
     }
     PropertiesDialog dialog(session, path, this);
+    emit propertiesDialogOpening(&dialog, session);
     dialog.exec();
 }
 

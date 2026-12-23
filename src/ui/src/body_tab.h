@@ -32,12 +32,11 @@ class BodyTab : public QWidget {
     /// Shows `body`. Emits `changed` like a user edit would; callers silence it while loading.
     void setBody(const core::Body& body);
 
-    /// Colours the `{{variables}}` of the text editor with `lookup` (called on every refresh).
-    void setVariableLookup(VariableLookup lookup);
-
-    /// Offers the variables of `lister` in a completion popup when `{{` is typed in the text
-    /// editor (see `VariableCompleter`).
-    void setVariableLister(VariableLister lister);
+    /// Colours the `{{variables}}` of the text editor, the file path and the form and multipart
+    /// tables (names and values; not the multipart content types) with `lookup`, explains them in
+    /// tooltips and offers the variables of `lister` in a completion popup when `{{` is typed
+    /// (see `VariableCompleter`).
+    void setVariableSupport(VariableLookup lookup, VariableLister lister);
 
     /// Recomputes the variable colours now (after the variables changed).
     void refreshVariables();

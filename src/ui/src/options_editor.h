@@ -5,6 +5,7 @@
 
 #include "inherit_info.h"
 #include "mr/core/model.h"
+#include "variable_highlight.h"
 
 #include <QWidget>
 #include <array>
@@ -39,6 +40,14 @@ class OptionsEditor : public QWidget {
     /// Sets what applies when an option is left to the default and where it comes from; refreshes
     /// the greyed values and the source labels. Does not emit `changed`.
     void setInherited(const InheritedSettings& inherited);
+
+    /// Colours, explains and completes the `{{variables}}` of the proxy URL, client certificate,
+    /// client key and key passphrase fields (see `attachVariableSupport`); the passphrase field
+    /// is always masked, so every value it shows is too.
+    void setVariableSupport(const VariableLookup& lookup, const VariableLister& lister);
+
+    /// Recomputes the variable colours (after the variables changed).
+    void refreshVariables();
 
     /// Uses `absolutePath` (from a file dialog) as the client certificate.
     void chooseClientCert(const QString& absolutePath);

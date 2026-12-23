@@ -4,6 +4,7 @@
 
 #include "inherit_info.h"
 #include "mr/core/model.h"
+#include "variable_highlight.h"
 
 #include <QWidget>
 
@@ -36,6 +37,14 @@ class AuthEditor : public QWidget {
 
     /// The text of the read-only inherit line.
     [[nodiscard]] QString inheritText() const;
+
+    /// Colours, explains and completes the `{{variables}}` of the username, password, token, API
+    /// key name and API key value fields (see `attachVariableSupport`); while a secret field is
+    /// hidden every value it shows is masked.
+    void setVariableSupport(const VariableLookup& lookup, const VariableLister& lister);
+
+    /// Recomputes the variable colours (after the variables changed).
+    void refreshVariables();
 
   signals:
     /// The user changed the kind or a field.

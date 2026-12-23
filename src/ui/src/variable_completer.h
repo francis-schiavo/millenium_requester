@@ -119,4 +119,11 @@ class VariableCompleter : public QObject {
     bool inserting_ = false;
 };
 
+/// Colours, explains (tooltips) and completes the placeholders of `edit` with `lookup` and
+/// `lister`, replacing support attached before. Every value preview and tooltip value shows
+/// `••••••` while the echo mode of `edit` is not Normal (a masked field). Returns the highlighter
+/// (a child of `edit`, like the completer).
+UrlVariableHighlighter* attachVariableSupport(QLineEdit* edit, VariableLookup lookup,
+                                              VariableLister lister);
+
 } // namespace mr::ui

@@ -1,5 +1,6 @@
 #include "body_tab.h"
 #include "options_editor.h"
+#include "variable_completer.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -283,6 +284,18 @@ void OptionsEditor::refreshSources() {
                                                     s.clientCert, s.proxy};
     for (std::size_t i = 0; i < groups_.size(); ++i) {
         groups_.at(i).source->setText(sourceText(names.at(i)));
+    }
+}
+
+void OptionsEditor::setVariableSupport(const VariableLookup& lookup, const VariableLister& lister) {
+    for (QLineEdit* edit : {proxyUrl_, cert_, key_, passphrase_}) {
+        attachVariableSupport(edit, lookup, lister);
+    }
+}
+
+void OptionsEditor::refreshVariables() {
+    for (UrlVariableHighlighter* highlighter : findChildren<UrlVariableHighlighter*>()) {
+        highlighter->refresh();
     }
 }
 

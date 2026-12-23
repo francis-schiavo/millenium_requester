@@ -1,4 +1,5 @@
 #include "auth_editor.h"
+#include "variable_completer.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -153,6 +154,18 @@ void AuthEditor::setInherited(const InheritedSettings& inherited) {
 }
 
 QString AuthEditor::inheritText() const { return inheritLine_->text(); }
+
+void AuthEditor::setVariableSupport(const VariableLookup& lookup, const VariableLister& lister) {
+    for (QLineEdit* edit : {username_, password_, token_, keyName_, keyValue_}) {
+        attachVariableSupport(edit, lookup, lister);
+    }
+}
+
+void AuthEditor::refreshVariables() {
+    for (UrlVariableHighlighter* highlighter : findChildren<UrlVariableHighlighter*>()) {
+        highlighter->refresh();
+    }
+}
 
 void AuthEditor::updateInheritLine() {
     if (inherited_.authSource.isEmpty()) {

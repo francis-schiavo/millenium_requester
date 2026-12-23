@@ -525,4 +525,19 @@ bool VariableCompleter::eventFilter(QObject* watched, QEvent* event) {
     return QObject::eventFilter(watched, event);
 }
 
+UrlVariableHighlighter* attachVariableSupport(QLineEdit* edit, VariableLookup lookup,
+                                              VariableLister lister) {
+    for (QObject* old : edit->findChildren<UrlVariableHighlighter*>(Qt::FindDirectChildrenOnly)) {
+        delete old;
+    }
+    for (QObject* old : edit->findChildren<VariableCompleter*>(Qt::FindDirectChildrenOnly)) {
+        delete old;
+    }
+    const std::function<bool()> masked = [edit] { return edit->echoMode() != QLineEdit::Normal; };
+    auto* highlighter = new UrlVariableHighlighter(edit, std::move(lookup));
+    highlighter->setMaskValues(masked);
+    new VariableCompleter(edit, std::move(lister), masked);
+    return highlighter;
+}
+
 } // namespace mr::ui
