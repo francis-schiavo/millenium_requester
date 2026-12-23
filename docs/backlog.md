@@ -4,9 +4,11 @@ Known bugs, gaps and costs left after v0.1.0. Each entry is ready to become a Gi
 the title, the text and the labels. Entries marked `good first issue` are small and need no deep
 knowledge of the code. Remove an entry in the PR that fixes it.
 
-Sources: the deferred lists of PRs #2 to #6 and the review notes of Plan 7. Every entry was checked
-against the code of v0.1.0; items already fixed are not listed. File and line references are to
-that version.
+Sources: the deferred lists of PRs #2 to #6 and the review notes of Plan 7. Each entry was checked
+against the code of v0.1.0, some by running code; items already fixed are not listed. Three
+Windows-only entries could not be checked here and need a Windows run: "The file watcher holds
+directory handles on Windows", "Non-ASCII client certificate and key paths on Windows" and
+"Collection keys of unreachable UNC paths". File and line references are to that version.
 
 ## Packaging and releases
 
@@ -170,6 +172,7 @@ that version.
   it.
 - **Where:** `src/storage/src/store_common.cpp:152` (`writeIfChanged`), `docs/file-format.md`.
 - **Fix:** none planned in the code; document the error and how to replace the link with a file.
+  The case at quit is covered by "A save failing at quit shows no error".
 - **Done when:** `docs/file-format.md` explains the error. `good first issue`
 
 ## HTTP (`mr_http`)
@@ -364,11 +367,16 @@ that version.
   for display only above 2 MB (`kWrapLongLinesBytes`), so a 1–2 MB single-line body stalls the UI
   for about 0.3–0.6 s. A forced highlight of an 8 MB body runs on the UI thread, with no warning.
   A forced highlight of display-wrapped JSON can colour strings oddly across the inserted breaks.
-- **Where:** `src/ui/src/response_format.h:22`, `src/ui/src/response_view.cpp:379-395`,
+  Pretty mode never wraps: only `showRawBody` does. With the highlight limit raised in Preferences
+  (up to 8 MB), a 2–8 MB JSON body whose pretty form holds one multi-MB string is shown highlighted
+  and unwrapped on the UI thread, without Highlight anyway; the default 2 MB limit is not affected.
+- **Where:** `src/ui/src/response_format.h:22`, `src/ui/src/response_view.cpp:295-310` (Pretty),
+  `src/ui/src/response_view.cpp:362-395` (`onPrettyDone`, `showRawBody`),
   `src/ui/src/code_editor.cpp`.
-- **Fix:** wrap long lines from a lower size (for example 256 KB); warn before a forced highlight
-  above the limit.
-- **Done when:** a 2 MB single-line JSON body shows without a stall over 100 ms.
+- **Fix:** wrap long lines from a lower size (for example 256 KB), in Pretty as in Raw; warn before
+  a forced highlight above the limit.
+- **Done when:** a 2 MB single-line JSON body, and with the limit at 8 MB a 4 MB JSON body holding
+  one 3 MB string, show in Raw and Pretty without a stall over 100 ms.
 
 ### The 8 MB display cut can split a character; invalid UTF-8 is replaced silently
 
@@ -450,6 +458,35 @@ that version.
   prompt close, not the drain.
 - **Where:** `tests/ui/script_send_test.cpp:379`, `src/ui/src/main_window.cpp:231`.
 - **Done when:** removing the drain makes a test fail.
+
+### Collection keys of unreachable UNC paths
+
+- **What happens:** on Windows, for a collection at `//server/share/x` whose server is down,
+  `CollectionWiring::key()` walks up one ancestor at a time and calls `canonicalFilePath` on each;
+  on a dead SMB share each call can block for the network timeout. The walk can also reach `/`,
+  which Qt resolves against the current drive, so the key becomes `C:/server/share/x`. Keys only
+  merge the recent and open lists, so the effect is at worst a missed merge or a slow rebuild of
+  the Recent menu (it runs on the UI thread). Found by reading; not reproduced on Windows.
+- **Where:** `src/ui/src/collection_wiring.cpp:200-220` (`key`), called from
+  `src/ui/src/app_state.cpp:76-99`, `src/ui/src/main_window_recent.cpp:63-67`,
+  `src/ui/src/main_window.cpp:401`.
+- **Fix:** stop the walk at a UNC `//server/share` root (return the cleaned path), and do not stat
+  past it.
+- **Done when:** a Windows test gives `//server/share/x` (no drive letter) for an unreachable share
+  and the walk stats at most the share root.
+
+### A save failing at quit shows no error
+
+- **What happens:** at quit `~MainWindow` settles every running send, so script edits land, and
+  then destroys the sessions, which save what is pending. A save that fails then (for example
+  `Refusing to write through a symbolic link: …` for a symlinked `collection.yaml` whose content
+  changed) has no status bar or dialog left to report to, so the user never learns the edit was
+  not saved. The pattern predates Plan 7; the symlink refusal makes it reachable.
+- **Where:** `src/ui/src/main_window.cpp:222-240` (`~MainWindow`), the session save path in
+  `src/ui/src/collection_session.cpp`.
+- **Fix:** save the sessions in `closeEvent` before the window goes, and show failures there (keep
+  the window open, or log them to a file in `AppPaths` when there is no way to show them).
+- **Done when:** a test that makes a save fail at close sees the error reported.
 
 ## Tests and build
 

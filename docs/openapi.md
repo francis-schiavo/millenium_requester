@@ -135,8 +135,15 @@ flatten into their top-level folder; a warning says so). Each request becomes an
 - **Paths:** `{{id}}` in a path becomes `{id}` with a path parameter. Paths that differ only in
   parameter names merge; the first spelling wins.
 - **Parameters:** enabled query and header values become examples. A `{{x}}` value, a secret, a
-  line break, or a value of a credential-looking name (`auth`, `token`, `secret`, `passw`, `key`,
-  …) is exported without an example.
+  line break, or a value of a credential-looking name is exported without an example. A name is
+  credential-looking when its ASCII letters and digits (any case, everything else dropped) contain
+  `password`, `passwd`, `passphrase`, `secret`, `token`, `apikey`, `session`, `sessid`,
+  `credential`, `signature`, `oauth`, `cookie`, `bearer`, `privatekey` or `jwt` (`accessToken`,
+  `JSESSIONID`, `password1`), or when one of its words is `auth`, `authorization`, `key`, `pwd`,
+  `pin`, `sid` or `otp` (`x-auth`, `keyId`; not `author` or `monkey`). Words split at anything that
+  is not an ASCII letter or digit, before a capital that follows a lowercase letter or a digit, and
+  before the last capital of a run (`APIKey` gives `api`, `key`). JSON body members and form
+  fields use the same rule.
 - **Bodies:** `requestBody` with an example. In a JSON body the values of credential-looking
   members (and everything below them) become `""`, with a warning. JSON that is not valid is
   exported as text with a warning, and a raw body as typed: neither is redacted. Form and multipart

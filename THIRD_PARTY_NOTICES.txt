@@ -170,7 +170,7 @@ under usr/share/doc/ in the package.
 
 
 ------------------------------------------------------------------------------
-OpenSSL 3 (Windows packages; Linux packages, see libcurl)
+OpenSSL 3 (Linux packages only, see libcurl; the Windows libcurl uses Schannel)
 ------------------------------------------------------------------------------
 
 Copyright 1995-2025 The OpenSSL Project Authors. All Rights Reserved.
@@ -194,8 +194,8 @@ https://nghttp2.org/ - MIT licence (text above).
 zlib (Windows packages)
 ------------------------------------------------------------------------------
 
-Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
-(zlib.h of zlib 1.3.1, the version vcpkg installs at the time of writing;
+Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
+(zlib.h of zlib 1.4, the version vcpkg installs at the time of writing;
 licenses/zlib.txt is its LICENSE file)
 
   This software is provided 'as-is', without any express or implied

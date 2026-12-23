@@ -524,17 +524,19 @@ TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
 }
 
 TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
+#ifdef Q_OS_WIN
+    // Qt on Windows asks the OS for the profile folder and ignores HOME and USERPROFILE, so the
+    // home folder cannot be redirected there; never write into the real one. The body is left out
+    // rather than skipped over: MSVC warns on unreachable code (C4702).
+    GTEST_SKIP() << "the home folder cannot be redirected on Windows";
+#else
     const QString fakeHome = tmp.path() + "/home";
     ASSERT_TRUE(QDir().mkpath(fakeHome));
     const HomeGuard guard(fakeHome);
-    // Whatever the platform takes as the home folder; the paths below are built from it.
     const QString home = QDir::homePath();
     ASSERT_TRUE(QDir(home).exists());
-    // Qt on Windows asks the OS for the profile folder and ignores HOME and USERPROFILE, so the
-    // home folder cannot be redirected there; never write into the real one.
-    if (QFileInfo(home).canonicalFilePath() != QFileInfo(fakeHome).canonicalFilePath()) {
-        GTEST_SKIP() << "home folder cannot be redirected on this platform: " << home.toStdString();
-    }
+    // Elsewhere the redirect must take: never write into the real home folder.
+    ASSERT_EQ(QFileInfo(home).canonicalFilePath(), QFileInfo(fakeHome).canonicalFilePath());
     ASSERT_TRUE(QFile::copy(fixture("petstore-30.yaml"), home + "/spec.yaml"));
 
     ImportWizard* wizard = startImport();
@@ -563,6 +565,7 @@ TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
                         [] { return QString("export file missing"); }));
     EXPECT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
                         [] { return QString("dialog still open"); }));
+#endif
 }
 
 TEST_F(OpenApiUi, ExportWritesFile) {

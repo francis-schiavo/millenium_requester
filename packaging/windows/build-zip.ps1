@@ -6,7 +6,8 @@
 # Usage: packaging\windows\build-zip.ps1 <BuildDir> <OutDir> [-VcpkgBin <dir>]
 #
 # Installs the app (component "app") into the folder, runs windeployqt (Qt DLLs and plugins), copies
-# the vcpkg DLLs (curl, OpenSSL, zlib, nghttp2) and the Visual C++ runtime DLLs next to the exe, then
+# the vcpkg DLLs (curl, nghttp2, zlib; curl uses Schannel, so there is no OpenSSL) and every Visual
+# C++ runtime DLL of the Microsoft.VC*.CRT redist folder next to the exe, then
 # zips the folder. Needs windeployqt on PATH (install-qt-action puts it there) and, for the runtime
 # DLLs, a Visual Studio developer environment (VCToolsRedistDir).
 param(
@@ -54,10 +55,10 @@ if ($env:VCToolsRedistDir) {
     $crt = Get-ChildItem -Path (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filter 'Microsoft.VC*.CRT' |
         Select-Object -First 1
     if (-not $crt) { throw "No Microsoft.VC*.CRT folder under $env:VCToolsRedistDir\x64" }
-    foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
-        $path = Join-Path $crt.FullName $dll
-        if (Test-Path $path) { Copy-Item -Path $path -Destination $stage }
-    }
+    # Every DLL of the folder: the smoke test cannot catch a missing one (System32 has them all).
+    $crtDlls = @(Get-ChildItem -Path $crt.FullName -File -Filter '*.dll')
+    if ($crtDlls.Count -eq 0) { throw "No DLL in $($crt.FullName)" }
+    foreach ($dll in $crtDlls) { Copy-Item -Path $dll.FullName -Destination $stage }
 } else {
     Write-Warning 'VCToolsRedistDir is not set: the Visual C++ runtime DLLs are not bundled'
 }

@@ -42,8 +42,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   (`storage::namesInUse`); folders are renamed by renaming their directory.
 - Files are written atomically (temp file in the same directory, then rename) and only when their meaning changes.
 - UI tests use the helpers in `tests/support/qt_wait.h` (`waitFor`, `FIND`).
-- Response bodies above 2 MB are shown without highlighting or pretty printing until the user
-  presses Highlight anyway; bodies above 200 MB (`http::kMaxResponseBytes`) are truncated.
+- Response bodies above the highlight limit (a preference, 1–8 MB, default 2 MB) are shown without
+  highlighting or pretty printing until the user presses Highlight anyway; bodies above 200 MB (`http::kMaxResponseBytes`) are truncated.
 - The System proxy mode means libcurl's environment variables (`http_proxy`, ...), never the OS settings.
 - Send and Copy as curl share `detail::prepareRequest` (`send_prepare.h`); change request preparation there only.
 - Current values and secret values live only in `*.local.yaml` (never `collection.yaml` or
