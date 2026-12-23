@@ -59,6 +59,20 @@ bool isFolderScriptName(std::string_view fileName) {
     return false;
 }
 
+bool isFolderScriptFile(const fs::path& file) {
+    const auto name = utf8(file.filename());
+    if (isFolderScriptName(name)) {
+        return true;
+    }
+    const auto lower = asciiLower(name);
+    if (lower == name || !isFolderScriptName(lower)) {
+        return false;
+    }
+    // Ask the file system itself: on a case-insensitive one the exact name opens this file.
+    std::error_code ec;
+    return fs::equivalent(file, file.parent_path() / pathFromUtf8(lower), ec) && !ec;
+}
+
 std::vector<std::string_view> requestFileSuffixes(std::string_view slug) {
     if (isReservedScriptStem(slug)) {
         return {kRequestSuffix};

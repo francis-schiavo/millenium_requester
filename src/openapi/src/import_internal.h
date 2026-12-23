@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace mr::openapi::detail {
@@ -43,6 +44,9 @@ struct Context {
     std::unordered_map<const Json*, core::Body> bodies;
     /// Location of the operation being mapped (for warnings raised deep inside).
     std::string where;
+    /// Example nodes (as `exampleSourceOf` gives them) already refused as larger than 1 MB: met
+    /// again, they are skipped without being built, charged or warned about.
+    std::unordered_set<const Json*> refusedExamples;
     std::uintmax_t producedBytes = 0;
     bool budgetCut = false;
 };

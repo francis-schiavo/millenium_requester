@@ -25,6 +25,7 @@
 #include <QRadioButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeWidget>
@@ -462,6 +463,34 @@ TEST_F(OpenApiUi, CancelWhileReadingIgnoresTheResult) {
     EXPECT_TRUE(summary->text().isEmpty());
     EXPECT_FALSE(wizard.isVisible());
     EXPECT_TRUE(field->isEnabled());
+
+    // Cancel stops the read itself: a spec that takes seconds to parse ends soon after, both
+    // on Cancel and when the wizard is deleted while reading.
+    QByteArray big = "openapi: 3.0.0\ninfo: {title: T, version: \"1\"}\npaths: {}\nx-list:\n";
+    for (int i = 0; i < 600000; ++i) {
+        big += "  - {a: 1, b: 2}\n";
+    }
+    const QString bigFile = tmp.path() + "/big.yaml";
+    writeText(bigFile, big);
+    ASSERT_TRUE(QThreadPool::globalInstance()->waitForDone(5000));
+    for (const bool deleteWizard : {false, true}) {
+        auto other = std::make_unique<ImportWizard>(nullptr);
+        other->show();
+        FIND(otherField, QLineEdit, *other, "importFile");
+        otherField->setText(bigFile);
+        other->next();
+        QTest::qWait(100);
+        ASSERT_EQ(QThreadPool::globalInstance()->activeThreadCount(), 1);
+        QElapsedTimer clock;
+        clock.start();
+        if (deleteWizard) {
+            other.reset();
+        } else {
+            other->reject();
+        }
+        EXPECT_TRUE(QThreadPool::globalInstance()->waitForDone(1000)) << deleteWizard;
+        EXPECT_LT(clock.elapsed(), 1000) << deleteWizard;
+    }
 }
 
 TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mr/openapi/spec.h>
@@ -17,6 +18,8 @@ struct NodeBudget {
     std::uintmax_t bytesUsed = 0;
     /// Most such bytes allowed.
     std::uintmax_t bytesMax = 0;
+    /// When set, the parse stops with the error "Cancelled"; checked every 4,096 parse events.
+    const std::atomic<bool>* cancel = nullptr;
 };
 
 /// Parses the first YAML (or JSON) document of @p text straight into @p out, charging every value
@@ -24,7 +27,8 @@ struct NodeBudget {
 /// at the first value past the limit instead of after a full tree is built. Nesting beyond 1,000
 /// levels counts as too large. Duplicate mapping keys: the last one wins, at the first one's place.
 /// Mapping keys are not charged as values, only their bytes. Running out of memory is reported as
-/// an error too. Returns false with @p error set (the user-facing text) on failure.
+/// an error too; so is `budget.cancel` being set ("Cancelled"). Returns false with @p error set
+/// (the user-facing text) on failure.
 bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::string& error);
 
 } // namespace mr::openapi::detail

@@ -114,6 +114,11 @@ void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, b
 bool isReservedScriptStem(std::string_view stem);
 /// True for `_folder.pre.js` and `_folder.test.js`: the scripts of a non-root folder.
 bool isFolderScriptName(std::string_view fileName);
+
+/// True when @p file (in a non-root folder) is what loading reads as the folder's script: its
+/// name is exactly `_folder.pre.js` / `_folder.test.js`, or differs only in ASCII case and the
+/// folder's file system finds this very file under the exact name (it ignores case).
+bool isFolderScriptFile(const fs::path& file);
 /// The file suffixes a request owns: all three, or only the request file for a reserved stem.
 std::vector<std::string_view> requestFileSuffixes(std::string_view slug);
 /// Reads `dir`'s folder scripts into `folder` (`_collection.*` for the collection root, which

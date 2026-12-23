@@ -25,6 +25,34 @@ bool isJson(const std::string& t) {
     return t == "application/json" || (t.size() > 5 && t.ends_with("+json"));
 }
 
+/// The node the example of media type @p media (in @p file) is built from, the way
+/// `exampleForMedia` picks it: its `example`, the `value` of its first `examples` entry, else its
+/// resolved schema. Refs are followed, so operations sharing an example give the same node.
+const Json* exampleSourceOf(const Spec& spec, const Json& media, const std::string& file) {
+    std::vector<Problem> ignored; // exampleForMedia reports these
+    const Resolved m = resolve(spec, media, file, ignored);
+    if (m.node == nullptr || !m.node->is_object()) {
+        return nullptr;
+    }
+    if (const auto it = m.node->find("example"); it != m.node->end()) {
+        return &*it;
+    }
+    if (const auto it = m.node->find("examples");
+        it != m.node->end() && it->is_object() && !it->empty()) {
+        const Resolved ex = resolve(spec, *it->begin(), m.file, ignored);
+        if (ex.node != nullptr && ex.node->is_object()) {
+            if (const auto v = ex.node->find("value"); v != ex.node->end()) {
+                return &*v;
+            }
+        }
+        return nullptr;
+    }
+    if (const auto it = m.node->find("schema"); it != m.node->end()) {
+        return resolve(spec, *it, m.file, ignored).node;
+    }
+    return nullptr;
+}
+
 int rank(const std::string& type) {
     const std::string t = baseType(type);
     if (t == "application/json") {
@@ -118,8 +146,20 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         request.body = std::move(body);
         return;
     }
-    const Json example =
-        ctx.budgetCut ? Json() : exampleForMedia(ctx.spec, media, rb.file, ctx.warnings);
+    // An example refused once (larger than 1 MB) is neither built nor charged again.
+    const Json* source = exampleSourceOf(ctx.spec, media, rb.file);
+    const bool refusedBefore = source != nullptr && ctx.refusedExamples.contains(source);
+    const auto refuse = [&](std::size_t bytes) {
+        std::ignore = chargeBytes(ctx, bytes);
+        ctx.warnings.push_back(
+            {op.where, "Example body of \"" + op.name + "\" is larger than 1 MB; not used"});
+        if (source != nullptr) {
+            ctx.refusedExamples.insert(source);
+        }
+    };
+    const Json example = ctx.budgetCut || refusedBefore
+                             ? Json()
+                             : exampleForMedia(ctx.spec, media, rb.file, ctx.warnings);
     std::string type = baseType(*chosen);
     core::Body body;
 
@@ -131,9 +171,7 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         if (!example.is_null()) {
             std::string text = jsonText(example);
             if (text.size() > kMaxBodyTextBytes) {
-                std::ignore = chargeBytes(ctx, text.size());
-                ctx.warnings.push_back({op.where, "Example body of \"" + op.name +
-                                                      "\" is larger than 1 MB; not used"});
+                refuse(text.size());
             } else {
                 body.text = takeExample(ctx, std::move(text));
             }
@@ -205,9 +243,7 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
             text = example.dump(-1, ' ', false, Json::error_handler_t::replace);
         }
         if (text.size() > kMaxBodyTextBytes) {
-            std::ignore = chargeBytes(ctx, text.size());
-            ctx.warnings.push_back(
-                {op.where, "Example body of \"" + op.name + "\" is larger than 1 MB; not used"});
+            refuse(text.size());
         } else {
             body.text = fieldValue(ctx, op, op.name, Json(std::move(text)));
         }

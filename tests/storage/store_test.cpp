@@ -839,6 +839,36 @@ TEST_F(Store, DeletingFolderRemovesItsScripts) {
     EXPECT_TRUE(fs::exists(dir / "pets" / "notes.txt"));
 }
 
+TEST_F(Store, DeletingFolderTreatsMixedCaseScriptLikeTheFileSystemDoes) {
+    auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const auto script = dir / "pets" / "_Folder.pre.js";
+    spit(script, "mixed case");
+    // On a case-insensitive file system loading reads this file as the folder's script, so
+    // deleting the folder deletes it; on a case-sensitive one it is a stray file and is kept.
+    const bool caseInsensitive = fs::exists(dir / "pets" / "_folder.pre.js");
+    const auto r = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_TRUE(r.ok) << r.error;
+    if (caseInsensitive) {
+        EXPECT_FALSE(fs::exists(script));
+        EXPECT_FALSE(fs::exists(dir / "pets"));
+    } else {
+        EXPECT_EQ(slurp(script), "mixed case");
+        EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/_Folder.pre.js")), r.skipped.end());
+    }
+
+    // Both spellings side by side (case-sensitive only): the exact one is the folder's.
+    if (!caseInsensitive) {
+        fs::remove_all(dir / "pets");
+        model.root.folders[0].testScript = "t";
+        ASSERT_TRUE(save(model).ok);
+        spit(dir / "pets" / "_FOLDER.test.js", "stray");
+        ASSERT_TRUE(storage::removeItemFiles(dir, {"pets"}, true).ok);
+        EXPECT_FALSE(fs::exists(dir / "pets" / "_folder.test.js"));
+        EXPECT_EQ(slurp(dir / "pets" / "_FOLDER.test.js"), "stray");
+    }
+}
+
 TEST_F(Store, FolderScriptNamesAreInUseAndRequestsKeepTheirFile) {
     const auto names = storage::namesInUse(dir);
     EXPECT_TRUE(std::ranges::binary_search(names, std::string("_folder")));

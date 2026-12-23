@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -43,6 +44,9 @@ struct LoadLimits {
     std::uintmax_t maxTotalBytes = 256ULL * 1024 * 1024;
     /// Most files loaded (the main file included).
     std::size_t maxFiles = 256;
+    /// When set (by another thread) the load stops: checked every 4,096 parse events and between
+    /// files; `loadSpec` then returns the error "Cancelled". Must outlive the load.
+    const std::atomic<bool>* cancel = nullptr;
 };
 
 /// A loaded spec: the main file and every relative file it references.
@@ -73,6 +77,7 @@ struct LoadResult {
 /// Reads @p file (YAML or JSON) and, eagerly, every relative file referenced by a `$ref`
 /// (transitively, up to `limits.maxFiles`). A referenced file that cannot be loaded is a warning.
 /// URL refs, absolute paths, paths escaping the spec folder and symlinks are never opened.
+/// When `limits.cancel` is set meanwhile, the load stops and the error is "Cancelled".
 LoadResult loadSpec(const std::filesystem::path& file, const LoadLimits& limits = {});
 
 /// A resolved node and the file (key of `Spec::files`) it lives in.

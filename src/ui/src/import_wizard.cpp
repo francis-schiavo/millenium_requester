@@ -25,10 +25,12 @@
 #include <QWizardPage>
 #include <QtConcurrent>
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -47,11 +49,14 @@ struct ReadOutcome {
     std::vector<openapi::Problem> warnings;
 };
 
-ReadOutcome readSpec(const std::filesystem::path& file) {
+/// Reads and imports @p file; stops early once @p cancel is set (the result is then dropped).
+ReadOutcome readSpec(const std::filesystem::path& file, const std::atomic<bool>& cancel) {
     ReadOutcome out;
-    openapi::LoadResult loaded = openapi::loadSpec(file);
-    if (!loaded.spec) {
-        out.error = loaded.error.empty() ? "The file could not be read" : loaded.error;
+    openapi::LoadLimits limits;
+    limits.cancel = &cancel;
+    openapi::LoadResult loaded = openapi::loadSpec(file, limits);
+    if (!loaded.spec || cancel.load()) {
+        out.error = loaded.error.empty() ? "Cancelled" : loaded.error;
         return out;
     }
     out.version = loaded.spec->version;
@@ -202,6 +207,8 @@ struct ImportWizard::State {
     bool reading = false;
     /// Cancel was pressed while reading: the result that arrives is dropped.
     bool readCancelled = false;
+    /// Stops the running read; shared with the worker, which may outlive the wizard.
+    std::shared_ptr<std::atomic<bool>> readCancel;
     bool writing = false;
     /// The import succeeded; Finish may close the wizard.
     bool done = false;
@@ -331,7 +338,10 @@ ImportWizard::ImportWizard(CollectionSession* openSession, QWidget* parent)
 }
 
 ImportWizard::~ImportWizard() {
-    // A running worker owns copies of everything it uses; it finishes into nothing.
+    // A running worker owns copies of everything it uses; it stops early and finishes into nothing.
+    if (state_->readCancel) {
+        state_->readCancel->store(true);
+    }
     state_->reader.disconnect(this);
     state_->writer.disconnect(this);
 }
@@ -375,6 +385,9 @@ void ImportWizard::reject() {
     if (state_->reading) {
         state_->reading = false;
         state_->readCancelled = true;
+        if (state_->readCancel) {
+            state_->readCancel->store(true);
+        }
         status_->clear();
         setBusy(false);
     }
@@ -410,7 +423,9 @@ void ImportWizard::startReading() {
     state_->readFile = file_->text();
     status_->setText("Reading…");
     setBusy(true);
-    state_->reader.setFuture(QtConcurrent::run([path = pathOf(file)] { return readSpec(path); }));
+    state_->readCancel = std::make_shared<std::atomic<bool>>(false);
+    state_->reader.setFuture(QtConcurrent::run(
+        [path = pathOf(file), cancel = state_->readCancel] { return readSpec(path, *cancel); }));
 }
 
 void ImportWizard::finishReading() {

@@ -181,6 +181,29 @@ TEST(Expect, ToEqualTable) {
     EXPECT_TRUE(one("expect(new Map([[NaN,1]])).toEqual(new Map([[NaN,1]]))").passed);
 }
 
+TEST(Expect, ToEqualComparesDataViewSetAndMapContents) {
+    const Case cases[] = {
+        {"new DataView(new Uint8Array([1,2,3]).buffer)",
+         "new DataView(new Uint8Array([1,2,4]).buffer)"},
+        {"new DataView(new Uint8Array([1,2,3]).buffer, 1)",
+         "new DataView(new Uint8Array([1,2,3]).buffer, 0, 2)"},
+        {"new Uint8Array([7,8]).buffer", "new Uint8Array([7,9]).buffer"},
+        {"new Set([{a:1},[2]])", "new Set([{a:1},[3]])"},
+        {"new Set([{a:1},{a:1}])", "new Set([{a:1},{a:2}])"},
+        {"new Map([[{k:1},{v:1}]])", "new Map([[{k:1},{v:2}]])"},
+        {"new Map([[{k:1},1]])", "new Map([[{k:2},1]])"},
+    };
+    for (const auto& c : cases) {
+        const std::string good = std::string("expect(") + c.pass + ").toEqual(" + c.pass + ")";
+        const std::string bad = std::string("expect(") + c.pass + ").toEqual(" + c.fail + ")";
+        EXPECT_TRUE(one(good).passed) << good;
+        EXPECT_FALSE(one(bad).passed) << bad;
+    }
+    // Each member is matched once: two equal members do not both match the same one.
+    EXPECT_FALSE(one("expect(new Set([{a:1},{a:1}])).toEqual(new Set([{a:1},{a:2}]))").passed);
+    EXPECT_TRUE(one("expect(new Set([1,{a:1}])).toEqual(new Set([{a:1},1]))").passed);
+}
+
 TEST(Expect, WrongTypedActualThrowsTypeError) {
     for (const char* body : {"expect('a').not.toBeGreaterThan(1)", "expect(5).not.toContain(1)",
                              "expect(5).not.toMatch('x')", "expect(5).not.toHaveLength(1)",

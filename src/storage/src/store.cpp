@@ -269,7 +269,7 @@ void planRemoval(const fs::path& dir, RemovalPlan& plan) {
         // `_collection.pre.js` and friends belong to no request (and, below the root, to nobody).
         const bool reservedScript = isReservedScriptStem(stem) && !endsWith(name, kRequestSuffix);
         const bool ours = plainFile && (name == "folder.yaml" ||
-                                        (isFolderScriptName(name) && !existsButUnreadable(path)) ||
+                                        (isFolderScriptFile(path) && !existsButUnreadable(path)) ||
                                         (!reservedScript && isOurRequest(dir, stem, folderDirs)));
         if (plainDir && isRegularFile(path / "folder.yaml") && hasReadableFolderYaml(path)) {
             planRemoval(path, plan);
