@@ -208,7 +208,7 @@ linuxdeploy (+ Qt plugin), windeployqt, Inno Setup.
 - [ ] **Step 2: Run** → FAIL. Fix what the idle and 50 MB tests expose (stop timers that keep running,
   e.g. a repeating timer without work), not the thresholds.
 - [ ] **Step 3: Implement** the CLI; About shows version, `MIT licence`, a `Third-party licences…`
-  button opening `THIRD_PARTY_NOTICES.txt` (Task 5 adds it; read from the app dir, else `:/notices`).
+  button opening `THIRD_PARTY_NOTICES.txt` (Task 6 adds it; read it from the app dir; if absent, the button shows `Third-party notices are not included in this build.`).
 - [ ] **Step 4: Run** `ctest --preset dev` → PASS;
   `QT_QPA_PLATFORM=offscreen build/dev/src/app/millenium_requester --smoke-test` → `smoke-test ok`.
 - [ ] **Step 5: Commit** `app: --version and --smoke-test; performance checks`.
