@@ -48,14 +48,15 @@ bool isTyping(const QKeyEvent* key) {
 }
 
 /// True for the keys the popup takes while shown: Up, Down, Enter, Return, Tab and Esc without
-/// modifiers (Enter may come from the keypad). Modified keys (Ctrl+Return sends, Ctrl+Tab
+/// modifiers (the keypad flag is ignored). Modified keys (Ctrl+Return sends, Ctrl+Tab
 /// switches tabs, Shift+Tab moves the focus back) are never taken.
 bool isPopupKey(const QKeyEvent* key) {
-    const Qt::KeyboardModifiers mods = key->modifiers();
+    // The keypad flag is not a modifier here: macOS sets it on every arrow key, and keypad Enter
+    // and arrows carry it elsewhere.
+    const Qt::KeyboardModifiers mods = key->modifiers() & ~Qt::KeypadModifier;
     switch (key->key()) {
     case Qt::Key_Enter:
     case Qt::Key_Return:
-        return (mods & ~Qt::KeypadModifier) == Qt::NoModifier;
     case Qt::Key_Up:
     case Qt::Key_Down:
     case Qt::Key_Tab:

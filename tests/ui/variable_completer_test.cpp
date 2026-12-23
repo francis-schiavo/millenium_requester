@@ -481,10 +481,46 @@ TEST_F(CompleterUi, NoVariablesRow) {
     const QTreeWidgetItem* row = popup->topLevelItem(0);
     EXPECT_EQ(row->text(0), "No variables defined — add some in Environments");
     EXPECT_FALSE(row->flags().testFlag(Qt::ItemIsEnabled));
-    // Enter does nothing to the text and closes the popup.
+    // Enter does nothing to the text, closes the popup and reaches the field: it sends.
+    QSignalSpy status(editor, &RequestEditor::statusMessage);
     QTest::keyClick(urlEdit, Qt::Key_Return);
     EXPECT_EQ(urlEdit->text(), "{{");
     EXPECT_FALSE(shown(popup));
+    QStringList messages;
+    for (const QList<QVariant>& args : status) {
+        messages << args.at(0).toString();
+    }
+    EXPECT_TRUE(messages.contains("Sending…")) << messages.join(" | ").toStdString();
+}
+
+TEST_F(CompleterUi, KeypadArrowsMoveAndCtrlKeypadEnterPassesThrough) {
+    addVariables();
+    focusUrl();
+    QTest::keyClicks(urlEdit, "{{ba");
+    QTreeWidget* popup = urlPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 2; },
+                        [&] { return rowsOf(popup); }));
+    ASSERT_EQ(popup->currentItem(), popup->topLevelItem(0));
+    QTest::keyClick(urlEdit, Qt::Key_Down, Qt::KeypadModifier);
+    EXPECT_EQ(popup->currentItem(), popup->topLevelItem(1));
+    QTest::keyClick(urlEdit, Qt::Key_Up, Qt::KeypadModifier);
+    EXPECT_EQ(popup->currentItem(), popup->topLevelItem(0));
+    QAction* send = nullptr;
+    for (QAction* action : window->findChildren<QAction*>()) {
+        if (action->text() == "&Send") {
+            send = action;
+        }
+    }
+    ASSERT_NE(send, nullptr);
+    QSignalSpy sent(send, &QAction::triggered);
+    QTest::keyClick(urlEdit, Qt::Key_Enter, Qt::ControlModifier | Qt::KeypadModifier);
+    EXPECT_EQ(urlEdit->text(), "{{ba");
+    EXPECT_FALSE(shown(popup));
+    // Plain keypad Enter accepts.
+    QTest::keyClick(urlEdit, Qt::Key_Space, Qt::ControlModifier);
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    QTest::keyClick(urlEdit, Qt::Key_Enter, Qt::KeypadModifier);
+    EXPECT_EQ(urlEdit->text(), "{{base_path}}");
 }
 
 TEST_F(CompleterUi, MissingSecretIsGreyed) {
@@ -575,7 +611,17 @@ TEST_F(CompleterUi, BodyScrollMovesOrClosesPopup) {
     QTest::keyClicks(bodyEditor, "{{");
     QTreeWidget* popup = bodyPopup();
     ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    // A scroll that keeps the caret in view moves the popup with it.
+    QScrollBar* bar = bodyEditor->verticalScrollBar();
+    const int top = popup->geometry().top();
+    bar->setValue(bar->value() - 1);
+    ASSERT_TRUE(bodyEditor->viewport()->rect().intersects(bodyEditor->cursorRect()));
+    EXPECT_TRUE(shown(popup));
+    EXPECT_GT(popup->geometry().top(), top);
+    const QPoint caretBelow =
+        bodyEditor->viewport()->mapToGlobal(bodyEditor->cursorRect().bottomLeft());
+    EXPECT_LE(std::abs(popup->geometry().top() - caretBelow.y()), 3);
     // Scrolling the caret out of view closes the popup.
-    bodyEditor->verticalScrollBar()->setValue(0);
+    bar->setValue(0);
     EXPECT_FALSE(shown(popup));
 }
