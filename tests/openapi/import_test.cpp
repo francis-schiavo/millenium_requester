@@ -633,4 +633,29 @@ TEST(Import, LineBreakInSharedValueNeverReachesAHeader) {
     EXPECT_EQ(findVar(r.collection, "X-Ok")->value, "");
 }
 
+TEST(Import, OversizedExampleBehindSchemaRefIsChargedPerOperation) {
+    Json paths = Json::object();
+    for (int i = 0; i < 200; ++i) {
+        paths["/r" + std::to_string(i)] = {
+            {"post",
+             {{"requestBody",
+               {{"content",
+                 {{"application/json", {{"schema", {{"$ref", "#/components/schemas/Big"}}}}}}}}}}}};
+    }
+    const Json doc = {
+        {"openapi", "3.0.0"},
+        {"info", {{"title", "T"}}},
+        {"paths", paths},
+        {"components",
+         {{"schemas", {{"Big", {{"type", "string"}, {"example", std::string(8'000'000, 'a')}}}}}}}};
+    const auto start = std::chrono::steady_clock::now();
+    const auto r = mr::openapi::importSpec(specWith(doc));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+    EXPECT_EQ(r.operations, 200U);
+    EXPECT_LT(r.warnings.size(), 40U);
+    for (const auto& item : r.collection.root.requests) {
+        EXPECT_TRUE(item.request.body.text.empty());
+    }
+}
+
 } // namespace

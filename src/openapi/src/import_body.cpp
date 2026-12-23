@@ -131,6 +131,7 @@ void applyBody(Context& ctx, const Operation& op, core::Request& request) {
         if (!example.is_null()) {
             std::string text = jsonText(example);
             if (text.size() > kMaxBodyTextBytes) {
+                std::ignore = chargeBytes(ctx, text.size());
                 ctx.warnings.push_back({op.where, "Example body of \"" + op.name +
                                                       "\" is larger than 1 MB; not used"});
             } else {

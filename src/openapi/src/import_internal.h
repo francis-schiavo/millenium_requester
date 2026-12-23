@@ -41,6 +41,8 @@ struct Context {
     std::set<std::string> paramVariableNames;
     /// Bodies already built, by the media-type node they come from (shared `$ref`s build once).
     std::unordered_map<const Json*, core::Body> bodies;
+    /// Location of the operation being mapped (for warnings raised deep inside).
+    std::string where;
     std::uintmax_t producedBytes = 0;
     bool budgetCut = false;
 };

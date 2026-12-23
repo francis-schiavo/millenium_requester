@@ -56,7 +56,7 @@ void declareVariable(Context& ctx, core::Variable variable) {
         // A stored value ends up in a URL, header or body: no line breaks (header injection).
         if (stored.find_first_of(std::string("\r\n\0", 3)) != std::string::npos) {
             ctx.warnings.push_back(
-                {"", "Example of \"" + name + "\" contains a line break; not used"});
+                {ctx.where, "Example of \"" + name + "\" contains a line break; not used"});
             stored.clear();
         }
         ctx.variableIndex.emplace(name, ctx.collection.variables.size());
@@ -243,6 +243,7 @@ void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth
     core::Request& req = p.item.request;
     req.method = upper(op.method);
     op.where = detail::whereOf(ctx, op.path, op.method);
+    ctx.where = op.where;
 
     std::string name = stringMember(*op.node, "summary");
     if (name.empty()) {
@@ -298,7 +299,8 @@ ImportResult importSpec(const Spec& spec) {
                 .apiKeyVariables = {},
                 .paramVariables = {},
                 .paramVariableNames = {},
-                .bodies = {}};
+                .bodies = {},
+                .where = {}};
 
     const auto info = root.find("info");
     std::string title = info != root.end() ? stringMember(*info, "title") : std::string();
