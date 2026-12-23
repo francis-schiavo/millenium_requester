@@ -69,7 +69,7 @@ ReadOutcome readSpec(const std::filesystem::path& file, const std::atomic<bool>&
 
 /// Where the open collection already declares the imported variables, and how the imported
 /// credential (secret) variables are renamed so that none of them takes a value the collection
-/// already has (`bearerToken` -> `bearerToken2`, the importer's numeric-suffix scheme).
+/// already has (`bearer_token` -> `bearer_token_2`, the importer's `_<n>` suffix scheme).
 struct IntoOpenPlan {
     /// Imported secret name -> its new name.
     std::map<std::string, std::string, std::less<>> renames;
@@ -108,13 +108,18 @@ IntoOpenPlan planIntoOpen(const core::Collection& target, const core::LocalState
     for (const core::Variable& v : imported.variables) {
         const bool declared = inCollection.contains(v.name) || inEnvironment.contains(v.name);
         if (v.secret && declared) {
+            // Drop a `_<digits>` suffix the importer may have added (`api_key_2`).
             std::string base = v.name;
-            while (!base.empty() && base.back() >= '0' && base.back() <= '9') {
-                base.pop_back();
+            std::size_t digits = base.size();
+            while (digits > 0 && base[digits - 1] >= '0' && base[digits - 1] <= '9') {
+                --digits;
+            }
+            if (digits < base.size() && digits > 1 && base[digits - 1] == '_') {
+                base.resize(digits - 1);
             }
             std::string candidate;
             for (int n = 2;; ++n) {
-                candidate = base + std::to_string(n);
+                candidate = base + "_" + std::to_string(n);
                 if (!taken.contains(candidate)) {
                     break;
                 }

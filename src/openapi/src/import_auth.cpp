@@ -31,8 +31,8 @@ core::Auth fromScheme(Context& ctx, const std::string& name, std::string_view wh
         const std::string kind = lowerAscii(stringMember(scheme, "scheme"));
         if (kind == "bearer") {
             auth.kind = core::AuthKind::Bearer;
-            auth.token = "{{bearerToken}}";
-            declareVariable(ctx, {.name = "bearerToken", .value = "", .secret = true});
+            auth.token = "{{bearer_token}}";
+            declareVariable(ctx, {.name = "bearer_token", .value = "", .secret = true});
             return auth;
         }
         if (kind == "basic") {
@@ -60,7 +60,7 @@ core::Auth fromScheme(Context& ctx, const std::string& name, std::string_view wh
             if (it == ctx.apiKeyVariables.end()) {
                 const std::size_t n = ctx.apiKeyVariables.size() + 1;
                 it = ctx.apiKeyVariables
-                         .emplace(name, n == 1 ? "apiKey" : "apiKey" + std::to_string(n))
+                         .emplace(name, n == 1 ? "api_key" : "api_key_" + std::to_string(n))
                          .first;
             }
             auth.keyValue = "{{" + it->second + "}}";

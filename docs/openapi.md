@@ -17,11 +17,11 @@ version and counts of requests and folders, and the warnings), **Destination**:
   the collection already has keeps its value, and a name an environment declares takes the
   environment's value (the wizard lists both: `Kept the collection's value for: <names>.` and
   `The environment's value is used for: <names>.`). A credential variable of the spec
-  (`bearerToken`, `password`, `apiKey…`) whose name the collection already uses anywhere (its
-  variables, an environment, a current value) is renamed with a numeric suffix (`bearerToken2`)
+  (`bearer_token`, `password`, `api_key…`) whose name the collection already uses anywhere (its
+  variables, an environment, a current value) is renamed with a `_<n>` suffix (`bearer_token_2`)
   and the imported auth uses the new name, so the collection's own credentials are never sent to
-  the spec's server (`Renamed credential variables the collection already uses: bearerToken to
-  bearerToken2.`). The spec's servers are not added as environments (use a new collection to get
+  the spec's server (`Renamed credential variables the collection already uses: bearer_token to
+  bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
   them).
 
 If writing a new collection fails part way, the files already written stay ("they were not
@@ -35,8 +35,8 @@ again.
 | `info.title` | collection name (else the file name without extension) |
 | first tag of an operation | a folder; no tag: the collection root |
 | operation | a request named from `summary`, else `operationId`, else `METHOD /path` |
-| `servers` | one environment per server (named from `description`, else the URL), each with `baseUrl`; the first is the collection variable `baseUrl` |
-| path parameter | `{{name}}` in the URL |
+| `servers` | one environment per server (named from `description`, else the URL), each with `base_url`; the first is the collection variable `base_url` |
+| path parameter | `{{name}}` in the URL (`{petId}` → `{{pet_id}}`, see Variable names) |
 | required query parameter | `name={{name}}` in the URL query |
 | optional query parameter | `name=<example>` in the URL query when it has an example; else left out |
 | required header parameter | a header with value `{{name}}` |
@@ -51,17 +51,39 @@ type); without a `schema` it stays empty. Required parameters become collection 
 secret), so every placeholder of an imported request resolves. An optional query parameter is
 written literally when the spec gives it an example, and left out otherwise, so no placeholder
 stays unresolved. `Accept`, `Content-Type` and `Authorization` header parameters are skipped (the
-body and the auth set those). If a parameter name clashes with a name the importer uses (`baseUrl`,
-`bearerToken`, `username`, `password`, `apiKey…`) or with another parameter's variable, the
-variable is `param_<name>` or gets a numeric suffix. Names are slugged to file-safe, unique names
+body and the auth set those). Names are slugged to file-safe, unique names
 (a tag called `environments`, `../x`, duplicates, non-ASCII, empty names); the display name is kept.
+
+### Variable names
+
+Every variable import creates is snake_case (lowercase letters, digits and `_`, starting with a
+letter), the only names the app accepts. Import declares:
+
+| Name | For |
+|---|---|
+| `base_url` | the server URL (collection variable and one per environment) |
+| `bearer_token` | `http` bearer auth (secret) |
+| `username`, `password` | `http` basic auth (`password` is secret) |
+| `api_key`, `api_key_2`, … | `apiKey` auth, one per scheme (secret) |
+| a parameter's name, converted | required path, query and header parameters |
+
+A parameter name is converted like this: camelCase steps split into words (`petId` → `pet_id`,
+`HTTPCode` → `http_code`); after lowercasing, every character outside `a`–`z` and `0`–`9` becomes
+`_` (`X-Trace-Id` → `x_trace_id`, non-ASCII letters too); repeated `_` collapse and leading and
+trailing `_` are dropped (`__a__b` → `a_b`); a name starting with a digit gets `v_` (`2fa` →
+`v_2fa`) and a name with nothing left becomes `v`. A converted name that is one of the names above
+becomes `param_<name>` (`{baseUrl}` → `{{param_base_url}}`); one that another parameter already
+took gets `_2`, `_3`, … (`petId` and `pet_id` → `pet_id` and `pet_id_2`). The same parameter name
+always gives the same variable. Query and header names stay as the spec writes them; only the
+variable holding the value is converted. Server variables (`servers[].variables`) are expanded to
+their defaults in the URL and create no variable of their own.
 
 Body examples come from `example`, then `examples`, then the schema: `default`, `const`, first
 `enum`, else generated from types (`allOf` merged; first `oneOf`/`anyOf`).
 
-**Auth:** `http` bearer → Bearer with `{{bearerToken}}`; `http` basic → Basic with `{{username}}`
-and `{{password}}`; `apiKey` in header or query → API key with `{{apiKey}}` (`{{apiKey2}}` …).
-`bearerToken`, `password` and `apiKey…` are **secret** variables with no stored value;
+**Auth:** `http` bearer → Bearer with `{{bearer_token}}`; `http` basic → Basic with `{{username}}`
+and `{{password}}`; `apiKey` in header or query → API key with `{{api_key}}` (`{{api_key_2}}` …).
+`bearer_token`, `password` and `api_key…` are **secret** variables with no stored value;
 `username` is a plain variable with an empty value. Set the values after import.
 The first scheme of the first `security` requirement is used. OAuth2, OpenID Connect and cookie
 API keys are not mapped.
@@ -81,7 +103,7 @@ The import goes on and lists what it skipped. Messages, with the part of the spe
 - Values with a line break or NUL are dropped: `Example of "<name>" contains a line break; not used`
 - `Example of parameter "<name>" is longer than 4 KB; not used`;
   `Example body of "<name>" is larger than 1 MB; not used`
-- `Server URL "<url>" is relative; set baseUrl`; `No servers; set baseUrl`
+- `Server URL "<url>" is relative; set base_url`; `No servers; set base_url`
 - `Import examples cut at 128 MB` (the produced text of the whole import is capped)
 - Reference problems (below) and example generation past its limits.
 
@@ -127,7 +149,7 @@ what in them is a credential.
 OpenAPI 3.1.0, YAML (block style) or JSON (2-space indent). Folders become tags (nested folders
 flatten into their top-level folder; a warning says so). Each request becomes an operation:
 
-- **Servers:** from `{{baseUrl}}`-style prefixes and from literal URLs. For a prefix, each
+- **Servers:** from `{{base_url}}`-style prefixes and from literal URLs. For a prefix, each
   environment's stored (non-secret) value adds a server named after the environment; only when no
   environment has one is the collection variable's stored value used. When neither has a value
   there is no server: `Variable "<name>" has no stored value; no server added for it`. User info in

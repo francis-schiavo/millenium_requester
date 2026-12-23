@@ -18,6 +18,7 @@ gtest_discover_tests(mr_scripting_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_openapi_tests openapi/spec_test.cpp openapi/examples_test.cpp openapi/import_test.cpp openapi/export_test.cpp)
 target_link_libraries(mr_openapi_tests PRIVATE mr_openapi GTest::gtest_main)
+target_include_directories(mr_openapi_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/openapi/src)
 target_compile_definitions(mr_openapi_tests PRIVATE MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures")
 gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60)
 

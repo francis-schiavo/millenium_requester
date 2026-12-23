@@ -145,34 +145,34 @@ TEST(Export, RoundTripKeepsStructure) {
 TEST(Export, RoundTripKeepsBodiesHeadersAndAuth) {
     mr::core::Collection c;
     c.name = "Shop";
-    c.variables.push_back({"baseUrl", "https://shop.example.com", false});
+    c.variables.push_back({"base_url", "https://shop.example.com", false});
     c.variables.push_back({"id", "42", false});
     c.auth.kind = AuthKind::Bearer;
-    c.auth.token = "{{bearerToken}}";
+    c.auth.token = "{{bearer_token}}";
     auto folder = *mr::core::addFolder(c, {}, "Orders");
-    auto r1 = req("POST", "{{baseUrl}}/orders/{{id}}?dry=yes&n={{n}}");
+    auto r1 = req("POST", "{{base_url}}/orders/{{id}}?dry=yes&n={{n}}");
     r1.headers.push_back({"X-Trace", "abc", true});
     r1.headers.push_back({"X-Off", "off", false});
     r1.headers.push_back({"Content-Type", "application/json", true});
     r1.body.kind = BodyKind::Json;
     r1.body.text = R"({"a": 1, "b": ["x", "012", null], "c": {"d": true}})";
     mr::core::addRequest(c, folder, "Create order", r1);
-    auto r2 = req("POST", "{{baseUrl}}/form");
+    auto r2 = req("POST", "{{base_url}}/form");
     r2.body.kind = BodyKind::Form;
     r2.body.fields = {{"name", "bob", true, false, ""}, {"skip", "x", false, false, ""}};
     r2.auth.kind = AuthKind::None;
     mr::core::addRequest(c, folder, "Form", r2);
-    auto r3 = req("POST", "{{baseUrl}}/upload");
+    auto r3 = req("POST", "{{base_url}}/upload");
     r3.body.kind = BodyKind::Multipart;
     r3.body.fields = {{"title", "t", true, false, ""}, {"file", "/tmp/x", true, true, ""}};
     mr::core::addRequest(c, {}, "Upload", r3);
-    auto r4 = req("PUT", "{{baseUrl}}/raw");
+    auto r4 = req("PUT", "{{base_url}}/raw");
     r4.body.kind = BodyKind::Raw;
     r4.body.contentType = "text/csv";
     r4.body.text = "a,b\n1,2\n";
     r4.auth.kind = AuthKind::ApiKey;
     r4.auth.keyName = "X-Key";
-    r4.auth.keyValue = "{{apiKey}}";
+    r4.auth.keyValue = "{{api_key}}";
     mr::core::addRequest(c, folder, "Raw", r4);
 
     for (const auto format : {Format::Yaml, Format::Json}) {
@@ -185,7 +185,7 @@ TEST(Export, RoundTripKeepsBodiesHeadersAndAuth) {
         ASSERT_NE(orders, nullptr);
         const auto* o = byName(*orders, "Create order");
         ASSERT_NE(o, nullptr);
-        EXPECT_EQ(o->request.url, "{{baseUrl}}/orders/{{id}}?dry=yes");
+        EXPECT_EQ(o->request.url, "{{base_url}}/orders/{{id}}?dry=yes");
         ASSERT_EQ(o->request.headers.size(), 1U);
         EXPECT_EQ(o->request.headers[0].name, "X-Trace");
         EXPECT_EQ(o->request.headers[0].value, "abc");
@@ -237,8 +237,8 @@ TEST(Export, NumberLikeStringsStayStrings) {
 TEST(Export, ExportNeverWritesCredentials) {
     mr::core::Collection c;
     c.name = "Creds";
-    c.variables.push_back({"baseUrl", "https://api.example.com", false});
-    c.variables.push_back({"apiKey", "", true});
+    c.variables.push_back({"base_url", "https://api.example.com", false});
+    c.variables.push_back({"api_key", "", true});
     c.variables.push_back({"password", "", true});
     c.auth.kind = AuthKind::Basic;
     c.auth.username = "alice";
@@ -250,12 +250,12 @@ TEST(Export, ExportNeverWritesCredentials) {
     r.headers.push_back({"Cookie", "sid=COOKIESECRET", true});
     r.headers.push_back({"X-Auth-Token", "XTOKENSECRET", true});
     mr::core::addRequest(c, {}, "me", r);
-    auto r2 = req("GET", "{{baseUrl}}/k");
+    auto r2 = req("GET", "{{base_url}}/k");
     r2.auth.kind = AuthKind::ApiKey;
     r2.auth.keyName = "X-Api-Key";
     r2.auth.keyValue = "KEYSECRET";
     mr::core::addRequest(c, {}, "k", r2);
-    auto login = req("POST", "{{baseUrl}}/login");
+    auto login = req("POST", "{{base_url}}/login");
     login.body.kind = mr::core::BodyKind::Json;
     login.body.text = R"({"user":"carol","password":"BODYSECRET",)"
                       R"("credentials":{"pin":"NESTEDSECRET"},"items":[{"token":"ARRAYSECRET"}]})";
@@ -344,14 +344,14 @@ TEST(Export, LiteralUrlsBecomeServers) {
 TEST(Export, ServerVariableUsesEnvironmentsThenCollection) {
     mr::core::Collection c;
     c.name = "Envs";
-    c.variables.push_back({"baseUrl", "https://prod.example.com", false});
+    c.variables.push_back({"base_url", "https://prod.example.com", false});
     c.variables.push_back({"id", "7", false});
     mr::core::Environment dev;
     dev.slug = "dev";
     dev.name = "Dev";
-    dev.variables.push_back({"baseUrl", "https://dev.example.com", false});
+    dev.variables.push_back({"base_url", "https://dev.example.com", false});
     c.environments.push_back(dev);
-    mr::core::addRequest(c, {}, "get", req("GET", "{{baseUrl}}/things/{{id}}/{{id}}"));
+    mr::core::addRequest(c, {}, "get", req("GET", "{{base_url}}/things/{{id}}/{{id}}"));
     mr::core::addRequest(c, {}, "nosrv", req("GET", "{{missing}}/m"));
     const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
     const Json doc = parsedJson(out.text);
@@ -460,11 +460,11 @@ TEST(Export, AuthOverridesUseSecurityRequirements) {
 TEST(Export, ThousandRequestsExportQuickly) {
     mr::core::Collection c;
     c.name = "Big";
-    c.variables.push_back({"baseUrl", "https://big.example.com", false});
+    c.variables.push_back({"base_url", "https://big.example.com", false});
     for (int f = 0; f < 20; ++f) {
         const auto folder = *mr::core::addFolder(c, {}, "Folder " + std::to_string(f));
         for (int i = 0; i < 50; ++i) {
-            auto r = req("POST", "{{baseUrl}}/f" + std::to_string(f) + "/items/{{id}}/" +
+            auto r = req("POST", "{{base_url}}/f" + std::to_string(f) + "/items/{{id}}/" +
                                      std::to_string(i) + "?a=1");
             r.body.kind = BodyKind::Json;
             r.body.text = R"({"name": "x", "list": [1, 2, 3]})";
@@ -485,8 +485,8 @@ TEST(Export, ThousandRequestsExportQuickly) {
 TEST(Export, AtSignOutsideTheAuthorityIsNotUserInfo) {
     mr::core::Collection c;
     c.name = "At";
-    c.variables.push_back({"baseUrl", "https://api.example.com/users/@me", false});
-    mr::core::addRequest(c, {}, "a", req("GET", "{{baseUrl}}/x"));
+    c.variables.push_back({"base_url", "https://api.example.com/users/@me", false});
+    mr::core::addRequest(c, {}, "a", req("GET", "{{base_url}}/x"));
     mr::core::addRequest(c, {}, "b", req("GET", "https://api.example.com/users/@me"));
     mr::core::addRequest(c, {}, "c", req("GET", "https://u:p@h.example.com/y"));
     const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
@@ -556,12 +556,12 @@ TEST(Export, FolderExportUsesTheFoldersEffectiveAuth) {
 TEST(Export, SecretPlaceholdersNeverGetExamples) {
     mr::core::Collection c;
     c.name = "Sec";
-    c.variables.push_back({"apiKey", "", true});
+    c.variables.push_back({"api_key", "", true});
     c.variables.push_back({"pw", "", true});
     // Current (local) values live outside the collection; the exporter never sees them. The
     // placeholders are used everywhere a value could be echoed.
-    auto r = req("GET", "https://h.test/a/{{apiKey}}?q={{pw}}");
-    r.headers.push_back({"X-Thing", "{{apiKey}}", true});
+    auto r = req("GET", "https://h.test/a/{{api_key}}?q={{pw}}");
+    r.headers.push_back({"X-Thing", "{{api_key}}", true});
     r.headers.push_back({"X-Other", "{{pw}}", true});
     mr::core::addRequest(c, {}, "r", r);
     for (const auto format : {Format::Yaml, Format::Json}) {
@@ -578,6 +578,42 @@ TEST(Export, MissingFolderWarns) {
     const auto out = mr::openapi::exportSpec(c, {"nope"}, Format::Json);
     EXPECT_EQ(out.warnings.size(), 1U);
     EXPECT_TRUE(parsedJson(out.text)["paths"].empty());
+}
+
+} // namespace
+
+namespace {
+
+TEST(Export, SnakeCaseRoundTrip) {
+    const auto imported = reimport(R"({
+      "openapi":"3.0.0","info":{"title":"T","version":"1"},"servers":[{"url":"https://x.test"}],
+      "security":[{"bearer":[]}],
+      "components":{"securitySchemes":{
+        "bearer":{"type":"http","scheme":"bearer"},
+        "hk":{"type":"apiKey","in":"header","name":"X-Key"}}},
+      "paths":{"/pets/{petId}":{
+        "get":{"summary":"get","parameters":[
+          {"name":"petId","in":"path","required":true,"example":7}],"responses":{"200":{"description":"ok"}}},
+        "put":{"summary":"hk","security":[{"hk":[]}],"responses":{"200":{"description":"ok"}}}}}})",
+                                   Format::Json);
+    auto c = imported.collection;
+    ASSERT_EQ(c.root.requests.at(0).request.url, "{{base_url}}/pets/{{pet_id}}");
+    for (auto& v : c.variables) {
+        if (v.name == "bearer_token" || v.name == "api_key") {
+            v.value = "SECRET_" + v.name;
+            v.secret = false; // the name alone must still keep it out
+        }
+    }
+    c.root.requests.at(0).request.url += "?t={{bearer_token}}&k={{api_key}}";
+    for (const auto format : {Format::Yaml, Format::Json}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        EXPECT_NE(out.text.find("/pets/{pet_id}"), std::string::npos) << out.text;
+        EXPECT_EQ(out.text.find("SECRET_"), std::string::npos) << out.text;
+        const auto again = reimport(out.text, format);
+        const auto& vars = again.collection.variables;
+        EXPECT_TRUE(std::ranges::any_of(
+            vars, [](const mr::core::Variable& v) { return v.name == "pet_id"; }));
+    }
 }
 
 } // namespace

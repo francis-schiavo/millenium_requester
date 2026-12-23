@@ -132,7 +132,7 @@ void applyParameters(Context& ctx, const Operation& op, core::Request& request) 
     add(*op.pathItem);
     add(*op.node);
 
-    std::string url = "{{baseUrl}}";
+    std::string url = "{{base_url}}";
     // Path template: {name} -> {{name}}; every name is declared, with the parameter's value if any.
     const std::string& path = op.path;
     for (std::size_t i = 0; i < path.size(); ++i) {

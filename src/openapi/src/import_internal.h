@@ -127,9 +127,16 @@ std::string takeExample(Context& ctx, std::string text);
 /// drops its stored value; otherwise the first value wins. The value counts against the budget.
 void declareVariable(Context& ctx, core::Variable variable);
 
-/// Variable name for a parameter called @p name: trimmed, `{`, `}` and inner whitespace replaced
-/// by `_`, and never one of the names owned by `baseUrl` or the auth variables (`param_<name>`,
-/// then `param_<name>_2`...). The same parameter name always gives the same variable.
+/// snake_case form of @p name, a valid variable name: camelCase steps split into words
+/// (`petId` -> `pet_id`, `HTTPCode` -> `http_code`), every character outside `[a-z0-9]` after
+/// lowercasing becomes `_`, repeated `_` collapse, leading and trailing `_` are dropped, a leading
+/// digit gets `v_` and an empty result becomes `v`.
+std::string toSnakeCase(std::string_view name);
+
+/// Variable name for a parameter called @p name: trimmed, then `toSnakeCase`; never one of the
+/// names owned by `base_url` or the auth variables (`param_<name>`), and a name another parameter
+/// already took gets `_2`, `_3`... (`petId` and `pet_id` give `pet_id` and `pet_id_2`). The same
+/// parameter name always gives the same variable.
 std::string paramVariable(Context& ctx, const std::string& name);
 
 /// Text of a JSON value as typed into a field: strings as is, null empty, arrays joined by

@@ -162,7 +162,7 @@ url: '{{base_url}}/pets'
 auth:
   kind: apikey
   key: X-Api-Key
-  value: '{{apiKey}}'
+  value: '{{api_key}}'
   in: header
 options:
   followRedirects: false

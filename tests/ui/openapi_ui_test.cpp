@@ -1,6 +1,4 @@
 #include "mr/core/collection.h"
-#include "mr/core/variables.h"
-#include "mr/openapi/import.h"
 #include "mr/openapi/spec.h"
 #include "mr/storage/store.h"
 #include "mr/ui/app_paths.h"
@@ -55,22 +53,6 @@ std::filesystem::path pathOf(const QString& text) {
 
 QString fixture(const char* name) {
     return QString::fromUtf8(MR_OPENAPI_FIXTURES) + "/" + QString::fromUtf8(name);
-}
-
-/// True while OpenAPI import still creates variable names that are not snake_case (`baseUrl`,
-/// `bearerToken`): a collection it writes is refused when opened. The tests that import and then
-/// open the collection, or that depend on those names, wait for Plan 8a Task 5.
-bool importMakesOldNames() {
-    const auto loaded = mr::openapi::loadSpec(pathOf(fixture("petstore-30.yaml")));
-    if (!loaded.spec) {
-        return false;
-    }
-    const auto imported = mr::openapi::importSpec(*loaded.spec);
-    const auto bad = [](const core::Variable& v) { return !core::isValidVariableName(v.name); };
-    return std::ranges::any_of(imported.collection.variables, bad) ||
-           std::ranges::any_of(imported.collection.environments, [&](const core::Environment& e) {
-               return std::ranges::any_of(e.variables, bad);
-           });
 }
 
 void writeText(const QString& path, const QByteArray& text) {
@@ -189,9 +171,6 @@ class OpenApiUi : public ::testing::Test {
 } // namespace
 
 TEST_F(OpenApiUi, ImportIntoNewCollection) {
-    if (importMakesOldNames()) {
-        GTEST_SKIP() << "re-enabled by Plan 8a Task 5";
-    }
     ImportWizard* wizard = startImport();
     ASSERT_NE(wizard, nullptr);
     EXPECT_EQ(wizard->windowTitle(), "Import OpenAPI");
@@ -269,11 +248,11 @@ TEST_F(OpenApiUi, ImportIntoOpenCollection) {
     EXPECT_EQ(folder->name, "Secure API");
     // Requests that inherit get the spec's auth.
     EXPECT_EQ(folder->auth.kind, core::AuthKind::Bearer);
-    EXPECT_EQ(folder->auth.token, "{{bearerToken}}");
+    EXPECT_EQ(folder->auth.token, "{{bearer_token}}");
     EXPECT_FALSE(folder->requests.empty());
     EXPECT_FALSE(folder->folders.empty());
     const auto& vars = session->collection().variables;
-    const auto token = std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name);
+    const auto token = std::ranges::find(vars, std::string("bearer_token"), &core::Variable::name);
     ASSERT_NE(token, vars.end());
     EXPECT_TRUE(token->secret);
     EXPECT_TRUE(session->collection().environments.empty()); // environments are never touched
@@ -282,14 +261,11 @@ TEST_F(OpenApiUi, ImportIntoOpenCollection) {
 }
 
 TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
-    if (importMakesOldNames()) {
-        GTEST_SKIP() << "re-enabled by Plan 8a Task 5";
-    }
     const QString dir = tmp.path() + "/mine";
     core::Collection mine;
     mine.name = "Mine";
     mine.variables.push_back(
-        {.name = "baseUrl", .value = "https://mine.example.com", .secret = false});
+        {.name = "base_url", .value = "https://mine.example.com", .secret = false});
     ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
     CollectionSession* session = window->openCollection(dir);
     ASSERT_NE(session, nullptr);
@@ -306,7 +282,7 @@ TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
     EXPECT_FALSE(note->isVisible()); // New collection is chosen
     intoRadio->setChecked(true);
     EXPECT_TRUE(note->isVisible());
-    const QString kept = "Kept the collection's value for: baseUrl.";
+    const QString kept = "Kept the collection's value for: base_url.";
     const QString servers = "The spec's servers are not added as environments; use Import as a "
                             "new collection to get them.";
     EXPECT_EQ(note->text(), kept + "\n" + servers);
@@ -316,28 +292,26 @@ TEST_F(OpenApiUi, ImportIntoOpenNotesWhatIsLeftOut) {
     FIND(status, QLabel, *window, "statusMessage");
     EXPECT_EQ(status->text(), "Imported \"Secure API\" into \"Mine\". " + kept + " " + servers);
     const auto& vars = session->collection().variables;
-    const auto base = std::ranges::find(vars, std::string("baseUrl"), &core::Variable::name);
+    const auto base = std::ranges::find(vars, std::string("base_url"), &core::Variable::name);
     ASSERT_NE(base, vars.end());
     EXPECT_EQ(base->value, "https://mine.example.com");
 }
 
 TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
-    if (importMakesOldNames()) {
-        GTEST_SKIP() << "re-enabled by Plan 8a Task 5";
-    }
     const QString dir = tmp.path() + "/mine";
     core::Collection mine;
     mine.name = "Mine";
     mine.environments.push_back(
         {.slug = "prod",
          .name = "Prod",
-         .variables = {{.name = "bearerToken", .value = "", .secret = true},
-                       {.name = "baseUrl", .value = "https://mine.example.com", .secret = false}}});
+         .variables = {
+             {.name = "bearer_token", .value = "", .secret = true},
+             {.name = "base_url", .value = "https://mine.example.com", .secret = false}}});
     ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
     CollectionSession* session = window->openCollection(dir);
     ASSERT_NE(session, nullptr);
-    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "bearerToken", "A-SECRET"));
-    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "bearerToken2", "local-only"));
+    ASSERT_TRUE(session->setCurrentValue(std::string("prod"), "bearer_token", "A-SECRET"));
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "bearer_token_2", "local-only"));
     tree->selectSession(session);
     const QString spec = tmp.path() + "/secure.yaml";
     writeText(spec, kSecureSpec);
@@ -349,9 +323,9 @@ TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
     FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
     FIND(note, QLabel, *wizard, "importIntoOpenNote");
     intoRadio->setChecked(true);
-    const QString env = "The environment's value is used for: baseUrl.";
+    const QString env = "The environment's value is used for: base_url.";
     const QString renamed = "Renamed credential variables the collection already uses: "
-                            "bearerToken to bearerToken3.";
+                            "bearer_token to bearer_token_3.";
     const QString servers = "The spec's servers are not added as environments; use Import as a "
                             "new collection to get them.";
     EXPECT_EQ(note->text(), env + "\n" + renamed + "\n" + servers);
@@ -362,13 +336,14 @@ TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
     const core::Folder* folder = core::findFolder(session->collection(), {"secure-api"});
     ASSERT_NE(folder, nullptr);
     EXPECT_EQ(folder->auth.kind, core::AuthKind::Bearer);
-    EXPECT_EQ(folder->auth.token, "{{bearerToken3}}");
+    EXPECT_EQ(folder->auth.token, "{{bearer_token_3}}");
     const auto& vars = session->collection().variables;
-    const auto token = std::ranges::find(vars, std::string("bearerToken3"), &core::Variable::name);
+    const auto token =
+        std::ranges::find(vars, std::string("bearer_token_3"), &core::Variable::name);
     ASSERT_NE(token, vars.end());
     EXPECT_TRUE(token->secret);
     EXPECT_TRUE(token->value.empty());
-    EXPECT_EQ(std::ranges::find(vars, std::string("bearerToken"), &core::Variable::name),
+    EXPECT_EQ(std::ranges::find(vars, std::string("bearer_token"), &core::Variable::name),
               vars.end());
     FIND(status, QLabel, *window, "statusMessage");
     EXPECT_EQ(status->text(),
@@ -564,9 +539,6 @@ TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
     ASSERT_TRUE(QDir(home).exists());
     // Elsewhere the redirect must take: never write into the real home folder.
     ASSERT_EQ(QFileInfo(home).canonicalFilePath(), QFileInfo(fakeHome).canonicalFilePath());
-    if (importMakesOldNames()) {
-        GTEST_SKIP() << "re-enabled by Plan 8a Task 5";
-    }
     ASSERT_TRUE(QFile::copy(fixture("petstore-30.yaml"), home + "/spec.yaml"));
 
     ImportWizard* wizard = startImport();
