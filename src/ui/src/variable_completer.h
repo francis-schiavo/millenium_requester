@@ -15,6 +15,7 @@
 class QKeyEvent;
 class QLineEdit;
 class QPlainTextEdit;
+class QRect;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QWidget;
@@ -51,9 +52,12 @@ QString completionPreview(const core::VariableSource& source, bool masked);
 /// Shows the variables in scope in a popup (a `QTreeWidget` named `variableCompletions`, columns
 /// Name, Scope and Value) when the user types `{{` in a field, or presses Ctrl+Space inside an
 /// unclosed `{{`. The popup never takes the focus: the field keeps the keyboard and forwards
-/// Up/Down (move), Enter/Tab (accept), Esc (close) while it is shown. Typing narrows the list; a
-/// character that cannot be in a name, focus loss or hiding the field closes it. Accepting is one
-/// undo step. Text set by the program or pasted never opens it. Child of the field.
+/// Up/Down (move), Enter/Tab (accept), Esc (close), all without modifiers, while it is shown
+/// (Ctrl+Return, Ctrl+Tab and Shift+Tab keep their usual meaning and close it). Typing narrows the
+/// list; a character that cannot be in a name, focus loss or hiding the field closes it; in a text
+/// editor it follows the caret when the view scrolls and closes when the caret scrolls out of view.
+/// Accepting is one undo step. Text set by the program or pasted never opens it. Child of the
+/// field.
 class VariableCompleter : public QObject {
     Q_OBJECT
   public:
@@ -93,6 +97,8 @@ class VariableCompleter : public QObject {
     void onTextChanged();
     void open();
     void update();
+    /// Moves the (sized) popup under `caret`, given in the coordinates the text is drawn in.
+    void place(const QRect& caret);
     void move(int step);
     void accept(const QTreeWidgetItem* item);
     bool handleKey(QKeyEvent* key);
@@ -105,8 +111,8 @@ class VariableCompleter : public QObject {
     QTreeWidget* popup_;
     QPointer<QWidget> window_;
     std::vector<core::NamedVariable> all_;
-    /// True between a key press that types printable text and the next event of the field: only
-    /// such text changes may open the popup.
+    /// True from a key press that types printable text until the next text change, key release,
+    /// mouse press, context menu, drop or focus loss: only such text changes may open the popup.
     bool typing_ = false;
     /// True from opening until closing, even while no name matches (the popup is then hidden).
     bool active_ = false;

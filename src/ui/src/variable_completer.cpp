@@ -2,14 +2,17 @@
 
 #include <QAbstractItemView>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QScreen>
+#include <QScrollBar>
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <algorithm>
@@ -44,13 +47,44 @@ bool isTyping(const QKeyEvent* key) {
     return !text.isEmpty() && std::ranges::all_of(text, [](QChar c) { return c.isPrint(); });
 }
 
-bool isPopupKey(int key) {
-    return key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Return ||
-           key == Qt::Key_Enter || key == Qt::Key_Tab || key == Qt::Key_Escape;
+/// True for the keys the popup takes while shown: Up, Down, Enter, Return, Tab and Esc without
+/// modifiers (Enter may come from the keypad). Modified keys (Ctrl+Return sends, Ctrl+Tab
+/// switches tabs, Shift+Tab moves the focus back) are never taken.
+bool isPopupKey(const QKeyEvent* key) {
+    const Qt::KeyboardModifiers mods = key->modifiers();
+    switch (key->key()) {
+    case Qt::Key_Enter:
+    case Qt::Key_Return:
+        return (mods & ~Qt::KeypadModifier) == Qt::NoModifier;
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_Tab:
+    case Qt::Key_Escape:
+        return mods == Qt::NoModifier;
+    default:
+        return false;
+    }
 }
 
+/// True for a modified Enter, Return or Tab (Ctrl+Return sends, Ctrl+Tab switches tabs, Shift+Tab
+/// moves the focus back): the popup closes and lets the key do its job.
+bool stepsAside(const QKeyEvent* key) {
+    const int k = key->key();
+    return !isPopupKey(key) &&
+           (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Tab || k == Qt::Key_Backtab);
+}
+
+/// Ctrl+Space; on macOS also the physical Control key + Space (Qt reports Cmd as Control there).
 bool isCtrlSpace(const QKeyEvent* key) {
-    return key->key() == Qt::Key_Space && key->modifiers() == Qt::ControlModifier;
+    if (key->key() != Qt::Key_Space) {
+        return false;
+    }
+#ifdef Q_OS_MACOS
+    if (key->modifiers() == Qt::MetaModifier) {
+        return true;
+    }
+#endif
+    return key->modifiers() == Qt::ControlModifier;
 }
 
 bool selectable(const QTreeWidgetItem* item) {
@@ -164,7 +198,22 @@ VariableCompleter::VariableCompleter(QLineEdit* edit, VariableLister lister,
 VariableCompleter::VariableCompleter(QPlainTextEdit* edit, VariableLister lister)
     : VariableCompleter(static_cast<QWidget*>(edit), std::move(lister), {}) {
     text_ = edit;
+    // Mouse presses, context menus and drops go to the viewport.
+    edit->viewport()->installEventFilter(this);
     connect(edit, &QPlainTextEdit::textChanged, this, &VariableCompleter::onTextChanged);
+    // Scrolling moves the caret: the popup follows it, and closes when the caret leaves the view.
+    const auto onScroll = [this] {
+        if (popup_->isVisible() && !inserting_) {
+            const QRect caret = text_->cursorRect();
+            if (text_->viewport()->rect().intersects(caret)) {
+                place(caret);
+            } else {
+                close();
+            }
+        }
+    };
+    connect(edit->verticalScrollBar(), &QScrollBar::valueChanged, this, onScroll);
+    connect(edit->horizontalScrollBar(), &QScrollBar::valueChanged, this, onScroll);
     connect(edit, &QPlainTextEdit::cursorPositionChanged, this, [this] {
         if (active_ && !inserting_) {
             update();
@@ -196,8 +245,23 @@ QString VariableCompleter::textBeforeCursor() const {
     if (line_ != nullptr) {
         return line_->text().left(line_->cursorPosition());
     }
+    // Only the tail that can matter: the name characters before the cursor and the two characters
+    // before them (O(name length), however long the line is).
     const QTextCursor cursor = text_->textCursor();
-    return cursor.block().text().left(cursor.positionInBlock());
+    const QTextDocument* doc = text_->document();
+    const int end = cursor.position();
+    const int blockStart = cursor.block().position();
+    int from = end;
+    while (from > blockStart && isNameChar(doc->characterAt(from - 1))) {
+        --from;
+    }
+    from = std::max(blockStart, from - 2);
+    QString tail;
+    tail.reserve(end - from);
+    for (int i = from; i < end; ++i) {
+        tail += doc->characterAt(i);
+    }
+    return tail;
 }
 
 QString VariableCompleter::textAfterCursor() const {
@@ -270,6 +334,14 @@ void VariableCompleter::update() {
         }
     }
 
+    place(line_ != nullptr ? line_->inputMethodQuery(Qt::ImCursorRectangle).toRect()
+                           : text_->cursorRect());
+    if (!popup_->isVisible()) {
+        popup_->show();
+    }
+}
+
+void VariableCompleter::place(const QRect& caret) {
     // Size to the contents, at most kMaxVisibleRows rows, under the cursor (above it when there
     // is no room below).
     for (const int column : {kNameColumn, kScopeColumn, kValueColumn}) {
@@ -279,24 +351,28 @@ void VariableCompleter::update() {
     const int width =
         std::min(kMaxPopupWidth, popup_->header()->length() + frame +
                                      popup_->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
+    const int rows = popup_->topLevelItemCount();
     const int rowHeight = std::max(1, popup_->sizeHintForRow(0));
     const int height = (std::min(rows, kMaxVisibleRows) * rowHeight) +
                        popup_->header()->sizeHint().height() + frame;
-    const QRect cursorRect = line_ != nullptr
-                                 ? line_->inputMethodQuery(Qt::ImCursorRectangle).toRect()
-                                 : text_->cursorRect();
-    QPoint at = field_->mapToGlobal(cursorRect.bottomLeft());
-    if (const QScreen* screen = field_->screen(); screen != nullptr) {
+    // `caret` is in the coordinates of the widget the text is drawn in (the viewport of a text
+    // editor, which sits right of the line numbers).
+    const QWidget* drawnIn = text_ != nullptr ? text_->viewport() : field_;
+    const QPoint below = drawnIn->mapToGlobal(caret.bottomLeft());
+    const QPoint above = drawnIn->mapToGlobal(caret.topLeft());
+    QPoint at = below;
+    const QScreen* screen = QGuiApplication::screenAt(below);
+    if (screen == nullptr) {
+        screen = field_->screen();
+    }
+    if (screen != nullptr) {
         const QRect area = screen->availableGeometry();
-        if (at.y() + height > area.bottom()) {
-            at.setY(field_->mapToGlobal(cursorRect.topLeft()).y() - height);
+        if (at.y() + height > area.bottom() && above.y() - height >= area.top()) {
+            at.setY(above.y() - height);
         }
         at.setX(std::clamp(at.x(), area.left(), std::max(area.left(), area.right() - width)));
     }
     popup_->setGeometry(QRect(at, QSize(width, height)));
-    if (!popup_->isVisible()) {
-        popup_->show();
-    }
 }
 
 void VariableCompleter::move(int step) {
@@ -365,6 +441,12 @@ bool VariableCompleter::handleKey(QKeyEvent* key) {
         }
         return false;
     }
+    if (!isPopupKey(key)) {
+        if (stepsAside(key)) {
+            close();
+        }
+        return false;
+    }
     switch (key->key()) {
     case Qt::Key_Up:
         move(-1);
@@ -378,10 +460,11 @@ bool VariableCompleter::handleKey(QKeyEvent* key) {
         const QTreeWidgetItem* current = popup_->currentItem();
         if (selectable(current)) {
             accept(current);
-        } else {
-            close();
+            return true;
         }
-        return true;
+        // Nothing to accept (no variables, only missing secrets): the key does its usual job.
+        close();
+        return false;
     }
     case Qt::Key_Escape:
         close();
@@ -392,15 +475,18 @@ bool VariableCompleter::handleKey(QKeyEvent* key) {
 }
 
 bool VariableCompleter::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == field_) {
+    if (watched == field_ || (text_ != nullptr && watched == text_->viewport())) {
         switch (event->type()) {
         case QEvent::ShortcutOverride: {
             // Keys the popup uses must reach the field, not a shortcut of the window.
             auto* key = static_cast<QKeyEvent*>(event);
             if ((isCtrlSpace(key) && completionStart(textBeforeCursor())) ||
-                (popup_->isVisible() && isPopupKey(key->key()))) {
+                (popup_->isVisible() && isPopupKey(key))) {
                 event->accept();
                 return true;
+            }
+            if (popup_->isVisible() && stepsAside(key)) {
+                close(); // a window shortcut (Send, next tab) may take the key
             }
             break;
         }

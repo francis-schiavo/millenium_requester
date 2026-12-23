@@ -7,6 +7,7 @@
 #include "variable_completer.h"
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -16,12 +17,15 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextCursor>
 #include <QTreeWidget>
+#include <cstdlib>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <memory>
@@ -496,4 +500,82 @@ TEST_F(CompleterUi, MissingSecretIsGreyed) {
     EXPECT_EQ(popup->topLevelItem(0)->text(0), "token");
     EXPECT_EQ(popup->topLevelItem(0)->text(2), "no value on this machine");
     EXPECT_FALSE(popup->topLevelItem(0)->flags().testFlag(Qt::ItemIsEnabled));
+}
+
+TEST_F(CompleterUi, BodyPopupSitsUnderTheCaret) {
+    addVariables();
+    FIND(raw, QAbstractButton, *editor, "bodyKindRaw");
+    raw->click();
+    FIND(partTabs, QTabWidget, *editor, "requestPartTabs");
+    partTabs->setCurrentIndex(2);
+    bodyEditor->setPlainText("line 1\nline 2\n    ");
+    bodyEditor->moveCursor(QTextCursor::End);
+    bodyEditor->setFocus();
+    QTest::keyClicks(bodyEditor, "{{");
+    QTreeWidget* popup = bodyPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    // The caret is drawn in the viewport, right of the line numbers.
+    const QRect caret = bodyEditor->cursorRect();
+    const QPoint caretBelow = bodyEditor->viewport()->mapToGlobal(caret.bottomLeft());
+    ASSERT_GT(bodyEditor->viewport()->mapTo(bodyEditor, QPoint(0, 0)).x(), 5)
+        << "expected line numbers left of the viewport";
+    EXPECT_LE(std::abs(popup->geometry().left() - caretBelow.x()), 3)
+        << popup->geometry().left() << " vs " << caretBelow.x();
+    EXPECT_LE(std::abs(popup->geometry().top() - caretBelow.y()), 3)
+        << popup->geometry().top() << " vs " << caretBelow.y();
+}
+
+TEST_F(CompleterUi, CtrlReturnSendsInsteadOfAccepting) {
+    addVariables();
+    focusUrl();
+    QTest::keyClicks(urlEdit, "{{ba");
+    QTreeWidget* popup = urlPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    QAction* send = nullptr;
+    for (QAction* action : window->findChildren<QAction*>()) {
+        if (action->text() == "&Send") {
+            send = action;
+        }
+    }
+    ASSERT_NE(send, nullptr);
+    QSignalSpy sent(send, &QAction::triggered);
+    QTest::keyClick(urlEdit, Qt::Key_Return, Qt::ControlModifier);
+    EXPECT_EQ(sent.count(), 1);
+    EXPECT_EQ(urlEdit->text(), "{{ba");
+    EXPECT_FALSE(shown(popup));
+}
+
+TEST_F(CompleterUi, CtrlTabSwitchesTabAndClosesPopup) {
+    addVariables();
+    ASSERT_GE(tabs->count(), 2); // the scratch tab and the request
+    focusUrl();
+    QTest::keyClicks(urlEdit, "{{ba");
+    QTreeWidget* popup = urlPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    const int before = tabs->currentIndex();
+    QTest::keyClick(urlEdit, Qt::Key_Tab, Qt::ControlModifier);
+    EXPECT_NE(tabs->currentIndex(), before);
+    EXPECT_EQ(urlEdit->text(), "{{ba");
+    EXPECT_FALSE(shown(popup));
+}
+
+TEST_F(CompleterUi, BodyScrollMovesOrClosesPopup) {
+    addVariables();
+    FIND(raw, QAbstractButton, *editor, "bodyKindRaw");
+    raw->click();
+    FIND(partTabs, QTabWidget, *editor, "requestPartTabs");
+    partTabs->setCurrentIndex(2);
+    QString text;
+    for (int i = 0; i < 500; ++i) {
+        text += QString("line %1\n").arg(i);
+    }
+    bodyEditor->setPlainText(text);
+    bodyEditor->moveCursor(QTextCursor::End);
+    bodyEditor->setFocus();
+    QTest::keyClicks(bodyEditor, "{{");
+    QTreeWidget* popup = bodyPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    // Scrolling the caret out of view closes the popup.
+    bodyEditor->verticalScrollBar()->setValue(0);
+    EXPECT_FALSE(shown(popup));
 }
