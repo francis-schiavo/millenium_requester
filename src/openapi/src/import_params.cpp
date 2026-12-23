@@ -23,22 +23,29 @@ struct Param {
     std::string generated;            ///< schema-generated example text
 };
 
-std::string lowerAscii(std::string s) {
-    for (auto& ch : s) {
-        if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
-    return s;
-}
-
 bool ignoredHeader(const std::string& name) {
     const std::string n = lowerAscii(name);
     return n == "accept" || n == "content-type" || n == "authorization";
 }
 
-std::optional<Param> readParam(Context& ctx, const Json& raw, std::string_view where) {
-    const Resolved r = resolve(ctx.spec, raw, ctx.file, ctx.warnings);
+/// Text of @p value, or nullopt (with a warning) when it is longer than 4 KB. Large containers are
+/// refused before they are copied.
+std::optional<std::string> boundedText(Context& ctx, const Json& value, const std::string& name,
+                                       const std::string& where) {
+    const bool tooBig =
+        (value.is_string() && value.get_ref<const std::string&>().size() > kMaxParamTextBytes) ||
+        (value.is_structured() && value.size() > kMaxParamTextBytes / 2);
+    std::string text = tooBig ? std::string() : valueText(value);
+    if (tooBig || text.size() > kMaxParamTextBytes) {
+        ctx.warnings.push_back(
+            {where, "Example of parameter \"" + name + "\" is longer than 4 KB; not used"});
+        return std::nullopt;
+    }
+    return text;
+}
+
+std::optional<Param> readParam(Context& ctx, const Operation& op, const Json& raw) {
+    const Resolved r = resolve(ctx.spec, raw, op.file, ctx.warnings);
     if (r.node == nullptr || !r.node->is_object()) {
         return std::nullopt;
     }
@@ -47,8 +54,7 @@ std::optional<Param> readParam(Context& ctx, const Json& raw, std::string_view w
     const auto name = node.find("name");
     const auto in = node.find("in");
     if (name == node.end() || !name->is_string() || in == node.end() || !in->is_string()) {
-        ctx.warnings.push_back(
-            {std::string(where), "A parameter without name or location is not imported"});
+        ctx.warnings.push_back({op.where, "A parameter without name or location is not imported"});
         return std::nullopt;
     }
     p.name = name->get<std::string>();
@@ -57,13 +63,13 @@ std::optional<Param> readParam(Context& ctx, const Json& raw, std::string_view w
     p.required = p.in == "path" || (req != node.end() && req->is_boolean() && req->get<bool>());
 
     if (const auto ex = node.find("example"); ex != node.end() && !ex->is_null()) {
-        p.value = valueText(*ex);
+        p.value = boundedText(ctx, *ex, p.name, op.where);
     } else if (const auto exs = node.find("examples");
                exs != node.end() && exs->is_object() && !exs->empty()) {
         const Resolved e = resolve(ctx.spec, exs->begin().value(), r.file, ctx.warnings);
         if (e.node != nullptr && e.node->is_object()) {
             if (const auto v = e.node->find("value"); v != e.node->end() && !v->is_null()) {
-                p.value = valueText(*v);
+                p.value = boundedText(ctx, *v, p.name, op.where);
             }
         }
     }
@@ -75,13 +81,18 @@ std::optional<Param> readParam(Context& ctx, const Json& raw, std::string_view w
                 for (const char* key : {"example", "default"}) {
                     const auto it = s.node->find(key);
                     if (it != s.node->end() && !it->is_null()) {
-                        p.value = valueText(*it);
+                        p.value = boundedText(ctx, *it, p.name, op.where);
                         break;
                     }
                 }
             }
+            // Required parameters without an explicit value get a type-generated example, so a
+            // send needs no typing (accepted deviation from "empty when none").
             if (!p.value && p.required) {
-                p.generated = valueText(exampleForSchema(ctx.spec, *s.node, s.file, ctx.warnings));
+                p.generated =
+                    boundedText(ctx, exampleForSchema(ctx.spec, *s.node, s.file, ctx.warnings),
+                                p.name, op.where)
+                        .value_or("");
             }
         }
     }
@@ -90,10 +101,29 @@ std::optional<Param> readParam(Context& ctx, const Json& raw, std::string_view w
 
 std::string storedValue(const Param& p) { return p.value ? *p.value : p.generated; }
 
+bool hasControlChar(const std::string& text) {
+    return std::ranges::any_of(text,
+                               [](char ch) { return ch == '\r' || ch == '\n' || ch == '\0'; });
+}
+
+/// Percent-encodes @p text; a `{` is always encoded so spec text never forms a `{{placeholder}}`.
+std::string encodeLiteral(const std::string& text) {
+    std::string out;
+    std::string chunk;
+    for (const char ch : text) {
+        if (ch == '{') {
+            out += core::percentEncode(chunk) + "%7B";
+            chunk.clear();
+        } else {
+            chunk += ch;
+        }
+    }
+    return out + core::percentEncode(chunk);
+}
+
 } // namespace
 
-void applyParameters(Context& ctx, const Json& pathItem, const Json& operation,
-                     const std::string& path, std::string_view where, core::Request& request) {
+void applyParameters(Context& ctx, const Operation& op, core::Request& request) {
     std::vector<Param> params;
     const auto add = [&](const Json& holder) {
         const auto list = holder.find("parameters");
@@ -101,7 +131,7 @@ void applyParameters(Context& ctx, const Json& pathItem, const Json& operation,
             return;
         }
         for (const auto& raw : *list) {
-            auto p = readParam(ctx, raw, where);
+            auto p = readParam(ctx, op, raw);
             if (!p) {
                 continue;
             }
@@ -114,54 +144,86 @@ void applyParameters(Context& ctx, const Json& pathItem, const Json& operation,
             }
         }
     };
-    add(pathItem);
-    add(operation);
+    add(*op.pathItem);
+    add(*op.node);
 
     std::string url = "{{baseUrl}}";
     // Path template: {name} -> {{name}}; every name is declared, with the parameter's value if any.
+    const std::string& path = op.path;
     for (std::size_t i = 0; i < path.size(); ++i) {
         const char ch = path[i];
         const auto close = ch == '{' ? path.find('}', i) : std::string::npos;
+        const std::string name =
+            close == std::string::npos ? std::string() : path.substr(i + 1, close - i - 1);
+        if (ch == '{' &&
+            (close == std::string::npos || name.empty() || name.find('{') != std::string::npos)) {
+            url += "%7B";
+            continue;
+        }
         if (close == std::string::npos) {
             url += ch;
             continue;
         }
-        const std::string name = path.substr(i + 1, close - i - 1);
-        const std::string var = variableName(name);
         const auto p = std::ranges::find_if(
             params, [&](const Param& q) { return q.in == "path" && q.name == name; });
+        if (p == params.end()) {
+            ctx.warnings.push_back({op.where, "Path parameter \"" + name + "\" is not declared"});
+        }
+        const std::string var = paramVariable(ctx, name);
         declareVariable(ctx, var, p != params.end() ? storedValue(*p) : std::string(), false);
         url += "{{" + var + "}}";
         i = close;
     }
 
-    std::vector<core::QueryParam> query;
+    std::vector<std::string> query;
     for (const auto& p : params) {
         if (p.in == "query") {
             if (p.required) {
-                const std::string var = variableName(p.name);
+                const std::string var = paramVariable(ctx, p.name);
                 declareVariable(ctx, var, storedValue(p), false);
-                query.push_back({p.name, "{{" + var + "}}", true});
+                query.push_back(encodeLiteral(p.name) + "={{" + var + "}}");
             } else if (p.value) {
-                query.push_back({p.name, *p.value, true});
+                query.push_back(encodeLiteral(p.name) + "=" +
+                                encodeLiteral(takeExample(ctx, *p.value)));
             }
         } else if (p.in == "header") {
+            if (!isHeaderToken(p.name)) {
+                ctx.warnings.push_back({op.where, "Header parameter \"" + p.name +
+                                                      "\" is not a valid header name; skipped"});
+                continue;
+            }
             if (ignoredHeader(p.name)) {
                 continue;
             }
+            std::string value = storedValue(p);
+            if (hasControlChar(value)) {
+                ctx.warnings.push_back(
+                    {op.where, "Example of \"" + p.name + "\" contains a line break; not used"});
+                value.clear();
+            }
             if (p.required) {
-                const std::string var = variableName(p.name);
-                declareVariable(ctx, var, storedValue(p), false);
+                const std::string var = paramVariable(ctx, p.name);
+                declareVariable(ctx, var, value, false);
                 request.headers.push_back({p.name, "{{" + var + "}}", true});
             } else {
-                request.headers.push_back({p.name, p.value.value_or(""), false});
+                if (value.find("{{") != std::string::npos) {
+                    ctx.warnings.push_back({op.where, bracesNotUsed(p.name)});
+                    value.clear();
+                }
+                request.headers.push_back({p.name, takeExample(ctx, std::move(value)), false});
             }
         } else if (p.in == "cookie") {
             ctx.warnings.push_back(
-                {std::string(where), "Cookie parameter \"" + p.name + "\" is not imported"});
+                {op.where, "Cookie parameter \"" + p.name + "\" is not imported"});
         }
     }
-    request.url = query.empty() ? url : core::withQuery(url, query);
+    if (!query.empty()) {
+        url += '?';
+        for (std::size_t i = 0; i < query.size(); ++i) {
+            url += (i == 0 ? "" : "&") + query[i];
+        }
+    }
+    request.url = std::move(url);
 }
 
 } // namespace mr::openapi::detail

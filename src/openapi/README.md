@@ -7,7 +7,7 @@ operation, `{{var}}` placeholders, `servers` as `baseUrl` + environments, `secur
 variables); no scripts. Later tasks add export.
 
 **Must not:** include or link Qt; touch the network; read any file outside the spec's folder.
-Depends on `mr_core` (nothing from it is used yet), yaml-cpp and nlohmann/json only; it does not
+Depends on `mr_core` (collection model, URL encoding), yaml-cpp and nlohmann/json only; it does not
 depend on `mr_storage`.
 
 **Safety rules** (the spec file is untrusted):

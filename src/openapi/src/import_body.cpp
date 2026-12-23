@@ -1,5 +1,6 @@
 #include "import_internal.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <mr/core/model.h>
 #include <mr/openapi/examples.h>
@@ -16,12 +17,7 @@ std::string baseType(const std::string& type) {
     while (!t.empty() && (t.back() == ' ' || t.back() == '\t')) {
         t.pop_back();
     }
-    for (auto& ch : t) {
-        if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
-    return t;
+    return lowerAscii(std::move(t));
 }
 
 bool isJson(const std::string& t) {
@@ -50,15 +46,39 @@ bool isBinary(const Json& schema) {
     return f != schema.end() && f->is_string() && f->get<std::string>() == "binary";
 }
 
+/// Field value from an example; spec text with `{{` is never used.
+std::string fieldValue(Context& ctx, const Operation& op, const std::string& name,
+                       const Json& value) {
+    std::string text = valueText(value);
+    if (text.find("{{") != std::string::npos) {
+        ctx.warnings.push_back({op.where, bracesNotUsed(name)});
+        return {};
+    }
+    return takeExample(ctx, std::move(text));
+}
+
+/// Dumped JSON with every `{{` inside strings written as `{\u007b` (same JSON value).
+std::string jsonText(const Json& example) {
+    std::string text = example.dump(2, ' ', false, Json::error_handler_t::replace);
+    for (auto pos = text.find("{{"); pos != std::string::npos; pos = text.find("{{", pos + 1)) {
+        text.replace(pos + 1, 1, "\\u007b");
+    }
+    return text;
+}
+
+bool plainToken(const std::string& type) {
+    return std::ranges::none_of(
+        type, [](char ch) { return static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f; });
+}
+
 } // namespace
 
-void applyBody(Context& ctx, const Json& operation, std::string_view where,
-               core::Request& request) {
-    const auto rbIt = operation.find("requestBody");
-    if (rbIt == operation.end()) {
+void applyBody(Context& ctx, const Operation& op, core::Request& request) {
+    const auto rbIt = op.node->find("requestBody");
+    if (rbIt == op.node->end()) {
         return;
     }
-    const Resolved rb = resolve(ctx.spec, *rbIt, ctx.file, ctx.warnings);
+    const Resolved rb = resolve(ctx.spec, *rbIt, op.file, ctx.warnings);
     if (rb.node == nullptr || !rb.node->is_object()) {
         return;
     }
@@ -81,26 +101,30 @@ void applyBody(Context& ctx, const Json& operation, std::string_view where,
         return;
     }
     const Json& media = *chosenMedia;
-    if (!media.is_object()) {
-        return;
-    }
-    const Json example = exampleForMedia(ctx.spec, media, rb.file, ctx.warnings);
-    const std::string type = baseType(*chosen);
+    const Json example =
+        ctx.budgetCut ? Json() : exampleForMedia(ctx.spec, media, rb.file, ctx.warnings);
+    std::string type = baseType(*chosen);
     core::Body body;
 
     if (isJson(type)) {
         body.kind = core::BodyKind::Json;
-        if (type != "application/json") {
+        if (type != "application/json" && plainToken(type)) {
             body.contentType = type;
         }
         if (!example.is_null()) {
-            body.text = example.dump(2, ' ', false, Json::error_handler_t::replace);
+            std::string text = jsonText(example);
+            if (text.size() > kMaxBodyTextBytes) {
+                ctx.warnings.push_back({op.where, "Example body of \"" + op.name +
+                                                      "\" is larger than 1 MB; not used"});
+            } else {
+                body.text = takeExample(ctx, std::move(text));
+            }
         }
     } else if (type == "application/x-www-form-urlencoded") {
         body.kind = core::BodyKind::Form;
         if (example.is_object()) {
             for (const auto& [k, v] : example.items()) {
-                body.fields.push_back({k, valueText(v), true, false, ""});
+                body.fields.push_back({k, fieldValue(ctx, op, k, v), true, false, ""});
             }
         }
     } else if (type == "multipart/form-data") {
@@ -121,10 +145,10 @@ void applyBody(Context& ctx, const Json& operation, std::string_view where,
             if (example.is_object()) {
                 const auto it = example.find(key);
                 if (it != example.end()) {
-                    return valueText(*it);
+                    return *it;
                 }
             }
-            return std::string();
+            return Json();
         };
         if (props != nullptr) {
             for (const auto& [k, v] : props->items()) {
@@ -132,24 +156,31 @@ void applyBody(Context& ctx, const Json& operation, std::string_view where,
                 if (pr.node != nullptr && pr.node->is_object() && isBinary(*pr.node)) {
                     body.fields.push_back({k, "", false, true, ""});
                 } else {
-                    body.fields.push_back({k, exampleText(k), true, false, ""});
+                    body.fields.push_back(
+                        {k, fieldValue(ctx, op, k, exampleText(k)), true, false, ""});
                 }
             }
         } else if (example.is_object()) {
             for (const auto& [k, v] : example.items()) {
-                body.fields.push_back({k, valueText(v), true, false, ""});
+                body.fields.push_back({k, fieldValue(ctx, op, k, v), true, false, ""});
             }
         }
     } else {
         body.kind = core::BodyKind::Raw;
-        body.contentType = type;
+        body.contentType = plainToken(type) ? type : "text/plain";
+        std::string text;
         if (example.is_string()) {
-            body.text = example.get<std::string>();
+            text = example.get<std::string>();
         } else if (!example.is_null()) {
-            body.text = example.dump(-1, ' ', false, Json::error_handler_t::replace);
+            text = example.dump(-1, ' ', false, Json::error_handler_t::replace);
+        }
+        if (text.size() > kMaxBodyTextBytes) {
+            ctx.warnings.push_back(
+                {op.where, "Example body of \"" + op.name + "\" is larger than 1 MB; not used"});
+        } else {
+            body.text = fieldValue(ctx, op, op.name, Json(std::move(text)));
         }
     }
-    (void)where;
     request.body = std::move(body);
 }
 

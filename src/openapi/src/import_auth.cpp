@@ -9,20 +9,6 @@ namespace mr::openapi::detail {
 
 namespace {
 
-std::string stringOf(const Json& node, const char* key) {
-    const auto it = node.find(key);
-    return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
-}
-
-std::string lower(std::string s) {
-    for (auto& ch : s) {
-        if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
-    return s;
-}
-
 core::Auth none() {
     core::Auth auth;
     auth.kind = core::AuthKind::None;
@@ -39,10 +25,10 @@ core::Auth fromScheme(Context& ctx, const std::string& name, std::string_view wh
         return none();
     }
     const Json& scheme = *found->second.node;
-    const std::string type = stringOf(scheme, "type");
+    const std::string type = stringMember(scheme, "type");
     core::Auth auth;
     if (type == "http") {
-        const std::string kind = lower(stringOf(scheme, "scheme"));
+        const std::string kind = lowerAscii(stringMember(scheme, "scheme"));
         if (kind == "bearer") {
             auth.kind = core::AuthKind::Bearer;
             auth.token = "{{bearerToken}}";
@@ -58,10 +44,10 @@ core::Auth fromScheme(Context& ctx, const std::string& name, std::string_view wh
             return auth;
         }
     } else if (type == "apiKey") {
-        const std::string in = stringOf(scheme, "in");
-        if (in == "header" || in == "query") {
+        const std::string in = stringMember(scheme, "in");
+        if ((in == "header" && isHeaderToken(stringMember(scheme, "name"))) || in == "query") {
             auth.kind = core::AuthKind::ApiKey;
-            auth.keyName = stringOf(scheme, "name");
+            auth.keyName = stringMember(scheme, "name");
             auth.in = in == "query" ? core::ApiKeyIn::Query : core::ApiKeyIn::Header;
             auto it = ctx.apiKeyVariables.find(name);
             if (it == ctx.apiKeyVariables.end()) {
@@ -114,6 +100,11 @@ core::Auth authFromSecurity(Context& ctx, const Json& security, std::string_view
     const Json& first = security.front();
     if (!first.is_object() || first.empty()) {
         return none();
+    }
+    if (first.size() > 1) {
+        ctx.warnings.push_back(
+            {std::string(where), "Security requirement combines several schemes; only \"" +
+                                     first.begin().key() + "\" is used"});
     }
     return fromScheme(ctx, first.begin().key(), where);
 }

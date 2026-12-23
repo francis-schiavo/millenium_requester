@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <mr/core/collection.h>
 #include <mr/openapi/spec.h>
@@ -11,6 +12,13 @@
 #include <vector>
 
 namespace mr::openapi::detail {
+
+/// Longest parameter example or default (in bytes) used as text.
+inline constexpr std::size_t kMaxParamTextBytes = 4096;
+/// Largest example body text (in bytes) used for one request.
+inline constexpr std::size_t kMaxBodyTextBytes = 1024 * 1024;
+/// Total bytes of example text one import may produce.
+inline constexpr std::uintmax_t kMaxImportTextBytes = 128ULL * 1024 * 1024;
 
 /// A security scheme found in `components/securitySchemes` and the file holding it.
 struct SchemeRef {
@@ -28,14 +36,65 @@ struct Context {
     std::map<std::string, SchemeRef, std::less<>> schemes;
     std::set<std::string> warnedSchemes;
     std::map<std::string, std::string, std::less<>> apiKeyVariables;
+    /// Variable names given to parameters, by sanitized parameter name.
+    std::map<std::string, std::string, std::less<>> paramVariables;
+    std::set<std::string> paramVariableNames;
+    std::uintmax_t producedBytes = 0;
+    bool budgetCut = false;
 };
 
+/// One operation being mapped; `file` is the file its path item lives in (refs resolve there).
+struct Operation {
+    const Json* pathItem = nullptr;
+    const Json* node = nullptr;
+    std::string file;
+    std::string path;
+    std::string method;
+    std::string where;
+    std::string name;
+};
+
+/// ASCII lower-case copy of @p s.
+inline std::string lowerAscii(std::string s) {
+    for (auto& ch : s) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+/// The string member @p key of @p node, or empty.
+inline std::string stringMember(const Json& node, const char* key) {
+    if (!node.is_object()) {
+        return {};
+    }
+    const auto it = node.find(key);
+    return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+/// Warning text for an example of @p name that contains `{{` and is therefore not used.
+inline std::string bracesNotUsed(const std::string& name) {
+    return R"(Example of ")" + name + R"(" contains "{{"; not used)";
+}
+
+/// True when @p name is an RFC 9110 token (a valid header name).
+bool isHeaderToken(std::string_view name);
+
+/// Counts @p bytes against the import-wide example budget; false (with one warning) once spent.
+bool chargeBytes(Context& ctx, std::size_t bytes);
+
+/// @p text if it fits the import-wide budget, else empty.
+std::string takeExample(Context& ctx, std::string text);
+
 /// Declares collection variable @p name once. A later secret declaration turns it secret and
-/// drops its stored value; otherwise the first value wins.
+/// drops its stored value; otherwise the first value wins. The value counts against the budget.
 void declareVariable(Context& ctx, const std::string& name, const std::string& value, bool secret);
 
-/// Variable name usable inside `{{ }}` for a parameter called @p name.
-std::string variableName(const std::string& name);
+/// Variable name for a parameter called @p name: trimmed, `{`, `}` and inner whitespace replaced
+/// by `_`, and never one of the names owned by `baseUrl` or the auth variables (`param_<name>`,
+/// then `param_<name>_2`...). The same parameter name always gives the same variable.
+std::string paramVariable(Context& ctx, const std::string& name);
 
 /// Text of a JSON value as typed into a field: strings as is, null empty, arrays joined by
 /// commas, anything else compact JSON.
@@ -51,10 +110,9 @@ void indexSecuritySchemes(Context& ctx);
 core::Auth authFromSecurity(Context& ctx, const Json& security, std::string_view where);
 
 /// Applies path, query and header parameters of an operation to @p request (URL query included).
-void applyParameters(Context& ctx, const Json& pathItem, const Json& operation,
-                     const std::string& path, std::string_view where, core::Request& request);
+void applyParameters(Context& ctx, const Operation& op, core::Request& request);
 
-/// Applies the request body of @p operation to @p request.
-void applyBody(Context& ctx, const Json& operation, std::string_view where, core::Request& request);
+/// Applies the request body of @p op to @p request.
+void applyBody(Context& ctx, const Operation& op, core::Request& request);
 
 } // namespace mr::openapi::detail

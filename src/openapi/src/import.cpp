@@ -7,6 +7,8 @@
 #include <mr/openapi/import.h>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -14,11 +16,42 @@ namespace mr::openapi {
 
 namespace detail {
 
+bool isHeaderToken(std::string_view name) {
+    if (name.empty()) {
+        return false;
+    }
+    return std::ranges::all_of(name, [](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+               std::string_view("!#$%&'*+-.^_`|~").find(ch) != std::string_view::npos;
+    });
+}
+
+bool chargeBytes(Context& ctx, std::size_t bytes) {
+    if (ctx.budgetCut) {
+        return false;
+    }
+    if (ctx.producedBytes + bytes > kMaxImportTextBytes) {
+        ctx.budgetCut = true;
+        ctx.warnings.push_back({"", "Import examples cut at 128 MB"});
+        return false;
+    }
+    ctx.producedBytes += bytes;
+    return true;
+}
+
+std::string takeExample(Context& ctx, std::string text) {
+    if (text.empty() || chargeBytes(ctx, text.size())) {
+        return text;
+    }
+    return {};
+}
+
 void declareVariable(Context& ctx, const std::string& name, const std::string& value, bool secret) {
     const auto it = ctx.variableIndex.find(name);
     if (it == ctx.variableIndex.end()) {
         ctx.variableIndex.emplace(name, ctx.collection.variables.size());
-        ctx.collection.variables.push_back({name, secret ? std::string() : value, secret});
+        ctx.collection.variables.push_back(
+            {name, secret ? std::string() : takeExample(ctx, value), secret});
         return;
     }
     core::Variable& v = ctx.collection.variables[it->second];
@@ -28,11 +61,47 @@ void declareVariable(Context& ctx, const std::string& name, const std::string& v
     }
 }
 
-std::string variableName(const std::string& name) {
-    std::string out = name;
-    std::ranges::replace(out, '{', '_');
-    std::ranges::replace(out, '}', '_');
-    return out;
+namespace {
+
+bool reservedVariable(const std::string& name) {
+    return name == "baseUrl" || name == "bearerToken" || name == "username" || name == "password" ||
+           name.starts_with("apiKey");
+}
+
+bool isSpace(char ch) { return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'; }
+
+} // namespace
+
+std::string paramVariable(Context& ctx, const std::string& name) {
+    std::size_t begin = 0;
+    std::size_t end = name.size();
+    while (begin < end && isSpace(name[begin])) {
+        ++begin;
+    }
+    while (end > begin && isSpace(name[end - 1])) {
+        --end;
+    }
+    std::string clean = name.substr(begin, end - begin);
+    for (auto& ch : clean) {
+        if (ch == '{' || ch == '}' || isSpace(ch)) {
+            ch = '_';
+        }
+    }
+    if (clean.empty()) {
+        clean = "_";
+    }
+    if (const auto it = ctx.paramVariables.find(clean); it != ctx.paramVariables.end()) {
+        return it->second;
+    }
+    const std::string base = reservedVariable(clean) ? "param_" + clean : clean;
+    std::string candidate = base;
+    for (int n = 2; reservedVariable(candidate) || ctx.paramVariableNames.contains(candidate);
+         ++n) {
+        candidate = base + "_" + std::to_string(n);
+    }
+    ctx.paramVariables.emplace(clean, candidate);
+    ctx.paramVariableNames.insert(candidate);
+    return candidate;
 }
 
 std::string valueText(const Json& value) {
@@ -74,6 +143,8 @@ std::string whereOf(const Context& ctx, const std::string& path, std::string_vie
 namespace {
 
 using detail::Context;
+using detail::lowerAscii;
+using detail::stringMember;
 
 constexpr std::array<const char*, 8> kMethods = {"get",     "put",  "post",  "delete",
                                                  "options", "head", "patch", "trace"};
@@ -85,23 +156,6 @@ std::string upper(std::string s) {
         }
     }
     return s;
-}
-
-std::string lowerAscii(std::string s) {
-    for (auto& ch : s) {
-        if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
-    return s;
-}
-
-std::string stringMember(const Json& node, const char* key) {
-    if (!node.is_object()) {
-        return {};
-    }
-    const auto it = node.find(key);
-    return it != node.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
 std::string stemOf(const std::string& file) {
@@ -141,6 +195,7 @@ void mapServers(Context& ctx, const Json& root) {
     std::string base;
     const auto servers = root.find("servers");
     if (servers != root.end() && servers->is_array() && !servers->empty()) {
+        // "folder" is reserved for environment slugs by storage (`slugUsableForFile`).
         std::set<std::string> taken{"folder"};
         for (const auto& server : *servers) {
             if (!server.is_object()) {
@@ -149,6 +204,10 @@ void mapServers(Context& ctx, const Json& root) {
             const std::string url = expandServerUrl(server);
             if (ctx.collection.environments.empty()) {
                 base = url;
+                if (url.find("://") == std::string::npos) {
+                    ctx.warnings.push_back(
+                        {"", "Server URL \"" + url + "\" is relative; set baseUrl"});
+                }
             }
             const std::string description = stringMember(server, "description");
             core::Environment env;
@@ -169,42 +228,40 @@ void mapServers(Context& ctx, const Json& root) {
     detail::declareVariable(ctx, "baseUrl", base, false);
 }
 
-void mapOperation(Context& ctx, const Json& pathItem, const Json& op, const std::string& path,
-                  const std::string& method, const core::Auth& rootAuth,
+void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth,
                   std::vector<Pending>& out) {
-    const std::string where = detail::whereOf(ctx, path, method);
     Pending p;
     core::Request& req = p.item.request;
-    req.method = upper(method);
-    detail::applyParameters(ctx, pathItem, op, path, where, req);
-    detail::applyBody(ctx, op, where, req);
+    req.method = upper(op.method);
+    op.where = detail::whereOf(ctx, op.path, op.method);
 
-    if (const auto sec = op.find("security"); sec != op.end() && sec->is_array()) {
-        const core::Auth own = detail::authFromSecurity(ctx, *sec, where);
-        if (own == rootAuth) {
-            req.auth = core::Auth{};
-        } else {
-            req.auth = own;
-        }
-    }
-
-    std::string name = stringMember(op, "summary");
+    std::string name = stringMember(*op.node, "summary");
     if (name.empty()) {
-        name = stringMember(op, "operationId");
+        name = stringMember(*op.node, "operationId");
     }
     if (name.empty()) {
-        name = req.method + " " + path;
+        name = req.method + " " + op.path;
     }
+    op.name = name;
     p.item.name = std::move(name);
 
-    if (const auto tags = op.find("tags");
-        tags != op.end() && tags->is_array() && !tags->empty() && tags->front().is_string()) {
+    detail::applyParameters(ctx, op, req);
+    detail::applyBody(ctx, op, req);
+
+    if (const auto sec = op.node->find("security"); sec != op.node->end() && sec->is_array()) {
+        const core::Auth own = detail::authFromSecurity(ctx, *sec, op.where);
+        req.auth = own == rootAuth ? core::Auth{} : own;
+    }
+
+    if (const auto tags = op.node->find("tags");
+        tags != op.node->end() && tags->is_array() && !tags->empty() && tags->front().is_string()) {
         p.tag = tags->front().get<std::string>();
     }
     out.push_back(std::move(p));
 }
 
-std::string folderSlug(const core::Folder& parent, const std::string& name) {
+/// Slug in @p parent; the root never uses `environments` (storage reserves it there).
+std::string childSlug(const core::Folder& parent, const std::string& name) {
     std::string slug = core::uniqueSlug(parent, name);
     if (parent.slug.empty() && lowerAscii(slug) == "environments") {
         slug = core::uniqueSlug(parent, slug + "-2");
@@ -229,7 +286,9 @@ ImportResult importSpec(const Spec& spec) {
                 .variableIndex = {},
                 .schemes = {},
                 .warnedSchemes = {},
-                .apiKeyVariables = {}};
+                .apiKeyVariables = {},
+                .paramVariables = {},
+                .paramVariableNames = {}};
 
     const auto info = root.find("info");
     std::string title = info != root.end() ? stringMember(*info, "title") : std::string();
@@ -254,9 +313,15 @@ ImportResult importSpec(const Spec& spec) {
                 continue;
             }
             for (const char* method : kMethods) {
-                const auto op = item.node->find(method);
-                if (op != item.node->end() && op->is_object()) {
-                    mapOperation(ctx, *item.node, *op, path, method, rootAuth, pending);
+                const auto node = item.node->find(method);
+                if (node != item.node->end() && node->is_object()) {
+                    detail::Operation op;
+                    op.pathItem = item.node;
+                    op.node = &*node;
+                    op.file = item.file;
+                    op.path = path;
+                    op.method = method;
+                    mapOperation(ctx, std::move(op), rootAuth, pending);
                     ++result.operations;
                 }
             }
@@ -265,8 +330,9 @@ ImportResult importSpec(const Spec& spec) {
 
     // Folders: top-level `tags` order, then first appearance.
     std::vector<std::string> tagOrder;
+    std::unordered_map<std::string, std::size_t> tagIndex;
     const auto addTag = [&](const std::string& tag) {
-        if (!tag.empty() && std::ranges::find(tagOrder, tag) == tagOrder.end()) {
+        if (!tag.empty() && tagIndex.emplace(tag, tagOrder.size()).second) {
             tagOrder.push_back(tag);
         }
     };
@@ -289,19 +355,14 @@ ImportResult importSpec(const Spec& spec) {
     core::Folder& rootFolder = result.collection.root;
     for (const auto& tag : tagOrder) {
         core::Folder f;
-        f.slug = folderSlug(rootFolder, tag);
+        f.slug = childSlug(rootFolder, tag);
         f.name = tag;
         rootFolder.order.push_back(f.slug);
         rootFolder.folders.push_back(std::move(f));
     }
     for (auto& p : pending) {
-        core::Folder* target = &rootFolder;
-        if (!p.tag.empty()) {
-            const auto idx =
-                static_cast<std::size_t>(std::ranges::find(tagOrder, p.tag) - tagOrder.begin());
-            target = &rootFolder.folders[idx];
-        }
-        p.item.slug = core::uniqueSlug(*target, p.item.name);
+        core::Folder* target = p.tag.empty() ? &rootFolder : &rootFolder.folders[tagIndex[p.tag]];
+        p.item.slug = childSlug(*target, p.item.name);
         target->order.push_back(p.item.slug);
         target->requests.push_back(std::move(p.item));
     }
