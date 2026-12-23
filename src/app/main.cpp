@@ -5,13 +5,15 @@
 
 #include <QApplication>
 #include <QSettings>
+#include <vector>
 
-/// Applies the Win2000 skin and starts the Qt event loop with the main window.
+/// Applies the Windows 2000 skin and starts the Qt event loop with the main window.
 int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName("MilleniumRequester");
     QCoreApplication::setApplicationName("Millenium Requester");
     QApplication app(argc, argv);
-    mr::ui::applyWin2000Skin(app);
+    const std::vector<mr::ui::Skin> skins = mr::ui::builtInSkins();
+    mr::ui::applySkin(app, *mr::ui::findSkin(skins, "win2000"));
     QSettings settings;
     mr::ui::MainWindow window(&settings);
     window.show();

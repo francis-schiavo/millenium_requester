@@ -89,3 +89,9 @@ target_link_libraries(mr_ui PUBLIC mr_core mr_http mr_scripting Qt6::Widgets Qt6
                                    KF6::SyntaxHighlighting)
 target_link_libraries(mr_ui PRIVATE mr_storage mr_openapi)
 mr_target_defaults(mr_ui)
+
+qt_add_resources(mr_ui skins
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES skins/win2000/skin.json skins/win2000/skin.qss skins/modern-light/skin.json
+          skins/modern-dark/skin.json skins/high-contrast/skin.json)

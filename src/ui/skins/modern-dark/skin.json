@@ -1,0 +1,21 @@
+{
+  "name": "Modern Dark",
+  "style": "Fusion",
+  "palette": {
+    "Window": "#2b2b2b",
+    "WindowText": "#e6e6e6",
+    "Base": "#1e1e1e",
+    "AlternateBase": "#262626",
+    "Text": "#e6e6e6",
+    "Button": "#3a3a3a",
+    "ButtonText": "#e6e6e6",
+    "BrightText": "#ff5555",
+    "Highlight": "#3d7ab8",
+    "HighlightedText": "#ffffff",
+    "ToolTipBase": "#3a3a3a",
+    "ToolTipText": "#e6e6e6",
+    "PlaceholderText": "#8a8a8a",
+    "Link": "#6cb0ff"
+  },
+  "editorTheme": "Breeze Dark"
+}

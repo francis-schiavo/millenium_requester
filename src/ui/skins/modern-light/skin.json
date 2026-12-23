@@ -1,0 +1,20 @@
+{
+  "name": "Modern Light",
+  "style": "Fusion",
+  "palette": {
+    "Window": "#f3f3f3",
+    "WindowText": "#1f1f1f",
+    "Base": "#ffffff",
+    "AlternateBase": "#f7f7f7",
+    "Text": "#1f1f1f",
+    "Button": "#e8e8e8",
+    "ButtonText": "#1f1f1f",
+    "Highlight": "#2b6cb0",
+    "HighlightedText": "#ffffff",
+    "ToolTipBase": "#ffffdc",
+    "ToolTipText": "#1f1f1f",
+    "PlaceholderText": "#767676",
+    "Link": "#1a5fb4"
+  },
+  "editorTheme": "Default"
+}

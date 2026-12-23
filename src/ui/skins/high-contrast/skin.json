@@ -1,0 +1,21 @@
+{
+  "name": "High Contrast",
+  "style": "Fusion",
+  "palette": {
+    "Window": "#000000",
+    "WindowText": "#ffffff",
+    "Base": "#000000",
+    "AlternateBase": "#1a1a1a",
+    "Text": "#ffffff",
+    "Button": "#000000",
+    "ButtonText": "#ffff00",
+    "BrightText": "#ffffff",
+    "Highlight": "#ffff00",
+    "HighlightedText": "#000000",
+    "ToolTipBase": "#000000",
+    "ToolTipText": "#ffffff",
+    "PlaceholderText": "#c0c0c0",
+    "Link": "#00ffff"
+  },
+  "editorTheme": "Breeze Dark"
+}

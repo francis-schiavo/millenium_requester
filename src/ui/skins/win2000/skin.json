@@ -1,0 +1,21 @@
+{
+  "name": "Windows 2000",
+  "style": "Windows",
+  "palette": {
+    "Window": "#d4d0c8",
+    "Button": "#d4d0c8",
+    "Base": "#ffffff",
+    "AlternateBase": "#d4d0c8",
+    "Highlight": "#0a246a",
+    "HighlightedText": "#ffffff",
+    "Text": "#000000",
+    "WindowText": "#000000",
+    "ButtonText": "#000000",
+    "Mid": "#808080",
+    "Dark": "#404040",
+    "Light": "#ffffff"
+  },
+  "font": {"families": ["Tahoma", "Verdana", "DejaVu Sans"], "pointSize": 9},
+  "stylesheet": "skin.qss",
+  "editorTheme": "Default"
+}
