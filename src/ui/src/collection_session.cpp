@@ -38,6 +38,9 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
 }
 
 CollectionSession::~CollectionSession() {
+    // The broker may outlive the session (a send in flight holds it); whatever it reports from
+    // now on must not reach this half-destroyed object.
+    tokens_->disconnect(this);
     if (dirty_) {
         blockSignals(true);
         if (!gone_) {

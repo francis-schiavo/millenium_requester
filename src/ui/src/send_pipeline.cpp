@@ -205,14 +205,21 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
         result.error = oauth2.error;
         return result;
     }
-    if (oauth2.accessToken && !addBearer(prepared.request, *oauth2.accessToken)) {
-        result.error = "Header \"Authorization\" contains a line break; not sent";
-        return result;
+    // Only the wire carries the token: everything else (test scripts' `req`, `sent`) sees the
+    // header the OAuth 2.0 step added with its value masked.
+    core::Request wire = prepared.request;
+    if (oauth2.accessToken) {
+        if (!addBearer(wire, *oauth2.accessToken)) {
+            result.error = "Header \"Authorization\" contains a line break; not sent";
+            return result;
+        }
+        addBearer(prepared.request, std::string(kMaskedToken));
     }
     sendOptions.cookies = std::move(input.cookies);
     result.sent = std::move(prepared.request);
     result.wasSent = true;
-    http::SendResult sent = http::send(result.sent, sendOptions, *token);
+    http::SendResult sent = http::send(wire, sendOptions, *token);
+    wire = {}; // drop the token as soon as it is not needed
     if (sent.error != http::ErrorKind::None || !sent.response) {
         result.error = sent.error == http::ErrorKind::Cancelled
                            ? QString("Cancelled")

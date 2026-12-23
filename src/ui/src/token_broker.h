@@ -26,12 +26,14 @@ namespace mr::ui::detail {
 /// Thread-safe: `stored` and `obtain` may be called from any thread (sends run on worker
 /// threads); `put`, `clear` and the destructor run on the thread that created the broker (the UI
 /// thread), which also does every write of `tokens.local.yaml` (`storage::saveToken`): `obtain`
-/// updates the memory at once and posts the write there. Tokens are read from the file once, at
-/// construction, and again before every refresh (another window may have refreshed already).
+/// updates the memory at once and posts the write there (`savesQueued`, a queued connection).
+/// Tokens are read from the file once, at construction, and again before every refresh (another
+/// window may have refreshed already).
 ///
 /// An empty directory makes a memory-only broker (the scratch tabs): nothing is ever written.
-/// A file that cannot be read or parsed is never written either: `loadError` says why (the session
-/// reports it once, like a broken local file) and the tokens live in memory for the session.
+/// A file that cannot be read or parsed at construction is never read or written again: `loadError`
+/// says why (the session reports it once, like a broken local file) and the tokens live in memory
+/// for the session.
 ///
 /// Create it with `makeTokenBroker`, so the last reference, wherever it drops (a send ending on a
 /// worker thread), deletes the broker on its own thread.
@@ -109,6 +111,9 @@ class TokenBroker : public QObject {
     void tokensChanged();
     /// Saving failed or needs attention (one line for the status bar); each message once.
     void problem(QString message);
+    /// Internal: `obtain` queued a save (emitted on a worker thread; handled, queued, on the
+    /// broker's thread, which writes it and emits `tokensChanged`).
+    void savesQueued();
 
   private:
     using Key = std::pair<std::string, std::string>;
@@ -127,7 +132,9 @@ class TokenBroker : public QObject {
 
     std::filesystem::path dir_;
     QString loadError_;
-    /// Whether the file is not ours to write (it could not be parsed when read).
+    /// Set at construction when the file could not be read or parsed: it is then never read or
+    /// written again this session (it is not ours to overwrite); tokens live in memory only.
+    /// Never changes afterwards, so worker threads read it without the lock.
     bool fileBroken_ = false;
     mutable std::mutex mutex_;
     std::condition_variable flightDone_;

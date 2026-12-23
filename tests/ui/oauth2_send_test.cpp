@@ -7,6 +7,7 @@
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/main_window.h"
+#include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
@@ -17,6 +18,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QLabel>
@@ -36,6 +38,7 @@
 #include <qt_wait.h>
 #include <string>
 #include <test_server.h>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -516,6 +519,184 @@ TEST_F(OAuth2Send, UnparsableTokensFileWarnsOnceAndIsKept) {
     for (const QList<QVariant>& p : problems) {
         EXPECT_FALSE(p.at(0).toString().contains("tokens.local.yaml")) << "warned again";
     }
+}
+
+TEST_F(OAuth2Send, TestScriptCannotSeeToken) {
+    open(clientCredentials(), 1, [](core::Collection& c) {
+        c.root.folders.back().requests.back().testScript =
+            "console.log(req.headers.get('Authorization'));\n"
+            "console.log(JSON.stringify(req.headers.all()));\n"
+            "test('masked', () => "
+            "expect(req.headers.get('Authorization')).toBe('Bearer "
+            "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2'));\n"
+            "test('no token', () => "
+            "expect(req.headers.all().some(h => h.value.includes('zq' + '7'))).toBe(false));\n";
+    });
+    // A token the script's own text does not contain, so scanning the UI for it means something.
+    endpoints.respond(200, R"({"access_token":"tok-zq7","expires_in":3600})");
+    RequestEditor* editor = editorFor(requests[0]);
+    auto* controller = editor->findChild<mr::ui::RequestController*>();
+    ASSERT_NE(controller, nullptr);
+    std::vector<mr::scripting::TestResult> results;
+    std::vector<mr::scripting::ConsoleLine> console;
+    QObject::connect(controller, &mr::ui::RequestController::testsFinished, editor,
+                     [&](const std::vector<mr::scripting::TestResult>& r) { results = r; });
+    QObject::connect(controller, &mr::ui::RequestController::consoleOutput, editor,
+                     [&](const std::vector<mr::scripting::ConsoleLine>& l) { console = l; });
+    sendAndSettle(editor);
+    ASSERT_EQ(endpoints.seen().size(), 1U);
+    EXPECT_EQ(endpoints.seen()[0], "Bearer tok-zq7"); // the wire has the token
+    ASSERT_EQ(results.size(), 2U);
+    for (const auto& r : results) {
+        EXPECT_TRUE(r.passed) << r.name << ": " << r.message;
+    }
+    ASSERT_EQ(console.size(), 2U);
+    EXPECT_EQ(console[0].text,
+              "Bearer \xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2");
+    for (const auto& line : console) {
+        EXPECT_EQ(line.text.find("zq7"), std::string::npos) << line.text;
+    }
+    // Nothing the UI shows holds the token either.
+    for (QWidget* w : editor->findChildren<QWidget*>()) {
+        if (auto* text = qobject_cast<QPlainTextEdit*>(w)) {
+            EXPECT_FALSE(text->toPlainText().contains("zq7")) << w->objectName().toStdString();
+        }
+        if (auto* label = qobject_cast<QLabel*>(w)) {
+            EXPECT_FALSE(label->text().contains("zq7")) << w->objectName().toStdString();
+        }
+    }
+}
+
+TEST_F(OAuth2Send, CloseCollectionMidFetch) {
+    open(clientCredentials());
+    endpoints.delayMs = 1500;
+    RequestEditor* editor = editorFor(requests[0]);
+    QTest::mouseClick(editor->findChild<QPushButton*>("sendButton"), Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return endpoints.tokenHits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    window->closeCollection(session); // closes the tab: the send is cancelled and waited for
+    session = nullptr;
+    QTest::qWait(1800); // past the endpoint's answer: nothing late arrives or is saved
+    EXPECT_FALSE(QFile::exists(tokensFile()));
+    EXPECT_EQ(endpoints.apiHits.load(), 0);
+}
+
+TEST_F(OAuth2Send, CopyAsCurlTokenWithLineBreak) {
+    open(clientCredentials());
+    RequestEditor* editor = editorFor(requests[0]);
+    QSignalSpy status(editor, &RequestEditor::statusMessage);
+    session->tokens()->put(storedToken("T1\r\nX-Evil: 1", std::chrono::hours(1)));
+    editor->copyAsCurl();
+    const QString copied = QGuiApplication::clipboard()->text();
+    EXPECT_FALSE(copied.contains("Authorization")) << copied.toStdString();
+    EXPECT_FALSE(copied.contains("X-Evil")) << copied.toStdString();
+    ASSERT_FALSE(status.isEmpty());
+    EXPECT_EQ(
+        status.last().at(0).toString(),
+        "Copied as curl \xE2\x80\x94 Header \"Authorization\" contains a line break; left out");
+}
+
+namespace {
+
+/// A broker driven straight from threads, against the test server's token endpoint.
+class TokenBrokerThreads : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(tmp.isValid());
+        endpoints.attach(server);
+        broker = mr::ui::detail::makeTokenBroker(pathOf(tmp.path()));
+        need.owner = "pets";
+        need.ownerLabel = "folder \"Pets\"";
+        need.resolved.tokenUrl = server.url("/token");
+        need.resolved.clientId = "app";
+        need.resolved.clientSecret = "s3cret";
+    }
+
+    /// Spins the event loop until the token file holds `access` (saves run on this thread).
+    bool savedAs(const std::string& access) {
+        return static_cast<bool>(
+            waitForContains([&] { return readAll(tmp.path() + "/tokens.local.yaml"); },
+                            QString::fromStdString("accessToken: " + access)));
+    }
+
+    TestServer server;
+    Endpoints endpoints;
+    QTemporaryDir tmp;
+    std::shared_ptr<mr::ui::detail::TokenBroker> broker;
+    mr::ui::detail::TokenBroker::Need need;
+};
+
+} // namespace
+
+TEST_F(TokenBrokerThreads, ConcurrentObtainSharesOneFetch) {
+    endpoints.delayMs = 300;
+    mr::ui::detail::TokenBroker::Outcome first;
+    mr::ui::detail::TokenBroker::Outcome second;
+    const mr::http::CancelToken never;
+    std::thread a([&] { first = broker->obtain(need, never); });
+    ASSERT_TRUE(waitFor([&] { return endpoints.tokenHits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    std::thread b([&] { second = broker->obtain(need, never); }); // starts while `a` fetches
+    a.join();
+    b.join();
+    EXPECT_EQ(endpoints.tokenHits.load(), 1);
+    ASSERT_TRUE(first.token && second.token);
+    EXPECT_EQ(first.token->accessToken, "T1");
+    EXPECT_EQ(second.token->accessToken, "T1");
+    EXPECT_EQ(first.note, "Fetched a new access token");
+    EXPECT_EQ(second.note, "");
+    EXPECT_TRUE(savedAs("T1"));
+}
+
+TEST_F(TokenBrokerThreads, CancelledWaiterReturnsPromptly) {
+    endpoints.delayMs = 800;
+    mr::ui::detail::TokenBroker::Outcome fetcher;
+    mr::ui::detail::TokenBroker::Outcome waiter;
+    const mr::http::CancelToken never;
+    mr::http::CancelToken stop;
+    std::atomic<qint64> waiterMs{-1};
+    std::thread a([&] { fetcher = broker->obtain(need, never); });
+    ASSERT_TRUE(waitFor([&] { return endpoints.tokenHits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    QElapsedTimer clock;
+    std::thread b([&] {
+        waiter = broker->obtain(need, stop);
+        waiterMs = clock.elapsed();
+    });
+    clock.start();
+    QTest::qWait(100);
+    stop.cancel();
+    b.join();
+    EXPECT_EQ(waiter.error, "Cancelled");
+    EXPECT_FALSE(waiter.token.has_value());
+    EXPECT_LT(waiterMs.load(), 500) << "the waiter waited for the fetch";
+    a.join();
+    ASSERT_TRUE(fetcher.token.has_value());
+    EXPECT_EQ(fetcher.token->accessToken, "T1");
+    EXPECT_EQ(endpoints.tokenHits.load(), 1);
+    EXPECT_TRUE(savedAs("T1"));
+}
+
+TEST_F(TokenBrokerThreads, WaiterFetchesWhenFetcherCancels) {
+    endpoints.delayMs = 600;
+    mr::ui::detail::TokenBroker::Outcome fetcher;
+    mr::ui::detail::TokenBroker::Outcome waiter;
+    const mr::http::CancelToken never;
+    mr::http::CancelToken stop;
+    std::thread a([&] { fetcher = broker->obtain(need, stop); });
+    ASSERT_TRUE(waitFor([&] { return endpoints.tokenHits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    std::thread b([&] { waiter = broker->obtain(need, never); });
+    QTest::qWait(100);
+    stop.cancel();
+    a.join();
+    EXPECT_EQ(fetcher.error, "Cancelled");
+    b.join();
+    ASSERT_TRUE(waiter.token.has_value()) << waiter.error.toStdString();
+    EXPECT_EQ(waiter.token->accessToken, "T1");
+    EXPECT_EQ(waiter.note, "Fetched a new access token");
+    EXPECT_EQ(endpoints.tokenHits.load(), 2);
+    EXPECT_TRUE(savedAs("T1"));
 }
 
 #include "oauth2_send_test.moc"

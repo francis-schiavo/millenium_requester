@@ -432,8 +432,12 @@ void RequestEditor::copyAsCurl() {
         const detail::OAuth2Step step =
             detail::oauth2Step(prepared.request, context.auth, scopes, owner,
                                detail::toSendOptions(prepared.options), false, never);
-        withoutToken = step.applies && !(step.accessToken &&
-                                         detail::addBearer(prepared.request, *step.accessToken));
+        withoutToken = step.applies && !step.accessToken;
+        if (step.accessToken && !detail::addBearer(prepared.request, *step.accessToken)) {
+            // A line break in the token: the header filter below leaves it out and says so.
+            prepared.request.headers.push_back(
+                {.name = "Authorization", .value = "Bearer " + *step.accessToken, .enabled = true});
+        }
     }
     prepared.request.options = prepared.options;
     // A line break in a header would add another header when the command runs: leave it out.

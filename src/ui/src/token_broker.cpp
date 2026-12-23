@@ -3,7 +3,6 @@
 #include "mr/http/oauth2.h"
 #include "mr/storage/tokens.h"
 
-#include <QMetaObject>
 #include <QThread>
 #include <algorithm>
 #include <chrono>
@@ -49,12 +48,20 @@ bool usable(const core::OAuth2Token& token, const core::OAuth2Settings& resolved
 } // namespace
 
 TokenBroker::TokenBroker(std::filesystem::path collectionDir) : dir_(std::move(collectionDir)) {
+    connect(
+        this, &TokenBroker::savesQueued, this,
+        [this] {
+            writePending();
+            emit tokensChanged();
+        },
+        Qt::QueuedConnection);
     if (dir_.empty()) {
         return;
     }
     storage::TokensLoad loaded = storage::loadTokens(dir_);
     if (!loaded.error.empty()) {
         loadError_ = QString::fromStdString(loaded.error);
+        fileBroken_ = true;
         reported_.push_back(loaded.error); // the session shows it with the load warnings
         return;
     }
@@ -111,6 +118,35 @@ TokenBroker::Outcome TokenBroker::obtain(const Need& need, const http::CancelTok
     flights_[key] = flight;
     lock.unlock();
 
+    // However this ends (an exception included), the flight is finished and its waiters woken,
+    // or every later send for this key would wait until cancelled.
+    struct Landing {
+        Landing(TokenBroker& owner, const Key& slot, Flight& running)
+            : broker(owner), key(slot), flight(running) {}
+        TokenBroker& broker;
+        const Key& key;
+        Flight& flight;
+        bool landed = false;
+        Landing(const Landing&) = delete;
+        Landing& operator=(const Landing&) = delete;
+        Landing(Landing&&) = delete;
+        Landing& operator=(Landing&&) = delete;
+        ~Landing() {
+            if (landed) {
+                return;
+            }
+            {
+                const std::scoped_lock guard(broker.mutex_);
+                flight.outcome = {.token = std::nullopt,
+                                  .note = {},
+                                  .error = QStringLiteral("Token request failed: internal error")};
+                flight.done = true;
+                broker.flights_.erase(key);
+            }
+            broker.flightDone_.notify_all();
+        }
+    } landing(*this, key, *flight);
+
     Outcome outcome = fetch(need, cancel);
 
     lock.lock();
@@ -124,16 +160,11 @@ TokenBroker::Outcome TokenBroker::obtain(const Need& need, const http::CancelTok
     flight->outcome = outcome;
     flight->done = true;
     flights_.erase(key);
+    landing.landed = true;
     lock.unlock();
     flightDone_.notify_all();
     if (fresh) {
-        QMetaObject::invokeMethod(
-            this,
-            [this] {
-                writePending();
-                emit tokensChanged();
-            },
-            Qt::QueuedConnection);
+        emit savesQueued(); // queued: the write runs on the broker's thread
     }
     return outcome;
 }
@@ -149,7 +180,7 @@ TokenBroker::Outcome TokenBroker::fetch(const Need& need, const http::CancelToke
     }
     // Another window or app instance may have fetched or refreshed meanwhile: its refresh token
     // may be the only one still accepted. A file that cannot be read leaves the memory as it is.
-    if (!dir_.empty()) {
+    if (!dir_.empty() && !fileBroken_) {
         const storage::TokensLoad loaded = storage::loadTokens(dir_);
         if (loaded.error.empty()) {
             const auto it = std::ranges::find_if(loaded.tokens, [&](const core::OAuth2Token& t) {
@@ -220,7 +251,7 @@ void TokenBroker::clear(std::string_view owner, std::string_view environment) {
         const std::scoped_lock lock(mutex_);
         tokens_.erase(Key{std::string(owner), std::string(environment)});
     }
-    if (!dir_.empty()) {
+    if (!dir_.empty() && !fileBroken_) {
         const storage::SaveResult result = storage::removeToken(dir_, owner, environment);
         if (!result.ok) {
             report(result.error);
@@ -241,7 +272,7 @@ void TokenBroker::writePending() {
 }
 
 void TokenBroker::persist(const core::OAuth2Token& token) {
-    if (dir_.empty()) {
+    if (dir_.empty() || fileBroken_) {
         return;
     }
     const storage::SaveResult result = storage::saveToken(dir_, token);

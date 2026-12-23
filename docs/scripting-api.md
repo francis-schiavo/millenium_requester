@@ -35,6 +35,8 @@ A script is a global script, not a module: no `import`, no `require`, no top-lev
 The request. In a pre-request script it is the request *as typed* (`{{placeholders}}` are still
 there; they are resolved after the scripts). In tests it is the request that was sent (resolved,
 authentication applied) and read-only: every setter throws `TypeError: req is read-only in tests`.
+Scripts never see an OAuth 2.0 access token: the `Authorization` header the OAuth 2.0 auth adds
+reads `Bearer ••••••` in tests (a header you typed yourself shows as typed).
 
 | Member | Meaning |
 |---|---|

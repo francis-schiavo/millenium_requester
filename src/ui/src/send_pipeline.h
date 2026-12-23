@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class QThreadPool;
@@ -79,14 +80,20 @@ struct PipelineResult {
     /// Every current-value edit the scripts made, in order (also those made before an error or
     /// a cancel).
     std::vector<core::VariableEdit> edits;
-    /// The request as it was handed to `http::send` (resolved, auth applied); empty when it was
-    /// not sent.
+    /// The request as it was handed to `http::send` (resolved, auth applied), except that an
+    /// `Authorization` header added by the OAuth 2.0 step shows `Bearer ••••••` (`kMaskedToken`);
+    /// the test scripts see this. Empty when it was not sent.
     core::Request sent;
     /// True when `http::send` was called (the request may still have failed or been cancelled).
     bool wasSent = false;
     /// `Fetched a new access token`, `Refreshed the access token` or empty.
     QString tokenNote;
 };
+
+/// What the OAuth 2.0 access token shows as everywhere but on the wire (test scripts' `req`,
+/// `PipelineResult::sent`): the header reads `Authorization: Bearer ••••••`.
+inline constexpr std::string_view kMaskedToken =
+    "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2";
 
 /// What the OAuth 2.0 step of a send or of Copy as curl found.
 struct OAuth2Step {
@@ -105,16 +112,17 @@ struct OAuth2Step {
 
 /// The OAuth 2.0 step, run after the request was prepared: nothing when `auth` is not OAuth 2.0
 /// or `prepared` (resolved) has an enabled `Authorization` header (any letter case). Else resolves
-/// the grant, token URL, client ID, scope (and auth URL for Authorization Code) with `scopes`
-/// (an unresolved one is refused with `refusalMessage`'s wording, secrets per
-/// `input.secretNames`),
-/// then asks `need`'s broker for a token (`TokenBroker::obtain`): a valid matching token is
-/// used even when the client secret does not resolve; a fetch or refresh needs it.
+/// the token URL, client ID, scope (and the auth URL for Authorization Code) with `scopes`; an
+/// unresolved one is refused with `refusalMessage`'s wording (secrets per `input.secretNames`).
+/// Then asks `input.tokens` for a token (`TokenBroker::obtain`): a valid matching token is used
+/// even when the client secret does not resolve; a fetch or refresh needs it.
 /// @param prepared the prepared request
 /// @param auth the effective auth as typed
+/// @param scopes the variables to resolve the settings with (after the pre-request scripts)
 /// @param input the send's broker, owner, owner label, environment and secret names
 /// @param options transport options of the token request
-/// @param allowFetch false for Copy as curl: lookup only
+/// @param allowFetch false for Copy as curl: lookup only, and no refusal for unresolved names
+/// @param cancel stops a wait for another send's fetch and the token request
 OAuth2Step oauth2Step(const core::Request& prepared, const core::Auth& auth,
                       const core::VariableScopes& scopes, const PipelineInput& input,
                       const http::SendOptions& options, bool allowFetch,
