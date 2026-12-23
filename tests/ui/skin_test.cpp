@@ -1,7 +1,11 @@
 #include <QApplication>
 #include <QColor>
 #include <QDir>
+#include <QFile>
 #include <QFont>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaEnum>
 #include <QPalette>
 #include <QStyle>
 #include <QTemporaryDir>
@@ -11,6 +15,10 @@
 #include <gtest/gtest.h>
 #include <mr/ui/skin.h>
 #include <string>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using mr::ui::applySkin;
 using mr::ui::findSkin;
@@ -45,6 +53,35 @@ struct SkinsFixture {
         return w;
     }
 };
+
+/// Puts the application back on Windows 2000 when a test that applies skins ends.
+struct SkinReset {
+    SkinReset() = default;
+    SkinReset(const SkinReset&) = delete;
+    SkinReset& operator=(const SkinReset&) = delete;
+    ~SkinReset() { applySkin(*qApp, mr::ui::builtInSkins().front()); }
+};
+
+const QList<QPalette::ColorRole> kRoles = {QPalette::Window,
+                                           QPalette::WindowText,
+                                           QPalette::Base,
+                                           QPalette::AlternateBase,
+                                           QPalette::ToolTipBase,
+                                           QPalette::ToolTipText,
+                                           QPalette::PlaceholderText,
+                                           QPalette::Text,
+                                           QPalette::Button,
+                                           QPalette::ButtonText,
+                                           QPalette::BrightText,
+                                           QPalette::Light,
+                                           QPalette::Midlight,
+                                           QPalette::Mid,
+                                           QPalette::Dark,
+                                           QPalette::Shadow,
+                                           QPalette::Highlight,
+                                           QPalette::HighlightedText,
+                                           QPalette::Link,
+                                           QPalette::LinkVisited};
 
 } // namespace
 
@@ -174,6 +211,7 @@ TEST(Skin, SameIdAsBuiltInIsRenamed) {
 }
 
 TEST(Skin, ApplySkinSetsStyleAndPalette) {
+    const SkinReset reset;
     const auto skins = mr::ui::builtInSkins();
     applySkin(*qApp, skins[2]);
     EXPECT_EQ(qApp->style()->name().compare("fusion", Qt::CaseInsensitive), 0);
@@ -185,4 +223,131 @@ TEST(Skin, ApplySkinSetsStyleAndPalette) {
     EXPECT_EQ(qApp->palette().color(QPalette::Button), QColor("#d4d0c8"));
     EXPECT_EQ(qApp->styleSheet(), skins[0].styleSheet);
     EXPECT_EQ(qApp->font().pointSize(), 9);
+}
+
+TEST(Skin, ManifestSizeBoundaries) {
+    SkinsFixture f;
+    const std::string json = R"({"name":"x","style":"Fusion"})";
+    f.manifest("exact", json + std::string(std::size_t{64} * 1024 - json.size(), ' '));
+    f.manifest("over", json + std::string(std::size_t{64} * 1024 - json.size() + 1, ' '));
+    f.manifest("css", R"({"name":"x","style":"Fusion","stylesheet":"s.qss"})");
+    writeFile(f.skins / "css" / "s.qss", std::string(std::size_t{1024} * 1024, 'a'));
+    f.manifest("css2", R"({"name":"x","style":"Fusion","stylesheet":"s.qss"})");
+    writeFile(f.skins / "css2" / "s.qss", std::string(std::size_t{1024} * 1024 + 1, 'a'));
+    std::vector<Skin> skins;
+    const QStringList w = f.warnings(&skins);
+    EXPECT_NE(findSkin(skins, "exact"), nullptr);
+    EXPECT_EQ(findSkin(skins, "over"), nullptr);
+    EXPECT_NE(findSkin(skins, "css"), nullptr);
+    EXPECT_EQ(findSkin(skins, "css2"), nullptr);
+    EXPECT_EQ(w.size(), 2);
+}
+
+TEST(Skin, LoneSurrogateStylesheetNameDoesNotThrow) {
+    SkinsFixture f;
+    f.manifest("sur", R"({"name":"x","style":"Fusion","stylesheet":"\ud800.qss"})");
+    std::vector<Skin> skins;
+    QStringList w;
+    EXPECT_NO_THROW(w = f.warnings(&skins));
+    EXPECT_EQ(findSkin(skins, "sur"), nullptr);
+    ASSERT_EQ(w.size(), 1);
+    EXPECT_TRUE(w.front().startsWith("Skin \"sur\""));
+}
+
+TEST(Skin, UserPrefixCollisionsGetNumericSuffix) {
+    SkinsFixture f;
+    f.manifest("win2000", R"({"name":"A","style":"Fusion"})");
+    f.manifest("user-win2000", R"({"name":"B","style":"Fusion"})");
+    std::vector<Skin> skins;
+    EXPECT_TRUE(f.warnings(&skins).isEmpty());
+    ASSERT_EQ(skins.size(), 6u);
+    EXPECT_EQ(findSkin(skins, "user-win2000")->name, "B");
+    EXPECT_EQ(findSkin(skins, "user-win2000-2")->name, "A");
+}
+
+TEST(Skin, AtMost64UserSkinsAreLoaded) {
+    SkinsFixture f;
+    for (int i = 0; i < 70; ++i) {
+        f.manifest("s" + std::string(i < 10 ? "0" : "") + std::to_string(i),
+                   R"({"name":"x","style":"Fusion"})");
+    }
+    std::vector<Skin> skins;
+    const QStringList w = f.warnings(&skins);
+    EXPECT_EQ(skins.size(), 4u + 64u);
+    EXPECT_EQ(w, QStringList{"Only the first 64 skins in the skins folder are used"});
+    EXPECT_NE(findSkin(skins, "s63"), nullptr);
+    EXPECT_EQ(findSkin(skins, "s64"), nullptr);
+}
+
+#ifndef _WIN32
+TEST(Skin, NonUtf8FolderNameIsSkippedWithWarning) {
+    SkinsFixture f;
+    f.manifest("ok", R"({"name":"x","style":"Fusion"})");
+    const fs::path odd = f.skins / std::string("caf\xe9");
+    std::error_code ec;
+    fs::create_directories(odd, ec);
+    if (ec) {
+        GTEST_SKIP() << "file system refuses non-UTF-8 names";
+    }
+    writeFile(odd / "skin.json", R"({"name":"x","style":"Fusion"})");
+    std::vector<Skin> skins;
+    QStringList w;
+    EXPECT_NO_THROW(w = f.warnings(&skins));
+    EXPECT_NE(findSkin(skins, "ok"), nullptr);
+    ASSERT_EQ(w.size(), 1);
+    EXPECT_TRUE(w.front().startsWith("Skin folder could not be read: caf"));
+    EXPECT_EQ(skins.size(), 5u);
+}
+
+TEST(Skin, FifoManifestAndStylesheetAreSkipped) {
+    SkinsFixture f;
+    fs::create_directories(f.skins / "pipe");
+    ASSERT_EQ(mkfifo((f.skins / "pipe" / "skin.json").c_str(), 0600), 0);
+    f.manifest("pipecss", R"({"name":"x","style":"Fusion","stylesheet":"s.qss"})");
+    ASSERT_EQ(mkfifo((f.skins / "pipecss" / "s.qss").c_str(), 0600), 0);
+    std::vector<Skin> skins;
+    const QStringList w = f.warnings(&skins);
+    EXPECT_TRUE(w.contains("Skin \"pipe\": skin.json is not a regular file"));
+    EXPECT_TRUE(w.contains("Skin \"pipecss\": the stylesheet must be a file in the skin's folder"));
+    EXPECT_EQ(skins.size(), 4u);
+}
+#endif
+
+TEST(Skin, ShippedPalettesSetEveryRoleAndDisabledGroup) {
+    const QMetaEnum roleEnum = QMetaEnum::fromType<QPalette::ColorRole>();
+    for (const char* id : {"win2000", "modern-light", "modern-dark", "high-contrast"}) {
+        QFile file(QString(":/skins/%1/skin.json").arg(id));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        const QJsonObject palette =
+            QJsonDocument::fromJson(file.readAll()).object().value("palette").toObject();
+        for (const QPalette::ColorRole role : kRoles) {
+            EXPECT_TRUE(palette.contains(QLatin1String(roleEnum.valueToKey(role))))
+                << id << " " << roleEnum.valueToKey(role);
+        }
+    }
+    for (const Skin& skin : mr::ui::builtInSkins()) {
+        EXPECT_NE(skin.palette.color(QPalette::Disabled, QPalette::WindowText),
+                  skin.palette.color(QPalette::Active, QPalette::WindowText))
+            << skin.id.toStdString();
+    }
+    const auto builtIns = mr::ui::builtInSkins();
+    const Skin& hc = builtIns[3];
+    EXPECT_EQ(hc.palette.color(QPalette::Mid), QColor("#808080"));
+    EXPECT_EQ(hc.palette.color(QPalette::Dark), QColor("#c0c0c0"));
+    EXPECT_EQ(hc.palette.color(QPalette::Light), QColor("#ffffff"));
+}
+
+TEST(Skin, NothingCarriesOverFromThePreviousSkin) {
+    const SkinReset reset;
+    const auto skins = mr::ui::builtInSkins();
+    applySkin(*qApp, skins[2]);
+    applySkin(*qApp, skins[3]);
+    for (const QPalette::ColorRole role : kRoles) {
+        EXPECT_EQ(qApp->palette().color(QPalette::Active, role),
+                  skins[3].palette.color(QPalette::Active, role))
+            << role;
+        EXPECT_EQ(qApp->palette().color(QPalette::Disabled, role),
+                  skins[3].palette.color(QPalette::Disabled, role))
+            << role;
+    }
 }

@@ -6,8 +6,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaEnum>
+#include <QStyle>
 #include <QStyleFactory>
 #include <algorithm>
+#include <memory>
 #include <mr/ui/app_paths.h>
 #include <mr/ui/skin.h>
 #include <system_error>
@@ -17,6 +19,8 @@ namespace mr::ui {
 namespace {
 
 constexpr qint64 kMaxManifestBytes = qint64{64} * 1024;
+constexpr size_t kMaxUserSkins = 64;
+constexpr size_t kBuiltInCount = 4;
 constexpr qint64 kMaxStyleSheetBytes = qint64{1024} * 1024;
 
 void warn(QStringList* warnings, const QString& id, const QString& text) {
@@ -36,15 +40,46 @@ bool readLimited(const QString& path, qint64 limit, QByteArray& out, bool& tooBi
     return true;
 }
 
+/// `path` as a QString without throwing; `valid` (optional) tells whether the name was valid UTF-8.
+QString pathToQString(const std::filesystem::path& path, bool* valid) {
+#ifdef _WIN32
+    if (valid != nullptr) {
+        *valid = true;
+    }
+    return QString::fromStdWString(path.native());
+#else
+    const std::string& bytes = path.native();
+    if (valid != nullptr) {
+        *valid = QByteArrayView(bytes.data(), static_cast<qsizetype>(bytes.size())).isValidUtf8();
+    }
+    return QFile::decodeName(QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())));
+#endif
+}
+
+/// `name` (a file name from a manifest) as a path without throwing.
+std::filesystem::path nameToPath(const QString& name) {
+#ifdef _WIN32
+    return std::filesystem::path(name.toStdWString());
+#else
+    const QByteArray bytes = name.toUtf8();
+    return {std::string(bytes.constData(), static_cast<size_t>(bytes.size()))};
+#endif
+}
+
 bool isPlainFileName(const QString& name) {
     return !name.isEmpty() && name != "." && name != ".." && !name.contains('/') &&
            !name.contains('\\') && !name.contains(':') && !name.contains(QChar(0));
 }
 
-void readPalette(const QJsonObject& object, const QString& id, Skin& skin, QStringList* warnings) {
+/// Reads role/colour pairs into the Active+Inactive+Disabled groups, or only Disabled.
+void readColors(const QJsonObject& object, const QString& id, bool disabledOnly, Skin& skin,
+                QStringList* warnings) {
     const QMetaEnum roles = QMetaEnum::fromType<QPalette::ColorRole>();
     for (auto it = object.begin(); it != object.end(); ++it) {
         const QString role = it.key();
+        if (!disabledOnly && role == QLatin1String("disabled")) {
+            continue; // handled below
+        }
         int value = -1;
         for (int i = 0; i < roles.keyCount(); ++i) {
             if (role == QLatin1String(roles.key(i))) {
@@ -67,7 +102,20 @@ void readPalette(const QJsonObject& object, const QString& id, Skin& skin, QStri
             warn(warnings, id, QString("\"%1\" is not a colour for %2").arg(shown, role));
             continue;
         }
-        skin.palette.setColor(static_cast<QPalette::ColorRole>(value), color);
+        const auto colorRole = static_cast<QPalette::ColorRole>(value);
+        if (disabledOnly) {
+            skin.palette.setColor(QPalette::Disabled, colorRole, color);
+        } else {
+            skin.palette.setColor(colorRole, color);
+        }
+    }
+}
+
+/// Reads the manifest "palette" object, including its optional "disabled" object.
+void readPalette(const QJsonObject& object, const QString& id, Skin& skin, QStringList* warnings) {
+    readColors(object, id, false, skin, warnings);
+    if (object.value("disabled").isObject()) {
+        readColors(object.value("disabled").toObject(), id, true, skin, warnings);
     }
 }
 
@@ -77,8 +125,22 @@ bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QStri
              bool builtIn, Skin& skin, QStringList* warnings) {
     QByteArray bytes;
     bool tooBig = false;
+    if (!builtIn) {
+        std::error_code ec;
+        const auto status = std::filesystem::symlink_status(fsDir / "skin.json", ec);
+        if (ec || status.type() == std::filesystem::file_type::not_found) {
+            return false; // no manifest: not a skin, silently ignored
+        }
+        if (status.type() != std::filesystem::file_type::regular) {
+            warn(warnings, id, "skin.json is not a regular file");
+            return false;
+        }
+    }
     if (!readLimited(dir + "/skin.json", kMaxManifestBytes, bytes, tooBig)) {
-        return false; // no manifest: not a skin, silently ignored
+        if (!builtIn) {
+            warn(warnings, id, "skin.json could not be read");
+        }
+        return false;
     }
     if (tooBig) {
         warn(warnings, id, "skin.json is larger than 64 KB");
@@ -115,6 +177,10 @@ bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QStri
         warn(warnings, id, QString("unknown style \"%1\"; using Fusion").arg(style));
     }
 
+    // Start from the style's own palette so nothing carries over from the previous skin.
+    if (const std::unique_ptr<QStyle> base(QStyleFactory::create(skin.baseStyle)); base) {
+        skin.palette = base->standardPalette();
+    }
     if (root.value("palette").isObject()) {
         readPalette(root.value("palette").toObject(), id, skin, warnings);
     }
@@ -140,7 +206,7 @@ bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QStri
         }
         if (!builtIn) {
             std::error_code ec;
-            const auto status = std::filesystem::symlink_status(fsDir / sheet.toStdWString(), ec);
+            const auto status = std::filesystem::symlink_status(fsDir / nameToPath(sheet), ec);
             if (ec || status.type() != std::filesystem::file_type::regular) {
                 warn(warnings, id, kBadPath);
                 return false;
@@ -166,9 +232,16 @@ std::vector<Skin> builtInSkins() {
     std::vector<Skin> skins;
     for (const char* id : {"win2000", "modern-light", "modern-dark", "high-contrast"}) {
         Skin skin;
-        if (loadOne(QString(":/skins/") + id, {}, id, true, skin, nullptr)) {
-            skins.push_back(std::move(skin));
+        if (!loadOne(QString(":/skins/") + id, {}, id, true, skin, nullptr)) {
+            // A broken built-in is a programming error; keep the list complete anyway.
+            Q_ASSERT_X(false, "builtInSkins", id);
+            skin = Skin{};
+            skin.id = id;
+            skin.name = id;
+            skin.baseStyle = "Fusion";
+            skin.builtIn = true;
         }
+        skins.push_back(std::move(skin));
     }
     return skins;
 }
@@ -192,22 +265,48 @@ std::vector<Skin> loadSkins(const std::filesystem::path& userSkinsDir, QStringLi
     }
     std::ranges::sort(folders);
 
-    std::vector<Skin> user;
+    size_t loaded = 0;
     for (const std::filesystem::path& folder : folders) {
-        QString id = QString::fromStdWString(folder.filename().wstring());
-        const QString dir = QString::fromStdWString(folder.wstring());
-        if (findSkin(skins, id) != nullptr) {
-            id = "user-" + id;
+        bool nameValid = true;
+        QString id = pathToQString(folder.filename(), &nameValid);
+        if (!nameValid) {
+            if (warnings != nullptr) {
+                warnings->push_back("Skin folder could not be read: " + id);
+            }
+            continue;
         }
-        Skin skin;
-        if (loadOne(dir, folder, id, false, skin, warnings)) {
-            user.push_back(std::move(skin));
+        if (loaded >= kMaxUserSkins) {
+            if (warnings != nullptr) {
+                warnings->push_back("Only the first 64 skins in the skins folder are used");
+            }
+            break;
+        }
+        const QString dir = pathToQString(folder, nullptr);
+        // Built-in ids are reserved: a taken id becomes "user-<id>", then "user-<id>-2", ...
+        const auto taken = [&skins](const QString& candidate) {
+            return findSkin(skins, candidate) != nullptr;
+        };
+        if (taken(id)) {
+            const QString baseId = id;
+            id = "user-" + baseId;
+            for (int n = 2; taken(id); ++n) {
+                id = "user-" + baseId + "-" + QString::number(n);
+            }
+        }
+        try {
+            Skin skin;
+            if (loadOne(dir, folder, id, false, skin, warnings)) {
+                skins.push_back(std::move(skin));
+                ++loaded;
+            }
+        } catch (const std::exception&) {
+            if (warnings != nullptr) {
+                warnings->push_back("Skin folder could not be read: " + id);
+            }
         }
     }
-    std::ranges::sort(user, [](const Skin& a, const Skin& b) { return a.id < b.id; });
-    for (Skin& skin : user) {
-        skins.push_back(std::move(skin));
-    }
+    std::ranges::stable_sort(skins.begin() + static_cast<std::ptrdiff_t>(kBuiltInCount),
+                             skins.end(), [](const Skin& a, const Skin& b) { return a.id < b.id; });
     return skins;
 }
 

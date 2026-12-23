@@ -13,7 +13,8 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationName("Millenium Requester");
     QApplication app(argc, argv);
     const std::vector<mr::ui::Skin> skins = mr::ui::builtInSkins();
-    mr::ui::applySkin(app, *mr::ui::findSkin(skins, "win2000"));
+    const mr::ui::Skin* skin = mr::ui::findSkin(skins, "win2000");
+    mr::ui::applySkin(app, skin != nullptr ? *skin : skins.front());
     QSettings settings;
     mr::ui::MainWindow window(&settings);
     window.show();
