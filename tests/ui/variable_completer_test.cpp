@@ -14,9 +14,11 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QGuiApplication>
 #include <QLineEdit>
 #include <QMap>
 #include <QPlainTextEdit>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
@@ -25,6 +27,7 @@
 #include <QTest>
 #include <QTextCursor>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -576,8 +579,15 @@ TEST_F(CompleterUi, BodyPopupSitsUnderTheCaret) {
     const QPoint caretBelow = bodyEditor->viewport()->mapToGlobal(caret.bottomLeft());
     ASSERT_GT(bodyEditor->viewport()->mapTo(bodyEditor, QPoint(0, 0)).x(), 5)
         << "expected line numbers left of the viewport";
-    EXPECT_LE(std::abs(popup->geometry().left() - caretBelow.x()), 3)
-        << popup->geometry().left() << " vs " << caretBelow.x();
+    // A small screen pushes the popup left so it fits; expect the same clamp.
+    int expectedLeft = caretBelow.x();
+    if (const QScreen* screen = QGuiApplication::screenAt(caretBelow); screen != nullptr) {
+        const QRect area = screen->availableGeometry();
+        expectedLeft = std::clamp(expectedLeft, area.left(),
+                                  std::max(area.left(), area.right() - popup->width()));
+    }
+    EXPECT_LE(std::abs(popup->geometry().left() - expectedLeft), 3)
+        << popup->geometry().left() << " vs " << expectedLeft;
     EXPECT_LE(std::abs(popup->geometry().top() - caretBelow.y()), 3)
         << popup->geometry().top() << " vs " << caretBelow.y();
 }
