@@ -6,6 +6,8 @@ order-preserving `nlohmann::ordered_json` tree, loads the relative files its `$r
 operation, `{{var}}` placeholders, `servers` as `baseUrl` + environments, `security` as auth with secret
 variables); no scripts. `exportSpec` (`export.h`) maps a collection or one folder to an OpenAPI 3.1 document (YAML or JSON): folders as tags, servers from `{{var}}` prefixes and literal origins, path/query/header parameters, example bodies, auth as `securitySchemes`; it never writes credentials, secret values or URL user info (values of credential-looking header, query and form names are not used as examples).
 
+User-facing rules, warnings and limits are in [docs/openapi.md](../../docs/openapi.md).
+
 **Must not:** include or link Qt; touch the network; read any file outside the spec's folder.
 Depends on `mr_core` (collection model, URL encoding), yaml-cpp and nlohmann/json only; it does not
 depend on `mr_storage`.

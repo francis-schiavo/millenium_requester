@@ -53,13 +53,15 @@ The app makes no network calls except your own requests.
   collection is opened or imported, or for Copy as curl. Right-click a folder or the collection
   and choose Run Folder / Run Collection to send everything in it and see a results list. See
   [docs/scripting-api.md](docs/scripting-api.md).
+- **OpenAPI:** File › Import OpenAPI… reads a 3.0 or 3.1 file (YAML or JSON) into a new collection
+  or the open one; Export… writes a collection or folder as OpenAPI 3.1. Credentials are never
+  stored or exported. See [docs/openapi.md](docs/openapi.md).
 - **Collections:** see above. File › Recent Collections lists the last 10 opened ones (folders that
   are gone are greyed out and can be forgotten).
 
 Planned, in order:
 
-1. OpenAPI import/export
-2. Skins, performance hardening, packaging and releases
+1. Skins, performance hardening, packaging and releases
 
 The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
 
