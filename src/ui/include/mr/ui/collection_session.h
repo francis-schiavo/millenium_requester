@@ -119,6 +119,15 @@ class CollectionSession : public QObject {
     std::optional<core::ItemPath> addRequest(const core::ItemPath& folder, const QString& name);
     /// Adds an empty folder named `name` below `parent` and saves; nullopt if no such parent.
     std::optional<core::ItemPath> addFolder(const core::ItemPath& parent, const QString& name);
+    /// Adds an imported `folder` (with its requests and sub-folders, whose slugs are kept) below
+    /// `parent` and saves **once**: takes in changes on disk, gives the folder a slug that avoids
+    /// every name in use on disk, appends it to `parent`'s order and adds each of `variables`
+    /// whose name the collection does not declare yet (an existing variable keeps its value; a
+    /// secret never keeps a stored value). Environments are never touched. A failed save rolls
+    /// the model back (after `problem`). Returns the folder's path; nullopt if there is no such
+    /// parent, the collection folder is gone or the save failed.
+    std::optional<core::ItemPath> importFolder(const core::ItemPath& parent, core::Folder folder,
+                                               const std::vector<core::Variable>& variables);
     /// Renames a folder or request and emits `itemMoved`. A folder is renamed by renaming its
     /// directory (unknown and unreadable files move along), then its `folder.yaml` and the
     /// parent's order are saved. A request is saved under its new slug with its scripts, then

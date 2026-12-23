@@ -113,6 +113,13 @@ SaveResult renameEnvironmentOnDisk(const std::filesystem::path& dir, const std::
 /// `collection.yaml` and a `.gitignore` containing `*.local.yaml`.
 SaveResult createCollection(const std::filesystem::path& dir, const std::string& name);
 
+/// Writes a brand-new collection `c` into `dir`: `createCollection(dir, c.name)` (so `dir` must
+/// not exist or be empty, else "Choose an empty folder for the new collection"), then
+/// `saveCollection(dir, c)` with its variables, environments, folders and requests. Secret
+/// variables have no stored value on disk and no `*.local.yaml` is written. Touches no session,
+/// so it is safe off the UI thread.
+SaveResult writeNewCollection(const std::filesystem::path& dir, const core::Collection& c);
+
 /// Deletes what `loadCollection` takes in for a request or a folder, nothing else. A request:
 /// its `.request.yaml`, `.pre.js` and `.test.js`, only if the request file parses, its scripts
 /// can be read and no sibling folder has its name (else all are kept and listed). A folder must
