@@ -428,7 +428,7 @@ TEST_F(ScriptUi, GlobalsDialogKeepsValuesScriptsSetMeanwhile) {
     server.server().Get("/x", [](const httplib::Request&, httplib::Response& res) {
         res.set_content("ok", "text/plain");
     });
-    openCollection(server.url("/x"), "globals.set('fromscript', 'S');");
+    openCollection(server.url("/x"), "globals.set('from_script', 'S');");
     window->findChild<QAction*>("globalsAction")->trigger();
     auto* dialog = window->findChild<GlobalsDialog*>("globalsDialog");
     ASSERT_NE(dialog, nullptr);
@@ -441,14 +441,14 @@ TEST_F(ScriptUi, GlobalsDialogKeepsValuesScriptsSetMeanwhile) {
     const core::Globals saved = mr::storage::loadGlobals(paths.configDir / "globals.yaml", error);
     EXPECT_EQ(error, "");
     EXPECT_EQ(saved.current.at("mine"), "M");
-    ASSERT_TRUE(saved.current.contains("fromscript"));
-    EXPECT_EQ(saved.current.at("fromscript"), "S");
+    ASSERT_TRUE(saved.current.contains("from_script"));
+    EXPECT_EQ(saved.current.at("from_script"), "S");
     // A second apply, with the user clearing a row, still keeps the script's value.
     table->item(0, VariableTable::Current)->setText("");
     ASSERT_TRUE(dialog->apply());
     const core::Globals again = mr::storage::loadGlobals(paths.configDir / "globals.yaml", error);
     EXPECT_FALSE(again.current.contains("mine"));
-    EXPECT_EQ(again.current.at("fromscript"), "S");
+    EXPECT_EQ(again.current.at("from_script"), "S");
     dialog->reject();
 }
 

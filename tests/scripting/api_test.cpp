@@ -213,6 +213,29 @@ TEST(Api, EditsCarryToLaterScripts) {
     EXPECT_EQ(out.run.console.at(0).text, "1");
 }
 
+TEST(Api, SetRejectsBadName) {
+    for (const char* scope : {"env", "collection", "globals", "vars"}) {
+        for (const char* fn : {"set", "unset"}) {
+            const std::string code = std::string(scope) + "." + fn + "('baseUrl', 'x');";
+            auto out = runPreRequest({src(code)}, preInput(), {}, {});
+            ASSERT_TRUE(out.run.error) << code;
+            EXPECT_NE(
+                out.run.error->message.find("Error: Variable name \"baseUrl\" is not snake_case"),
+                std::string::npos)
+                << code << ": " << out.run.error->message;
+            EXPECT_TRUE(out.edits.empty()) << code;
+        }
+    }
+}
+
+TEST(Api, GetOfBadNameIsUndefined) {
+    auto out = runPreRequest({src("console.log(String(env.get('baseUrl')), "
+                                  "String(vars.get('Bad-Name')), String(globals.get('')));")},
+                             preInput(), {}, {});
+    ASSERT_FALSE(out.run.error);
+    EXPECT_EQ(out.run.console.at(0).text, "undefined undefined undefined");
+}
+
 TEST(Api, EnvSetWithoutEnvironmentThrows) {
     auto in = preInput();
     in.hasEnvironment = false;

@@ -314,7 +314,7 @@ TEST_F(EnvironmentSend, ClosingTheTabMidSendStillAppliesItsVariableEdits) {
     ASSERT_NE(session, nullptr);
     ASSERT_TRUE(session->addEnvironment("Dev").has_value());
     chooseInCombo("Dev");
-    ASSERT_TRUE(session->updateFolderScripts({}, std::string("env.set('fromScript', '1');"),
+    ASSERT_TRUE(session->updateFolderScripts({}, std::string("env.set('from_script', '1');"),
                                              std::string()));
     auto* send = editor->findChild<QPushButton*>("sendButton");
     QTest::mouseClick(send, Qt::LeftButton);
@@ -326,10 +326,10 @@ TEST_F(EnvironmentSend, ClosingTheTabMidSendStillAppliesItsVariableEdits) {
         [&] {
             const auto& all = session->localState().environments;
             const auto it = all.find("dev");
-            return it != all.end() && it->second.contains("fromScript");
+            return it != all.end() && it->second.contains("from_script");
         },
         [] { return QString("the script's value never reached the session"); }));
-    EXPECT_EQ(session->localState().environments.at("dev").at("fromScript"), "1");
+    EXPECT_EQ(session->localState().environments.at("dev").at("from_script"), "1");
 }
 
 TEST_F(EnvironmentSend, ComboFollowsCurrentTabsCollection) {
