@@ -72,22 +72,33 @@ std::vector<std::string> nameWords(const std::string& name) {
     return words;
 }
 
-/// True for names that probably carry a credential: their values are never used as examples. A
-/// name counts by its words (`apiKey`, `X-Auth-Token`), not by substring (`author`, `monkey`).
+/// True for names that probably carry a credential: their values are never used as examples.
+/// Export errs on the side of redacting. A name is sensitive when its letters and digits (any
+/// case, separators dropped) contain a credential word such as `token`, `password` or `apikey`
+/// (`accessToken`, `JSESSIONID`, `password1`), or when one of its words is `auth`, `key`, `pin`
+/// and the like (`x-auth`, `keyId`, but not `author` or `monkey`). Words split at separators and
+/// camelCase steps; non-ASCII letters count as separators.
 bool sensitiveName(const std::string& name) {
-    static constexpr std::array<std::string_view, 14> kWords = {
-        "auth", "authorization", "password", "passwd",  "pwd",        "secret",      "token",
-        "key",  "apikey",        "cookie",   "session", "credential", "credentials", "signature"};
-    const auto words = nameWords(name);
-    for (std::size_t i = 0; i < words.size(); ++i) {
-        if (std::ranges::find(kWords, words[i]) != kWords.end()) {
-            return true;
-        }
-        if (words[i] == "api" && i + 1 < words.size() && words[i + 1] == "key") {
-            return true;
+    static constexpr std::array<std::string_view, 15> kParts = {
+        "password", "passwd",  "passphrase", "secret",     "token",
+        "apikey",   "session", "sessid",     "credential", "signature",
+        "oauth",    "cookie",  "bearer",     "privatekey", "jwt"};
+    static constexpr std::array<std::string_view, 7> kWords = {
+        "auth", "authorization", "key", "pwd", "pin", "sid", "otp"};
+    std::string squeezed;
+    for (const char ch : lowerAscii(name)) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+            squeezed += ch;
         }
     }
-    return false;
+    if (std::ranges::any_of(kParts,
+                            [&](std::string_view part) { return contains(squeezed, part); })) {
+        return true;
+    }
+    const auto words = nameWords(name);
+    return std::ranges::any_of(words, [&](const std::string& word) {
+        return std::ranges::find(kWords, word) != kWords.end();
+    });
 }
 
 /// Replaces with `""` every non-empty scalar below an object member whose name is sensitive

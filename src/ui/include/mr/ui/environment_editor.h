@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -64,13 +65,11 @@ class EnvironmentEditor : public QDialog {
 
     void onSessionChanged();
     void onSelectionChanged();
-    /// Merges the unsaved edits of `old` into `fresh`, a draft just read from the session whose\n
-    /// /// base differs from `old`'s. Declared variables edited on both sides cannot merge:
-    /// returns\n    /// false and `fresh` is left as the disk has it.\n    static bool
-    /// mergeInto(Draft& fresh, const Draft& old); Merges the unsaved edits of `old` into `fresh`, a
-    /// draft just read from the session whose base differs from `old`'s. Declared variables edited
-    /// on both sides cannot merge: returns false and `fresh` is left as the disk has it.
-    static bool mergeInto(Draft& fresh, const Draft& old);
+    /// Merges the unsaved edits of `old` into `fresh`, a draft just read from the session whose
+    /// base differs from `old`'s: current values per name, declared variables per variable. A
+    /// variable edited on both sides keeps the disk's version and its name is added to
+    /// `conflicts`.
+    static void mergeInto(Draft& fresh, const Draft& old, QStringList& conflicts);
     void refresh();
     void commitShown();
     void showDraft();

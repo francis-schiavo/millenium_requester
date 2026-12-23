@@ -302,15 +302,21 @@ TEST(Export, CredentialWordsOnly) {
     c.name = "Words";
     auto r = req("POST", "https://api.example.com/x");
     r.body.kind = mr::core::BodyKind::Json;
-    r.body.text = R"({"author":"KEEP1","keyword":"KEEP2","tokenizer":"KEEP3","monkey":"KEEP4",)"
-                  R"("password":"DROP1","X-Api-Key":"DROP2","apiKey":"DROP3",)"
-                  R"("client_secret":"DROP4","accessToken":"DROP5","Authorization":"DROP6"})";
+    r.body.text = R"({"author":"KEEP1","keyword":"KEEP2","monkey":"KEEP3","authorName":"KEEP4",)"
+                  R"("keyboard":"KEEP5","password":"DROP1","X-Api-Key":"DROP2","apiKey":"DROP3",)"
+                  R"("client_secret":"DROP4","accessToken":"DROP5","Authorization":"DROP6",)"
+                  R"("api_key":"DROP7","APIKEY":"DROP8","x-auth":"DROP9","keyId":"DROP10",)"
+                  R"("accesstoken":"DROP11","authtoken":"DROP12","sessionid":"DROP13",)"
+                  R"("JSESSIONID":"DROP14","PHPSESSID":"DROP15","password1":"DROP16",)"
+                  R"("secretkey":"DROP17","apikeyid":"DROP18","oauth":"DROP19"})";
     mr::core::addRequest(c, {}, "w", r);
     const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
-    for (const char* kept : {"KEEP1", "KEEP2", "KEEP3", "KEEP4"}) {
+    for (const char* kept : {"KEEP1", "KEEP2", "KEEP3", "KEEP4", "KEEP5"}) {
         EXPECT_NE(out.text.find(kept), std::string::npos) << kept;
     }
-    for (const char* dropped : {"DROP1", "DROP2", "DROP3", "DROP4", "DROP5", "DROP6"}) {
+    for (const char* dropped : {"DROP1", "DROP2", "DROP3", "DROP4", "DROP5", "DROP6", "DROP7",
+                                "DROP8", "DROP9", "DROP10", "DROP11", "DROP12", "DROP13", "DROP14",
+                                "DROP15", "DROP16", "DROP17", "DROP18", "DROP19"}) {
         EXPECT_EQ(out.text.find(dropped), std::string::npos) << dropped;
     }
 }

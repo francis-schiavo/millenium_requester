@@ -309,13 +309,14 @@ TEST_F(EnvironmentEditorTest, DuplicateNamesAreRefused) {
     EXPECT_TRUE(session->collection().environments[0].variables.empty());
 }
 
-TEST_F(EnvironmentEditorTest, ExternalChangeReplacesAStaleDraft) {
+TEST_F(EnvironmentEditorTest, ExternalChangeToTheSameVariableReplacesTheDraft) {
     ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("x", "1")}));
     openEditor("dev");
-    setCell(0, VariableTable::Name, "mine");
-    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("theirs", "1")}));
-    ASSERT_EQ(table->variables().size(), 1U);
-    EXPECT_EQ(table->variables()[0].name, "theirs");
+    setCell(0, VariableTable::Stored, "mine");
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("x", "theirs")}));
+    ASSERT_GE(table->variables().size(), 1U);
+    EXPECT_EQ(table->variables()[0].value, "theirs");
     // A new environment appears in the list.
     ASSERT_TRUE(session->addEnvironment("Prod").has_value());
     EXPECT_EQ(list->count(), 3);
@@ -381,35 +382,29 @@ TEST_F(EnvironmentEditorTest, SecretMarkWithBrokenLocalFileKeepsValue) {
 
 TEST_F(EnvironmentEditorTest, ExternalChangeToEditedListReportsDiscard) {
     ASSERT_TRUE(session->addEnvironment("Dev").has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("x", "1")}));
     openEditor("dev");
-    setCell(0, VariableTable::Name, "mine");
-    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("theirs", "1")}));
-    EXPECT_EQ(table->variables().at(0).name, "theirs");
+    setCell(0, VariableTable::Stored, "mine");
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("x", "theirs")}));
+    EXPECT_EQ(table->variables().at(0).value, "theirs");
     const QString text = editor->findChild<QLabel*>("editorError")->text();
     EXPECT_TRUE(text.contains("Dev changed on disk")) << text.toStdString();
-    EXPECT_TRUE(text.contains("discarded"));
+    EXPECT_TRUE(text.contains("edits to x were discarded")) << text.toStdString();
 }
 
-TEST_F(EnvironmentEditorTest, ScriptEditsMergeIntoOpenDrafts) {
+TEST_F(EnvironmentEditorTest, DeclaredVariablesMergePerVariable) {
     ASSERT_TRUE(session->addEnvironment("Dev").has_value());
-    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("a", "stored"), var("b", "")}));
+    ASSERT_TRUE(session->updateEnvironmentVariables("dev", {var("a", "1"), var("b", "1")}));
     openEditor("dev");
-    setCell(0, VariableTable::Current, "mine"); // a draft the script must not discard
-    const std::vector<core::VariableEdit> edits = {
-        {core::EditScope::Environment, "a", "fromscript"},
-        {core::EditScope::Environment, "b", "set-by-script"},
-        {core::EditScope::Environment, "local-only", "x"}};
-    ASSERT_TRUE(session->applyVariableEdits(std::string("dev"), edits));
-    EXPECT_TRUE(editor->findChild<QLabel*>("editorError")->text().isEmpty())
-        << editor->findChild<QLabel*>("editorError")->text().toStdString();
-    const core::LocalValues shown = table->currentValues();
-    EXPECT_EQ(shown.at("a"), "mine");          // the typed draft survives
-    EXPECT_EQ(shown.at("b"), "set-by-script"); // the untouched value follows the send
-    EXPECT_EQ(shown.at("local-only"), "x");
-    ASSERT_TRUE(editor->apply());
-    ASSERT_NE(localOf("dev"), nullptr);
-    EXPECT_EQ(localOf("dev")->at("a"), "mine");
-    EXPECT_EQ(localOf("dev")->at("b"), "set-by-script");
+    setCell(0, VariableTable::Stored, "mine-a"); // edited here
+    ASSERT_TRUE(session->updateEnvironmentVariables(
+        "dev", {var("a", "1"), var("b", "theirs-b"), var("c", "new")})); // edited elsewhere
+    const auto vars = table->variables();
+    ASSERT_EQ(vars.size(), 3U);
+    EXPECT_EQ(vars[0].value, "mine-a");
+    EXPECT_EQ(vars[1].value, "theirs-b");
+    EXPECT_EQ(vars[2].name, "c");
+    EXPECT_TRUE(editor->findChild<QLabel*>("editorError")->text().isEmpty());
 }
 
 TEST_F(EnvironmentEditorTest, ExternalChangeToUneditedListIsSilent) {

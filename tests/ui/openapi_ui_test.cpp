@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -85,6 +86,33 @@ paths:
   /ping:
     get: {summary: Ping, responses: {"200": {description: ok}}}
 )";
+
+/// Points the home folder (`HOME` and `USERPROFILE`) at `dir` and restores both on destruction.
+class HomeGuard {
+  public:
+    explicit HomeGuard(const QString& dir)
+        : home_(qgetenv("HOME")), profile_(qgetenv("USERPROFILE")) {
+        qputenv("HOME", dir.toUtf8());
+        qputenv("USERPROFILE", dir.toUtf8());
+    }
+    ~HomeGuard() {
+        restore("HOME", home_);
+        restore("USERPROFILE", profile_);
+    }
+    HomeGuard(const HomeGuard&) = delete;
+    HomeGuard& operator=(const HomeGuard&) = delete;
+
+  private:
+    static void restore(const char* name, const QByteArray& value) {
+        if (value.isNull()) {
+            qunsetenv(name);
+        } else {
+            qputenv(name, value);
+        }
+    }
+    QByteArray home_;
+    QByteArray profile_;
+};
 
 class OpenApiUi : public ::testing::Test {
   protected:
@@ -467,11 +495,14 @@ TEST_F(OpenApiUi, NonEmptyFolderIsRefused) {
 }
 
 TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
-    const QByteArray oldHome = qgetenv("HOME");
-    const QString home = tmp.path() + "/home";
-    ASSERT_TRUE(QDir().mkpath(home));
-    qputenv("HOME", home.toUtf8());
-    ASSERT_EQ(QDir::homePath(), home);
+    const QString fakeHome = tmp.path() + "/home";
+    ASSERT_TRUE(QDir().mkpath(fakeHome));
+    const HomeGuard guard(fakeHome);
+    // Whatever the platform takes as the home folder; the paths below are built from it.
+    const QString home = QDir::homePath();
+    ASSERT_TRUE(QDir(home).exists());
+    ASSERT_TRUE(QFileInfo(home).canonicalFilePath() == QFileInfo(fakeHome).canonicalFilePath())
+        << home.toStdString();
     ASSERT_TRUE(QFile::copy(fixture("petstore-30.yaml"), home + "/spec.yaml"));
 
     ImportWizard* wizard = startImport();
@@ -500,11 +531,6 @@ TEST_F(OpenApiUi, RelativePathsResolveAgainstHome) {
                         [] { return QString("export file missing"); }));
     EXPECT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
                         [] { return QString("dialog still open"); }));
-    if (oldHome.isNull()) {
-        qunsetenv("HOME");
-    } else {
-        qputenv("HOME", oldHome);
-    }
 }
 
 TEST_F(OpenApiUi, ExportWritesFile) {

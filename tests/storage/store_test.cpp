@@ -513,6 +513,27 @@ TEST_F(Store, SymlinkedScriptFileIsRefused) {
 #endif
 }
 
+TEST_F(Store, SaveRefusesToWriteThroughASymlinkedFile) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    auto model = sampleCollection();
+    ASSERT_TRUE(save(model).ok);
+    const auto outside = dir / "outside.yaml";
+    spit(outside, "name: Outside\n");
+    fs::remove(dir / "collection.yaml");
+    std::error_code ec;
+    fs::create_symlink(outside, dir / "collection.yaml", ec);
+    ASSERT_FALSE(ec);
+    model.name = "Renamed";
+    const auto result = save(model);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("symbolic link"), std::string::npos) << result.error;
+    EXPECT_EQ(slurp(outside), "name: Outside\n");
+    EXPECT_TRUE(fs::is_symlink(dir / "collection.yaml"));
+#endif
+}
+
 TEST_F(Store, AtomicWriteKeepsPermissions) {
 #ifdef _WIN32
     GTEST_SKIP() << "POSIX permissions";

@@ -392,7 +392,8 @@ TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker
     tabs = nullptr;
     window.reset();
     EXPECT_LT(timer.elapsed(), 3000);
-    // No worker is left running or idle, and the script never reached the server.
+    // No worker is left running or idle (pool drained), and the script never reached the server.
+    // This cannot fail without the drain alone: each controller also settles itself.
     EXPECT_EQ(mr::ui::detail::pipelinePool().activeThreadCount(), 0);
     EXPECT_TRUE(mr::ui::detail::pipelinePool().waitForDone(0));
     EXPECT_EQ(echo.count.load(), 0);

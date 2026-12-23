@@ -220,11 +220,13 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
-    // No script or request may still run when the window is gone, let alone after the
-    // application object: cancel every send, then drain the pipeline pool (which also ends its
-    // idle threads).
+    // Teardown order matters. First every send still running (tab or runner) is cancelled, waited
+    // for and its variable edits applied, while the wiring and its sessions still exist, so tabs
+    // and runners treat their edits alike. Then the pipeline pool is drained (which also ends its
+    // idle threads), so no worker outlives the window, let alone the application object. Only then
+    // do the sessions go (see below).
     for (RequestController* controller : findChildren<RequestController*>()) {
-        controller->cancel();
+        controller->settle();
     }
     detail::pipelinePool().waitForDone();
     // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
