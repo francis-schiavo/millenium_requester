@@ -89,8 +89,12 @@ rest of the format):
 | `callbackUrl` | Redirect URI (Authorization Code only); empty means `http://127.0.0.1:<random port>/callback` | empty |
 | `clientAuth` | `basic` (HTTP Basic header) or `body` (`client_id`/`client_secret` form fields) | `basic` |
 
-Every value may hold `{{variables}}`; unresolved ones stop Send and Get New Access Token with the
-existing "Unresolved variable" message. Like other kinds, keys of another kind are ignored and
+Every value may hold `{{variables}}`. Only the fields the current step needs must resolve
+(builder-check call): matching a stored token needs `grant`, `tokenUrl`, `clientId`, `scope` (and
+`authUrl` for Authorization Code); a fetch or refresh also needs `clientSecret` (and the
+callback URL for a login). An unresolved one stops that step with the existing "Unresolved
+variable" message (a secret with no value: the existing secret message), so a valid stored token
+still sends when the client secret has no value on this machine. Like other kinds, keys of another kind are ignored and
 dropped on rewrite. The docs repeat the existing advice: put the client secret in a secret variable.
 
 `effectiveAuth` today returns only the auth; OAuth2 also needs its **owner** (the collection, a
@@ -127,6 +131,11 @@ tokens:
   (like local-only values) until **Clear token** or a replacement.
 - `storage::namesInUse` and the loader must ignore the file (not an environment, not a request).
 - **Clear token** removes the entry for that owner and the active environment.
+- Two windows or app instances may share the file (builder-check call): the store re-reads the
+  file before every write and before every refresh, and merges by entry (the entry being written
+  wins; other entries are kept as read). No file watching.
+- **Requests outside a collection** (scratch tabs) can use OAuth 2.0 (builder-check call): their
+  token lives in memory for the session only and is never written anywhere.
 
 A token is **valid** when it has no `expiresAt`, or `expiresAt` is more than 30 seconds away.
 
@@ -172,6 +181,9 @@ active environment, then:
 After the pre-request scripts and before preparing the request (so a script that sets a variable
 used in the auth is honoured):
 
+0. If the request has an enabled `Authorization` header (any letter case), the OAuth2 step is
+   skipped entirely: no lookup, fetch, refresh or stop (builder-check call; the typed header wins
+   as it does today).
 1. If the effective auth is OAuth2, look up the owner's token for the active environment.
 2. Valid → use it. Otherwise, with a refresh token → refresh; if that fails, fall through.
 3. Still none: **Client Credentials** fetches a new token; **Authorization Code** stops the send
@@ -247,11 +259,17 @@ Token: expires in 52 min            [Get New Access Token] [Clear Token]
 ### OpenAPI
 
 - **Import**: a scheme `type: oauth2` with an `authorizationCode` flow (preferred) or a
-  `clientCredentials` flow becomes OAuth 2.0 auth where the scheme applies today: `authUrl` and
-  `tokenUrl` from the flow (relative URLs resolved against the first server URL), `scope` = the
-  scopes the security requirement lists, space-joined (none listed: empty), `clientId` =
-  `{{client_id}}`, `clientSecret` = `{{client_secret}}` with `client_secret` a secret variable
-  (snake_case names; clashes get `_2` as today). Only `implicit` or `password` flows keep today's
+  `clientCredentials` flow becomes OAuth 2.0 auth, `authUrl` and `tokenUrl` from the flow
+  (relative URLs resolved against the first server URL), `clientId` = `{{client_id}}`.
+  Client Credentials gets `clientSecret` = `{{client_secret}}` with `client_secret` a secret
+  variable; Authorization Code leaves `clientSecret` empty (native apps are usually public
+  clients; builder-check call). Snake_case names; clashes get `_2` as today.
+- **Placement and scopes** (builder-check call), so one login covers the API: an OAuth2 scheme is
+  set once, at the level where today's rules first place it (normally the collection, from the
+  top-level `security`), with `scope` = every scope any requirement anywhere in the spec lists
+  for that scheme, deduplicated, in first-seen order, space-joined. Operations that use the same
+  scheme with other scopes inherit it and get no auth of their own; operations that use a
+  different scheme keep today's per-operation rule. Only `implicit` or `password` flows keep today's
   "not supported" warning. No value is stored.
 - **Export**: OAuth 2.0 auth becomes a `type: oauth2` scheme with the matching flow, `tokenUrl`,
   `authorizationUrl` and `scopes` (each scope of `scope`, empty description). URLs with
