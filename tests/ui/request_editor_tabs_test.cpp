@@ -311,9 +311,10 @@ TEST(RequestEditorTabs, SetItemWithEveryBodyKindNeverEmitsEdited) {
         core::RequestItem item = makeItem("http://h/p?a=1");
         item.request.headers = {{"A", "1", true}};
         item.request.body.kind = kind;
-        item.request.body.text = "text";
-        item.request.body.filePath = "f";
-        item.request.body.contentType = "text/csv";
+        // Moved-in strings: assigning literals here trips a GCC 12 -O3 -Wrestrict false positive.
+        item.request.body.text = std::string("text");
+        item.request.body.filePath = std::string("f");
+        item.request.body.contentType = std::string("text/csv");
         item.request.body.fields.resize(1);
         item.request.body.fields[0].name = "n";
         item.request.body.fields[0].isFile = true;

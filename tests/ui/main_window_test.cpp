@@ -220,6 +220,7 @@ TEST(MainWindow, AboutShowsVersionLicenceAndNoticesFallback) {
     FIND(box, QMessageBox, window, "aboutBox");
     EXPECT_TRUE(box->text().contains(MR_EXPECTED_VERSION));
     EXPECT_TRUE(box->informativeText().contains("MIT licence"));
+    EXPECT_TRUE(box->informativeText().contains(QString("Qt %1").arg(qVersion())));
     FIND(button, QPushButton, *box, "thirdPartyButton");
     EXPECT_EQ(button->text(), "Third-party licences…");
     button->click();

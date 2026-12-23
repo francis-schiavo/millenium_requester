@@ -6,6 +6,14 @@
 
 namespace {
 
+/// `prefix` followed by `i`. Built by appending: `"p" + std::to_string(i)` trips a GCC 12 -O3
+/// -Wrestrict false positive in libstdc++.
+std::string key(const char* prefix, int i) {
+    std::string out(prefix);
+    out += std::to_string(i);
+    return out;
+}
+
 using mr::openapi::ExampleLimits;
 using mr::openapi::Json;
 using mr::openapi::Problem;
@@ -155,7 +163,7 @@ TEST(Examples, MediaTypeRefAndExamplesRef) {
 TEST(Examples, NestedAllOfWithManyKeysIsFast) {
     Json props = Json::object();
     for (int i = 0; i < 9000; ++i) {
-        props["p" + std::to_string(i)] = Json{{"type", "integer"}};
+        props[key("p", i)] = Json{{"type", "integer"}};
     }
     Json schema = Json{{"type", "object"}, {"properties", props}};
     for (int i = 0; i < 30; ++i) {
@@ -177,7 +185,7 @@ TEST(Examples, SharedHugeExampleIsChargedToBudget) {
     }
     Json props = Json::object();
     for (int i = 0; i < 1500; ++i) {
-        props["p" + std::to_string(i)] = Json{{"$ref", "#/Big"}};
+        props[key("p", i)] = Json{{"$ref", "#/Big"}};
     }
     const Json root = Json{{"Big", Json{{"type", "array"}, {"example", big}}}};
     std::vector<Problem> w;
@@ -191,7 +199,7 @@ TEST(Examples, SharedHugeExampleIsChargedToBudget) {
 TEST(Examples, RepeatedWarningsAreDeduplicated) {
     Json props = Json::object();
     for (int i = 0; i < 50; ++i) {
-        props["p" + std::to_string(i)] = Json{{"$ref", "#/Missing"}};
+        props[key("p", i)] = Json{{"$ref", "#/Missing"}};
     }
     std::vector<Problem> w;
     gen(Json{{"type", "object"}, {"properties", props}}, Json::object(), {}, &w);
@@ -201,7 +209,7 @@ TEST(Examples, RepeatedWarningsAreDeduplicated) {
 TEST(Examples, HugeSchemaIsCut) {
     Json props = Json::object();
     for (int i = 0; i < 20000; ++i) {
-        props["p" + std::to_string(i)] = Json{{"type", "integer"}};
+        props[key("p", i)] = Json{{"type", "integer"}};
     }
     std::vector<Problem> w;
     const Json out = gen(Json{{"type", "object"}, {"properties", props}}, Json::object(), {}, &w);

@@ -34,8 +34,18 @@ $exe = Join-Path $stage 'millenium_requester.exe'
 if (-not (Test-Path $exe)) { throw "$exe was not installed" }
 
 # The runtime DLLs are copied below as files; windeployqt would only add the vc_redist installer.
-windeployqt --release --no-translations --no-compiler-runtime $exe
+# qoffscreen: lets the packaged app run headless (--smoke-test in CI); qwindows is deployed anyway.
+# A Widgets app needs neither software OpenGL (opengl32sw.dll) nor the shader compilers.
+windeployqt --release --no-translations --no-compiler-runtime --no-opengl-sw `
+    --no-system-d3d-compiler --include-plugins qoffscreen $exe
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed ($LASTEXITCODE)" }
+foreach ($dll in 'dxcompiler.dll', 'dxil.dll') {
+    $path = Join-Path $stage $dll
+    if (Test-Path $path) { Remove-Item -Force $path }
+}
+foreach ($plugin in 'qwindows.dll', 'qoffscreen.dll') {
+    if (-not (Test-Path (Join-Path $stage "platforms\$plugin"))) { throw "windeployqt did not deploy platforms\$plugin" }
+}
 
 if (-not (Test-Path $VcpkgBin)) { throw "vcpkg bin directory $VcpkgBin not found" }
 Copy-Item -Path (Join-Path $VcpkgBin '*.dll') -Destination $stage

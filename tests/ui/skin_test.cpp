@@ -268,8 +268,9 @@ TEST(Skin, UserPrefixCollisionsGetNumericSuffix) {
 TEST(Skin, AtMost64UserSkinsAreLoaded) {
     SkinsFixture f;
     for (int i = 0; i < 70; ++i) {
-        f.manifest("s" + std::string(i < 10 ? "0" : "") + std::to_string(i),
-                   R"({"name":"x","style":"Fusion"})");
+        std::string id = i < 10 ? "s0" : "s"; // appended, see GCC 12 -Wrestrict
+        id += std::to_string(i);
+        f.manifest(id, R"({"name":"x","style":"Fusion"})");
     }
     std::vector<Skin> skins;
     const QStringList w = f.warnings(&skins);

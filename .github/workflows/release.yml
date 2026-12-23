@@ -63,7 +63,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
             libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0 \
-            libxcb-xkb1
+            libxcb-xkb1 libglib2.0-0
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.*
@@ -154,7 +154,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Only a pushed tag publishes; a manual run on a tag ref does not.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [check-version, linux, windows]
     runs-on: ubuntu-latest
     permissions:

@@ -81,8 +81,12 @@ bool themeIsLight(CodeEditor& editor) {
 std::string bigJson(std::size_t minBytes) {
     std::string json = "[";
     for (std::size_t i = 0; json.size() < minBytes; ++i) {
-        json += (i == 0 ? "" : ",") + std::string("{\"id\":") + std::to_string(i) +
-                R"(,"name":"item"})";
+        // Appended piecewise: `const char* + std::string&&` trips a GCC 12 -O3 -Wrestrict false
+        // positive in libstdc++.
+        json += (i == 0 ? "" : ",");
+        json += "{\"id\":";
+        json += std::to_string(i);
+        json += R"(,"name":"item"})";
     }
     return json + "]";
 }

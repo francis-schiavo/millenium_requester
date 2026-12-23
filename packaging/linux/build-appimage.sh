@@ -8,8 +8,8 @@
 # Installs the app (component "app") into <build-dir>/AppDir, then runs linuxdeploy with its Qt
 # plugin, which bundles the Qt libraries and plugins and every other non-system library. The tools
 # are downloaded once from pinned release URLs (checked against SHA-256) into
-# ${MR_TOOLS_DIR:-<build-dir>/packaging-tools}. Qt is found through $QMAKE, else qmake6/qmake on
-# PATH. Needs no FUSE: the tools run with APPIMAGE_EXTRACT_AND_RUN=1.
+# ${MR_TOOLS_DIR:-<build-dir>/packaging-tools}. Qt is found through $QMAKE, else
+# $QT_ROOT_DIR/bin/qmake, else qmake6/qmake on PATH. Needs no FUSE: the tools run with APPIMAGE_EXTRACT_AND_RUN=1.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -57,6 +57,10 @@ fetch "https://github.com/linuxdeploy/linuxdeploy/releases/download/$linuxdeploy
 fetch "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/$plugin_qt_tag/linuxdeploy-plugin-qt-x86_64.AppImage" \
     "$tools_dir/linuxdeploy-plugin-qt-x86_64.AppImage" "$plugin_qt_sha256"
 
+# The Qt the build used (install-qt-action sets QT_ROOT_DIR), never a system Qt found first on PATH.
+if [[ -z ${QMAKE:-} && -n ${QT_ROOT_DIR:-} && -x $QT_ROOT_DIR/bin/qmake ]]; then
+    QMAKE=$QT_ROOT_DIR/bin/qmake
+fi
 if [[ -z ${QMAKE:-} ]]; then
     QMAKE=$(command -v qmake6 || command -v qmake || true)
 fi

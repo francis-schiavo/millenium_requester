@@ -42,8 +42,8 @@ ABI): put your libraries in place of the shipped ones (for the AppImage,
 extract it with --appimage-extract, replace the files under
 squashfs-root/usr/lib and usr/plugins, and run squashfs-root/AppRun). The Qt
 source code is available from https://download.qt.io/ and
-https://code.qt.io/; the version used is printed in the Qt library file names
-and in the release notes. If you need the Qt source used for a release and
+https://code.qt.io/; the Qt version in use is shown in Help > About (it is
+the 6.8 series from the Qt online installer for the release packages). If you need the Qt source used for a release and
 cannot get it from these sites, open an issue on the project's GitHub page and
 it will be provided.
 
@@ -161,11 +161,12 @@ in this Software without prior written authorization of the copyright holder.
 
 https://curl.se/
 
-On Linux the AppImage and tar.gz bundle libcurl and the libraries it links to
-from the build system (Ubuntu 22.04: OpenSSL 3, nghttp2, libssh, libidn2,
-libpsl, brotli, zstd, Kerberos, OpenLDAP, ...). The Debian/Ubuntu copyright
-files of those packages, with their licences, are under usr/share/doc/ in the
-package.
+On Linux the AppImage and tar.gz bundle system libraries from Ubuntu 22.04,
+the build system: libcurl 7.81 and the libraries it links to (OpenSSL 3,
+nghttp2, libssh, libidn2, libpsl, brotli, zstd, Kerberos, OpenLDAP, ...), the
+X11/xcb and xkbcommon libraries Qt's platform plugin needs, and others. The
+Debian/Ubuntu copyright files of those packages, with their licences, are
+under usr/share/doc/ in the package.
 
 
 ------------------------------------------------------------------------------
@@ -193,7 +194,9 @@ https://nghttp2.org/ - MIT licence (text above).
 zlib (Windows packages)
 ------------------------------------------------------------------------------
 
- (C) 1995-2026 Jean-loup Gailly and Mark Adler
+Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+(zlib.h of zlib 1.3.1, the version vcpkg installs at the time of writing;
+licenses/zlib.txt is its LICENSE file)
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages

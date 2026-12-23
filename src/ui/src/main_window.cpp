@@ -677,7 +677,10 @@ void MainWindow::showAbout() {
     box->setWindowTitle("About Millenium Requester");
     box->setIcon(QMessageBox::Information);
     box->setText(QString("<b>Millenium Requester %1</b>").arg(QStringLiteral(MR_VERSION)));
-    box->setInformativeText("A desktop HTTP client.\n\nMIT licence.");
+    // The Qt version in use, for the LGPL notices (Windows DLL names carry no version).
+    box->setInformativeText(QString("A desktop HTTP client.\n\nMIT licence.\nUses Qt %1 (LGPLv3, "
+                                    "dynamically linked).")
+                                .arg(QString::fromLatin1(qVersion())));
     auto* notices = box->addButton("Third-party licences…", QMessageBox::ActionRole);
     notices->setObjectName("thirdPartyButton");
     // Keep the About box open when the notices button is pressed.

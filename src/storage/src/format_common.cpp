@@ -135,13 +135,15 @@ std::string scalarValue(const std::string& text, int indent) {
         std::ranges::none_of(text, [](char c) {
             return c != '\n' && c != '\t' && isControl(static_cast<unsigned char>(c));
         });
+    // Appending to " " (not `" " + std::string&&`) avoids a GCC 12 -O3 -Wrestrict false positive.
+    std::string result(" ");
     if (blockable && blockRoundTrips(text)) {
-        return " " + literalBlock(text, indent + 2);
+        result += literalBlock(text, indent + 2);
+        return result;
     }
-    if (!multiline && isPlainSafe(text)) {
-        return " " + text + "\n";
-    }
-    return " " + doubleQuoted(text) + "\n";
+    result += (!multiline && isPlainSafe(text)) ? text : doubleQuoted(text);
+    result += '\n';
+    return result;
 }
 
 /// " (line N)" for a node with a known position, else "".
