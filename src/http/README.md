@@ -57,7 +57,10 @@ second (socket read and write timeouts are 0.5 s). Request bodies above 1 MB get
 code without a known phrase); a `1xx` from `/status/{code}` is sent and the connection closed at
 once, since it cannot be a final response. A request line over 8192 bytes gets `414`
 (`{"error":"URI Too Long"}`). Routing never runs a regular expression over the path (a long path
-cannot exhaust a thread's stack). A JSON body is parsed only through `detail::parseJsonLimited`:
+cannot exhaust a thread's stack). Every body reaches the routes as the raw bytes sent: the server hides each `Content-Type` from
+httplib while it reads the body (httplib would parse a multipart body into its own fields and leave
+the body empty, and refuse a URL-encoded body above 8 KB) and puts it back before routing; a
+client header named `X-Mock-Content-Type`, the name used for this, is dropped. A JSON body is parsed only through `detail::parseJsonLimited`:
 nested deeper than 64 levels it gets `400` (`{"error":"JSON nested deeper than 64 levels"}`).
 On macOS (BSD `SO_REUSEADDR`) and on Windows, binding `127.0.0.1:<port>` succeeds while another app
 listens on `0.0.0.0:<port>`, so no "in use" message is shown and the mock takes that app's loopback

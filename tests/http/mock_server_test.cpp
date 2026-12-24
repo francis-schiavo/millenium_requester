@@ -330,6 +330,61 @@ TEST(MockServer, LongPathsAreAnswered) {
     EXPECT_EQ(sendTo(mock.url("/json")).error, ErrorKind::None);
 }
 
+TEST(MockServer, EchoesBodiesSentOverTheWire) {
+    Running mock;
+    const auto wire = [&](const std::string& body, const std::string& contentType,
+                          std::vector<mr::core::Header> extra = {}) {
+        mr::core::Request r;
+        r.method = "POST";
+        r.url = mock.url("/anything/wire");
+        r.headers = std::move(extra);
+        r.headers.push_back({"Content-Type", contentType});
+        r.body.kind = mr::core::BodyKind::Raw;
+        r.body.text = body;
+        const auto sent = mr::http::send(r, mock_test::sendOptions(), CancelToken{});
+        EXPECT_TRUE(sent.response.has_value()) << sent.message;
+        EXPECT_EQ(sent.response.has_value() ? sent.response->status : 0, 200);
+        return sent.response ? json::parse(sent.response->body) : json();
+    };
+    const auto direct = [](const std::string& body, const std::string& contentType) {
+        return bodyJson(call(req("POST", "/anything/wire", body, {{"Content-Type", contentType}})));
+    };
+
+    // Multipart: text parts, a JSON-typed part and a file part, the same as a direct route call.
+    const std::string multipart =
+        "--XyZ\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n"
+        "--XyZ\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nagain\r\n"
+        "--XyZ\r\nContent-Disposition: form-data; name=\"meta\"\r\n"
+        "Content-Type: application/json\r\n\r\n{\"a\":1}\r\n"
+        "--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n"
+        "Content-Type: text/plain\r\n\r\nfile text\r\n--XyZ--\r\n";
+    const std::string multipartType = "multipart/form-data; boundary=XyZ";
+    auto echoed = wire(multipart, multipartType);
+    EXPECT_EQ(echoed["body"], multipart);
+    EXPECT_EQ(echoed["form"]["note"], json::array({"hello", "again"}));
+    EXPECT_EQ(echoed["form"]["meta"], R"({"a":1})");
+    EXPECT_EQ(echoed["files"]["file"], "file text");
+    EXPECT_EQ(echoed["headers"]["content-type"], multipartType);
+    auto expected = direct(multipart, multipartType);
+    for (const auto* key : {"body", "form", "files", "json"}) {
+        EXPECT_EQ(echoed[key], expected[key]) << key;
+    }
+
+    // A URL-encoded body above httplib's own 8 KB form limit is echoed, not refused.
+    const std::string bigForm = "a=" + std::string(20000, 'x') + "&b=2";
+    auto form = wire(bigForm, "application/x-www-form-urlencoded");
+    EXPECT_EQ(form["form"]["b"], "2");
+    EXPECT_EQ(form["body"], bigForm);
+
+    // The client cannot pass a Content-Type through the server's internal header.
+    auto spoofed = wire("plain", "text/plain",
+                        {{"X-Mock-Content-Type", multipartType}, {"x-mock-content-type", "a/b"}});
+    EXPECT_EQ(spoofed["headers"]["content-type"], "text/plain");
+    EXPECT_FALSE(spoofed["headers"].contains("x-mock-content-type")) << spoofed.dump();
+    EXPECT_EQ(spoofed["body"], "plain");
+    EXPECT_TRUE(spoofed["form"].empty());
+}
+
 TEST(MockServer, ServesOnLoopbackOnly) {
     Running mock;
     ASSERT_TRUE(mock.server.isRunning());

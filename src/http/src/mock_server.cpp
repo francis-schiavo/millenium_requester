@@ -18,6 +18,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 // cpp-httplib is used without TLS, zlib or Brotli (none of the CPPHTTPLIB_*_SUPPORT macros is
 // defined; see cmake/Dependencies.cmake). It includes winsock2.h/windows.h on Windows, which is
@@ -40,6 +41,13 @@ constexpr std::string_view kLoopback = "127.0.0.1";
 
 /// The one path every request is routed under (see the pre-routing handler in `configure`).
 constexpr const char* kRoutedPath = "/";
+
+/// Where the pre-routing handler moves every `Content-Type` of a request before httplib reads the
+/// body; `handle` moves them back. httplib decides how to read a body from its `Content-Type`: it
+/// parses `multipart/form-data` into `req.files` and leaves `req.body` empty, and refuses a
+/// URL-encoded body above 8 KB with `413`. Hidden, every body arrives as the raw bytes `route`
+/// expects. A client's own header of this name is dropped, so it cannot pose as a `Content-Type`.
+constexpr const char* kHiddenContentType = "X-Mock-Content-Type";
 
 /// Headers httplib adds to every request; they are not part of what the client sent.
 bool isAddedByHttplib(std::string_view name) {
@@ -119,7 +127,9 @@ void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out
         request.query = in.target.substr(question + 1);
     }
     for (const auto& [name, value] : in.headers) {
-        if (!isAddedByHttplib(name)) {
+        if (name == kHiddenContentType) {
+            request.headers.emplace_back("Content-Type", value);
+        } else if (!isAddedByHttplib(name)) {
             request.headers.emplace_back(name, value);
         }
     }
@@ -170,15 +180,28 @@ void MockServer::Impl::configure(httplib::Server& s) {
     // of the path: a long path could overflow a worker thread's stack. `handle` routes on
     // `req.target` and never reads `req.path`, so the pre-routing handler (which runs before the
     // match, on the server's own non-const Request) sets the path to "/" and one literal pattern
-    // takes every request; the body is still read by httplib as usual.
+    // takes every request; the body is still read by httplib (as raw bytes, see below).
     // TRACE and CONNECT (no body read, no handler list in httplib) are answered here directly.
+    // Every `Content-Type` is hidden from httplib as `kHiddenContentType` before it reads the body.
     s.set_pre_routing_handler([this](const httplib::Request& in, httplib::Response& out) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): not a const object, see above.
+        auto& request = const_cast<httplib::Request&>(in);
+        // Header names compare without case in httplib, so this drops every spelling.
+        request.headers.erase(kHiddenContentType);
         if (in.method == "TRACE" || in.method == "CONNECT") {
             handle(in, out);
             return httplib::Server::HandlerResponse::Handled;
         }
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): not a const object, see above.
-        const_cast<httplib::Request&>(in).path = kRoutedPath;
+        request.path = kRoutedPath;
+        std::vector<std::string> contentTypes;
+        const auto [first, last] = request.headers.equal_range("Content-Type");
+        for (auto it = first; it != last; ++it) {
+            contentTypes.push_back(it->second);
+        }
+        request.headers.erase("Content-Type");
+        for (auto& value : contentTypes) {
+            request.headers.emplace(kHiddenContentType, std::move(value));
+        }
         return httplib::Server::HandlerResponse::Unhandled;
     });
     s.Get(kRoutedPath, handler); // GET and HEAD
