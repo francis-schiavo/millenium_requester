@@ -491,7 +491,9 @@ TEST(RequestTabs, QuestionText) {
     });
     poll.start(10);
     tabs.closeTabs(RequestTabs::CloseScope::All, 0);
-    EXPECT_EQ(title, "Close tabs");
+#ifndef Q_OS_MACOS
+    EXPECT_EQ(title, "Close tabs"); // macOS message boxes have no title; Qt drops it there
+#endif
     EXPECT_EQ(text, "Close 2 Untitled tabs you typed in? They are not saved.");
     EXPECT_TRUE(buttons.contains("Close anyway"));
     EXPECT_TRUE(buttons.contains("Cancel"));
