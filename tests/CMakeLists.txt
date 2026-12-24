@@ -27,13 +27,14 @@ target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp http/cookies_test.cpp http/oauth2_test.cpp http/callback_listener_test.cpp
-    http/mock_server_test.cpp http/mock_oauth_test.cpp http/mock_pets_test.cpp http/mock_raw_test.cpp)
+    http/mock_server_test.cpp http/mock_oauth_test.cpp http/mock_pets_test.cpp http/mock_docs_test.cpp http/mock_raw_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
 if(WIN32)
     # The callback listener tests open raw Winsock sockets.
     target_link_libraries(mr_http_tests PRIVATE ws2_32)
 endif()
 target_include_directories(mr_http_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/http/src)
+target_compile_definitions(mr_http_tests PRIVATE MR_MANUAL_DIR="${PROJECT_SOURCE_DIR}/docs/manual")
 gtest_discover_tests(mr_http_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/appearance_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp ui/request_tabs_test.cpp

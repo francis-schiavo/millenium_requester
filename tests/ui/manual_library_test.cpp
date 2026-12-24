@@ -32,6 +32,7 @@ const QStringList kChapters = {
     QStringLiteral("10-skins-and-preferences.md"),
     QStringLiteral("11-keyboard-shortcuts.md"),
     QStringLiteral("12-limits-and-troubleshooting.md"),
+    QStringLiteral("13-samples-and-mock-server.md"),
 };
 
 const QStringList kReference = {

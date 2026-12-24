@@ -66,6 +66,8 @@ limit is explained in [Limits](../scripting-api.md#limits).
 
 The port that **Tools › Mock Server** listens on, on 127.0.0.1 only. A changed port is used the
 next time you start the mock server; a running one keeps its port until you stop and start it.
+Change `base_url` in the sample collection's environment to match
+([Change the port](13-samples-and-mock-server.md#change-the-port)).
 
 ## What else is remembered
 

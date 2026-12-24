@@ -28,6 +28,11 @@ When the app starts with nothing open, it shows one empty tab called `Untitled`.
 
 While a request runs, the Send button reads **Cancel**; press it to stop the request.
 
+No server to try? Choose **Tools › Mock Server** to start the small server built into the app (on
+your computer only), then **File › Open Sample Collection...** to copy 25 ready-made requests into
+an empty folder and open them. [Samples and the mock server](13-samples-and-mock-server.md) shows
+what each one does.
+
 The `Untitled` tab is a *scratch* tab: it belongs to no collection and is not saved. To keep a
 request, put it in a collection.
 
@@ -50,6 +55,8 @@ collection is a plain folder of readable files, so you can put it in git and sha
 - [Auth](05-auth.md): passwords, tokens, API keys and OAuth 2.0.
 - [Scripting tutorial](06-scripting-tutorial.md): check responses and pass values from one request
   to the next.
+- [Samples and the mock server](13-samples-and-mock-server.md): ready-made requests to send to a
+  server on your own computer.
 
 Press `F1` to open this manual. In a script editor it opens the scripting tutorial and in an
 Auth tab the auth chapter; elsewhere it opens the start page, like **Help › User Manual**.

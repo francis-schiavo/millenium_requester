@@ -14,7 +14,8 @@ folders of readable YAML files, shown as a tree on the left and opened in tabs o
 are saved automatically, changes made by other programs are picked up live, and open collections
 and tabs come back on restart.
 The app makes no network calls except your own requests and the token requests of the OAuth 2.0
-auth you set up.
+auth you set up; the only servers it opens are the OAuth 2.0 login listener and the mock server you
+start, both on 127.0.0.1.
 
 ## What works
 
@@ -66,6 +67,13 @@ auth you set up.
   stored or exported. See [docs/openapi.md](docs/openapi.md).
 - **Collections:** see above. File › Recent Collections lists the last 10 opened ones (folders that
   are gone are greyed out and can be forgotten).
+- **Samples and mock server:** File › Open Sample Collection... copies 25 sample requests (basics,
+  params and headers, bodies, auth including OAuth 2.0, variables and scripts, cookies and
+  redirects), each with tests, into an empty folder and opens them. Tools › Mock Server starts a
+  server built into the app on 127.0.0.1 (port 8086 by default, set in Tools › Preferences) that
+  answers them: echo, status, delay, auth, cookies, redirects, OAuth 2.0 and a small pets API. It
+  runs no scripts, touches no files and makes no outgoing connections. See
+  [the manual](docs/manual/13-samples-and-mock-server.md).
 - **Skins:** View › Skin switches between Windows 2000 (the default), Modern Light, Modern Dark and
   High Contrast without a restart; the code editors' colours follow the skin. You can add your own
   skins as folders with a `skin.json` ([docs/skins.md](docs/skins.md)). Font and size are set in
@@ -79,10 +87,9 @@ search and the reference pages, and works offline. The same pages are in
 
 ## Planned
 
-Plan 8, in order:
+Plan 8, still to do:
 
-1. Sample requests.
-2. GitHub Pages or a wiki documenting the features.
+1. GitHub Pages or a wiki documenting the features.
 
 Known bugs and smaller items are in [docs/backlog.md](docs/backlog.md).
 

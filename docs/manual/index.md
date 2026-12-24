@@ -2,8 +2,9 @@
 
 The manual of Millenium Requester, an offline desktop HTTP client. Chapters explain how to do
 things; the reference pages give the exact rules. New to HTTP clients? Start with
-[Getting started](01-getting-started.md). Press `F1` in the app to open this manual. Something
-not working? See [Limits and troubleshooting](12-limits-and-troubleshooting.md).
+[Getting started](01-getting-started.md), then try the
+[sample requests](13-samples-and-mock-server.md). Press `F1` in the app to open this manual.
+Something not working? See [Limits and troubleshooting](12-limits-and-troubleshooting.md).
 
 ## Chapters
 
@@ -19,6 +20,7 @@ not working? See [Limits and troubleshooting](12-limits-and-troubleshooting.md).
 10. [Skins and preferences](10-skins-and-preferences.md)
 11. [Keyboard shortcuts](11-keyboard-shortcuts.md)
 12. [Limits and troubleshooting](12-limits-and-troubleshooting.md)
+13. [Samples and the mock server](13-samples-and-mock-server.md)
 
 ## Reference
 

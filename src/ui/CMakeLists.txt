@@ -136,7 +136,8 @@ qt_add_resources(mr_ui manual
           "${MR_DOCS_DIR}/manual/09-history-and-cookies.md"
           "${MR_DOCS_DIR}/manual/10-skins-and-preferences.md"
           "${MR_DOCS_DIR}/manual/11-keyboard-shortcuts.md"
-          "${MR_DOCS_DIR}/manual/12-limits-and-troubleshooting.md")
+          "${MR_DOCS_DIR}/manual/12-limits-and-troubleshooting.md"
+          "${MR_DOCS_DIR}/manual/13-samples-and-mock-server.md")
 qt_add_resources(mr_ui manual_reference
     PREFIX "/manual/reference"
     BASE "${MR_DOCS_DIR}"
