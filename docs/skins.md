@@ -85,7 +85,7 @@ changing a skin. User skins appear in View › Skin after the built-in ones, sor
 | `stylesheet` | no | A Qt stylesheet (`.qss`) file name in the skin's folder. |
 | `editorTheme` | no | A KSyntaxHighlighting theme name, for example `Default`, `Breeze Light`, `Breeze Dark`, `Solarized Light`, `Solarized Dark`, `Monokai`. Empty or unknown: a light or dark default, picked by the lightness of `Base`. |
 | `methods` | no | Colours of the HTTP method words in the collection tree, the request tabs and History: an object of method name to colour, for example `{"GET": "#17702f", "PURGE": "teal"}`. Names are 1 to 32 characters of `A-Z a-z 0-9 - _`, matched without case, at most 32 entries (invalid entries count; the first 32 are taken in key order, which is alphabetical). If two keys differ only in case, the first in key order is used. Setting `methods` replaces the defaults completely; `{}` means no method colours. A method without a colour uses the normal text colour. Missing: a light set when `Base` has a lightness of 0.5 or more, else a dark set. Pick colours that read on `Base` and `Window`. |
-| `variables` | no | Colours of the `{{...}}` placeholders in the editors, by kind: an object with the keys `global`, `collection`, `environment` (a variable from that scope), `local` (a value no scope declares, for example set by a script), `function` and `unresolved`, each a colour, for example `{"function": "#a3216f"}`. Unresolved placeholders and function errors stay underlined. Unlike `methods`, a key you leave out keeps the default, so `{}` changes nothing. Missing: a light set when `Base` has a lightness of 0.5 or more, else a dark set. Pick colours that read on `Base`. |
+| `variables` | no | Colours of the `{{...}}` placeholders in the editors, by kind: an object with the keys `global`, `collection`, `environment` (a variable from that scope), `local` (a value no scope declares, for example set by a script), `function` and `unresolved`, each a colour, for example `{"function": "#a3216f"}`. Unresolved placeholders and function errors stay underlined. Unlike `methods`, a key you leave out keeps the default, so `{}` changes nothing. Keys are case-sensitive (lower-case); at most 16 entries are read (the first 16 in key order, which is alphabetical). Missing: a light set when `Base` has a lightness of 0.5 or more, else a dark set. Pick colours that read on `Base`. |
 
 Palette roles are the names of `QPalette::ColorRole`: `Window`, `WindowText`, `Base`,
 `AlternateBase`, `ToolTipBase`, `ToolTipText`, `PlaceholderText`, `Text`, `Button`, `ButtonText`,
@@ -119,12 +119,13 @@ in the status bar at start, as `Skin "<id>": <message>`:
 | `"<value>" is not a colour for method <KEY>` | that entry is ignored |
 | `"<key>" repeats method <KEY>; using the first` | that entry is ignored |
 | `Only the first 32 methods are used` | the rest are ignored |
+| `Only the first 16 entries of "variables" are used` | the rest are ignored |
 | `"variables" must be an object` | the whole entry is ignored; the defaults are used |
 | `unknown placeholder kind "<key>"` | that entry is ignored |
 | `"<value>" is not a colour for <kind>` | that entry is ignored |
 
-In the `methods` and `variables` warnings, keys and values are cleaned (control characters become spaces) and cut
-to 40 characters followed by `...`.
+In the `methods` and `variables` warnings, keys and values are cleaned (control characters become spaces)
+and cut to 40 characters followed by `...`.
 
 Two more messages have no skin id: `Skin folder could not be read: <name>` (for example a folder
 name that is not valid UTF-8) and `Only the first 64 skins in the skins folder are used` (at most 64

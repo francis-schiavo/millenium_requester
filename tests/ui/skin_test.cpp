@@ -11,6 +11,7 @@
 #include <QPalette>
 #include <QStyle>
 #include <QTemporaryDir>
+#include <QVariantHash>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -605,4 +606,29 @@ TEST(Skin, ApplySkinPublishesPlaceholderColours) {
     applySkin(*qApp, *findSkin(skins, "high-contrast"));
     EXPECT_EQ(mr::ui::detail::placeholderColor(PlaceholderKind::Function), QColor("#ffaa33"));
     EXPECT_EQ(mr::ui::detail::placeholderColor(PlaceholderKind::Unresolved), QColor("#ff5050"));
+}
+
+TEST(Skin, VariablesEntriesAreCapped) {
+    SkinsFixture fx;
+    std::string json = R"({"name":"V","style":"Fusion","variables":{)";
+    for (int i = 0; i < 2000; ++i) {
+        json += (i == 0 ? "\"k" : ",\"k") + std::to_string(i) + "\":\"#000\"";
+    }
+    json += "}}";
+    fx.manifest("v", json);
+    std::vector<Skin> skins;
+    const QStringList w = fx.warnings(&skins);
+    EXPECT_LE(w.size(), 17);
+    EXPECT_TRUE(w.contains(R"(Skin "v": Only the first 16 entries of "variables" are used)"));
+    ASSERT_NE(findSkin(skins, "v"), nullptr);
+    EXPECT_EQ(findSkin(skins, "v")->placeholderColors.size(), 6);
+}
+
+TEST(Skin, PlaceholderColourFallsBackToTheLightDefault) {
+    const SkinReset reset;
+    qApp->setProperty("mr.placeholderColors", QVariantHash{});
+    EXPECT_EQ(mr::ui::detail::placeholderColor(mr::ui::detail::PlaceholderKind::Global),
+              QColor("#6a2fa8"));
+    EXPECT_EQ(mr::ui::detail::placeholderColor(mr::ui::detail::PlaceholderKind::Unresolved),
+              QColor("#b0151d"));
 }

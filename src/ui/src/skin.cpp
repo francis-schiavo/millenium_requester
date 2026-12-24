@@ -26,6 +26,7 @@ constexpr size_t kMaxUserSkins = 64;
 constexpr size_t kBuiltInCount = 4;
 constexpr qint64 kMaxStyleSheetBytes = qint64{1024} * 1024;
 constexpr int kMaxMethods = 32;
+constexpr int kMaxVariableEntries = 16;
 constexpr qsizetype kMaxShownKey = 40;
 
 void warn(QStringList* warnings, const QString& id, const QString& text) {
@@ -206,7 +207,12 @@ void readVariables(const QJsonValue& value, const QString& id, Skin& skin, QStri
         return;
     }
     const QJsonObject object = value.toObject();
+    int seen = 0;
     for (auto it = object.begin(); it != object.end(); ++it) {
+        if (++seen > kMaxVariableEntries) {
+            warn(warnings, id, R"(Only the first 16 entries of "variables" are used)");
+            break;
+        }
         const QString key = it.key();
         if (!skin.placeholderColors.contains(key)) {
             warn(warnings, id, QString("unknown placeholder kind \"%1\"").arg(shownText(key)));

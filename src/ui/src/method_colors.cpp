@@ -85,7 +85,9 @@ QColor placeholderColor(PlaceholderKind kind) {
             return it->value<QColor>();
         }
     }
-    return defaultPlaceholderColors(QPalette(QColor("#ffffff")))[placeholderKey(kind)];
+    static const QHash<QString, QColor> fallback =
+        defaultPlaceholderColors(QPalette(QColor("#ffffff")));
+    return fallback.value(placeholderKey(kind));
 }
 
 } // namespace mr::ui::detail
