@@ -117,6 +117,9 @@ TEST(Functions, ParseRefusesMalformed) {
         "A(x)",
         "A(1 2)",
         "A()x",
+        "Timestamp (\"iso\")",
+        "Uuidv4 ()",
+        "A. B",
         "A(\"\\n\")",
         "A(\"a\nb\")",
         std::string("A(\"a\0b\")", 8),
@@ -193,6 +196,7 @@ TEST(Functions, Timestamp) {
     EXPECT_EQ(value(iso("unix_ms")), "1798124645123");
     EXPECT_EQ(value("Timestamp"), "1798124645");
     EXPECT_EQ(value("Timestamp()"), "1798124645");
+    EXPECT_EQ(value(" Timestamp(\"iso\")\t"), "2026-12-24T15:04:05Z");
 
     FunctionContext zeroMs = fixedContext();
     zeroMs.now = std::chrono::system_clock::time_point(std::chrono::seconds(1798124645));
@@ -235,6 +239,7 @@ TEST(Functions, TimestampIsoLocal) {
     EXPECT_EQ(static_cast<long long>(asUtc - t), offset * 60LL) << local;
 }
 
+// POSIX only (TZ strings); on Windows only TimestampIsoLocal's C library check runs.
 #ifndef _WIN32
 namespace {
 
@@ -291,6 +296,7 @@ TEST(Functions, TimestampIsoLocalInFixedZones) {
 
 TEST(Functions, HttpDateIgnoresLocale) {
     const std::string expected = "Thu, 24 Dec 2026 15:04:05 GMT";
+    const std::string oldC = std::setlocale(LC_ALL, nullptr);
     const std::locale oldGlobal = std::locale::global(std::locale::classic());
     for (const char* name : {"de_DE.UTF-8", "fr_FR.UTF-8", ""}) {
         try {
@@ -303,7 +309,20 @@ TEST(Functions, HttpDateIgnoresLocale) {
         EXPECT_EQ(value(iso("unix_ms")), "1798124645123") << name;
     }
     std::locale::global(oldGlobal);
-    std::setlocale(LC_ALL, "C");
+    std::setlocale(LC_ALL, oldC.c_str());
+}
+
+TEST(Functions, ShownText) {
+    EXPECT_EQ(kMaxShownFunctionChars, 60U);
+    EXPECT_EQ(shownFunctionText("Foo"), "Foo");
+    EXPECT_EQ(shownFunctionText(std::string("a\nb\tc\0d\x7f", 8)), "a b c d ");
+    EXPECT_EQ(shownFunctionText(std::string(60, 'x')), std::string(60, 'x'));
+    EXPECT_EQ(shownFunctionText(std::string(61, 'x')), std::string(60, 'x') + "\xE2\x80\xA6");
+    std::string accents;
+    for (int i = 0; i < 61; ++i) {
+        accents += "\xC3\xA9";
+    }
+    EXPECT_EQ(shownFunctionText(accents), accents.substr(0, 120) + "\xE2\x80\xA6");
 }
 
 TEST(Functions, Unknown) {

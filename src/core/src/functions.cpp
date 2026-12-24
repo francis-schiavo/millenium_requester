@@ -15,7 +15,6 @@ constexpr std::string_view kParentDirArgs = "ParentDir takes one number, for exa
 constexpr std::string_view kParentDirNoCollection = "ParentDir needs a request in a collection";
 constexpr std::string_view kTimestampArgs =
     "Timestamp takes one format, for example Timestamp(\"iso\")";
-constexpr std::size_t kMaxShownChars = 60;
 constexpr int kMaxNumberDigits = 9;
 
 bool isUpper(char c) { return c >= 'A' && c <= 'Z'; }
@@ -110,24 +109,6 @@ class Parser {
     std::size_t pos_ = 0;
 };
 
-/// Control characters become spaces; cut at 60 characters (UTF-8 code points) with `…`.
-std::string shown(std::string_view text) {
-    std::string out;
-    std::size_t chars = 0;
-    for (const char c : text) {
-        const bool continuation = (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
-        if (!continuation) {
-            if (chars == kMaxShownChars) {
-                out.append("\xE2\x80\xA6");
-                return out;
-            }
-            ++chars;
-        }
-        out.push_back(isControl(c) ? ' ' : c);
-    }
-    return out;
-}
-
 FunctionResult fail(std::string reason) {
     return {.value = std::nullopt, .error = std::move(reason)};
 }
@@ -208,7 +189,7 @@ std::pair<std::string, std::string> timestampFormat(const FunctionCall& call) {
         }
     }
     return {{},
-            "Unknown Timestamp format \"" + shown(format) +
+            "Unknown Timestamp format \"" + shownFunctionText(format) +
                 "\"; use http_date, iso, iso_ms, iso_local, date, unix or unix_ms"};
 }
 
@@ -279,6 +260,9 @@ std::string isoLocal(std::chrono::sys_seconds seconds) {
     }
     const std::time_t asUtc = timegm(&local);
 #endif
+    if (asUtc == static_cast<std::time_t>(-1)) {
+        return isoDate(civilUtc(seconds)) + "T" + isoTime(civilUtc(seconds)) + "+00:00";
+    }
     const auto offset = static_cast<long long>(asUtc) - static_cast<long long>(t);
     const Civil c = civilUtc(seconds + std::chrono::seconds(offset));
     const long long minutes = (offset < 0 ? -offset : offset) / 60;
@@ -328,10 +312,27 @@ std::string staticError(const FunctionCall& call) {
     if (call.name == "Timestamp") {
         return timestampFormat(call).second;
     }
-    return "Unknown function " + shown(call.name);
+    return "Unknown function " + shownFunctionText(call.name);
 }
 
 } // namespace
+
+std::string shownFunctionText(std::string_view text) {
+    std::string out;
+    std::size_t chars = 0;
+    for (const char c : text) {
+        const bool continuation = (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
+        if (!continuation) {
+            if (chars == kMaxShownFunctionChars) {
+                out.append("\xE2\x80\xA6");
+                return out;
+            }
+            ++chars;
+        }
+        out.push_back(isControl(c) ? ' ' : c);
+    }
+    return out;
+}
 
 bool isFunctionName(std::string_view placeholderName) {
     return !placeholderName.empty() && isUpper(placeholderName.front());
@@ -347,7 +348,6 @@ std::optional<FunctionCall> parseFunctionCall(std::string_view text) {
     if (!parser.name(call.name)) {
         return std::nullopt;
     }
-    parser.skipSpaces();
     if (parser.take('(')) {
         parser.skipSpaces();
         if (!parser.take(')')) {
@@ -370,8 +370,8 @@ std::optional<FunctionCall> parseFunctionCall(std::string_view text) {
                 parser.skipSpaces();
             }
         }
-        parser.skipSpaces();
     }
+    parser.skipSpaces();
     if (!parser.atEnd()) {
         return std::nullopt;
     }

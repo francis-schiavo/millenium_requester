@@ -21,6 +21,13 @@ inline constexpr std::size_t kMaxFunctionArgs = 8;
 /// Longest string argument of a function call, in bytes (after unescaping).
 inline constexpr std::size_t kMaxFunctionStringArgBytes = 256;
 
+/// Most characters (UTF-8 code points) of a function text or argument quoted in a message.
+inline constexpr std::size_t kMaxShownFunctionChars = 60;
+
+/// `text` as quoted in a function message: control characters become spaces and it is cut at
+/// `kMaxShownFunctionChars` code points with `…`.
+std::string shownFunctionText(std::string_view text);
+
 /// True when the placeholder name is a function call: its first character is `A`–`Z`. Variable
 /// names start with a lowercase letter, so the two never collide.
 bool isFunctionName(std::string_view placeholderName);
@@ -39,7 +46,8 @@ struct FunctionCall {
 /// Parses `Name ('.' Name)* ( '(' [arg (',' arg)*] ')' )?`, where each `Name` is
 /// `[A-Z][A-Za-z0-9]*` and `arg` is a string in double quotes (escapes `\"` and `\\` only, no
 /// control characters) or a number `[0-9]{1,9}`; spaces and tabs are allowed around the text,
-/// the arguments and the commas. Returns `nullopt` when malformed or over the limits
+/// the arguments and the commas, not between the name and `(`. Returns `nullopt` when malformed or
+/// over the limits
 /// (`kMaxFunctionCallBytes`, `kMaxFunctionArgs`, `kMaxFunctionStringArgBytes`).
 std::optional<FunctionCall> parseFunctionCall(std::string_view text);
 
@@ -50,7 +58,8 @@ struct FunctionContext {
     std::vector<std::string> folderNames;
     /// The instant every `Timestamp` of the send uses.
     std::chrono::system_clock::time_point now;
-    /// Source of random 64-bit values; empty means a `std::random_device`-seeded generator.
+    /// Source of random 64-bit values; empty means a `std::random_device`-seeded `mt19937_64`
+    /// (not cryptographically secure: `Uuidv4` is for request ids, not secrets).
     std::function<std::uint64_t()> random;
 };
 
