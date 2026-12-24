@@ -136,6 +136,25 @@ bool isMethodName(const QString& key) {
     });
 }
 
+/// Text from a skin file for a warning: control characters and line separators become spaces and
+/// anything over 40 characters is cut and ends in "...".
+QString shownText(const QString& text) {
+    QString out = text.left(kMaxShownKey + 1);
+    for (QChar& c : out) {
+        if (c.category() == QChar::Other_Control || c == QChar(0x2028) || c == QChar(0x2029)) {
+            c = QChar(' ');
+        }
+    }
+    if (text.size() > kMaxShownKey) {
+        out.truncate(kMaxShownKey);
+        if (out.back().isHighSurrogate()) {
+            out.chop(1);
+        }
+        out += QStringLiteral("...");
+    }
+    return out;
+}
+
 /// Reads the manifest "methods" object into `skin.methodColors` (replacing the defaults).
 void readMethods(const QJsonValue& value, const QString& id, Skin& skin, QStringList* warnings) {
     if (!value.isObject()) {
@@ -152,9 +171,7 @@ void readMethods(const QJsonValue& value, const QString& id, Skin& skin, QString
         }
         const QString key = it.key();
         if (!isMethodName(key)) {
-            const QString shown =
-                key.size() > kMaxShownKey ? key.left(kMaxShownKey) + QStringLiteral("...") : key;
-            warn(warnings, id, QString("\"%1\" is not a method name").arg(shown));
+            warn(warnings, id, QString("\"%1\" is not a method name").arg(shownText(key)));
             continue;
         }
         const QString upper = key.toUpper();
@@ -167,7 +184,13 @@ void readMethods(const QJsonValue& value, const QString& id, Skin& skin, QString
                     QJsonDocument(QJsonArray{it.value()}).toJson(QJsonDocument::Compact));
                 shown = shown.mid(1, shown.size() - 2); // the array brackets
             }
-            warn(warnings, id, QString("\"%1\" is not a colour for method %2").arg(shown, upper));
+            warn(warnings, id,
+                 QString("\"%1\" is not a colour for method %2").arg(shownText(shown), upper));
+            continue;
+        }
+        if (skin.methodColors.contains(upper)) {
+            warn(warnings, id,
+                 QString("\"%1\" repeats method %2; using the first").arg(key, upper));
             continue;
         }
         skin.methodColors.insert(upper, color);

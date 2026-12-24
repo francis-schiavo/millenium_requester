@@ -468,7 +468,37 @@ TEST(Skin, BadMethodsAreWarnedAndSkipped) {
         ASSERT_NE(findSkin(skins, "d"), nullptr);
         ASSERT_EQ(w.size(), 1);
         EXPECT_TRUE(w[0].contains("is not a method name"));
-        EXPECT_LT(w[0].size(), 200);
+        EXPECT_LT(w[0].size(), 120);
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("e", R"({"name":"E","style":"Fusion","methods":{"GET":")" +
+                             std::string(60000, 'v') + R"("}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        ASSERT_EQ(w.size(), 1);
+        EXPECT_LT(w[0].size(), 120);
+        EXPECT_TRUE(w[0].contains("is not a colour for method GET"));
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("f",
+                    R"({"name":"F","style":"Fusion","methods":{"A\nB":"#000","GET":"x\ny\tz"}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        ASSERT_EQ(w.size(), 2);
+        for (const QString& line : w) {
+            EXPECT_FALSE(line.contains('\n') || line.contains('\t')) << line.toStdString();
+        }
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("g",
+                    R"({"name":"G","style":"Fusion","methods":{"GET":"#111111","get":"#222222"}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_EQ(w, QStringList{R"(Skin "g": "get" repeats method GET; using the first)"});
+        EXPECT_EQ(findSkin(skins, "g")->methodColors["GET"], QColor("#111111"));
     }
 }
 

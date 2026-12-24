@@ -84,7 +84,7 @@ changing a skin. User skins appear in View › Skin after the built-in ones, sor
 | `font.pointSize` | no | 4 to 72; anything else is ignored (system size). |
 | `stylesheet` | no | A Qt stylesheet (`.qss`) file name in the skin's folder. |
 | `editorTheme` | no | A KSyntaxHighlighting theme name, for example `Default`, `Breeze Light`, `Breeze Dark`, `Solarized Light`, `Solarized Dark`, `Monokai`. Empty or unknown: a light or dark default, picked by the lightness of `Base`. |
-| `methods` | no | Colours of the HTTP method words in the collection tree, the request tabs and History: an object of method name to colour, for example `{"GET": "#17702f", "PURGE": "teal"}`. Names are 1 to 32 characters of `A-Z a-z 0-9 - _`, matched without case, at most 32 entries. Setting `methods` replaces the defaults completely; `{}` means no method colours. A method without a colour uses the normal text colour. Missing: a light set when `Base` has a lightness of 0.5 or more, else a dark set. Pick colours that read on `Base` and `Window`. |
+| `methods` | no | Colours of the HTTP method words in the collection tree, the request tabs and History: an object of method name to colour, for example `{"GET": "#17702f", "PURGE": "teal"}`. Names are 1 to 32 characters of `A-Z a-z 0-9 - _`, matched without case, at most 32 entries (invalid entries count; the first 32 are taken in key order, which is alphabetical). If two keys differ only in case, the first in key order is used. Setting `methods` replaces the defaults completely; `{}` means no method colours. A method without a colour uses the normal text colour. Missing: a light set when `Base` has a lightness of 0.5 or more, else a dark set. Pick colours that read on `Base` and `Window`. |
 
 Palette roles are the names of `QPalette::ColorRole`: `Window`, `WindowText`, `Base`,
 `AlternateBase`, `ToolTipBase`, `ToolTipText`, `PlaceholderText`, `Text`, `Button`, `ButtonText`,
@@ -114,9 +114,13 @@ in the status bar at start, as `Skin "<id>": <message>`:
 | `unknown palette role "<role>"` | that role is ignored |
 | `"<value>" is not a colour for <role>` | that role is ignored |
 | `"methods" must be an object` | the whole entry is ignored; the defaults are used |
-| `"<key>" is not a method name` (long keys are cut to 40 characters) | that entry is ignored |
+| `"<key>" is not a method name` | that entry is ignored |
 | `"<value>" is not a colour for method <KEY>` | that entry is ignored |
+| `"<key>" repeats method <KEY>; using the first` | that entry is ignored |
 | `Only the first 32 methods are used` | the rest are ignored |
+
+In the `methods` warnings, keys and values are cleaned (control characters become spaces) and cut
+to 40 characters followed by `...`.
 
 Two more messages have no skin id: `Skin folder could not be read: <name>` (for example a folder
 name that is not valid UTF-8) and `Only the first 64 skins in the skins folder are used` (at most 64

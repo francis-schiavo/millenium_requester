@@ -18,7 +18,7 @@ QHash<QString, QColor> defaultMethodColors(const QPalette& palette);
 
 /// The colour of `method` in the active skin (the application property `mr.methodColors`, set by
 /// `applySkin`). Matches without case; `DEL` is DELETE and `OPT` is OPTIONS. Invalid when there is
-/// no application, no skin colours or no entry for the method.
+/// no application, no skin colours or no entry for the method. For the GUI thread only.
 QColor methodColor(const QString& method);
 
 } // namespace mr::ui::detail
