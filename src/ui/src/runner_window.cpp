@@ -172,7 +172,13 @@ void RunnerWindow::onItemMoved(const core::ItemPath& from, const core::ItemPath&
         path.insert(path.begin(), to.begin(), to.end());
         return true;
     };
-    remap(folder_);
+    if (remap(folder_) && session_ != nullptr) {
+        const core::Folder* folder = core::findFolder(session_->collection(), folder_);
+        if (folder != nullptr) {
+            setWindowTitle(QString::fromUtf8("Run: %1 \xE2\x80\x94 %2")
+                               .arg(QString::fromStdString(folder->name), environmentName()));
+        }
+    }
     for (std::size_t i = 0; i < plan_.size(); ++i) {
         if (!remap(plan_[i]) || session_ == nullptr || i < index_ || i >= rows_.size()) {
             continue;
