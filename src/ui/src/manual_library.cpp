@@ -31,6 +31,7 @@ QString repositoryPath(const QString& page) {
 
 /// `path` (relative, decoded) as written in `fromPage`, as a cleaned repository path. Empty when it
 /// climbs above the repository root.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the page, then the path written in it
 QString joinRepositoryPath(const QString& fromPage, const QString& path) {
     const QString dir = QFileInfo(repositoryPath(fromPage)).path();
     QString joined = QDir::cleanPath(dir + QLatin1Char('/') + path);
@@ -174,7 +175,9 @@ ManualLibrary::ManualLibrary(QString root) : root_(std::move(root)) {
         }
         ManualPage page;
         page.path = path;
-        page.markdown = QString::fromUtf8(file.readAll());
+        // A Windows checkout may turn the bundled files' line ends into CRLF; pages are LF.
+        page.markdown =
+            QString::fromUtf8(file.readAll()).replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 
         QTextDocument document;
         document.setMarkdown(page.markdown, QTextDocument::MarkdownDialectGitHub);
@@ -266,6 +269,7 @@ ManualLink ManualLibrary::resolve(const QString& fromPage, const QUrl& link) con
     return result;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the page, then the image written in it
 QString ManualLibrary::imagePath(const QString& fromPage, const QString& source) const {
     const QUrl url(source);
     if (isNotRelative(url) || url.path().isEmpty()) {
