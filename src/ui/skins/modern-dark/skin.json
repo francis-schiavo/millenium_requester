@@ -39,5 +39,13 @@
     "HEAD": "#b0b8c0",
     "OPTIONS": "#b0b8c0"
   },
+  "variables": {
+    "global": "#c99cff",
+    "collection": "#7cb8ff",
+    "environment": "#6cd38a",
+    "local": "#e6c15c",
+    "function": "#ff8fd0",
+    "unresolved": "#ff7b7b"
+  },
   "editorTheme": "Breeze Dark"
 }

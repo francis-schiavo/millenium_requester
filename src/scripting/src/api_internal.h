@@ -2,6 +2,7 @@
 
 #include "host_guard.h"
 #include "mr/core/environment.h"
+#include "mr/core/functions.h"
 #include "mr/core/model.h"
 #include "mr/scripting/api.h"
 #include "script_detail.h"
@@ -47,6 +48,8 @@ struct ApiState {
     /// against the memory limit of each script run.
     std::int64_t hostBytes = 0;
     bool hasEnvironment = false;
+    /// What `Uuidv4`, `ParentDir` and `Timestamp` use (`now` already resolved).
+    core::FunctionContext functions;
     std::size_t memoryBytes = 0;
     /// Origin of the script running now (stamped on its tests).
     std::string origin;
@@ -99,6 +102,9 @@ void addTestHost(JSContext* ctx, JSValueConst host);
 /// Adds the digest, HMAC, UUID and base64 functions to @p host.
 void addCryptoHost(JSContext* ctx, JSValueConst host);
 
+/// Adds the `Uuidv4`, `ParentDir` and `Timestamp` functions to @p host.
+void addFunctionsHost(JSContext* ctx, JSValueConst host);
+
 /// JavaScript that builds `req`/`res` from the host functions: the body of a function taking
 /// `(h, inTests)`.
 extern const char* const kReqResGlue;
@@ -112,5 +118,8 @@ extern const char* const kPreludeGlue;
 
 /// JavaScript that builds `crypto` and `base64`: the body of a function taking `(h, inTests)`.
 extern const char* const kCryptoGlue;
+
+/// JavaScript that defines the function globals: the body of a function taking `(h, inTests)`.
+extern const char* const kFunctionsGlue;
 
 } // namespace mr::scripting::detail

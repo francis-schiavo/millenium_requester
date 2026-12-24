@@ -47,7 +47,7 @@ class FieldTable : public QTableWidget {
     [[nodiscard]] static QString namelessHint();
 
     /// Colours the `{{variables}}` of the first `columns` text columns (every text column when
-    /// negative) while shown and while edited (`kResolvedColour`, `kUnresolvedColour` underlined),
+    /// negative) while shown and while edited (`variableFormat`: the skin colour of each kind),
     /// explains them in tooltips and gives their cell editors the `{{` completion popup. The
     /// file toggle column and the columns after `columns` are left alone. `lookup` and `lister`
     /// are called each time they are needed.

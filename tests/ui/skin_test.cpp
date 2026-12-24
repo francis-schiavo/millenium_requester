@@ -11,6 +11,7 @@
 #include <QPalette>
 #include <QStyle>
 #include <QTemporaryDir>
+#include <QVariantHash>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -513,4 +514,121 @@ TEST(Skin, ApplySkinPublishesMethodColours) {
     EXPECT_FALSE(mr::ui::detail::methodColor("PURGE").isValid());
     applySkin(*qApp, *findSkin(skins, "high-contrast"));
     EXPECT_FALSE(mr::ui::detail::methodColor("GET").isValid());
+}
+
+namespace {
+
+QHash<QString, QColor> placeholderTable(const char* global, const char* collection,
+                                        const char* environment, const char* local,
+                                        const char* function, const char* unresolved) {
+    return {{"global", QColor(global)},           {"collection", QColor(collection)},
+            {"environment", QColor(environment)}, {"local", QColor(local)},
+            {"function", QColor(function)},       {"unresolved", QColor(unresolved)}};
+}
+
+} // namespace
+
+TEST(Skin, BuiltInPlaceholderColours) {
+    const auto skins = mr::ui::builtInSkins();
+    const auto light =
+        placeholderTable("#6a2fa8", "#0a4f9c", "#17702f", "#8a4b00", "#a3216f", "#b0151d");
+    EXPECT_EQ(findSkin(skins, "win2000")->placeholderColors, light);
+    EXPECT_EQ(findSkin(skins, "modern-light")->placeholderColors, light);
+    EXPECT_EQ(findSkin(skins, "modern-dark")->placeholderColors,
+              placeholderTable("#c99cff", "#7cb8ff", "#6cd38a", "#e6c15c", "#ff8fd0", "#ff7b7b"));
+    EXPECT_EQ(findSkin(skins, "high-contrast")->placeholderColors,
+              placeholderTable("#ff80ff", "#00ffff", "#00ff00", "#ffff00", "#ffaa33", "#ff5050"));
+}
+
+TEST(Skin, PlaceholderColoursAreReadable) {
+    for (const Skin& skin : mr::ui::builtInSkins()) {
+        EXPECT_EQ(skin.placeholderColors.size(), 6);
+        for (auto it = skin.placeholderColors.cbegin(); it != skin.placeholderColors.cend(); ++it) {
+            EXPECT_GE(contrast(it.value(), skin.palette.color(QPalette::Base)), 4.5)
+                << skin.id.toStdString() << " " << it.key().toStdString() << " on Base";
+        }
+    }
+}
+
+TEST(Skin, UserSkinPlaceholderColours) {
+    SkinsFixture fx;
+    fx.manifest("one", R"({"name":"O","style":"Fusion","palette":{"Base":"#fafafa"},)"
+                       R"("variables":{"function":"#123456"}})");
+    fx.manifest("dark", R"({"name":"D","style":"Fusion","palette":{"Base":"#101010"},)"
+                        R"("variables":{"function":"#123456"}})");
+    std::vector<Skin> skins;
+    EXPECT_TRUE(fx.warnings(&skins).isEmpty());
+    auto expected =
+        placeholderTable("#6a2fa8", "#0a4f9c", "#17702f", "#8a4b00", "#123456", "#b0151d");
+    EXPECT_EQ(findSkin(skins, "one")->placeholderColors, expected);
+    expected = placeholderTable("#c99cff", "#7cb8ff", "#6cd38a", "#e6c15c", "#123456", "#ff7b7b");
+    EXPECT_EQ(findSkin(skins, "dark")->placeholderColors, expected);
+}
+
+TEST(Skin, BadPlaceholderColoursAreWarned) {
+    {
+        SkinsFixture fx;
+        fx.manifest("a", R"({"name":"A","style":"Fusion","variables":[1]})");
+        std::vector<Skin> skins;
+        EXPECT_TRUE(fx.warnings(&skins).contains(R"(Skin "a": "variables" must be an object)"));
+        EXPECT_EQ(findSkin(skins, "a")->placeholderColors.size(), 6);
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("b",
+                    R"({"name":"B","style":"Fusion","variables":{"locals":"#000","global":5}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_TRUE(w.contains(R"(Skin "b": unknown placeholder kind "locals")"));
+        EXPECT_TRUE(w.contains(R"(Skin "b": "5" is not a colour for global)"));
+        ASSERT_NE(findSkin(skins, "b"), nullptr);
+        EXPECT_EQ(findSkin(skins, "b")->placeholderColors["global"], QColor("#6a2fa8"));
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("c", R"({"name":"C","style":"Fusion","variables":{")" +
+                             std::string(60000, 'k') + R"(":"#000"}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        ASSERT_EQ(w.size(), 1);
+        EXPECT_TRUE(w[0].contains("unknown placeholder kind"));
+        EXPECT_LT(w[0].size(), 200);
+        EXPECT_NE(findSkin(skins, "c"), nullptr);
+    }
+}
+
+TEST(Skin, ApplySkinPublishesPlaceholderColours) {
+    const SkinReset reset;
+    const auto skins = mr::ui::builtInSkins();
+    using mr::ui::detail::PlaceholderKind;
+    applySkin(*qApp, *findSkin(skins, "modern-dark"));
+    EXPECT_EQ(mr::ui::detail::placeholderColor(PlaceholderKind::Function), QColor("#ff8fd0"));
+    applySkin(*qApp, *findSkin(skins, "high-contrast"));
+    EXPECT_EQ(mr::ui::detail::placeholderColor(PlaceholderKind::Function), QColor("#ffaa33"));
+    EXPECT_EQ(mr::ui::detail::placeholderColor(PlaceholderKind::Unresolved), QColor("#ff5050"));
+}
+
+TEST(Skin, VariablesEntriesAreCapped) {
+    SkinsFixture fx;
+    std::string json = R"({"name":"V","style":"Fusion","variables":{)";
+    for (int i = 0; i < 2000; ++i) {
+        json += (i == 0 ? "\"k" : ",\"k") + std::to_string(i) + "\":\"#000\"";
+    }
+    json += "}}";
+    fx.manifest("v", json);
+    std::vector<Skin> skins;
+    const QStringList w = fx.warnings(&skins);
+    EXPECT_LE(w.size(), 17);
+    EXPECT_TRUE(w.contains(R"(Skin "v": Only the first 16 entries of "variables" are used)"));
+    ASSERT_NE(findSkin(skins, "v"), nullptr);
+    EXPECT_EQ(findSkin(skins, "v")->placeholderColors.size(), 6);
+}
+
+TEST(Skin, PlaceholderColourFallsBackToTheLightDefault) {
+    const SkinReset reset;
+    qApp->setProperty("mr.placeholderColors", QVariantHash{});
+    EXPECT_EQ(mr::ui::detail::placeholderColor(mr::ui::detail::PlaceholderKind::Global),
+              QColor("#6a2fa8"));
+    EXPECT_EQ(mr::ui::detail::placeholderColor(mr::ui::detail::PlaceholderKind::Unresolved),
+              QColor("#b0151d"));
 }

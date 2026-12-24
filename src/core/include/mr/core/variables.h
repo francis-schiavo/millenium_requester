@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <mr/core/functions.h>
 #include <mr/core/model.h>
 #include <optional>
 #include <string>
@@ -36,8 +37,13 @@ class VariableScopes {
 
 /// Result of variable resolution.
 struct Resolved {
+    /// The text with every resolved placeholder replaced.
     std::string text;
+    /// Variable names that no scope defines, without duplicates.
     std::vector<std::string> unresolved;
+    /// Function placeholders that failed (left as typed), without duplicate texts; only filled
+    /// when a `FunctionContext` was given.
+    std::vector<FunctionError> functionErrors;
 };
 
 /// One `{{name}}` occurrence: byte offsets `[begin, end)` including the braces, and the trimmed
@@ -57,18 +63,33 @@ std::vector<Placeholder> findPlaceholders(std::string_view text);
 /// Replaces `{{ name }}` placeholders in a single pass. Unresolved
 /// placeholders stay verbatim and are listed (without duplicates) in
 /// `unresolved`; an unterminated `{{` is literal text.
+/// Function placeholders (`isFunctionName`) are left as typed and listed nowhere.
 Resolved resolveVariables(std::string_view input, const VariableScopes& scopes);
+
+/// As above; with a `functions` context, function placeholders are replaced by their value or,
+/// when they fail, left as typed and listed in `functionErrors`. With `nullptr` they are left as
+/// typed and listed nowhere (Copy as curl).
+Resolved resolveVariables(std::string_view input, const VariableScopes& scopes,
+                          const FunctionContext* functions);
 
 /// Resolves the `{{variables}}` in the text fields that `auth`'s kind uses (for OAuth2, every text
 /// field of `oauth2`), appending unresolved names to `unresolved` without duplicates. Fields of
 /// other kinds are left as typed. For OAuth2 the caller decides which unresolved names stop the
-/// current step (matching a stored token needs fewer fields than fetching one).
+/// current step (matching a stored token needs fewer fields than fetching one). Function
+/// placeholders are evaluated with `functions` (failures appended to `functionErrors` when given)
+/// or, without a context, left as typed.
 Auth resolveAuth(const Auth& auth, const VariableScopes& scopes,
-                 std::vector<std::string>& unresolved);
+                 std::vector<std::string>& unresolved, const FunctionContext* functions = nullptr,
+                 std::vector<FunctionError>* functionErrors = nullptr);
 
 /// Resolves url, header names/values and body text of `request`, appending
-/// unresolved variable names to `unresolved` without duplicates.
+/// unresolved variable names to `unresolved` without duplicates. Function placeholders are
+/// evaluated with `functions` (one context, so one instant, for the whole request; failures
+/// appended to `functionErrors` without duplicate texts when given) or, without a context, left
+/// as typed.
 Request resolveRequest(const Request& request, const VariableScopes& scopes,
-                       std::vector<std::string>& unresolved);
+                       std::vector<std::string>& unresolved,
+                       const FunctionContext* functions = nullptr,
+                       std::vector<FunctionError>* functionErrors = nullptr);
 
 } // namespace mr::core

@@ -36,6 +36,9 @@ struct SendContext {
     core::Options options;
     /// Collection folder for relative file paths; empty for scratch requests (paths used as given).
     QString collectionDir;
+    /// What `ParentDir` sees: tree display names from the folder holding the request up to the
+    /// collection name (last); empty for scratch and History tabs.
+    std::vector<std::string> folderNames;
     /// The effective values of every scope (active environment, collection, globals; `local`
     /// empty), captured when Send or Copy as curl was pressed; later changes do not affect a
     /// request in flight. Send resolves with `core::toScopes` of these values after the

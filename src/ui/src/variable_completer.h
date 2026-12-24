@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mr/core/environment.h"
+#include "mr/core/functions.h"
 #include "variable_highlight.h"
 
 #include <QObject>
@@ -31,14 +32,22 @@ inline constexpr const char* kNoValuePreview = "no value on this machine";
 /// Value previews longer than this many characters are cut (with "…").
 inline constexpr int kMaxPreviewChars = 60;
 
+/// The Scope column of a function row in the popup.
+inline constexpr const char* kFunctionScopeText = "Function";
+
 /// The index right after the last `{{` of `textBeforeCursor` when the text after it is
-/// `[a-z0-9_]*` (an unclosed placeholder being typed); nullopt otherwise.
+/// `[A-Za-z0-9_]*` (an unclosed variable name or function name being typed); nullopt otherwise.
 std::optional<int> completionStart(const QString& textBeforeCursor);
 
 /// The variables of `all` whose name starts with `typed`, then those whose name contains it, each
 /// group in alphabetical order (case-insensitive).
 std::vector<core::NamedVariable> filterCompletions(const std::vector<core::NamedVariable>& all,
                                                    const QString& typed);
+
+/// The functions of `core::functionList()` offered for `typed`: all of them when `typed` is
+/// empty, none when it starts with anything but `A`–`Z` (a variable name), else those whose name
+/// starts with `typed`, then those containing it (case-insensitive), in list order.
+std::vector<core::FunctionInfo> filterFunctionCompletions(const QString& typed);
 
 /// What accepting `name` inserts: `name + "}}"`, or `name` alone when `textAfterCursor` already
 /// starts with `}}`.
@@ -49,15 +58,17 @@ QString completionInsertion(const QString& name, const QString& textAfterCursor)
 /// `kMaxPreviewChars` characters, ending in `…` when cut.
 QString completionPreview(const core::VariableSource& source, bool masked);
 
-/// Shows the variables in scope in a popup (a `QTreeWidget` named `variableCompletions`, columns
-/// Name, Scope and Value) when the user types `{{` in a field, or presses Ctrl+Space inside an
-/// unclosed `{{`. The popup never takes the focus: the field keeps the keyboard and forwards
-/// Up/Down (move), Enter/Tab (accept), Esc (close), all without modifiers, while it is shown
-/// (Ctrl+Return, Ctrl+Tab and Shift+Tab keep their usual meaning and close it). Typing narrows the
-/// list; a character that cannot be in a name, focus loss or hiding the field closes it; in a text
-/// editor it follows the caret when the view scrolls and closes when the caret scrolls out of view.
-/// Accepting is one undo step. Text set by the program or pasted never opens it. Child of the
-/// field.
+/// Shows the variables in scope, then the functions (`filterFunctionCompletions`; Name is the
+/// signature, Scope `Function`, Value the description), in a popup (a `QTreeWidget` named
+/// `variableCompletions`, columns Name, Scope and Value; accepting a function that takes arguments
+/// inserts `Name(` with the cursor after `(`) when the user types `{{` in a field, or presses
+/// Ctrl+Space inside an unclosed `{{`. The popup never takes the focus: the field keeps the
+/// keyboard and forwards Up/Down (move), Enter/Tab (accept), Esc (close), all without modifiers,
+/// while it is shown (Ctrl+Return, Ctrl+Tab and Shift+Tab keep their usual meaning and close it).
+/// Typing narrows the list; a character that cannot be in a name, focus loss or hiding the field
+/// closes it; in a text editor it follows the caret when the view scrolls and closes when the caret
+/// scrolls out of view. Accepting is one undo step. Text set by the program or pasted never opens
+/// it. Child of the field.
 class VariableCompleter : public QObject {
     Q_OBJECT
   public:

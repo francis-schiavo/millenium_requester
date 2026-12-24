@@ -1,6 +1,11 @@
+#include <chrono>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <memory>
+#include <mr/core/functions.h>
 #include <mr/core/model.h>
 #include <mr/core/variables.h>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -199,4 +204,91 @@ TEST(Variables, ResolveAuthCoversOAuth2) {
     EXPECT_EQ(out.oauth2.grant, OAuth2Grant::AuthorizationCode);
     EXPECT_EQ(out.oauth2.clientAuth, OAuth2ClientAuth::Body);
     EXPECT_EQ(unresolved, std::vector<std::string>{"missing"});
+}
+
+namespace {
+
+FunctionContext fixedFunctionContext() {
+    FunctionContext context;
+    context.folderNames = {"Pets", "Petstore"};
+    context.now = std::chrono::system_clock::time_point(std::chrono::milliseconds(1798124645123));
+    auto counter = std::make_shared<std::uint64_t>(0);
+    context.random = [counter] { return ++*counter * 0x9E3779B97F4A7C15ULL; };
+    return context;
+}
+
+const std::regex
+    kUuidPattern("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
+
+} // namespace
+
+TEST(Variables, FunctionsResolveWithContext) {
+    const FunctionContext context = fixedFunctionContext();
+    VariableScopes s;
+    const auto uuids = resolveVariables("{{Uuidv4}}/{{Uuidv4}}", s, &context);
+    ASSERT_EQ(uuids.text.size(), 73U);
+    const std::string first = uuids.text.substr(0, 36);
+    const std::string second = uuids.text.substr(37);
+    EXPECT_TRUE(std::regex_match(first, kUuidPattern)) << first;
+    EXPECT_TRUE(std::regex_match(second, kUuidPattern)) << second;
+    EXPECT_NE(first, second);
+    EXPECT_TRUE(uuids.functionErrors.empty());
+
+    EXPECT_EQ(resolveVariables("{{ Timestamp(\"date\") }}", s, &context).text, "2026-12-24");
+
+    const auto unknown = resolveVariables("{{Foo}}/{{Foo}}", s, &context);
+    EXPECT_EQ(unknown.text, "{{Foo}}/{{Foo}}");
+    ASSERT_EQ(unknown.functionErrors.size(), 1U);
+    EXPECT_EQ(unknown.functionErrors[0].text, "Foo");
+    EXPECT_EQ(unknown.functionErrors[0].reason, "Unknown function Foo");
+    EXPECT_TRUE(unknown.unresolved.empty());
+}
+
+TEST(Variables, FunctionsStayWithoutContext) {
+    VariableScopes s;
+    s.push({{"id", "7"}});
+    for (const char* text : {"{{Uuidv4}}/{{Uuidv4}}", "{{ Timestamp(\"date\") }}", "{{Foo}}"}) {
+        const auto withNull = resolveVariables(text, s, nullptr);
+        EXPECT_EQ(withNull.text, text);
+        EXPECT_TRUE(withNull.functionErrors.empty());
+        EXPECT_TRUE(withNull.unresolved.empty());
+        const auto twoArgs = resolveVariables(text, s);
+        EXPECT_EQ(twoArgs.text, text);
+        EXPECT_TRUE(twoArgs.functionErrors.empty());
+        EXPECT_TRUE(twoArgs.unresolved.empty());
+    }
+    const auto mixed = resolveVariables("/{{id}}/{{Foo}}/{{missing}}", s, nullptr);
+    EXPECT_EQ(mixed.text, "/7/{{Foo}}/{{missing}}");
+    EXPECT_EQ(mixed.unresolved, std::vector<std::string>{"missing"});
+}
+
+TEST(Variables, ResolveRequestFunctions) {
+    FunctionContext context = fixedFunctionContext();
+    context.now = std::chrono::system_clock::now();
+    VariableScopes s;
+    s.push({{"host", "h"}});
+    Request request;
+    request.url = "http://{{host}}/{{ParentDir(0)}}?t={{Timestamp(\"iso_ms\")}}";
+    request.headers = {{"X-Id", "{{Uuidv4}}", true}, {"X-Bad", "{{Nope(1)}}", true}};
+    request.body.kind = BodyKind::Raw;
+    request.body.text = "{{Timestamp(\"iso_ms\")}}";
+    std::vector<std::string> unresolved;
+    std::vector<FunctionError> errors;
+    const Request out = resolveRequest(request, s, unresolved, &context, &errors);
+    const std::string prefix = "http://h/Pets?t=";
+    ASSERT_EQ(out.url.substr(0, prefix.size()), prefix);
+    EXPECT_EQ(out.url.substr(prefix.size()), out.body.text);
+    EXPECT_NE(out.body.text, request.body.text);
+    EXPECT_TRUE(std::regex_match(out.headers[0].value, kUuidPattern)) << out.headers[0].value;
+    EXPECT_EQ(out.headers[1].value, "{{Nope(1)}}");
+    ASSERT_EQ(errors.size(), 1U);
+    EXPECT_EQ(errors[0].text, "Nope(1)");
+    EXPECT_EQ(errors[0].reason, "Unknown function Nope");
+    EXPECT_TRUE(unresolved.empty());
+
+    std::vector<std::string> unresolvedAsTyped;
+    const Request typed = resolveRequest(request, s, unresolvedAsTyped);
+    EXPECT_EQ(typed.url, "http://h/{{ParentDir(0)}}?t={{Timestamp(\"iso_ms\")}}");
+    EXPECT_EQ(typed.body.text, request.body.text);
+    EXPECT_TRUE(unresolvedAsTyped.empty());
 }

@@ -37,9 +37,13 @@ be tested alone and reused (for example by a future CLI runner).
    request with `core::resolveRequest`, then the auth and the text options (proxy URL, certificate
    paths) with the same variable scopes, applies the auth (`core::applyAuth`) and makes relative
    file paths absolute. If any `{{variable}}` stays unresolved it emits
-   `failed("Unresolved variable: ...")` and sends nothing. **Copy as curl** calls the same
+   `failed("Unresolved variable: ...")` and sends nothing. Send passes one `core::FunctionContext`
+   (the request's folder names, one instant) so `{{Uuidv4}}`-style functions are evaluated, the
+   same one the scripts of that send get; a failing one is refused
+   (`Function {{<text>}}: <reason>`). **Copy as curl** calls the same
    `prepareRequest`, so the command is what Send would send; it differs only in tolerating
-   unresolved variables (they stay as `{{name}}` and are named in the status message). It applies
+   unresolved variables (they stay as `{{name}}` and are named in the status message) and in
+   passing no function context (function placeholders stay as typed). It applies
    the app's defaults (redirects followed, TLS verified) and exports Manual and None proxies
    (`--proxy`, `--noproxy '*'`) and the client certificate and key (`--cert`, `--key`); the key's
    passphrase is not exported. Only the fields in use are resolved: the auth fields of the chosen

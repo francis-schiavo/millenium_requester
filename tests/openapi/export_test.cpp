@@ -735,3 +735,54 @@ TEST(Export, OAuth2UrlNeverUsesCredentialVariables) {
 }
 
 } // namespace
+
+TEST(Export, FunctionWarningListsTenCalls) {
+    mr::core::Collection c;
+    c.name = "Fn";
+    mr::core::Request many = req("POST", "https://api.example.com/items");
+    for (int i = 0; i < 25; ++i) {
+        many.headers.push_back({.name = "X-" + std::to_string(i),
+                                .value = "{{Timestamp(\"" + std::to_string(i) + "\")}}",
+                                .enabled = true});
+    }
+    mr::core::addRequest(c, {}, "many", many);
+    const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
+    std::string expected = "Function placeholders are exported as plain text: ";
+    for (int i = 0; i < 10; ++i) {
+        expected +=
+            (i == 0 ? "" : ", ") + std::string("{{Timestamp(\"") + std::to_string(i) + "\")}}";
+    }
+    expected += " and 15 more";
+    ASSERT_EQ(out.warnings.size(), 1U);
+    EXPECT_EQ(out.warnings[0].message, expected);
+}
+
+TEST(Export, FunctionsStayLiteral) {
+    mr::core::Collection c;
+    c.name = "Fn";
+    c.variables.push_back({"base", "https://api.example.com", false});
+    mr::core::addRequest(c, {}, "get", req("GET", "{{base}}/items/{{Uuidv4}}"));
+    auto out = mr::openapi::exportSpec(c, {}, Format::Json);
+    Json doc = parsedJson(out.text);
+    // Literal braces in a path key are percent-encoded, as for any literal brace: never a
+    // template, so never a path parameter.
+    ASSERT_TRUE(doc["paths"].contains("/items/%7B%7BUuidv4%7D%7D")) << out.text;
+    EXPECT_FALSE(doc["paths"]["/items/%7B%7BUuidv4%7D%7D"]["get"].contains("parameters"));
+    ASSERT_EQ(out.warnings.size(), 1U);
+    EXPECT_EQ(out.warnings[0].message,
+              "Function placeholders are exported as plain text: {{Uuidv4}}");
+    EXPECT_TRUE(load(out.text, Format::Json).spec) << out.text;
+
+    // A function prefix is not a server variable; one warning lists every function once.
+    mr::core::Request ping = req("POST", "{{Timestamp}}/ping");
+    ping.headers.push_back({.name = "X-Id", .value = "{{Uuidv4}}", .enabled = true});
+    mr::core::addRequest(c, {}, "ping", ping);
+    out = mr::openapi::exportSpec(c, {}, Format::Json);
+    doc = parsedJson(out.text);
+    ASSERT_EQ(doc["servers"].size(), 1U);
+    EXPECT_EQ(doc["servers"][0]["url"], "https://api.example.com");
+    EXPECT_TRUE(doc["paths"].contains("/%7B%7BTimestamp%7D%7D/ping")) << out.text;
+    ASSERT_EQ(out.warnings.size(), 1U);
+    EXPECT_EQ(out.warnings[0].message,
+              "Function placeholders are exported as plain text: {{Uuidv4}}, {{Timestamp}}");
+}

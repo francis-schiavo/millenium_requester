@@ -32,6 +32,14 @@ other fields. Put the client secret in a **secret variable** (`{{client_secret}}
 stays on this machine and out of the collection. A stored token still sends when the client secret
 has no value on this machine: the secret is needed only to fetch or refresh a token.
 
+The fields never evaluate functions (`{{Uuidv4}}`, `{{Timestamp("iso")}}`, ...): a token must match
+the same settings on every send. A function placeholder in a field the action uses (the Token URL,
+Client ID, Client Secret and Scope, the Auth URL for Authorization Code, and for Get New Access
+Token also the Callback URL) stops Send and Get New Access Token before anything is fetched, with
+`OAuth 2.0 fields cannot use functions: {{<text>}}` (the first one; `<text>` with control
+characters as spaces, cut at 60 characters with `…`). In every OAuth 2.0 field the editor marks a
+function red and underlined, with that refusal as its tooltip.
+
 With **Send as Basic Auth header**, the client ID and secret are form-encoded, then sent as
 `Authorization: Basic base64(id:secret)` (RFC 6749 section 2.3.1). A public client (empty secret)
 always sends `client_id` in the body and no Basic header. PKCE always uses `S256`.

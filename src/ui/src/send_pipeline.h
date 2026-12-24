@@ -37,6 +37,8 @@ struct PipelineInput {
     core::Options options;
     /// Collection folder for relative file paths; empty for scratch requests.
     QString collectionDir;
+    /// Folder names for `ParentDir` (`SendContext::folderNames`); empty for scratch requests.
+    std::vector<std::string> folderNames;
     /// Secret variables declared in some scope that have no value on this machine.
     std::vector<std::string> secretNames;
     /// The jar's cookies the transfer starts with.
@@ -110,6 +112,14 @@ struct OAuth2Step {
     bool applies = false;
 };
 
+/// The start of the refusal for a function placeholder in an OAuth 2.0 field.
+inline constexpr std::string_view kOAuth2FunctionsRefusal =
+    "OAuth 2.0 fields cannot use functions: ";
+
+/// The refusal for the function placeholder `text` (without braces) in an OAuth 2.0 field:
+/// `kOAuth2FunctionsRefusal` then `{{<text>}}`, `<text>` per `core::shownFunctionText`.
+QString oauth2FunctionsRefusal(std::string_view text);
+
 /// OAuth 2.0 settings with their variables resolved, and what did not resolve.
 struct ResolvedOAuth2 {
     /// The settings, every field that was resolved holding its value.
@@ -126,6 +136,9 @@ struct ResolvedOAuth2 {
 /// Resolves the variables of `settings` with `scopes`, as a send does (`forLogin` false) or as Get
 /// New Access Token does (`forLogin` true: every field it uses must resolve, the client secret and
 /// the callback URL included). Unresolved names in `secretNames` get the missing-secret wording.
+/// A function placeholder in any of those fields is refused first, with
+/// `OAuth 2.0 fields cannot use functions: {{<text>}}` (`kOAuth2FunctionsRefusal`, `<text>` per
+/// `core::shownFunctionText`); functions are never evaluated in OAuth 2.0 fields.
 ResolvedOAuth2 resolveOAuth2(const core::OAuth2Settings& settings,
                              const core::VariableScopes& scopes,
                              const std::vector<std::string>& secretNames, bool forLogin);
@@ -158,7 +171,9 @@ bool addBearer(core::Request& request, const std::string& accessToken);
 QString preRequestErrorMessage(const scripting::ScriptError& error);
 
 /// Runs one send on the calling thread, which must be a worker thread with at least 4 MiB of
-/// stack (see `pipelinePool`): the pre-request scripts (`scripting::runPreRequest`), then
+/// stack (see `pipelinePool`). One `core::FunctionContext` (`input.folderNames`, the instant the
+/// pipeline starts) serves the whole send: the pre-request scripts, the placeholders and the test
+/// scripts. Then: the pre-request scripts (`scripting::runPreRequest`), then
 /// `prepareRequest` with `core::toScopes` of the scopes after the scripts, the refusal check
 /// (`refusalMessage`), the OAuth 2.0 step (`oauth2Step`; its error stops the send), `http::send`
 /// and, only with a response, the test scripts

@@ -4,6 +4,7 @@
 
 #include <QStringList>
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 
@@ -101,6 +102,16 @@ QString refusalMessage(const PreparedRequest& prepared) {
         }
         return "Unresolved variable: " + names.join(", ");
     }
+    if (!prepared.functionErrors.empty()) {
+        const core::FunctionError& first = prepared.functionErrors.front();
+        QString message = "Function {{" +
+                          QString::fromStdString(core::shownFunctionText(first.text)) +
+                          "}}: " + QString::fromStdString(first.reason);
+        if (const std::size_t more = prepared.functionErrors.size() - 1; more > 0) {
+            message += QString(" (and %1 more)").arg(more);
+        }
+        return message;
+    }
     if (!prepared.badHeader.empty()) {
         return "Header \"" + shownHeaderName(prepared.badHeader) +
                "\" contains a line break; not sent" +
@@ -121,14 +132,17 @@ QString shownHeaderName(const std::string& name) {
 PreparedRequest prepareRequest(const core::Request& request, const core::VariableScopes& scopes,
                                const core::Auth& effectiveAuth,
                                const core::Options& effectiveOptions, const QString& collectionDir,
-                               const std::vector<std::string>& secretNames) {
+                               const std::vector<std::string>& secretNames,
+                               const core::FunctionContext* functions) {
     PreparedRequest out;
-    out.request = core::resolveRequest(request, scopes, out.unresolved);
+    std::vector<core::FunctionError>* errors = functions != nullptr ? &out.functionErrors : nullptr;
+    out.request = core::resolveRequest(request, scopes, out.unresolved, functions, errors);
     // OAuth 2.0 is resolved field by field by the send's OAuth 2.0 step (`oauth2Step`): a valid
     // stored token is sent even when the client secret has no value here.
-    const core::Auth auth = effectiveAuth.kind == core::AuthKind::OAuth2
-                                ? effectiveAuth
-                                : core::resolveAuth(effectiveAuth, scopes, out.unresolved);
+    const core::Auth auth =
+        effectiveAuth.kind == core::AuthKind::OAuth2
+            ? effectiveAuth
+            : core::resolveAuth(effectiveAuth, scopes, out.unresolved, functions, errors);
     out.options = effectiveOptions;
     // The proxy URL only counts (and is only resolved) in Manual mode.
     const bool manualProxy = out.options.proxy == core::ProxyMode::Manual;
@@ -136,10 +150,17 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
          {&out.options.proxyUrl, &out.options.clientCert, &out.options.clientKey,
           &out.options.clientKeyPassphrase}) {
         if (text->has_value() && (text != &out.options.proxyUrl || manualProxy)) {
-            core::Resolved r = core::resolveVariables(**text, scopes);
+            core::Resolved r = core::resolveVariables(**text, scopes, functions);
             for (std::string& name : r.unresolved) {
                 if (std::ranges::find(out.unresolved, name) == out.unresolved.end()) {
                     out.unresolved.push_back(std::move(name));
+                }
+            }
+            for (core::FunctionError& error : r.functionErrors) {
+                if (std::ranges::none_of(
+                        out.functionErrors,
+                        [&error](const core::FunctionError& e) { return e.text == error.text; })) {
+                    out.functionErrors.push_back(std::move(error));
                 }
             }
             *text = std::move(r.text);
@@ -180,6 +201,22 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
     return out;
 }
 
+std::vector<std::string> folderNamesOf(const core::Collection& collection,
+                                       const core::ItemPath& requestPath) {
+    std::vector<std::string> names;
+    if (requestPath.empty()) {
+        return names;
+    }
+    for (std::size_t depth = requestPath.size() - 1; depth > 0; --depth) {
+        const core::ItemPath folderPath(requestPath.begin(),
+                                        requestPath.begin() + static_cast<std::ptrdiff_t>(depth));
+        const core::Folder* folder = core::findFolder(collection, folderPath);
+        names.push_back(folder != nullptr ? folder->name : folderPath.back());
+    }
+    names.push_back(collection.name);
+    return names;
+}
+
 void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cookies,
                    std::int64_t now) {
     const std::string header = core::cookieHeaderFor(request.url, cookies, now);
@@ -190,9 +227,10 @@ void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cook
 
 http::SendOptions tokenRequestOptions(const core::Options& effective,
                                       const core::VariableScopes& scopes,
-                                      const QString& collectionDir) {
-    const PreparedRequest prepared =
-        prepareRequest(core::Request{}, scopes, core::noAuth(), effective, collectionDir);
+                                      const QString& collectionDir,
+                                      const core::FunctionContext* functions) {
+    const PreparedRequest prepared = prepareRequest(core::Request{}, scopes, core::noAuth(),
+                                                    effective, collectionDir, {}, functions);
     return toSendOptions(prepared.options);
 }
 

@@ -31,5 +31,13 @@
     }
   },
   "methods": {},
+  "variables": {
+    "global": "#ff80ff",
+    "collection": "#00ffff",
+    "environment": "#00ff00",
+    "local": "#ffff00",
+    "function": "#ffaa33",
+    "unresolved": "#ff5050"
+  },
   "editorTheme": "Breeze Dark"
 }

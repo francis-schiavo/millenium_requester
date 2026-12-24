@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <chrono>
 #include <optional>
 #include <string>
 #include <utility>
@@ -178,8 +179,11 @@ void PropertiesDialog::setTokenContext(std::function<SendContext()> provider) {
             path_.empty() || session_ == nullptr
                 ? own
                 : core::effectiveOptions(session_->collection(), path_, own);
+        // Not a request: `ParentDir` has no folders here and stays as typed.
+        core::FunctionContext functions;
+        functions.now = std::chrono::system_clock::now();
         return detail::tokenRequestOptions(effective, core::toScopes(now.scopeValues),
-                                           now.collectionDir);
+                                           now.collectionDir, &functions);
     };
     auth_->setTokenSupport(std::move(support));
     connect(session_, &CollectionSession::environmentsChanged, auth_, &AuthEditor::refreshVariables,

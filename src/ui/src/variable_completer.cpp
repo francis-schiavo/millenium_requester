@@ -25,6 +25,8 @@ namespace {
 constexpr int kNameColumn = 0;
 constexpr int kScopeColumn = 1;
 constexpr int kValueColumn = 2;
+/// Item data role (Name column): true on a function row whose function takes arguments.
+constexpr int kTakesArgumentsRole = Qt::UserRole + 1;
 /// The popup shows at most this many rows before it scrolls.
 constexpr int kMaxVisibleRows = 10;
 /// The popup is never wider than this many pixels.
@@ -32,7 +34,8 @@ constexpr int kMaxPopupWidth = 640;
 
 bool isNameChar(QChar c) {
     const char16_t u = c.unicode();
-    return (u >= u'a' && u <= u'z') || (u >= u'0' && u <= u'9') || u == u'_';
+    return (u >= u'a' && u <= u'z') || (u >= u'A' && u <= u'Z') || (u >= u'0' && u <= u'9') ||
+           u == u'_';
 }
 
 /// True when `key` types text: printable characters without Ctrl (AltGr, which some systems
@@ -130,6 +133,24 @@ std::vector<core::NamedVariable> filterCompletions(const std::vector<core::Named
     };
     std::ranges::stable_sort(starts, byName);
     std::ranges::stable_sort(contains, byName);
+    starts.insert(starts.end(), contains.begin(), contains.end());
+    return starts;
+}
+
+std::vector<core::FunctionInfo> filterFunctionCompletions(const QString& typed) {
+    if (!typed.isEmpty() && !(typed.at(0) >= u'A' && typed.at(0) <= u'Z')) {
+        return {};
+    }
+    std::vector<core::FunctionInfo> starts;
+    std::vector<core::FunctionInfo> contains;
+    for (const core::FunctionInfo& f : core::functionList()) {
+        const qsizetype at = QString::fromStdString(f.name).indexOf(typed, 0, Qt::CaseInsensitive);
+        if (at == 0) {
+            starts.push_back(f);
+        } else if (at > 0) {
+            contains.push_back(f);
+        }
+    }
     starts.insert(starts.end(), contains.begin(), contains.end());
     return starts;
 }
@@ -305,12 +326,14 @@ void VariableCompleter::update() {
         return;
     }
     const QString typed = before.mid(*start);
+    const bool functionTyped = !typed.isEmpty() && typed.at(0) >= u'A' && typed.at(0) <= u'Z';
     popup_->clear();
-    if (all_.empty()) {
+    // Variable names never start with an upper-case letter: then only functions match.
+    if (!functionTyped && all_.empty()) {
         auto* row = new QTreeWidgetItem(popup_, {QString::fromUtf8(kNoVariablesText)});
         row->setFlags(Qt::NoItemFlags);
         row->setFirstColumnSpanned(true);
-    } else {
+    } else if (!functionTyped) {
         const bool masked = masked_ && masked_();
         for (const core::NamedVariable& v : filterCompletions(all_, typed)) {
             auto* row = new QTreeWidgetItem(popup_, {QString::fromStdString(v.name),
@@ -321,6 +344,13 @@ void VariableCompleter::update() {
                 row->setFlags(Qt::NoItemFlags);
             }
         }
+    }
+    for (const core::FunctionInfo& f : filterFunctionCompletions(typed)) {
+        auto* row = new QTreeWidgetItem(popup_, {QString::fromStdString(f.signature),
+                                                 QString::fromUtf8(kFunctionScopeText),
+                                                 QString::fromStdString(f.description)});
+        row->setData(kNameColumn, Qt::UserRole, QString::fromStdString(f.name));
+        row->setData(kNameColumn, kTakesArgumentsRole, f.takesArguments);
     }
     const int rows = popup_->topLevelItemCount();
     if (rows == 0) {
@@ -396,6 +426,8 @@ void VariableCompleter::accept(const QTreeWidgetItem* item) {
         return;
     }
     const QString name = item->data(kNameColumn, Qt::UserRole).toString();
+    // A function that takes arguments gets `Name(`, the cursor after `(`.
+    const bool takesArguments = item->data(kNameColumn, kTakesArgumentsRole).toBool();
     const QString before = textBeforeCursor();
     const std::optional<int> start = completionStart(before);
     close();
@@ -403,8 +435,10 @@ void VariableCompleter::accept(const QTreeWidgetItem* item) {
         return;
     }
     const auto typedLength = static_cast<int>(before.size()) - *start;
-    const QString insertion = completionInsertion(name, textAfterCursor());
-    const bool closed = insertion.size() == name.size();
+    const QString insertion =
+        takesArguments ? name + QLatin1Char('(') : completionInsertion(name, textAfterCursor());
+    // Without its own `}}` the insertion steps over the `}}` already there.
+    const bool closed = !takesArguments && insertion.size() == name.size();
     inserting_ = true;
     if (line_ != nullptr) {
         // One `insert` over the selected typed text: one undo step.

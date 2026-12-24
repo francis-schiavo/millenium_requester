@@ -700,3 +700,15 @@ TEST_F(TokenBrokerThreads, WaiterFetchesWhenFetcherCancels) {
 }
 
 #include "oauth2_send_test.moc"
+
+TEST_F(OAuth2Send, FunctionsAreRefused) {
+    core::OAuth2Settings s = clientCredentials();
+    s.clientId = "{{Uuidv4}}";
+    open(s);
+    RequestEditor* editor = editorFor(requests[0]);
+    ASSERT_NE(editor, nullptr);
+    sendAndSettle(editor);
+    EXPECT_EQ(shown(editor), "OAuth 2.0 fields cannot use functions: {{Uuidv4}}");
+    EXPECT_EQ(endpoints.tokenHits.load(), 0);
+    EXPECT_EQ(endpoints.apiHits.load(), 0);
+}

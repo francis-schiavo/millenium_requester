@@ -1,7 +1,9 @@
 #include "variable_highlight.h"
 
+#include "mr/core/functions.h"
 #include "mr/core/variables.h"
 #include "mr/ui/appearance.h"
+#include "send_pipeline.h"
 
 #include <QCoreApplication>
 #include <QHelpEvent>
@@ -42,8 +44,28 @@ class OffsetWalker {
     int index_ = 0;
 };
 
+/// The tooltip of a function call: its signature and description, or why it can never work.
+QString describeFunction(const std::string& text) {
+    const std::string reason = core::checkFunctionCall(text);
+    if (!reason.empty()) {
+        return QString::fromStdString(reason);
+    }
+    const std::optional<core::FunctionCall> call = core::parseFunctionCall(text);
+    for (const core::FunctionInfo& info : core::functionList()) {
+        if (call && call->name == info.name) {
+            return QString::fromStdString(info.signature) + ": " +
+                   QString::fromStdString(info.description) + " (function)";
+        }
+    }
+    return QString::fromStdString(core::shownFunctionText(text)) + " (function)";
+}
+
 QString describe(const core::Placeholder& placeholder, const VariableLookup& lookup,
-                 bool maskValues) {
+                 bool maskValues, FunctionUse functions) {
+    if (core::isFunctionName(placeholder.name)) {
+        return functions == FunctionUse::Refused ? detail::oauth2FunctionsRefusal(placeholder.name)
+                                                 : describeFunction(placeholder.name);
+    }
     const QString name = QString::fromStdString(placeholder.name);
     const std::optional<core::VariableSource> source = lookup(placeholder.name);
     if (!source) {
@@ -90,18 +112,37 @@ QString describe(const core::Placeholder& placeholder, const VariableLookup& loo
 
 } // namespace
 
-QTextCharFormat variableFormat(bool resolved) {
+detail::PlaceholderKind placeholderKind(const core::VariableSource& source) {
+    using detail::PlaceholderKind;
+    if (isMissingSecret(source)) {
+        return PlaceholderKind::Unresolved;
+    }
+    const std::string_view scope = source.scope;
+    if (scope.ends_with(" (local only)")) {
+        return PlaceholderKind::Local;
+    }
+    if (scope == "Globals") {
+        return PlaceholderKind::Global;
+    }
+    if (scope == "Collection") {
+        return PlaceholderKind::Collection;
+    }
+    // `Environment: <name>`; every other scope label is an environment too (as in `scopeValues`).
+    return PlaceholderKind::Environment;
+}
+
+QTextCharFormat variableFormat(detail::PlaceholderKind kind) {
     QTextCharFormat format;
-    format.setForeground(QColor(resolved ? kResolvedColour : kUnresolvedColour));
-    if (!resolved) {
+    format.setForeground(detail::placeholderColor(kind));
+    if (kind == detail::PlaceholderKind::Unresolved) {
         format.setFontUnderline(true);
     }
     return format;
 }
 
 bool showVariableTooltip(const QString& text, int index, const VariableLookup& lookup,
-                         bool maskValues, const QPoint& globalPos) {
-    const QString tip = variableTooltip(text, index, lookup, maskValues);
+                         bool maskValues, FunctionUse functions, const QPoint& globalPos) {
+    const QString tip = variableTooltip(text, index, lookup, maskValues, functions);
     if (tip.isEmpty()) {
         QToolTip::hideText();
         return false;
@@ -135,6 +176,11 @@ int characterUnder(int x, const std::function<int(int)>& boundaryAt,
 }
 
 std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup) {
+    return variableSpans(utf8, lookup, FunctionUse::Allowed);
+}
+
+std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup,
+                                        FunctionUse functions) {
     std::vector<VariableSpan> spans;
     OffsetWalker walker(utf8);
     for (const core::Placeholder& p : core::findPlaceholders(
@@ -144,8 +190,18 @@ std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLo
         }
         const int start = walker.at(p.begin);
         const int end = walker.at(p.end);
-        const std::optional<core::VariableSource> source = lookup(p.name);
-        spans.push_back({start, end - start, source && !isMissingSecret(*source)});
+        detail::PlaceholderKind kind = detail::PlaceholderKind::Unresolved;
+        if (core::isFunctionName(p.name)) {
+            if (functions == FunctionUse::Allowed && core::checkFunctionCall(p.name).empty()) {
+                kind = detail::PlaceholderKind::Function;
+            }
+        } else if (const std::optional<core::VariableSource> source = lookup(p.name)) {
+            kind = placeholderKind(*source);
+        }
+        spans.push_back({.start = start,
+                         .length = end - start,
+                         .resolved = kind != detail::PlaceholderKind::Unresolved,
+                         .kind = kind});
     }
     return spans;
 }
@@ -156,6 +212,11 @@ QString variableTooltip(const QString& text, int index, const VariableLookup& lo
 
 QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
                         bool maskValues) {
+    return variableTooltip(text, index, lookup, maskValues, FunctionUse::Allowed);
+}
+
+QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                        bool maskValues, FunctionUse functions) {
     const QByteArray utf8 = text.toUtf8();
     OffsetWalker walker(utf8);
     for (const core::Placeholder& p : core::findPlaceholders(
@@ -163,7 +224,7 @@ QString variableTooltip(const QString& text, int index, const VariableLookup& lo
         const int start = walker.at(p.begin);
         const int end = walker.at(p.end);
         if (index >= start && index < end) {
-            return describe(p, lookup, maskValues);
+            return describe(p, lookup, maskValues, functions);
         }
         if (start > index) {
             break;
@@ -184,7 +245,7 @@ void UrlVariableHighlighter::refresh() {
         return;
     }
     applying_ = true;
-    spans_ = variableSpans(edit_->text(), lookup_);
+    spans_ = variableSpans(edit_->text().toUtf8(), lookup_, functions_);
     // Attribute starts are relative to the cursor; the event carries no text to commit.
     const int cursor = edit_->cursorPosition();
     QList<QInputMethodEvent::Attribute> attributes;
@@ -192,7 +253,7 @@ void UrlVariableHighlighter::refresh() {
     for (const VariableSpan& span : spans_) {
         attributes.append(QInputMethodEvent::Attribute(QInputMethodEvent::TextFormat,
                                                        span.start - cursor, span.length,
-                                                       variableFormat(span.resolved)));
+                                                       variableFormat(span.kind)));
     }
     QInputMethodEvent event(QString(), attributes);
     QCoreApplication::sendEvent(edit_, &event);
@@ -203,7 +264,25 @@ void UrlVariableHighlighter::setMaskValues(std::function<bool()> masked) {
     masked_ = std::move(masked);
 }
 
+void UrlVariableHighlighter::setFunctionUse(FunctionUse functions) {
+    functions_ = functions;
+    refresh();
+}
+
+namespace {
+
+/// True for the events a skin switch sends: the placeholder colours may have changed.
+bool isPaletteChange(const QEvent* event) {
+    return event->type() == QEvent::PaletteChange ||
+           event->type() == QEvent::ApplicationPaletteChange;
+}
+
+} // namespace
+
 bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == edit_ && isPaletteChange(event)) {
+        refresh();
+    }
     if (watched == edit_ && event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<QHelpEvent*>(event);
         const QString text = edit_->text();
@@ -212,7 +291,8 @@ bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
         const int index = characterUnder(
             help->pos().x(), [&](int x) { return edit_->cursorPositionAt(QPoint(x, y)); },
             [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
-        return showVariableTooltip(text, index, lookup_, masked_ && masked_(), help->globalPos());
+        return showVariableTooltip(text, index, lookup_, masked_ && masked_(), functions_,
+                                   help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }
@@ -224,6 +304,7 @@ BodyVariableHighlighter::BodyVariableHighlighter(QPlainTextEdit* editor, Variabl
     connect(timer_, &QTimer::timeout, this, [this] { refresh(); });
     connect(editor_, &QPlainTextEdit::textChanged, timer_, qOverload<>(&QTimer::start));
     editor_->viewport()->installEventFilter(this);
+    editor_->installEventFilter(this); // skin switches
     refresh();
 }
 
@@ -248,13 +329,16 @@ void BodyVariableHighlighter::refresh() {
         selection.cursor = QTextCursor(editor_->document());
         selection.cursor.setPosition(span.start);
         selection.cursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
-        selection.format = variableFormat(span.resolved);
+        selection.format = variableFormat(span.kind);
         selections.append(selection);
     }
     editor_->setExtraSelections(selections);
 }
 
 bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == editor_ && isPaletteChange(event)) {
+        timer_->start(); // recoloured with the new skin's colours
+    }
     if (watched == editor_->viewport() && event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<QHelpEvent*>(event);
         if (editor_->document()->characterCount() >
@@ -268,7 +352,8 @@ bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
             help->pos().x(),
             [&](int x) { return editor_->cursorForPosition(QPoint(x, y)).position(); },
             [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
-        return showVariableTooltip(text, index, lookup_, false, help->globalPos());
+        return showVariableTooltip(text, index, lookup_, false, FunctionUse::Allowed,
+                                   help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }

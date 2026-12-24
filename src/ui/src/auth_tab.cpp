@@ -5,6 +5,7 @@
 #include "send_pipeline.h"
 #include "token_broker.h"
 #include "variable_completer.h"
+#include "variable_highlight.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -310,10 +311,13 @@ void AuthEditor::setInherited(const InheritedSettings& inherited) {
 QString AuthEditor::inheritText() const { return inheritLine_->text(); }
 
 void AuthEditor::setVariableSupport(const VariableLookup& lookup, const VariableLister& lister) {
-    for (QLineEdit* edit :
-         {username_, password_, token_, keyName_, keyValue_, oauth2AuthUrl_, oauth2TokenUrl_,
-          oauth2ClientId_, oauth2ClientSecret_, oauth2Scope_, oauth2CallbackUrl_}) {
+    for (QLineEdit* edit : {username_, password_, token_, keyName_, keyValue_}) {
         attachVariableSupport(edit, lookup, lister);
+    }
+    // Send and Get New Access Token refuse functions in the OAuth 2.0 fields: marked as errors.
+    for (QLineEdit* edit : {oauth2AuthUrl_, oauth2TokenUrl_, oauth2ClientId_, oauth2ClientSecret_,
+                            oauth2Scope_, oauth2CallbackUrl_}) {
+        attachVariableSupport(edit, lookup, lister)->setFunctionUse(FunctionUse::Refused);
     }
 }
 

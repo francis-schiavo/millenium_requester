@@ -17,6 +17,7 @@
 #include "mr/ui/request_tabs.h"
 #include "oauth2_login.h"
 #include "token_broker.h"
+#include "variable_highlight.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -843,4 +844,60 @@ TEST_F(OAuth2Ui, CallbackPortZeroUsesTheRealPort) {
     EXPECT_NE(match.captured(1).toInt(), 0);
     EXPECT_EQ(formValue(endpoint.body(), "redirect_uri"), redirect.toStdString());
     EXPECT_EQ(browser.replies.load(), 1);
+}
+
+TEST_F(OAuth2Ui, FunctionsAreRefused) {
+    core::OAuth2Settings s = clientCredentials();
+    s.clientId = "{{Uuidv4}}";
+    open(core::noAuth(), oauth2(s));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    EXPECT_TRUE(statusBecomes("OAuth 2.0 fields cannot use functions: {{Uuidv4}}"));
+    EXPECT_EQ(endpoint.hits.load(), 0);
+}
+
+TEST_F(OAuth2Ui, FunctionsAreMarkedAsErrors) {
+    core::OAuth2Settings s = clientCredentials();
+    s.clientId = "{{Uuidv4}}";
+    open(core::noAuth(), oauth2(s));
+    for (const char* name : {"oauth2AuthUrl", "oauth2TokenUrl", "oauth2ClientId",
+                             "oauth2ClientSecret", "oauth2Scope", "oauth2CallbackUrl"}) {
+        FIND(edit, QLineEdit, *editor, name);
+        auto* highlighter =
+            edit->findChild<mr::ui::UrlVariableHighlighter*>(QString(), Qt::FindDirectChildrenOnly);
+        ASSERT_NE(highlighter, nullptr) << name;
+        edit->setText("{{Uuidv4}}");
+        ASSERT_EQ(highlighter->spans().size(), 1U) << name;
+        EXPECT_EQ(highlighter->spans()[0].kind, mr::ui::detail::PlaceholderKind::Unresolved)
+            << name;
+    }
+    // The tooltip is the refusal Send gives, the text cleaned like it.
+    const mr::ui::VariableLookup none = [](std::string_view) {
+        return std::optional<core::VariableSource>();
+    };
+    EXPECT_EQ(mr::ui::variableTooltip("{{Uuidv4}}", 2, none, false, mr::ui::FunctionUse::Refused),
+              "OAuth 2.0 fields cannot use functions: {{Uuidv4}}");
+    EXPECT_EQ(mr::ui::variableTooltip("{{Foo\tbar}}", 2, none, false, mr::ui::FunctionUse::Refused),
+              "OAuth 2.0 fields cannot use functions: {{Foo bar}}");
+    const QString longName = "{{" + QString(70, QChar('A')) + "}}";
+    EXPECT_EQ(mr::ui::variableTooltip(longName, 2, none, false, mr::ui::FunctionUse::Refused),
+              "OAuth 2.0 fields cannot use functions: {{" + QString(60, QChar('A')) +
+                  QString::fromUtf8("\u2026") + "}}");
+    // Other fields still take functions.
+    FIND(username, QLineEdit, *editor, "authUsername");
+    auto* plain =
+        username->findChild<mr::ui::UrlVariableHighlighter*>(QString(), Qt::FindDirectChildrenOnly);
+    ASSERT_NE(plain, nullptr);
+    username->setText("{{Uuidv4}}");
+    ASSERT_EQ(plain->spans().size(), 1U);
+    EXPECT_EQ(plain->spans()[0].kind, mr::ui::detail::PlaceholderKind::Function);
+}
+
+TEST_F(OAuth2Ui, FunctionInCallbackUrlIsRefused) {
+    // The callback URL counts for Get New Access Token.
+    core::OAuth2Settings code = authorizationCode();
+    code.callbackUrl = "http://127.0.0.1:0/{{ Timestamp(\"unix\") }}";
+    open(core::noAuth(), oauth2(code));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    EXPECT_TRUE(statusBecomes("OAuth 2.0 fields cannot use functions: {{Timestamp(\"unix\")}}"));
+    EXPECT_EQ(endpoint.hits.load(), 0);
 }

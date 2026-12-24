@@ -303,8 +303,11 @@ void RequestEditor::updateTokenSupport() {
     support.secretNames = [this] { return currentSendContext().secretNames; };
     support.options = [this] {
         const SendContext context = currentSendContext();
+        core::FunctionContext functions;
+        functions.folderNames = context.folderNames;
+        functions.now = std::chrono::system_clock::now();
         return detail::tokenRequestOptions(context.options, core::toScopes(context.scopeValues),
-                                           context.collectionDir);
+                                           context.collectionDir, &functions);
     };
     authEditor_->setTokenSupport(std::move(support));
 }

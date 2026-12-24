@@ -6,6 +6,7 @@
 #include <map>
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
+#include <mr/core/functions.h>
 #include <mr/core/inherit.h>
 #include <mr/core/model.h>
 #include <mr/core/url.h>
@@ -28,6 +29,8 @@ using detail::lowerAscii;
 constexpr std::array<const char*, 8> kMethods = {"get",     "put",  "post",  "delete",
                                                  "options", "head", "patch", "trace"};
 constexpr std::size_t kMaxExampleDepth = 100;
+/// The function warning lists this many calls, then ` and <N> more`.
+constexpr std::size_t kMaxListedFunctions = 10;
 
 Json newObject() { return Json::object(); }
 
@@ -229,6 +232,7 @@ SplitUrl splitUrl(const std::string& url) {
             const std::string name = detail::trimBlanks(url.substr(2, close - 2));
             const std::string after = url.substr(close + 2);
             if (!name.empty() && !contains(name, "{") && !contains(name, "}") &&
+                !core::isFunctionName(name) &&
                 (after.empty() || after[0] == '/' || after[0] == '?' || after[0] == '#')) {
                 out.serverVariable = name;
                 out.rest = after;
@@ -343,6 +347,8 @@ class Exporter {
     void addHeaders(const core::RequestItem& item, Json& parameters);
     Json bodyOf(const core::RequestItem& item);
     Json formBody(const core::RequestItem& item, bool multipart);
+    void noteFunctions(const std::string& text);
+    void noteFunctions(const core::RequestItem& item);
     void warn(std::string where, std::string message) {
         warnings_.push_back({std::move(where), std::move(message)});
     }
@@ -370,8 +376,47 @@ class Exporter {
     /// OAuth2 scheme names by grant and exported URLs.
     std::map<std::string, std::string> oauth2Schemes_;
     std::set<std::string> warnedOAuth2_;
+    /// Function placeholders of the exported requests as shown in the warning, each once, in
+    /// order of appearance (`functionSet_` holds the same, for lookup).
+    std::vector<std::string> functions_;
+    std::set<std::string> functionSet_;
     Json rootRequirement_;
 };
+
+void Exporter::noteFunctions(const std::string& text) {
+    for (const core::Placeholder& placeholder : core::findPlaceholders(text)) {
+        if (core::isFunctionName(placeholder.name)) {
+            std::string shown = "{{" + core::shownFunctionText(placeholder.name) + "}}";
+            if (functionSet_.insert(shown).second) {
+                functions_.push_back(std::move(shown));
+            }
+        }
+    }
+}
+
+void Exporter::noteFunctions(const core::RequestItem& item) {
+    const core::Request& req = item.request;
+    noteFunctions(req.url);
+    for (const core::Header& h : req.headers) {
+        if (h.enabled) {
+            noteFunctions(h.name);
+            noteFunctions(h.value);
+        }
+    }
+    const core::BodyKind kind = req.body.kind;
+    if (kind == core::BodyKind::Json || kind == core::BodyKind::Raw) {
+        noteFunctions(req.body.text);
+    }
+    const bool form = kind == core::BodyKind::Form || kind == core::BodyKind::Multipart;
+    for (const core::FormField& field : req.body.fields) {
+        if (form && field.enabled) {
+            noteFunctions(field.name);
+            if (!field.isFile) {
+                noteFunctions(field.value);
+            }
+        }
+    }
+}
 
 void Exporter::addServer(std::string url, std::string description) {
     if (stripUserinfo(url)) {
@@ -761,7 +806,8 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
                     ? std::string()
                     : detail::trimBlanks(pathPart.substr(i + 2, close - i - 2));
             if (!name.empty() && !contains(name, "{") && !contains(name, "}") &&
-                !contains(name, "/") && !detail::hasControlChar(name)) {
+                !contains(name, "/") && !detail::hasControlChar(name) &&
+                !core::isFunctionName(name)) {
                 pathKey += "{" + name + "}";
                 shape += "{}";
                 names.push_back(name);
@@ -814,6 +860,7 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
              "Request \"" + item.name + "\" repeats " + req.method + " " + pathKey + "; skipped");
         return;
     }
+    noteFunctions(item);
 
     Json op = newObject();
     if (!tag.empty()) {
@@ -939,6 +986,17 @@ Json Exporter::build() {
         visit(*root, folderPath_, "", 0);
     } else {
         warn("", "The folder to export does not exist");
+    }
+    if (!functions_.empty()) {
+        std::string list;
+        const std::size_t listed = std::min(functions_.size(), kMaxListedFunctions);
+        for (std::size_t i = 0; i < listed; ++i) {
+            list += (list.empty() ? "" : ", ") + functions_[i];
+        }
+        if (functions_.size() > listed) {
+            list += " and " + std::to_string(functions_.size() - listed) + " more";
+        }
+        warn("", "Function placeholders are exported as plain text: " + list);
     }
 
     if (!servers_.empty()) {

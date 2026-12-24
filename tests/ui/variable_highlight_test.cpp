@@ -4,12 +4,14 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/skin.h"
 #include "variable_highlight.h"
 
 #include <QComboBox>
 #include <QHelpEvent>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -32,6 +34,8 @@ using mr::ui::RequestEditor;
 using mr::ui::RequestTabs;
 using mr::ui::UrlVariableHighlighter;
 using mr::ui::VariableSpan;
+using Kind = mr::ui::detail::PlaceholderKind;
+using mr::ui::detail::placeholderColor;
 
 core::Variable var(std::string name, std::string value, bool secret = false) {
     return core::Variable{.name = std::move(name), .value = std::move(value), .secret = secret};
@@ -41,8 +45,8 @@ std::filesystem::path pathOf(const QString& text) {
     return std::filesystem::path(text.toStdU16String());
 }
 
-bool hasColour(const QTextCharFormat& format, const char* colour) {
-    return format.foreground().color() == QColor(colour);
+bool hasColour(const QTextCharFormat& format, const QColor& colour) {
+    return format.foreground().color() == colour;
 }
 
 class VariableHighlight : public ::testing::Test {
@@ -95,10 +99,11 @@ class VariableHighlight : public ::testing::Test {
 TEST_F(VariableHighlight, UrlPlaceholdersAreColouredByResolution) {
     ASSERT_TRUE(session->updateCollectionVariables({var("base", "https://x")}));
     urlEdit->setText("{{base}}/{{missing}}");
-    const std::vector<VariableSpan> expected{{.start = 0, .length = 8, .resolved = true},
-                                             {.start = 9, .length = 11, .resolved = false}};
+    const std::vector<VariableSpan> expected{
+        {.start = 0, .length = 8, .resolved = true, .kind = Kind::Collection},
+        {.start = 9, .length = 11, .resolved = false, .kind = Kind::Unresolved}};
     EXPECT_EQ(urlHighlighter->spans(), expected);
-    // The formats reach the painted line edit: navy and red pixels are both there.
+    // The formats reach the painted line edit: blue (collection) and red pixels are both there.
     urlEdit->setFocusPolicy(Qt::NoFocus);
     const QImage image = urlEdit->grab().toImage();
     bool navy = false;
@@ -106,7 +111,7 @@ TEST_F(VariableHighlight, UrlPlaceholdersAreColouredByResolution) {
     for (int y = 0; y < image.height(); ++y) {
         for (int x = 0; x < image.width(); ++x) {
             const QColor c = image.pixelColor(x, y);
-            navy = navy || (c.blue() > 100 && c.red() < 40 && c.green() < 40);
+            navy = navy || (c.blue() > 100 && c.red() < 60 && c.blue() > c.green() + 40);
             red = red || (c.red() > 150 && c.green() < 40 && c.blue() < 40);
         }
     }
@@ -121,9 +126,10 @@ TEST_F(VariableHighlight, BodyPlaceholdersAreColoured) {
                         [&] { return QString::number(bodyEditor->extraSelections().size()); }));
     const auto selections = bodyEditor->extraSelections();
     EXPECT_EQ(selections[0].cursor.selectedText(), "{{base}}");
-    EXPECT_TRUE(hasColour(selections[0].format, "#000080"));
+    EXPECT_TRUE(hasColour(selections[0].format, placeholderColor(Kind::Collection)));
+    EXPECT_FALSE(selections[0].format.fontUnderline());
     EXPECT_EQ(selections[1].cursor.selectedText(), "{{missing}}");
-    EXPECT_TRUE(hasColour(selections[1].format, "#c00000"));
+    EXPECT_TRUE(hasColour(selections[1].format, placeholderColor(Kind::Unresolved)));
     EXPECT_TRUE(selections[1].format.fontUnderline());
 }
 
@@ -138,12 +144,14 @@ TEST_F(VariableHighlight, HighlightFollowsEnvironmentSwitch) {
     ASSERT_FALSE(session->activeEnvironment().has_value());
     EXPECT_FALSE(urlHighlighter->spans().at(0).resolved);
     ASSERT_EQ(bodyEditor->extraSelections().size(), 1);
-    EXPECT_TRUE(hasColour(bodyEditor->extraSelections().at(0).format, "#c00000"));
+    EXPECT_TRUE(
+        hasColour(bodyEditor->extraSelections().at(0).format, placeholderColor(Kind::Unresolved)));
 
     chooseInCombo("Dev");
     EXPECT_TRUE(urlHighlighter->spans().at(0).resolved);
     ASSERT_EQ(bodyEditor->extraSelections().size(), 1);
-    EXPECT_TRUE(hasColour(bodyEditor->extraSelections().at(0).format, "#000080"));
+    EXPECT_TRUE(
+        hasColour(bodyEditor->extraSelections().at(0).format, placeholderColor(Kind::Environment)));
     chooseInCombo("No environment");
     EXPECT_FALSE(urlHighlighter->spans().at(0).resolved);
     EXPECT_EQ(edited.count(), 0);
@@ -324,4 +332,113 @@ TEST_F(VariableHighlight, SecretWithoutValueFallsBackToLowerScopeInTooltip) {
     const QString tip = hoverTip(urlEdit, cursorRectOf(urlEdit).center());
     EXPECT_TRUE(tip.contains("token = from-collection (Collection)")) << tip.toStdString();
     EXPECT_FALSE(tip.contains("no value"));
+}
+
+namespace {
+
+/// A lookup giving `g`, `c`, `e` and `l` from each scope (as `describeVariable` names them).
+std::optional<core::VariableSource> scopedLookup(std::string_view name) {
+    if (name == "g") {
+        return core::VariableSource{.value = "1", .scope = "Globals", .secret = false};
+    }
+    if (name == "c") {
+        return core::VariableSource{.value = "1", .scope = "Collection", .secret = false};
+    }
+    if (name == "e") {
+        return core::VariableSource{.value = "1", .scope = "Environment: Dev", .secret = false};
+    }
+    if (name == "l") {
+        return core::VariableSource{
+            .value = "1", .scope = "Environment: Dev (local only)", .secret = false};
+    }
+    if (name == "s") {
+        return core::VariableSource{.value = "", .scope = "", .secret = true};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_F(VariableHighlight, KindsAndColours) {
+    const QString text = "{{g}} {{c}} {{e}} {{l}} {{Uuidv4}} {{nope}} {{Foo}} {{s}}";
+    const std::vector<VariableSpan> spans = mr::ui::variableSpans(text, scopedLookup);
+    ASSERT_EQ(spans.size(), 8U);
+    const std::vector<Kind> kinds{Kind::Global,     Kind::Collection, Kind::Environment,
+                                  Kind::Local,      Kind::Function,   Kind::Unresolved,
+                                  Kind::Unresolved, Kind::Unresolved};
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        EXPECT_EQ(spans[i].kind, kinds[i]) << i;
+        EXPECT_EQ(spans[i].resolved, kinds[i] != Kind::Unresolved) << i;
+        const QTextCharFormat format = mr::ui::variableFormat(spans[i].kind);
+        EXPECT_TRUE(hasColour(format, placeholderColor(kinds[i]))) << i;
+        EXPECT_EQ(format.fontUnderline(), kinds[i] == Kind::Unresolved) << i;
+    }
+    // A bad call of a known function is unresolved too.
+    EXPECT_EQ(mr::ui::variableSpans(QString("{{Timestamp(\"x\")}} {{Uuidv4(1)}}"), scopedLookup)
+                  .at(1)
+                  .kind,
+              Kind::Unresolved);
+    // The six kinds have six different colours.
+    QSet<QRgb> colours;
+    for (const Kind kind : {Kind::Global, Kind::Collection, Kind::Environment, Kind::Local,
+                            Kind::Function, Kind::Unresolved}) {
+        colours.insert(placeholderColor(kind).rgb());
+    }
+    EXPECT_EQ(colours.size(), 6);
+}
+
+TEST_F(VariableHighlight, FunctionTooltips) {
+    EXPECT_EQ(mr::ui::variableTooltip("{{Uuidv4}}", 2, scopedLookup),
+              "Uuidv4: A random UUID (version 4) (function)");
+    EXPECT_EQ(mr::ui::variableTooltip("{{Timestamp(\"x\")}}", 2, scopedLookup),
+              "Unknown Timestamp format \"x\"; use http_date, iso, iso_ms, iso_local, date, unix "
+              "or unix_ms");
+    EXPECT_EQ(mr::ui::variableTooltip("{{ParentDir(1)}}", 2, scopedLookup),
+              "ParentDir(n): Name of the folder n levels above the request (function)");
+    EXPECT_EQ(mr::ui::variableTooltip("{{Foo}}", 2, scopedLookup), "Unknown function Foo");
+    EXPECT_EQ(mr::ui::variableTooltip("{{Timestamp(}}", 2, scopedLookup),
+              "Not a valid function call");
+    // Masking a field does not hide what a function is.
+    EXPECT_EQ(mr::ui::variableTooltip("{{Uuidv4}}", 2, scopedLookup, true),
+              "Uuidv4: A random UUID (version 4) (function)");
+    // In the URL field, hovering shows it too.
+    urlEdit->setText("{{Uuidv4}}");
+    ASSERT_EQ(urlHighlighter->spans().size(), 1U);
+    EXPECT_EQ(urlHighlighter->spans()[0].kind, Kind::Function);
+    urlEdit->setCursorPosition(4);
+    EXPECT_TRUE(hoverTip(urlEdit, cursorRectOf(urlEdit).center()).contains("(function)"));
+}
+
+TEST_F(VariableHighlight, FollowsSkinSwitch) {
+    struct Reset {
+        Reset() = default;
+        Reset(const Reset&) = delete;
+        Reset& operator=(const Reset&) = delete;
+        ~Reset() { mr::ui::applySkin(*qApp, mr::ui::builtInSkins().front()); }
+    } reset;
+    const auto slug = session->addEnvironment("Dev");
+    ASSERT_TRUE(slug.has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables(*slug, {var("host", "dev.example")}));
+    ASSERT_TRUE(session->setActiveEnvironment(*slug));
+    const auto skins = mr::ui::builtInSkins();
+    const mr::ui::Skin* dark = mr::ui::findSkin(skins, "modern-dark");
+    ASSERT_NE(dark, nullptr);
+    bodyEditor->setPlainText("{{host}}");
+    urlEdit->setText("{{host}}");
+    editor->refreshVariables();
+    ASSERT_EQ(bodyEditor->extraSelections().size(), 1);
+    EXPECT_TRUE(
+        hasColour(bodyEditor->extraSelections().at(0).format, placeholderColor(Kind::Environment)));
+    // The skin switch alone recolours the shown placeholders.
+    mr::ui::applySkin(*qApp, *dark);
+    const QColor green("#6cd38a");
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return bodyEditor->extraSelections().size() == 1 &&
+                   hasColour(bodyEditor->extraSelections().at(0).format, green);
+        },
+        [&] { return QString("body not recoloured"); }));
+    ASSERT_EQ(urlHighlighter->spans().size(), 1U);
+    EXPECT_EQ(urlHighlighter->spans()[0].kind, Kind::Environment);
+    EXPECT_EQ(mr::ui::variableFormat(Kind::Environment).foreground().color(), QColor("#6cd38a"));
 }

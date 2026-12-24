@@ -434,3 +434,36 @@ TEST_F(Runner, ManualOpenedFromTheRunnerOutlivesIt) {
     ASSERT_FALSE(manual.isNull());
     EXPECT_TRUE(manual->isVisible());
 }
+
+TEST_F(Runner, EachRequestHasItsOwnContext) {
+    TestServer server;
+    std::mutex mutex;
+    std::vector<std::string> sent;
+    server.server().Get(R"(/dir/(.*))", [&](const httplib::Request& req, httplib::Response& res) {
+        {
+            const std::scoped_lock lock(mutex);
+            sent.push_back(req.matches[1].str());
+        }
+        res.set_content("ok", "text/plain");
+    });
+    core::Collection c;
+    c.name = "Pets API";
+    for (const char* name : {"Pets", "Toys"}) {
+        const auto folder = core::addFolder(c, {}, name);
+        ASSERT_TRUE(folder.has_value());
+        core::Request request;
+        request.url = server.url("/dir/") + "{{ParentDir(0)}}";
+        ASSERT_TRUE(core::addRequest(c, *folder, "get", request).has_value());
+    }
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), c.name).ok);
+    ASSERT_TRUE(mr::storage::saveCollection(pathOf(dir), c).ok);
+    session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    RunnerWindow* runner = run({});
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitDone(runner));
+    FIND(summary, QLabel, *runner, "runSummary");
+    EXPECT_EQ(summary->text(), "2 requests, 0/0 tests passed, 0 errors");
+    const std::scoped_lock lock(mutex);
+    EXPECT_EQ(sent, (std::vector<std::string>{"Pets", "Toys"}));
+}

@@ -13,8 +13,11 @@
 #include <mutex>
 #include <optional>
 #include <qt_wait.h>
+#include <regex>
+#include <string>
 #include <test_server.h>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -318,4 +321,181 @@ TEST(RequestController, DestroyedMidSendStillAppliesTheEditsOfItsScripts) {
     ASSERT_EQ(applied.size(), 1U);
     EXPECT_EQ(applied[0].name, "v");
     EXPECT_EQ(applied[0].value, std::optional<std::string>("1"));
+}
+
+namespace {
+
+namespace detail = mr::ui::detail;
+
+/// Records the paths and the `X-T` header of what reaches `GET /f/...`.
+struct SeenPaths {
+    std::mutex mutex;
+    std::vector<std::string> paths;
+    std::vector<std::string> headers;
+
+    void attach(TestServer& s) {
+        s.server().Get(R"(/f/(.*))", [this](const httplib::Request& req, httplib::Response& res) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            paths.push_back(req.matches[1].str());
+            headers.push_back(req.get_header_value("X-T"));
+            res.set_content("ok", "text/plain");
+        });
+    }
+};
+
+/// True when `text` is a lower-case version 4 UUID.
+bool isUuidV4(const std::string& text) {
+    static const std::regex kUuid(
+        "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
+    return std::regex_match(text, kUuid);
+}
+
+} // namespace
+
+TEST(SendPrepare, FolderNamesRunFromTheRequestUpToTheCollection) {
+    core::Collection c;
+    c.name = "Petstore";
+    const auto pets = *core::addFolder(c, {}, "Pets");
+    const auto cats = *core::addFolder(c, pets, "Big Cats");
+    const auto deep = *core::addRequest(c, cats, "get", core::Request{});
+    const auto top = *core::addRequest(c, {}, "top", core::Request{});
+    EXPECT_EQ(detail::folderNamesOf(c, deep),
+              (std::vector<std::string>{"Big Cats", "Pets", "Petstore"}));
+    EXPECT_EQ(detail::folderNamesOf(c, top), (std::vector<std::string>{"Petstore"}));
+    // A folder that is gone (an orphaned tab) shows as its slug.
+    EXPECT_EQ(detail::folderNamesOf(c, {"gone", "get"}),
+              (std::vector<std::string>{"gone", "Petstore"}));
+}
+
+TEST(SendPrepare, FunctionsResolveOnSend) {
+    TestServer s;
+    SeenPaths seen;
+    seen.attach(s);
+    core::Request request;
+    request.url = "{{base}}/f/{{ParentDir(0)}}/{{Uuidv4}}";
+    mr::ui::SendContext context =
+        contextWith(core::Auth{}, core::Options{}, {}, {{"base", s.url("")}});
+    context.folderNames = {"Pets", "Petstore"};
+    RequestController controller;
+    Outcome outcome;
+    track(controller, outcome);
+    controller.send(request, context);
+    ASSERT_TRUE(waitFor([&] { return outcome.done; }, [&] { return outcome.message; }));
+    ASSERT_TRUE(outcome.ok) << outcome.message.toStdString();
+    const std::lock_guard<std::mutex> lock(seen.mutex);
+    ASSERT_EQ(seen.paths.size(), 1U);
+    ASSERT_TRUE(seen.paths[0].starts_with("Pets/")) << seen.paths[0];
+    EXPECT_TRUE(isUuidV4(seen.paths[0].substr(5))) << seen.paths[0];
+}
+
+TEST(SendPrepare, FunctionErrorRefusesSend) {
+    core::FunctionContext inCollection;
+    inCollection.folderNames = {"Pets", "Petstore"};
+    core::Request request;
+    request.url = "http://127.0.0.1:1/{{ParentDir(5)}}";
+    auto prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                           core::Options{}, QString(), {}, &inCollection);
+    EXPECT_EQ(detail::refusalMessage(prepared),
+              "Function {{ParentDir(5)}}: ParentDir(5) is above the collection");
+
+    // Two errors, one in an option field (the client certificate path).
+    core::Options options;
+    options.clientCert = "{{Timestamp(\"week\")}}.pem";
+    prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{}, options,
+                                      QString(), {}, &inCollection);
+    EXPECT_EQ(detail::refusalMessage(prepared),
+              "Function {{ParentDir(5)}}: ParentDir(5) is above the collection (and 1 more)");
+    ASSERT_EQ(prepared.functionErrors.size(), 2U);
+    EXPECT_EQ(prepared.functionErrors[1].text, "Timestamp(\"week\")");
+
+    // A long call text is cut at 60 characters.
+    const std::string longCall = "Timestamp(\"" + std::string(200, 'x') + "\")";
+    request.url = "http://127.0.0.1:1/{{" + longCall + "}}";
+    prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                      core::Options{}, QString(), {}, &inCollection);
+    const QString message = detail::refusalMessage(prepared);
+    EXPECT_TRUE(message.startsWith("Function {{" + QString::fromStdString(longCall.substr(0, 60)) +
+                                   QString::fromUtf8("\xE2\x80\xA6}}: ")))
+        << message.toStdString();
+
+    // Unresolved variables come first.
+    request.url = "{{missing}}/{{ParentDir(5)}}";
+    prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                      core::Options{}, QString(), {}, &inCollection);
+    EXPECT_EQ(detail::refusalMessage(prepared), "Unresolved variable: missing");
+
+    // A scratch tab: no folders.
+    const core::FunctionContext scratch;
+    request.url = "http://127.0.0.1:1/{{ParentDir(0)}}";
+    prepared = detail::prepareRequest(request, core::VariableScopes{}, core::Auth{},
+                                      core::Options{}, QString(), {}, &scratch);
+    EXPECT_EQ(detail::refusalMessage(prepared),
+              "Function {{ParentDir(0)}}: ParentDir needs a request in a collection");
+}
+
+TEST(RequestController, UnknownFunctionRefusesSend) {
+    TestServer s;
+    SeenPaths seen;
+    seen.attach(s);
+    core::Request request;
+    request.url = s.url("/f/") + "{{Foo}}";
+    RequestController controller;
+    Outcome outcome;
+    track(controller, outcome);
+    controller.send(request, contextWith(core::Auth{}, core::Options{}));
+    ASSERT_TRUE(waitFor([&] { return outcome.done; }, [&] { return outcome.message; }));
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_EQ(outcome.message, "Function {{Foo}}: Unknown function Foo");
+
+    // Also with a pre-request script (the refusal then comes from the worker), and in the
+    // proxy URL of Manual mode.
+    mr::ui::SendContext context = contextWith(core::Auth{}, core::Options{});
+    context.preScripts = {{"Request pre-request", "one.pre.js", "let x = 1;"}};
+    context.options.proxy = core::ProxyMode::Manual;
+    context.options.proxyUrl = "http://{{Proxy}}:3128";
+    request.url = s.url("/f/x");
+    Outcome second;
+    RequestController other;
+    track(other, second);
+    other.send(request, context);
+    ASSERT_TRUE(waitFor([&] { return second.done; }, [&] { return second.message; }));
+    EXPECT_EQ(second.message, "Function {{Proxy}}: Unknown function Proxy");
+    const std::lock_guard<std::mutex> lock(seen.mutex);
+    EXPECT_TRUE(seen.paths.empty());
+}
+
+TEST(SendPrepare, CopyAsCurlKeepsFunctions) {
+    core::VariableMap collection{{"base", "http://127.0.0.1:1"}};
+    core::ScopeValues values;
+    values.collection = collection;
+    core::Request request;
+    request.url = "{{base}}/{{Uuidv4}}/{{ParentDir(9)}}";
+    const auto prepared = detail::prepareRequest(request, core::toScopes(values), core::Auth{},
+                                                 core::Options{}, QString());
+    EXPECT_EQ(prepared.request.url, "http://127.0.0.1:1/{{Uuidv4}}/{{ParentDir(9)}}");
+    EXPECT_TRUE(prepared.functionErrors.empty());
+    EXPECT_TRUE(detail::refusalMessage(prepared).isEmpty());
+}
+
+TEST(SendPrepare, OneInstantPerSend) {
+    TestServer s;
+    SeenPaths seen;
+    seen.attach(s);
+    core::Request request;
+    request.url = s.url("/f/") + "{{Timestamp(\"iso_ms\")}}";
+    mr::ui::SendContext context = contextWith(core::Auth{}, core::Options{});
+    // The script takes a few milliseconds, so a second instant would differ.
+    context.preScripts = {{"Request pre-request", "one.pre.js",
+                           "const start = Date.now(); while (Date.now() - start < 20) {}\n"
+                           "req.headers.set('X-T', Timestamp('iso_ms'));"}};
+    RequestController controller;
+    Outcome outcome;
+    track(controller, outcome);
+    controller.send(request, context);
+    ASSERT_TRUE(waitFor([&] { return outcome.done; }, [&] { return outcome.message; }));
+    ASSERT_TRUE(outcome.ok) << outcome.message.toStdString();
+    const std::lock_guard<std::mutex> lock(seen.mutex);
+    ASSERT_EQ(seen.paths.size(), 1U);
+    EXPECT_EQ(seen.headers[0].size(), 24U) << seen.headers[0];
+    EXPECT_EQ(seen.paths[0], seen.headers[0]);
 }

@@ -57,9 +57,8 @@ class FieldTable::VariableDelegate : public QStyledItemDelegate {
         QList<QTextLayout::FormatRange> formats;
         formats.reserve(static_cast<qsizetype>(spans.size()));
         for (const VariableSpan& span : spans) {
-            formats.append(QTextLayout::FormatRange{.start = span.start,
-                                                    .length = span.length,
-                                                    .format = variableFormat(span.resolved)});
+            formats.append(QTextLayout::FormatRange{
+                .start = span.start, .length = span.length, .format = variableFormat(span.kind)});
         }
         layout.setFormats(formats);
         layout.beginLayout();
@@ -97,7 +96,8 @@ class FieldTable::VariableDelegate : public QStyledItemDelegate {
             const QPointF origin = textOrigin(textRect, line, widget);
             const int character =
                 line.xToCursor(event->pos().x() - origin.x(), QTextLine::CursorOnCharacter);
-            if (showVariableTooltip(opt.text, character, lookup_, false, event->globalPos())) {
+            if (showVariableTooltip(opt.text, character, lookup_, false, FunctionUse::Allowed,
+                                    event->globalPos())) {
                 return true;
             }
         }

@@ -4,6 +4,7 @@
 #include "send_prepare.h"
 
 #include <QtConcurrent>
+#include <chrono>
 #include <optional>
 #include <string>
 #include <utility>
@@ -50,10 +51,14 @@ void RequestController::send(const core::Request& request, const SendContext& co
         return;
     }
     if (context.preScripts.empty()) {
-        // Nothing can change the variables before the request is prepared: refuse at once.
-        const detail::PreparedRequest prepared =
-            detail::prepareRequest(request, core::toScopes(context.scopeValues), context.auth,
-                                   context.options, context.collectionDir, context.secretNames);
+        // Nothing can change the variables before the request is prepared: refuse at once. The
+        // function values made here are dropped; the send makes its own with its own instant.
+        core::FunctionContext functions;
+        functions.folderNames = context.folderNames;
+        functions.now = std::chrono::system_clock::now();
+        const detail::PreparedRequest prepared = detail::prepareRequest(
+            request, core::toScopes(context.scopeValues), context.auth, context.options,
+            context.collectionDir, context.secretNames, &functions);
         if (const QString refusal = detail::refusalMessage(prepared); !refusal.isEmpty()) {
             lastWasSent_ = false;
             emit testsFinished({});
