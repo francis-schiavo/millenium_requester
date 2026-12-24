@@ -6,6 +6,7 @@
 #include "mr/core/collection.h"
 
 #include <QString>
+#include <string>
 
 namespace mr::ui {
 
@@ -27,6 +28,13 @@ struct InheritedSettings {
     core::Auth auth = core::noAuth();
     /// Name of the folder or collection that provides `auth`; empty when there is no collection.
     QString authSource;
+    /// `core::ownerKey` of the folder or collection that provides `auth` (its OAuth 2.0 token
+    /// is kept under it).
+    std::string authOwner;
+    /// That item for messages: `collection` or `folder "<name>"`.
+    std::string authOwnerLabel = "collection";
+    /// `core::ownerKey` of the item itself (the request or folder whose settings these are).
+    std::string itemOwner;
     /// Options set by the folders above and the collection, field by field.
     core::Options options;
     /// The sources of `options`.

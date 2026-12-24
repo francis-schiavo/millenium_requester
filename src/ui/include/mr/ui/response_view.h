@@ -29,8 +29,9 @@ class ConsoleView;
 class TestResultsView;
 
 /// Shows one response. Tabs `Response` (body) and `Headers (n)`; at the right of the tab row the
-/// coloured status (`statusLabel`), the total time with the phases in its tooltip (`timeLabel`),
-/// the size (`sizeLabel`) and the HTTP version (`versionLabel`).
+/// OAuth 2.0 token note (`tokenNoteLabel`), the coloured status (`statusLabel`), the total time
+/// with the phases in its tooltip (`timeLabel`), the size (`sizeLabel`) and the HTTP version
+/// (`versionLabel`).
 ///
 /// The body is shown as Pretty (JSON), Raw, Hex (the first 64 KiB) or Image (`image/*`),
 /// chosen in `bodyModeCombo`; JSON starts as Pretty, binary as Hex, images as Image. A body above
@@ -68,6 +69,10 @@ class ResponseView : public QWidget {
     /// Back to the empty state (the test results and the console too).
     void clear();
 
+    /// Shows `note` (`Fetched a new access token`, `Refreshed the access token`; empty hides
+    /// it) in `tokenNoteLabel`, left of the status. Cleared by `showError` and `clear`.
+    void showTokenNote(const QString& note);
+
   signals:
     /// A message for the status bar ("Response truncated at 200 MB").
     void statusMessage(QString message);
@@ -98,6 +103,7 @@ class ResponseView : public QWidget {
     std::size_t shownLimit_ = 0;
     QImage decoded_;
     QTabWidget* tabs_;
+    QLabel* tokenNoteLabel_;
     QLabel* statusLabel_;
     QLabel* timeLabel_;
     QLabel* sizeLabel_;

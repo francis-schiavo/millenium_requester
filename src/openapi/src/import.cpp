@@ -78,8 +78,17 @@ bool isDigitAscii(char ch) { return ch >= '0' && ch <= '9'; }
 
 /// The names import declares for servers and auth; a parameter never takes one of them.
 bool reservedVariable(const std::string& name) {
+    const auto numbered = [&name](std::string_view stem) {
+        if (!name.starts_with(stem)) {
+            return false;
+        }
+        const std::string_view rest = std::string_view(name).substr(stem.size());
+        return rest.empty() || (rest.size() > 1 && rest[0] == '_' &&
+                                std::ranges::all_of(rest.substr(1), isDigitAscii));
+    };
     return name == "base_url" || name == "bearer_token" || name == "username" ||
-           name == "password" || name.starts_with("api_key");
+           name == "password" || name.starts_with("api_key") || numbered("client_id") ||
+           numbered("client_secret");
 }
 
 } // namespace
@@ -257,6 +266,7 @@ void mapServers(Context& ctx, const Json& root) {
             const std::string url = expandServerUrl(server);
             if (ctx.collection.environments.empty()) {
                 base = url;
+                ctx.firstServer = url;
                 if (url.find("://") == std::string::npos) {
                     ctx.warnings.push_back(
                         {"", "Server URL \"" + url + "\" is relative; set base_url"});
@@ -281,7 +291,9 @@ void mapServers(Context& ctx, const Json& root) {
     detail::declareVariable(ctx, {.name = "base_url", .value = base, .secret = false});
 }
 
-void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth,
+/// Maps one operation. With @p promoted (an OAuth2 auth moved to the collection from the
+/// operations), an operation with no `security` gets auth None instead of inheriting it.
+void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth, bool promoted,
                   std::vector<Pending>& out) {
     Pending p;
     core::Request& req = p.item.request;
@@ -305,6 +317,8 @@ void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth
     if (const auto sec = op.node->find("security"); sec != op.node->end() && sec->is_array()) {
         const core::Auth own = detail::authFromSecurity(ctx, *sec, op.where);
         req.auth = own == rootAuth ? core::Auth{} : own;
+    } else if (promoted) {
+        req.auth = core::noAuth();
     }
 
     if (const auto tags = op.node->find("tags");
@@ -312,6 +326,48 @@ void mapOperation(Context& ctx, detail::Operation op, const core::Auth& rootAuth
         p.tag = tags->front().get<std::string>();
     }
     out.push_back(std::move(p));
+}
+
+/// Fills `ctx.oauthScopes` from the top-level `security` and every operation's, before any auth is
+/// mapped, so an OAuth2 auth carries every scope the spec asks for wherever it is placed.
+/// Also returns the first scheme (with the operation's location) that an operation's first
+/// requirement names and import maps as OAuth2, or an empty name.
+std::pair<std::string, std::string> collectAllScopes(Context& ctx, const Json& root) {
+    std::pair<std::string, std::string> firstOAuth2;
+    if (const auto sec = root.find("security"); sec != root.end()) {
+        detail::collectScopes(ctx, *sec);
+    }
+    const auto paths = root.find("paths");
+    if (paths == root.end() || !paths->is_object()) {
+        return firstOAuth2;
+    }
+    std::vector<Problem> ignored; // the mapping pass reports these once
+    for (const auto& [path, rawItem] : paths->items()) {
+        if (path.starts_with("x-")) {
+            continue;
+        }
+        const Resolved item = resolve(ctx.spec, rawItem, ctx.file, ignored);
+        if (item.node == nullptr || !item.node->is_object()) {
+            continue;
+        }
+        for (const char* method : kMethods) {
+            const auto node = item.node->find(method);
+            if (node == item.node->end() || !node->is_object()) {
+                continue;
+            }
+            const auto sec = node->find("security");
+            if (sec == node->end()) {
+                continue;
+            }
+            detail::collectScopes(ctx, *sec);
+            if (firstOAuth2.first.empty() && sec->is_array() && !sec->empty() &&
+                sec->front().is_object() && !sec->front().empty() &&
+                detail::isMappableOAuth2(ctx, sec->front().begin().key())) {
+                firstOAuth2 = {sec->front().begin().key(), detail::whereOf(ctx, path, method)};
+            }
+        }
+    }
+    return firstOAuth2;
 }
 
 /// Slug in @p parent; the root never uses `environments` (storage reserves it there).
@@ -341,6 +397,9 @@ ImportResult importSpec(const Spec& spec) {
                 .schemes = {},
                 .warnedSchemes = {},
                 .apiKeyVariables = {},
+                .oauthVariables = {},
+                .oauthScopes = {},
+                .firstServer = {},
                 .paramVariables = {},
                 .paramVariableNames = {},
                 .bodies = {},
@@ -353,9 +412,16 @@ ImportResult importSpec(const Spec& spec) {
 
     mapServers(ctx, root);
     detail::indexSecuritySchemes(ctx);
+    const auto [oauthScheme, oauthWhere] = collectAllScopes(ctx, root);
     core::Auth rootAuth = core::noAuth();
     if (const auto sec = root.find("security"); sec != root.end() && sec->is_array()) {
         rootAuth = detail::authFromSecurity(ctx, *sec, ctx.file + "#/security");
+    }
+    // One login covers the API: an OAuth2 scheme only operations use goes on the collection once.
+    bool promoted = false;
+    if (rootAuth.kind == core::AuthKind::None && !oauthScheme.empty()) {
+        rootAuth = detail::authFromScheme(ctx, oauthScheme, oauthWhere);
+        promoted = rootAuth.kind == core::AuthKind::OAuth2;
     }
     result.collection.auth = rootAuth;
 
@@ -378,7 +444,7 @@ ImportResult importSpec(const Spec& spec) {
                     op.file = item.file;
                     op.path = path;
                     op.method = method;
-                    mapOperation(ctx, std::move(op), rootAuth, pending);
+                    mapOperation(ctx, std::move(op), rootAuth, promoted, pending);
                     ++result.operations;
                 }
             }

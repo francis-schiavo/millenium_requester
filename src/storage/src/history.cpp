@@ -33,18 +33,27 @@ std::string pathText(const fs::path& p) {
 // the position in each list is also the integer older versions wrote.
 constexpr std::array<const char*, 6> kBodyKinds = {"none", "json",      "raw",
                                                    "form", "multipart", "file"};
-constexpr std::array<const char*, 5> kAuthKinds = {"inherit", "none", "basic", "bearer", "apikey"};
+constexpr std::array<const char*, 6> kAuthKinds = {"inherit", "none",   "basic",
+                                                   "bearer",  "apikey", "oauth2"};
 constexpr std::array<const char*, 3> kProxyModes = {"system", "none", "manual"};
 constexpr std::array<const char*, 2> kApiKeyIn = {"header", "query"};
+constexpr std::array<const char*, 2> kOAuth2Grants = {"client_credentials", "authorization_code"};
+constexpr std::array<const char*, 2> kOAuth2ClientAuths = {"basic", "body"};
 
 static_assert(kBodyKinds.size() == static_cast<std::size_t>(core::BodyKind::File) + 1,
               "kBodyKinds must list every BodyKind");
-static_assert(kAuthKinds.size() == static_cast<std::size_t>(core::AuthKind::ApiKey) + 1,
+static_assert(kAuthKinds.size() == static_cast<std::size_t>(core::AuthKind::OAuth2) + 1,
               "kAuthKinds must list every AuthKind");
 static_assert(kProxyModes.size() == static_cast<std::size_t>(core::ProxyMode::Manual) + 1,
               "kProxyModes must list every ProxyMode");
 static_assert(kApiKeyIn.size() == static_cast<std::size_t>(core::ApiKeyIn::Query) + 1,
               "kApiKeyIn must list every ApiKeyIn");
+static_assert(kOAuth2Grants.size() ==
+                  static_cast<std::size_t>(core::OAuth2Grant::AuthorizationCode) + 1,
+              "kOAuth2Grants must list every OAuth2Grant");
+static_assert(kOAuth2ClientAuths.size() ==
+                  static_cast<std::size_t>(core::OAuth2ClientAuth::Body) + 1,
+              "kOAuth2ClientAuths must list every OAuth2ClientAuth");
 
 template <std::size_t N>
 const char* nameOf(const std::array<const char*, N>& names, std::uint8_t value) {
@@ -100,7 +109,17 @@ json requestToJson(const core::Request& r) {
               {"token", r.auth.token},
               {"keyName", r.auth.keyName},
               {"keyValue", r.auth.keyValue},
-              {"in", nameOf(kApiKeyIn, static_cast<std::uint8_t>(r.auth.in))}}},
+              {"in", nameOf(kApiKeyIn, static_cast<std::uint8_t>(r.auth.in))},
+              {"oauth2",
+               {{"grant", nameOf(kOAuth2Grants, static_cast<std::uint8_t>(r.auth.oauth2.grant))},
+                {"authUrl", r.auth.oauth2.authUrl},
+                {"tokenUrl", r.auth.oauth2.tokenUrl},
+                {"clientId", r.auth.oauth2.clientId},
+                {"clientSecret", r.auth.oauth2.clientSecret},
+                {"scope", r.auth.oauth2.scope},
+                {"callbackUrl", r.auth.oauth2.callbackUrl},
+                {"clientAuth", nameOf(kOAuth2ClientAuths,
+                                      static_cast<std::uint8_t>(r.auth.oauth2.clientAuth))}}}}},
             {"options", options}};
 }
 
@@ -212,6 +231,18 @@ core::Request requestFromJson(const json& o) {
         r.auth.keyValue = text(*a, "keyValue");
         r.auth.in =
             choice(*a, "in", kApiKeyIn) == 1 ? core::ApiKeyIn::Query : core::ApiKeyIn::Header;
+        if (const auto oauth = a->find("oauth2"); oauth != a->end() && oauth->is_object()) {
+            core::OAuth2Settings& settings = r.auth.oauth2;
+            settings.grant = static_cast<core::OAuth2Grant>(choice(*oauth, "grant", kOAuth2Grants));
+            settings.authUrl = text(*oauth, "authUrl");
+            settings.tokenUrl = text(*oauth, "tokenUrl");
+            settings.clientId = text(*oauth, "clientId");
+            settings.clientSecret = text(*oauth, "clientSecret");
+            settings.scope = text(*oauth, "scope");
+            settings.callbackUrl = text(*oauth, "callbackUrl");
+            settings.clientAuth = static_cast<core::OAuth2ClientAuth>(
+                choice(*oauth, "clientAuth", kOAuth2ClientAuths));
+        }
     }
     if (const auto p = o.find("options"); p != o.end() && p->is_object()) {
         const auto str = [&p](const char* key) -> std::optional<std::string> {
@@ -488,6 +519,7 @@ void redactHistoryEntry(core::HistoryEntry& entry) {
     redact(r.auth.password);
     redact(r.auth.token);
     redact(r.auth.keyValue);
+    redact(r.auth.oauth2.clientSecret);
     if (r.options.clientKeyPassphrase) {
         redact(*r.options.clientKeyPassphrase);
     }

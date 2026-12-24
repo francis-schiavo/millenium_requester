@@ -417,3 +417,115 @@ TEST(Format, BadNewValuesAreReported) {
     EXPECT_FALSE(storage::parseRequestYaml("auth:\n  kind: apikey\n  in: cookie\n", "x").value);
     EXPECT_TRUE(storage::parseRequestYaml("auth:\n  kind: bearer\n  token: t\n", "x").value);
 }
+
+namespace {
+core::RequestItem oauthItem() {
+    core::RequestItem item;
+    item.slug = "list";
+    item.name = "List";
+    item.request.url = "https://api.example.com/";
+    item.request.auth.kind = core::AuthKind::OAuth2;
+    return item;
+}
+
+/// The `auth:` block of `yaml`, up to the next top-level key.
+std::string authBlock(const std::string& yaml) {
+    const auto start = yaml.find("auth:\n");
+    if (start == std::string::npos) {
+        return "";
+    }
+    auto end = start + 6;
+    while (end < yaml.size() && yaml.compare(end, 2, "  ") == 0) {
+        end = yaml.find('\n', end) + 1;
+    }
+    return yaml.substr(start, end - start);
+}
+} // namespace
+
+TEST(Format, OAuth2RoundTrip) {
+    auto item = oauthItem();
+    core::OAuth2Settings& o = item.request.auth.oauth2;
+    o.grant = core::OAuth2Grant::AuthorizationCode;
+    o.authUrl = "https://id.example.com/authorize";
+    o.tokenUrl = "https://id.example.com/token";
+    o.clientId = "{{client_id}}";
+    o.clientSecret = "{{client_secret}}";
+    o.scope = "openid profile";
+    o.callbackUrl = "http://127.0.0.1:8765/callback";
+    o.clientAuth = core::OAuth2ClientAuth::Body;
+    const std::string yaml = storage::writeRequestYaml(item);
+    EXPECT_EQ(authBlock(yaml), "auth:\n"
+                               "  kind: oauth2\n"
+                               "  grant: authorization_code\n"
+                               "  authUrl: https://id.example.com/authorize\n"
+                               "  tokenUrl: https://id.example.com/token\n"
+                               "  clientId: \"{{client_id}}\"\n"
+                               "  clientSecret: \"{{client_secret}}\"\n"
+                               "  scope: openid profile\n"
+                               "  callbackUrl: http://127.0.0.1:8765/callback\n"
+                               "  clientAuth: body\n")
+        << yaml;
+    const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(*parsed.value, item);
+
+    // Hand-written with single quotes, as in the docs: the same request.
+    const auto handWritten =
+        storage::parseRequestYaml("name: List\n"
+                                  "url: https://api.example.com/\n"
+                                  "auth:\n"
+                                  "  kind: oauth2\n"
+                                  "  grant: authorization_code\n"
+                                  "  authUrl: https://id.example.com/authorize\n"
+                                  "  tokenUrl: https://id.example.com/token\n"
+                                  "  clientId: '{{client_id}}'\n"
+                                  "  clientSecret: '{{client_secret}}'\n"
+                                  "  scope: openid profile\n"
+                                  "  callbackUrl: http://127.0.0.1:8765/callback\n"
+                                  "  clientAuth: body\n",
+                                  item.slug);
+    ASSERT_TRUE(handWritten.value) << handWritten.error;
+    EXPECT_EQ(*handWritten.value, item);
+}
+
+TEST(Format, OAuth2DefaultsAreNotWritten) {
+    const auto item = oauthItem();
+    const std::string yaml = storage::writeRequestYaml(item);
+    EXPECT_EQ(authBlock(yaml), "auth:\n  kind: oauth2\n") << yaml;
+    const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(*parsed.value, item);
+    EXPECT_EQ(parsed.value->request.auth.oauth2, core::OAuth2Settings{});
+}
+
+TEST(Format, OAuth2IgnoresKeysOfOtherKinds) {
+    const auto parsed = storage::parseRequestYaml(
+        "auth:\n  kind: oauth2\n  token: leftover\n  clientId: app\n", "x");
+    ASSERT_TRUE(parsed.value) << parsed.error;
+    EXPECT_EQ(parsed.value->request.auth.kind, core::AuthKind::OAuth2);
+    EXPECT_EQ(parsed.value->request.auth.oauth2.clientId, "app");
+    const std::string rewritten = storage::writeRequestYaml(*parsed.value);
+    EXPECT_EQ(authBlock(rewritten), "auth:\n  kind: oauth2\n  clientId: app\n") << rewritten;
+
+    // OAuth2 keys on another kind are ignored too, even with values OAuth2 would refuse.
+    const auto bearer = storage::parseRequestYaml(
+        "auth:\n  kind: bearer\n  token: t\n  grant: password\n  clientId: app\n", "x");
+    ASSERT_TRUE(bearer.value) << bearer.error;
+    EXPECT_EQ(bearer.value->request.auth.oauth2, core::OAuth2Settings{});
+}
+
+TEST(Format, OAuth2UnknownValuesAreReportedLikeUnknownKind) {
+    // An unknown `kind:` refuses the file with a message naming the key and the allowed values.
+    const auto kind = storage::parseRequestYaml("auth:\n  kind: magic\n", "x");
+    EXPECT_FALSE(kind.value);
+    EXPECT_EQ(kind.error,
+              "auth.kind: expected inherit, none, basic, bearer, apikey or oauth2 (line 2)");
+    const auto grant = storage::parseRequestYaml("auth:\n  kind: oauth2\n  grant: password\n", "x");
+    EXPECT_FALSE(grant.value);
+    EXPECT_EQ(grant.error,
+              "auth.grant: expected client_credentials or authorization_code (line 3)");
+    const auto clientAuth =
+        storage::parseRequestYaml("auth:\n  kind: oauth2\n  clientAuth: header\n", "x");
+    EXPECT_FALSE(clientAuth.value);
+    EXPECT_EQ(clientAuth.error, "auth.clientAuth: expected basic or body (line 3)");
+}

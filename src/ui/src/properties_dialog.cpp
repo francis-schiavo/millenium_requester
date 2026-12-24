@@ -2,9 +2,14 @@
 
 #include "auth_editor.h"
 #include "inherit_info.h"
+#include "mr/core/inherit.h"
+#include "mr/core/oauth2.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/request_controller.h"
 #include "options_editor.h"
+#include "send_prepare.h"
+#include "token_broker.h"
 
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -131,6 +136,43 @@ void PropertiesDialog::setVariableSupport(
     };
     auth_->setVariableSupport(guardedLookup, guardedLister);
     options_->setVariableSupport(guardedLookup, guardedLister);
+}
+
+void PropertiesDialog::setTokenContext(std::function<SendContext()> provider) {
+    if (session_.isNull()) {
+        return;
+    }
+    const QPointer<CollectionSession> session = session_;
+    const auto context = [session, provide = std::move(provider)] {
+        return session != nullptr && provide ? provide() : SendContext{};
+    };
+    TokenSupport support;
+    support.broker = session_->tokens();
+    support.owner = core::ownerKey(path_);
+    support.ownerLabel = "collection";
+    if (const core::Folder* folder =
+            path_.empty() ? nullptr : core::findFolder(session_->collection(), path_)) {
+        support.ownerLabel = "folder \"" + folder->name + '"';
+    }
+    support.environment = [session] {
+        return session != nullptr ? session->activeEnvironment().value_or("") : std::string();
+    };
+    support.scopes = [context] { return core::toScopes(context().scopeValues); };
+    support.secretNames = [context] { return context().secretNames; };
+    support.options = [this, context] {
+        // The dialog's current options over what the item inherits.
+        const SendContext now = context();
+        const core::Options own = options_->options();
+        const core::Options effective =
+            path_.empty() || session_ == nullptr
+                ? own
+                : core::effectiveOptions(session_->collection(), path_, own);
+        return detail::tokenRequestOptions(effective, core::toScopes(now.scopeValues),
+                                           now.collectionDir);
+    };
+    auth_->setTokenSupport(std::move(support));
+    connect(session_, &CollectionSession::environmentsChanged, auth_, &AuthEditor::refreshVariables,
+            Qt::UniqueConnection);
 }
 
 void PropertiesDialog::accept() {

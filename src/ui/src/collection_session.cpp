@@ -2,6 +2,7 @@
 
 #include "collection_session_slugs.h"
 #include "collection_session_util.h"
+#include "token_broker.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -29,9 +30,17 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
             &CollectionSession::scheduleReload);
     rememberFolderNames(model_);
     rearmWatcher();
+    tokens_ = makeTokenBroker(root_);
+    if (const QString error = tokens_->loadError(); !error.isEmpty()) {
+        warnings_ << error; // shown with the load warnings, once; the file is never overwritten
+    }
+    connect(tokens_.get(), &TokenBroker::problem, this, &CollectionSession::problem);
 }
 
 CollectionSession::~CollectionSession() {
+    // The broker may outlive the session (a send in flight holds it); whatever it reports from
+    // now on must not reach this half-destroyed object.
+    tokens_->disconnect(this);
     if (dirty_) {
         blockSignals(true);
         if (!gone_) {

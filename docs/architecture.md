@@ -68,6 +68,41 @@ be tested alone and reused (for example by a future CLI runner).
    `consoleOutput`, and `finished(Response)` or `failed(QString)`; the tab's `RequestEditor` hands
    it to its `ResponseView`. Clicking Send again while busy cancels (the button reads "Cancel").
 
+## OAuth 2.0
+
+See [oauth2.md](oauth2.md) for the user-facing rules.
+
+- **In the send pipeline.** `detail::runPipeline` runs the OAuth 2.0 step (`oauth2Step`,
+  `send_pipeline.cpp`) after the pre-request scripts and `prepareRequest`, just before
+  `http::send`. `prepareRequest` leaves OAuth 2.0 alone, so Copy as curl shares it unchanged and
+  only looks up a stored token (`request_editor.cpp`; it never fetches or waits). The step is
+  skipped when the request has an enabled `Authorization` header. It resolves the settings with
+  the scopes after the scripts and asks the broker for a token. Only a separate `wire` copy of the
+  request carries `Authorization: Bearer <token>`; `result.sent` and the test scripts' `req` see
+  `Bearer ••••••`. Scripts have no auth API.
+- **The token broker** (`detail::TokenBroker`, `token_broker.h`) holds one collection's tokens
+  by owner (`core::ownerKey`: the collection, a folder or a request) and environment. Each
+  `CollectionSession` owns one, and the scratch tabs share one memory-only broker. `obtain` is
+  thread-safe and runs on the send's pool thread. A valid token is used; otherwise one fetch per
+  (owner, environment) runs (refresh, else Client Credentials) and concurrent sends with the same
+  settings wait for it. The file is re-read before a refresh. Every write of
+  `tokens.local.yaml` (`storage::saveToken`) runs on the broker's own (UI) thread through a
+  queued signal.
+- **Login worker threads.** Get New Access Token (`AuthEditor::onGetToken`, `auth_tab.cpp`)
+  checks the settings first: Token URL and Auth URL set, and an Auth URL that starts with
+  `http://` or `https://`. It then starts `detail::OAuth2Login` (`oauth2_login.h`) on the UI
+  thread. The token request (`http::requestToken`) and the callback listener each run on a
+  detached thread that co-owns the login's `Workers` state (cancel tokens and results). Results
+  come back to the UI thread as queued signals. Destroying the login (Cancel, closing the
+  dialog, quitting) cancels both and waits at most 1 s, so quitting never blocks on a worker.
+- **The 127.0.0.1 listener** (`http::listenForCallback`, `callback_listener.h`) is the only
+  server socket in the app. It is a raw socket in `mr_http`, bound to `INADDR_LOOPBACK` only,
+  on the Callback URL's port or a free one (empty URL or port `0`). The redirect URI then names
+  the port it got. It serves only the reply page for the expected `state` and stops on the first
+  such reply, on cancel (checked every 100 ms) or after 5 minutes. The browser is opened (through
+  `openUrl`) only at an `http` or `https` Auth URL: once the listener is ready, or at once for a
+  Callback URL that is not on this machine (no listener; the user pastes the redirect URL).
+
 ## Response view
 
 `ResponseView` shows the status (coloured by class), time (phases in the tooltip), size, HTTP
@@ -197,7 +232,8 @@ published. See [releasing.md](releasing.md).
 ## Threading rule
 
 Network I/O and scripts never block the UI: they only run inside the send pipeline on a worker
-thread, and results return to the UI thread through Qt signals. Collection saves run on the UI thread and
+thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
+thread through Qt signals. Collection saves run on the UI thread and
 re-read the collection first (so a change made on disk is never overwritten); that costs about
 0.1 s per save for a 1,000-request collection. This is a known limit; moving storage off the
 UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per

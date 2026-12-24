@@ -10,6 +10,7 @@
 #include <mr/core/model.h>
 #include <mr/core/url.h>
 #include <mr/openapi/export.h>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -246,6 +247,77 @@ SplitUrl splitUrl(const std::string& url) {
     return out;
 }
 
+/// True when @p v is variable @p name with a stored value an exported URL may use: not secret,
+/// not empty, and not of a credential-looking name.
+bool urlVariable(const core::Variable& v, const std::string& name) {
+    return v.name == name && !v.secret && !v.value.empty() && !sensitiveName(name);
+}
+
+/// Removes from the query of @p url every parameter with a credential-looking name; true when one
+/// was removed.
+bool dropSensitiveQuery(std::string& url) {
+    const auto q = url.find('?');
+    if (q == std::string::npos) {
+        return false;
+    }
+    const auto hash = url.find('#', q);
+    const std::string query = url.substr(q + 1, hash == std::string::npos ? hash : hash - q - 1);
+    std::string kept;
+    bool dropped = false;
+    for (std::size_t pos = 0; pos <= query.size();) {
+        const std::size_t amp = std::min(query.find('&', pos), query.size());
+        const std::string pair = query.substr(pos, amp - pos);
+        if (sensitiveName(pair.substr(0, pair.find('=')))) {
+            dropped = true;
+        } else if (!pair.empty()) {
+            kept += (kept.empty() ? "" : "&") + pair;
+        }
+        pos = amp + 1;
+    }
+    if (dropped) {
+        url = url.substr(0, q) + (kept.empty() ? "" : "?" + kept) +
+              (hash == std::string::npos ? "" : url.substr(hash));
+    }
+    return dropped;
+}
+
+/// The scopes of @p scope (space-separated), without empty ones, repeats or `{{` placeholders.
+std::vector<std::string> oauth2Scopes(const std::string& scope) {
+    std::vector<std::string> out;
+    std::size_t pos = 0;
+    while (pos < scope.size()) {
+        const std::size_t begin = scope.find_first_not_of(" \t\r\n", pos);
+        if (begin == std::string::npos) {
+            break;
+        }
+        const std::size_t end = std::min(scope.find_first_of(" \t\r\n", begin), scope.size());
+        std::string word = scope.substr(begin, end - begin);
+        if (!contains(word, "{{") && !detail::hasControlChar(word) &&
+            std::ranges::find(out, word) == out.end()) {
+            out.push_back(std::move(word));
+        }
+        pos = end;
+    }
+    return out;
+}
+
+/// The security requirement naming scheme @p key for @p auth (an OAuth2 auth lists its scopes);
+/// null when @p key is empty.
+Json requirementFor(const core::Auth& auth, const std::string& key) {
+    if (key.empty()) {
+        return {};
+    }
+    Json scopes = Json::array();
+    if (auth.kind == core::AuthKind::OAuth2) {
+        for (auto& scope : oauth2Scopes(auth.oauth2.scope)) {
+            scopes.push_back(std::move(scope));
+        }
+    }
+    Json requirement = newObject();
+    put(requirement, key, std::move(scopes));
+    return requirement;
+}
+
 class Exporter {
   public:
     Exporter(const core::Collection& c, core::ItemPath folder, std::vector<Problem>& warnings)
@@ -261,6 +333,10 @@ class Exporter {
     void addServerVariable(const std::string& name);
     void addServer(std::string url, std::string description);
     std::string schemeKey(const core::Auth& auth, const std::string& requestName);
+    std::string oauth2Key(const core::OAuth2Settings& o, const std::string& requestName);
+    std::optional<std::string> oauth2Url(const std::string& url, const std::string& what,
+                                         const std::string& requestName);
+    std::string variableValue(const std::string& name) const;
     std::string storedExample(const std::string& name) const;
     void addQuery(const std::string& rest, std::string_view name, Json& parameters,
                   std::set<std::string>& seen);
@@ -291,7 +367,10 @@ class Exporter {
     bool warnedNested_ = false;
     std::vector<std::pair<std::string, Json>> schemes_;
     std::map<std::string, std::string> apiKeySchemes_;
-    std::string rootKey_;
+    /// OAuth2 scheme names by grant and exported URLs.
+    std::map<std::string, std::string> oauth2Schemes_;
+    std::set<std::string> warnedOAuth2_;
+    Json rootRequirement_;
 };
 
 void Exporter::addServer(std::string url, std::string description) {
@@ -314,7 +393,7 @@ void Exporter::addServerVariable(const std::string& name) {
     bool any = false;
     for (const auto& env : c_.environments) {
         for (const auto& v : env.variables) {
-            if (v.name == name && !v.secret && !v.value.empty()) {
+            if (urlVariable(v, name)) {
                 addServer(v.value, env.name);
                 any = true;
             }
@@ -322,7 +401,7 @@ void Exporter::addServerVariable(const std::string& name) {
     }
     if (!any) {
         for (const auto& v : c_.variables) {
-            if (v.name == name && !v.secret && !v.value.empty()) {
+            if (urlVariable(v, name)) {
                 addServer(v.value, "");
                 any = true;
             }
@@ -390,11 +469,100 @@ std::string Exporter::schemeKey(const core::Auth& auth, const std::string& reque
         }
         return it->second;
     }
+    case core::AuthKind::OAuth2:
+        return oauth2Key(auth.oauth2, requestName);
     case core::AuthKind::Inherit:
     case core::AuthKind::None:
         break;
     }
     return {};
+}
+
+std::string Exporter::variableValue(const std::string& name) const {
+    for (const auto& env : c_.environments) {
+        for (const auto& v : env.variables) {
+            if (urlVariable(v, name)) {
+                return v.value;
+            }
+        }
+    }
+    for (const auto& v : c_.variables) {
+        if (urlVariable(v, name)) {
+            return v.value;
+        }
+    }
+    return {};
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the URL, its field name, then where
+std::optional<std::string> Exporter::oauth2Url(const std::string& url, const std::string& what,
+                                               const std::string& requestName) {
+    const auto warnOnce = [&](std::string message) {
+        if (warnedOAuth2_.insert(message).second) {
+            warn(requestName, std::move(message));
+        }
+    };
+    std::string shown = url;
+    stripUserinfo(shown);
+    dropSensitiveQuery(shown);
+    std::string out = url;
+    if (const SplitUrl split = splitUrl(url); !split.serverVariable.empty()) {
+        const std::string value = variableValue(split.serverVariable);
+        out = value.empty() ? url : value + split.rest;
+    }
+    if (stripUserinfo(out)) {
+        warnOnce("OAuth2 " + what + " had credentials; they were left out");
+    }
+    if (dropSensitiveQuery(out)) {
+        warnOnce("OAuth2 " + what +
+                 ": values of credential-looking query parameters were left out");
+    }
+    if (out.empty() || contains(out, "{") || contains(out, "}") || detail::hasControlChar(out)) {
+        warnOnce("OAuth2 " + what + " \"" + shown + "\" is not usable; no security");
+        return std::nullopt;
+    }
+    return out;
+}
+
+std::string Exporter::oauth2Key(const core::OAuth2Settings& o, const std::string& requestName) {
+    const bool code = o.grant == core::OAuth2Grant::AuthorizationCode;
+    const auto tokenUrl = oauth2Url(o.tokenUrl, "Token URL", requestName);
+    std::optional<std::string> authUrl;
+    if (code) {
+        authUrl = oauth2Url(o.authUrl, "Auth URL", requestName);
+    }
+    if (!tokenUrl || (code && !authUrl)) {
+        return {};
+    }
+    const std::string id =
+        std::string(code ? "code" : "cc") + "\n" + *tokenUrl + "\n" + authUrl.value_or("");
+    auto it = oauth2Schemes_.find(id);
+    if (it == oauth2Schemes_.end()) {
+        const std::size_t n = oauth2Schemes_.size() + 1;
+        it = oauth2Schemes_.emplace(id, n == 1 ? "oauth2Auth" : "oauth2Auth" + std::to_string(n))
+                 .first;
+        Json flow = newObject();
+        if (code) {
+            put(flow, "authorizationUrl", *authUrl);
+        }
+        put(flow, "tokenUrl", *tokenUrl);
+        put(flow, "scopes", newObject());
+        Json flows = newObject();
+        put(flows, code ? "authorizationCode" : "clientCredentials", std::move(flow));
+        Json s = newObject();
+        put(s, "type", "oauth2");
+        put(s, "flows", std::move(flows));
+        schemes_.emplace_back(it->second, std::move(s));
+    }
+    const auto scheme = std::ranges::find_if(
+        schemes_, [&](const auto& entry) { return entry.first == it->second; });
+    Json& scopes = (*scheme->second["flows"].begin())["scopes"];
+    for (const auto& scope : oauth2Scopes(o.scope)) {
+        if (!scopes.contains(scope)) {
+            put(scopes, scope, "");
+        }
+    }
+    return it->second;
 }
 
 void Exporter::addQuery(const std::string& rest, std::string_view name, Json& parameters,
@@ -697,12 +865,11 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
         put(op, "requestBody", std::move(body));
     }
 
-    const std::string key = schemeKey(core::effectiveAuth(c_, path), item.name);
-    if (key != rootKey_) {
+    const core::Auth auth = core::effectiveAuth(c_, path);
+    Json requirement = requirementFor(auth, schemeKey(auth, item.name));
+    if (requirement != rootRequirement_) {
         Json security = Json::array();
-        if (!key.empty()) {
-            Json requirement = newObject();
-            put(requirement, key, Json::array());
+        if (!requirement.is_null()) {
             security.push_back(std::move(requirement));
         }
         put(op, "security", std::move(security));
@@ -766,7 +933,7 @@ Json Exporter::build() {
     core::ItemPath probe = folderPath_;
     probe.emplace_back();
     const core::Auth rootAuth = core::effectiveAuth(c_, probe);
-    rootKey_ = schemeKey(rootAuth, "");
+    rootRequirement_ = requirementFor(rootAuth, schemeKey(rootAuth, ""));
 
     if (root != nullptr) {
         visit(*root, folderPath_, "", 0);
@@ -795,11 +962,9 @@ Json Exporter::build() {
         }
         put(doc, "tags", std::move(tags));
     }
-    if (!rootKey_.empty()) {
-        Json requirement = newObject();
-        put(requirement, rootKey_, Json::array());
+    if (!rootRequirement_.is_null()) {
         Json security = Json::array();
-        security.push_back(std::move(requirement));
+        security.push_back(rootRequirement_);
         put(doc, "security", std::move(security));
     }
     put(doc, "paths", std::move(paths_));

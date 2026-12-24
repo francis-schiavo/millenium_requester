@@ -24,6 +24,8 @@ const char* authKindName(AuthKind kind) {
         return "bearer";
     case AuthKind::ApiKey:
         return "apikey";
+    case AuthKind::OAuth2:
+        return "oauth2";
     }
     return "none";
 }
@@ -54,7 +56,48 @@ void emitScalar(std::string& out, const char* key, const std::string& text) {
     out += '\n';
 }
 
+/// Reads the OAuth 2.0 keys of the `auth:` map `n` into `o`; an unknown `grant` or `clientAuth`
+/// refuses the file, like an unknown `kind`.
+void readOAuth2(const YAML::Node& n, core::OAuth2Settings& o) {
+    const auto grant = grantFromName(readText(n, "grant", "client_credentials", "auth."));
+    if (grant) {
+        o.grant = *grant;
+    } else {
+        throw FormatError(
+            problem("auth.grant", "expected client_credentials or authorization_code", n["grant"]));
+    }
+    o.authUrl = readText(n, "authUrl", "", "auth.");
+    o.tokenUrl = readText(n, "tokenUrl", "", "auth.");
+    o.clientId = readText(n, "clientId", "", "auth.");
+    o.clientSecret = readText(n, "clientSecret", "", "auth.");
+    o.scope = readText(n, "scope", "", "auth.");
+    o.callbackUrl = readText(n, "callbackUrl", "", "auth.");
+    const std::string clientAuth = readText(n, "clientAuth", "basic", "auth.");
+    if (clientAuth == "basic") {
+        o.clientAuth = core::OAuth2ClientAuth::Basic;
+    } else if (clientAuth == "body") {
+        o.clientAuth = core::OAuth2ClientAuth::Body;
+    } else {
+        throw FormatError(problem("auth.clientAuth", "expected basic or body", n["clientAuth"]));
+    }
+}
+
 } // namespace
+
+const char* grantName(core::OAuth2Grant grant) {
+    return grant == core::OAuth2Grant::AuthorizationCode ? "authorization_code"
+                                                         : "client_credentials";
+}
+
+std::optional<core::OAuth2Grant> grantFromName(std::string_view name) {
+    if (name == "client_credentials") {
+        return core::OAuth2Grant::ClientCredentials;
+    }
+    if (name == "authorization_code") {
+        return core::OAuth2Grant::AuthorizationCode;
+    }
+    return std::nullopt;
+}
 
 std::string yamlPath(const std::string& path) {
     std::string out = path;
@@ -93,6 +136,22 @@ void emitAuth(std::string& out, const core::Auth& auth, AuthKind defaultKind) {
         emitIfSet(out, 2, "value", auth.keyValue);
         emitScalar(out, "in", auth.in == core::ApiKeyIn::Query ? "query" : "header");
         break;
+    case AuthKind::OAuth2: {
+        const core::OAuth2Settings& o = auth.oauth2;
+        if (o.grant == core::OAuth2Grant::AuthorizationCode) {
+            emitScalar(out, "grant", grantName(o.grant));
+        }
+        emitIfSet(out, 2, "authUrl", o.authUrl);
+        emitIfSet(out, 2, "tokenUrl", o.tokenUrl);
+        emitIfSet(out, 2, "clientId", o.clientId);
+        emitIfSet(out, 2, "clientSecret", o.clientSecret);
+        emitIfSet(out, 2, "scope", o.scope);
+        emitIfSet(out, 2, "callbackUrl", o.callbackUrl);
+        if (o.clientAuth == core::OAuth2ClientAuth::Body) {
+            emitScalar(out, "clientAuth", "body");
+        }
+        break;
+    }
     case AuthKind::Inherit:
     case AuthKind::None:
         break;
@@ -117,9 +176,11 @@ core::Auth readAuth(const YAML::Node& map, AuthKind defaultKind) {
         auth.kind = AuthKind::Bearer;
     } else if (kind == "apikey") {
         auth.kind = AuthKind::ApiKey;
+    } else if (kind == "oauth2") {
+        auth.kind = AuthKind::OAuth2;
     } else {
-        throw FormatError(
-            problem("auth.kind", "expected inherit, none, basic, bearer or apikey", n["kind"]));
+        throw FormatError(problem(
+            "auth.kind", "expected inherit, none, basic, bearer, apikey or oauth2", n["kind"]));
     }
     auth.username = readText(n, "username", "", "auth.");
     auth.password = readText(n, "password", "", "auth.");
@@ -136,6 +197,10 @@ core::Auth readAuth(const YAML::Node& map, AuthKind defaultKind) {
         } else {
             throw FormatError(problem("auth.in", "expected header or query", n["in"]));
         }
+    }
+    // Likewise the OAuth 2.0 keys, validated only where they mean something.
+    if (auth.kind == AuthKind::OAuth2) {
+        readOAuth2(n, auth.oauth2);
     }
     return auth;
 }

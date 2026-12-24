@@ -13,14 +13,15 @@ Early development; v0.1.0 is the first release. Collections and scripting work: 
 folders of readable YAML files, shown as a tree on the left and opened in tabs on the right. Edits
 are saved automatically, changes made by other programs are picked up live, and open collections
 and tabs come back on restart.
-The app makes no network calls except your own requests.
+The app makes no network calls except your own requests and the token requests of the OAuth 2.0
+auth you set up.
 
 ## What works
 
 - **Requests:** method, URL with a Params table kept in sync, headers, and every body kind (JSON,
   URL-encoded form, multipart with files, raw text with a content type, binary file).
-- **Auth and options:** none, Basic, Bearer or API key (header or query), inherited from the
-  folder or collection by default; follow redirects, timeout, TLS verification, client
+- **Auth and options:** none, Basic, Bearer, API key (header or query) or OAuth 2.0, inherited
+  from the folder or collection by default; follow redirects, timeout, TLS verification, client
   certificate, proxy (none, the `http_proxy` family of environment variables, or a URL), HTTP/2.
   `{{variable}}` placeholders are resolved before sending; one that has no value stops Send with
   "Unresolved variable".
@@ -35,6 +36,10 @@ The app makes no network calls except your own requests.
   of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
   one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
   neither current or secret values nor cookies.
+- **OAuth 2.0:** Client Credentials and Authorization Code with PKCE (log in in your own browser).
+  Get New Access Token fetches a token; Send uses it, refreshes it, and for Client Credentials
+  fetches a new one by itself. Tokens stay on this machine in `tokens.local.yaml`, never in the
+  collection, the history or an export. See [docs/oauth2.md](docs/oauth2.md).
 - **Cookies:** one jar per collection and environment (scratch tabs share one), kept between runs;
   Tools › Cookies… shows and clears it.
 - **History:** View › History lists the last 500 sent requests with their responses;

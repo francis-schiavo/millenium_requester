@@ -65,6 +65,8 @@ letter), the only names the app accepts. Import declares:
 | `bearer_token` | `http` bearer auth (secret) |
 | `username`, `password` | `http` basic auth (`password` is secret) |
 | `api_key`, `api_key_2`, … | `apiKey` auth, one per scheme (secret) |
+| `client_id`, `client_id_2`, … | `oauth2` auth, one per scheme |
+| `client_secret`, `client_secret_2`, … | `oauth2` auth with a `clientCredentials` flow, one per scheme (secret) |
 | a parameter's name, converted | required path, query and header parameters |
 
 A parameter name is converted like this: camelCase steps split into words (`petId` → `pet_id`,
@@ -85,15 +87,47 @@ Body examples come from `example`, then `examples`, then the schema: `default`, 
 and `{{password}}`; `apiKey` in header or query → API key with `{{api_key}}` (`{{api_key_2}}` …).
 `bearer_token`, `password` and `api_key…` are **secret** variables with no stored value;
 `username` is a plain variable with an empty value. Set the values after import.
-The first scheme of the first `security` requirement is used. OAuth2, OpenID Connect and cookie
-API keys are not mapped.
+The first scheme of the first `security` requirement is used. OpenID Connect and cookie API keys
+are not mapped.
+
+`oauth2` → OAuth 2.0 ([oauth2.md](oauth2.md)) from the scheme's `authorizationCode` flow, else its
+`clientCredentials` flow:
+
+- Authorization Code: Auth URL from `authorizationUrl`, Token URL from `tokenUrl`, Client ID
+  `{{client_id}}`, Client Secret empty (native apps are usually public clients; set one if your
+  provider needs it).
+- Client Credentials: Token URL from `tokenUrl`, Client ID `{{client_id}}`, Client Secret
+  `{{client_secret}}` (a secret variable with no value).
+- A relative URL is resolved against the first server URL (RFC 3986: `/oauth/token` with server
+  `https://api.example.com/v1` gives `https://api.example.com/oauth/token`). When there is no
+  absolute server it stays as written, with a warning. A URL that contains `{{` or a line break
+  is left empty. A URL (after that resolution) that does not start with `http://` or `https://`
+  (`file:`, `ftp:`, a protocol handler, ...) is not used: the field is left empty, with a warning.
+- Scope: every scope that any security requirement in the spec lists for the scheme (top level and
+  operations, alternatives included), without repeats, in first-seen order, joined by spaces.
+- Placement: the scheme is set once on the collection, so one login covers the API. Operations
+  that use the same scheme (with any scopes) inherit it and get no auth of their own; operations
+  that use another scheme get that auth of their own, as for the other kinds.
+- When the top-level `security` maps to no auth (it is missing, empty or names a scheme import
+  does not map) but operations use an `oauth2` scheme, the first such scheme (in path and method
+  order) goes on the collection all the same. Operations with no `security`, or with
+  `security: []`, then get auth None, so they still send without a token.
+- A second `oauth2` scheme gets `{{client_id_2}}` (and `{{client_secret_2}}`), and so on.
+- Callback URL and Client auth keep their defaults.
+- A scheme with only `implicit` or `password` flows is not mapped (`... (oauth2) is not
+  supported; set the auth by hand`).
 
 ## Warnings
 
 The import goes on and lists what it skipped. Messages, with the part of the spec they name:
 
 - `Security scheme "<name>" is not defined`; `... (<type>) is not supported; set the auth by hand`;
-  `Security requirement combines several schemes; only "<name>" is used`
+  `Security requirement combines several schemes; only "<name>" is used`;
+  `Security scheme "<name>" has a URL with "{{" or a line break; set it by hand`;
+  `Security scheme "<name>" has a relative <Token URL|Auth URL> and no absolute server; set it by
+  hand`;
+  `Security scheme "<name>" has <an Auth URL|a Token URL> that is not http or https; set it by
+  hand`
 - `Cookie parameter "<name>" is not imported`; `Path parameter "<name>" is not declared`;
   `A parameter without name or location is not imported`
 - `Header parameter "<name>" is not a valid header name; skipped` (header names must be HTTP
@@ -137,12 +171,12 @@ limit.
 ## Credentials
 
 Import stores no credential value for auth: the auth fields are placeholders backed by secret
-variables with no value (`username` is plain and empty). A spec's own example for a parameter such
-as `X-Api-Key` is stored as given in a plain variable. Export never writes secret values, auth
-values, current values, URL user info, or values of credential-looking names (parameters, form
-fields and JSON body members, `Body of "<name>": values of credential-looking fields were left
-out`). Raw bodies, and JSON bodies that do not parse, are exported as typed: export cannot tell
-what in them is a credential.
+variables with no value (`username` and `client_id` are plain and empty). A spec's own example for a
+parameter such as `X-Api-Key` is stored as given in a plain variable. Export never writes secret
+values, auth values, current values, URL user info, or values of credential-looking names
+(parameters, form fields and JSON body members,
+`Body of "<name>": values of credential-looking fields were left out`). Raw bodies, and JSON bodies
+that do not parse, are exported as typed: export cannot tell what in them is a credential.
 
 ## Export
 
@@ -152,8 +186,9 @@ flatten into their top-level folder; a warning says so). Each request becomes an
 - **Servers:** from `{{base_url}}`-style prefixes and from literal URLs. For a prefix, each
   environment's stored (non-secret) value adds a server named after the environment; only when no
   environment has one is the collection variable's stored value used. When neither has a value
-  there is no server: `Variable "<name>" has no stored value; no server added for it`. User info in
-  a URL (`user:pass@`) is stripped, with a warning.
+  there is no server: `Variable "<name>" has no stored value; no server added for it`. A secret
+  variable, or one with a credential-looking name (see Parameters), counts as having no stored
+  value. User info in a URL (`user:pass@`) is stripped, with a warning.
 - **Paths:** `{{id}}` in a path becomes `{id}` with a path parameter. Paths that differ only in
   parameter names merge; the first spelling wins.
 - **Parameters:** enabled query and header values become examples. A `{{x}}` value, a secret, a
@@ -172,6 +207,20 @@ flatten into their top-level folder; a warning says so). Each request becomes an
   bodies list their fields (a credential-looking field has no example); file parts are binary.
 - **Auth:** the effective auth (the request's, else its folders', else the collection's; for a
   folder export the folder's) becomes `securitySchemes` and `security`, never a value.
+- **OAuth 2.0** becomes a `type: oauth2` scheme (`oauth2Auth`, `oauth2Auth2`, … one per grant,
+  Token URL and Auth URL) with a `clientCredentials` or `authorizationCode` flow: `tokenUrl`,
+  `authorizationUrl` (Authorization Code only) and `scopes` (every scope any auth using the scheme
+  lists, each with an empty description). The `security` requirement lists the auth's own scopes.
+  A URL that starts with `{{name}}` uses the variable's stored value, the first environment's
+  that has one, else the collection's; secret variables and credential-looking names are never
+  used. User info is stripped
+  (`OAuth2 <Token URL|Auth URL> had credentials; they were left out`), query parameters with
+  credential-looking names are dropped
+  (`OAuth2 <Token URL|Auth URL>: values of credential-looking query parameters were left out`),
+  and a URL still holding `{` or `}`, or empty, gives no security for that auth:
+  `OAuth2 <Token URL|Auth URL> "<url>" is not usable; no security` (the URL shown without user
+  info or credential-looking query parameters). Scopes holding `{{` are left
+  out. The client ID, client secret, callback URL and tokens are never written.
 - Names and keys longer than 1,000 characters are left out or the request is skipped with a
   warning (the loader refuses longer YAML keys). A request with a method OpenAPI lacks, or a
   repeated path and method, is skipped with a warning.
@@ -183,4 +232,6 @@ Export writes only the file you chose (the save dialog confirms an overwrite).
 Folder (one level), request names and methods, paths, parameters, headers, bodies' kinds and
 examples, servers and auth kinds survive export then import. These do not: scripts, options,
 variable values (except servers' stored values), environments beyond servers, deeper folder
-nesting, disabled rows, comments and anything OpenAPI has no place for.
+nesting, disabled rows, comments and anything OpenAPI has no place for. An OAuth 2.0 auth comes back
+with its grant, URLs and scopes, but with `{{client_id}}` (and `{{client_secret}}`) as Client ID
+and Secret, and with Callback URL and Client auth at their defaults.

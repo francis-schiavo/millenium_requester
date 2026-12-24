@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <yaml-cpp/yaml.h>
 
@@ -45,6 +46,12 @@ std::optional<bool> readBool(const YAML::Node& map, const char* key, const std::
 
 /// `path` with backslashes turned into `/`: file paths are always written that way.
 std::string yamlPath(const std::string& path);
+
+/// The YAML name of `grant`: `client_credentials` or `authorization_code`.
+const char* grantName(core::OAuth2Grant grant);
+
+/// The grant named `name` (`client_credentials` or `authorization_code`), else nullopt.
+std::optional<core::OAuth2Grant> grantFromName(std::string_view name);
 
 /// Appends the `auth:` map unless `auth.kind` equals `defaultKind` (the default of its level).
 void emitAuth(std::string& out, const core::Auth& auth, core::AuthKind defaultKind);

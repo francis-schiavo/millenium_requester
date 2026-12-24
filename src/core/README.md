@@ -11,8 +11,11 @@ library and nlohmann/json.
 
 **Public entry points** (`include/mr/core/`, namespace `mr::core`): `resolveVariables`,
 `resolveRequest`, `VariableScopes`, `isValidVariableName`, `listVariables`, `prettyPrintJson`, `kMaxPrettyPrintBytes` (2 MB), `toCurl`
-(curl_export.h), `effectiveAuth` / `effectiveOptions` / `applyAuth` (inherit.h), URL query helpers
-(url.h), `Cookie` and `cookieHeaderFor` (cookies.h), `HistoryEntry` (history.h). `Response::truncated` marks a body cut at the client's size cap.
+(curl_export.h), `effectiveAuth` / `effectiveAuthSource` / `effectiveOptions` / `applyAuth` (inherit.h),
+the OAuth 2.0 token record and its checks (`OAuth2Token`, `isTokenValid`, `tokenMatches`, `ownerKey`: oauth2.h), URL query helpers
+(url.h), `Cookie` and `cookieHeaderFor` (cookies.h), `HistoryEntry` (history.h), MD5/SHA digests, HMAC, hex
+and the one Base64 (`digest`, `hmac`, `toHex`, `base64Encode`, `base64Decode`: digest.h; used by
+scripting's `crypto`/`base64`, Basic auth and PKCE). `Response::truncated` marks a body cut at the client's size cap.
 
 **Test:** `ctest --preset dev -R 'Variables|Json'` or run `build/dev/tests/mr_core_tests`
 (sources in `tests/core`).

@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <mr/core/inherit.h>
+#include <mr/core/oauth2.h>
 #include <mr/core/url.h>
 #include <vector>
 
@@ -60,42 +62,35 @@ void fillUnset(Options& into, const Options& from) {
 
 } // namespace
 
-std::string base64Encode(std::string_view bytes) {
-    static constexpr std::string_view kAlphabet =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve((bytes.size() + 2) / 3 * 4);
-    for (std::size_t i = 0; i < bytes.size(); i += 3) {
-        const std::size_t left = bytes.size() - i;
-        const auto b0 = static_cast<unsigned>(static_cast<unsigned char>(bytes[i]));
-        const auto b1 =
-            left > 1 ? static_cast<unsigned>(static_cast<unsigned char>(bytes[i + 1])) : 0U;
-        const auto b2 =
-            left > 2 ? static_cast<unsigned>(static_cast<unsigned char>(bytes[i + 2])) : 0U;
-        const unsigned triple = (b0 << 16U) | (b1 << 8U) | b2;
-        out += kAlphabet[(triple >> 18U) & 0x3FU];
-        out += kAlphabet[(triple >> 12U) & 0x3FU];
-        out += left > 1 ? kAlphabet[(triple >> 6U) & 0x3FU] : '=';
-        out += left > 2 ? kAlphabet[triple & 0x3FU] : '=';
-    }
-    return out;
-}
-
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath) {
     const RequestItem* item = findRequest(c, requestPath);
     return effectiveAuth(c, requestPath, item != nullptr ? item->request.auth : Auth{});
 }
 
 Auth effectiveAuth(const Collection& c, const ItemPath& requestPath, const Auth& own) {
+    return effectiveAuthSource(c, requestPath, own).auth;
+}
+
+AuthSource effectiveAuthSource(const Collection& c, const ItemPath& requestPath, const Auth& own) {
     if (own.kind != AuthKind::Inherit) {
-        return own;
+        return {.auth = own, .owner = ownerKey(requestPath), .ownerLabel = "request"};
     }
-    for (const Folder* folder : foldersAbove(c, requestPath)) {
+    const std::vector<const Folder*> chain = foldersAbove(c, requestPath);
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        const Folder* folder = chain[i];
         if (folder->auth.kind != AuthKind::Inherit) {
-            return folder->auth;
+            // The chain is nearest first and starts below the root, so this folder's path is the
+            // first `chain.size() - i` slugs of the request's path.
+            const auto depth = static_cast<std::ptrdiff_t>(chain.size() - i);
+            const ItemPath folderPath(requestPath.begin(), requestPath.begin() + depth);
+            return {.auth = folder->auth,
+                    .owner = ownerKey(folderPath),
+                    .ownerLabel = "folder \"" + folder->name + '"'};
         }
     }
-    return c.auth.kind == AuthKind::Inherit ? noAuth() : c.auth;
+    return {.auth = c.auth.kind == AuthKind::Inherit ? noAuth() : c.auth,
+            .owner = "",
+            .ownerLabel = "collection"};
 }
 
 Options effectiveOptions(const Collection& c, const ItemPath& requestPath) {
@@ -151,6 +146,7 @@ void applyAuth(Request& resolved, const Auth& auth) {
         break;
     case AuthKind::Inherit:
     case AuthKind::None:
+    case AuthKind::OAuth2:
         break;
     }
 }

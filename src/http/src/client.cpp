@@ -175,7 +175,7 @@ std::string describe(ErrorKind kind, CURLcode code, const std::string& host, con
         (detail != nullptr && *detail != '\0') ? detail : curl_easy_strerror(code);
     switch (kind) {
     case ErrorKind::Cancelled:
-        return "Request cancelled";
+        return std::string(kCancelledMessage);
     case ErrorKind::Timeout:
         return "Request to " + host + " timed out: " + curlText;
     case ErrorKind::Resolve:

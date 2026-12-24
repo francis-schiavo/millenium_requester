@@ -85,6 +85,11 @@ template <class Parse> bool existingIsUnreadable(const fs::path& file, Parse par
 /// Returns the clash message if two names differ only in ASCII case, else empty.
 std::string findClash(const std::vector<std::string>& names);
 
+/// Before a local file is created: writes `<root>/.gitignore` (`*.local.yaml`) when there is
+/// none, otherwise leaves it alone and sets the result's warning when it does not cover `file`.
+/// False when the `.gitignore` could not be written (the result is then failed).
+bool ensureLocalIgnored(SaveCtx& ctx, const fs::path& file);
+
 /// Loads `environments/*.yaml`, `*.local.yaml` and `collection.local.yaml` into `ctx.result`
 /// (its collection must be set).
 void loadEnvironments(LoadCtx& ctx);

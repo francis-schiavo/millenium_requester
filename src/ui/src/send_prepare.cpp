@@ -124,7 +124,11 @@ PreparedRequest prepareRequest(const core::Request& request, const core::Variabl
                                const std::vector<std::string>& secretNames) {
     PreparedRequest out;
     out.request = core::resolveRequest(request, scopes, out.unresolved);
-    const core::Auth auth = core::resolveAuth(effectiveAuth, scopes, out.unresolved);
+    // OAuth 2.0 is resolved field by field by the send's OAuth 2.0 step (`oauth2Step`): a valid
+    // stored token is sent even when the client secret has no value here.
+    const core::Auth auth = effectiveAuth.kind == core::AuthKind::OAuth2
+                                ? effectiveAuth
+                                : core::resolveAuth(effectiveAuth, scopes, out.unresolved);
     out.options = effectiveOptions;
     // The proxy URL only counts (and is only resolved) in Manual mode.
     const bool manualProxy = out.options.proxy == core::ProxyMode::Manual;
@@ -182,6 +186,14 @@ void addJarCookies(core::Request& request, const std::vector<core::Cookie>& cook
     if (!header.empty()) {
         request.headers.push_back({"Cookie", header, true});
     }
+}
+
+http::SendOptions tokenRequestOptions(const core::Options& effective,
+                                      const core::VariableScopes& scopes,
+                                      const QString& collectionDir) {
+    const PreparedRequest prepared =
+        prepareRequest(core::Request{}, scopes, core::noAuth(), effective, collectionDir);
+    return toSendOptions(prepared.options);
 }
 
 } // namespace mr::ui::detail

@@ -64,3 +64,20 @@ TEST(Url, PercentEncodeDecode) {
     EXPECT_EQ(percentDecode("a%20b+%zz%4"), "a b+%zz%4");
     EXPECT_EQ(percentDecode("%C3%A9"), "é");
 }
+
+TEST(Url, IsHttpUrlAcceptsOnlyHttpAndHttps) {
+    EXPECT_TRUE(mr::core::isHttpUrl("http://example.com/authorize"));
+    EXPECT_TRUE(mr::core::isHttpUrl("https://example.com"));
+    EXPECT_TRUE(mr::core::isHttpUrl("HTTPS://Example.com/a?b=c"));
+    EXPECT_TRUE(mr::core::isHttpUrl("HtTp://x"));
+    EXPECT_FALSE(mr::core::isHttpUrl(""));
+    EXPECT_FALSE(mr::core::isHttpUrl("file:///tmp/x.exe"));
+    EXPECT_FALSE(mr::core::isHttpUrl("search-ms:query=x"));
+    EXPECT_FALSE(mr::core::isHttpUrl("ms-msdt:/id"));
+    EXPECT_FALSE(mr::core::isHttpUrl("http:example.com"));
+    EXPECT_FALSE(mr::core::isHttpUrl("https:/example.com"));
+    EXPECT_FALSE(mr::core::isHttpUrl("httpx://example.com"));
+    EXPECT_FALSE(mr::core::isHttpUrl(" https://example.com"));
+    EXPECT_FALSE(mr::core::isHttpUrl("/authorize"));
+    EXPECT_FALSE(mr::core::isHttpUrl("example.com"));
+}

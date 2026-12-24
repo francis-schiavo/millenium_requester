@@ -25,6 +25,10 @@
 
 namespace mr::ui {
 
+namespace detail {
+class TokenBroker;
+} // namespace detail
+
 /// Delay between the last edit of a request and its automatic save.
 inline constexpr std::chrono::milliseconds kAutosaveDelay{500};
 
@@ -85,8 +89,12 @@ class CollectionSession : public QObject {
     [[nodiscard]] const core::Collection& collection() const { return model_; }
     /// The collection directory as given to `open` / `create`.
     [[nodiscard]] QString directory() const { return dir_; }
-    /// Warnings of the last load ("Skipped <file>: <reason>").
+    /// Warnings of the last load ("Skipped <file>: <reason>"); at open, also why
+    /// `tokens.local.yaml` could not be read (`tokens.local.yaml: <reason>`).
     [[nodiscard]] QStringList warnings() const { return warnings_; }
+    /// The OAuth 2.0 tokens of this collection (`tokens.local.yaml`), read at open. Its save
+    /// problems are reported through `problem`, each message once.
+    [[nodiscard]] const std::shared_ptr<detail::TokenBroker>& tokens() const { return tokens_; }
     /// True while edits are not yet on disk.
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
     /// Names of the requests whose edits are not on disk yet (sorted).
@@ -299,6 +307,7 @@ class CollectionSession : public QObject {
     /// recreated folder its name back.
     std::map<core::ItemPath, std::string> folderNames_;
     QString lastLoadError_;
+    std::shared_ptr<detail::TokenBroker> tokens_;
     QTimer autosaveTimer_;
     QTimer reloadTimer_;
     QFileSystemWatcher watcher_;

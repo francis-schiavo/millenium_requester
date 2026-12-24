@@ -45,6 +45,13 @@ struct Context {
     std::map<std::string, SchemeRef, std::less<>> schemes;
     std::set<std::string> warnedSchemes;
     std::map<std::string, std::string, std::less<>> apiKeyVariables;
+    /// Variable suffix (`""`, `"_2"`, ...) of each OAuth2 scheme, by scheme name.
+    std::map<std::string, std::string, std::less<>> oauthVariables;
+    /// Every scope any security requirement of the spec lists, by scheme name: deduplicated, in
+    /// first-seen order.
+    std::map<std::string, std::vector<std::string>, std::less<>> oauthScopes;
+    /// The first server URL (its variables expanded); relative OAuth2 URLs resolve against it.
+    std::string firstServer;
     /// Variable names given to parameters, by sanitized parameter name.
     std::map<std::string, std::string, std::less<>> paramVariables;
     std::set<std::string> paramVariableNames;
@@ -146,8 +153,22 @@ std::string valueText(const Json& value);
 /// `<file>#/paths/<path>/<method>` style location.
 std::string whereOf(const Context& ctx, const std::string& path, std::string_view method);
 
+/// @p reference resolved against the absolute URL @p base (RFC 3986 section 5.2, dot segments
+/// removed); a reference with a scheme is returned as is.
+std::string resolveReference(std::string_view base, std::string_view reference);
+
+/// Records in `ctx.oauthScopes` the scopes every requirement of @p security lists, per scheme.
+void collectScopes(Context& ctx, const Json& security);
+
 /// Indexes `components/securitySchemes` of the main file once.
 void indexSecuritySchemes(Context& ctx);
+
+/// True when scheme @p name is `type: oauth2` with an `authorizationCode` or `clientCredentials`
+/// flow (one import maps).
+bool isMappableOAuth2(const Context& ctx, const std::string& name);
+
+/// Auth for the scheme called @p name (as one requirement naming only it would give).
+core::Auth authFromScheme(Context& ctx, const std::string& name, std::string_view where);
 
 /// Auth for a `security` array (first requirement, first scheme); unsupported schemes warn once.
 core::Auth authFromSecurity(Context& ctx, const Json& security, std::string_view where);

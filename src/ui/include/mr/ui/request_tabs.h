@@ -102,6 +102,8 @@ class RequestTabs : public QTabWidget {
     void statusMessage(QString message);
     /// An editor started or finished a request.
     void busyChanged(mr::ui::RequestEditor* editor, bool busy);
+    /// A tab was opened for `editor` (its collection and path are known by now).
+    void editorAdded(mr::ui::RequestEditor* editor);
 
   protected:
     /// Closes a tab on middle-click on the tab bar.

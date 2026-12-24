@@ -10,7 +10,9 @@
 #include "mr/ui/response_view.h"
 #include "options_editor.h"
 #include "params_tab.h"
+#include "send_pipeline.h"
 #include "send_prepare.h"
+#include "token_broker.h"
 #include "variable_completer.h"
 #include "variable_highlight.h"
 
@@ -130,7 +132,8 @@ QWidget* RequestEditor::buildRequestPane() {
 }
 
 RequestEditor::RequestEditor(QWidget* parent)
-    : QWidget(parent), controller_(new RequestController(this)) {
+    : QWidget(parent), controller_(new RequestController(this)),
+      ownTokens_(detail::makeTokenBroker({})) {
     item_.name = "Untitled";
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -174,12 +177,15 @@ RequestEditor::RequestEditor(QWidget* parent)
                     storeCookies_(cookies);
                 }
             });
+    connect(controller_, &RequestController::tokenNoted, this,
+            [this](const QString& note) { tokenNote_ = note; });
     connect(controller_, &RequestController::finished, this, &RequestEditor::showResponse);
     connect(controller_, &RequestController::finished, this,
             [this](const core::Response& response) { recordEnd(response, {}); });
     connect(controller_, &RequestController::failed, this, &RequestEditor::showFailure);
     connect(controller_, &RequestController::failed, this,
             [this](const QString& message) { recordEnd(std::nullopt, message.toStdString()); });
+    updateTokenSupport();
 }
 
 RequestEditor::~RequestEditor() = default;
@@ -271,8 +277,26 @@ void RequestEditor::setIdentity(const std::string& slug, const std::string& name
 }
 
 void RequestEditor::setInheritedSettings(const InheritedSettings& inherited) {
+    itemOwner_ = inherited.itemOwner;
     authEditor_->setInherited(inherited);
     optionsEditor_->setInherited(inherited);
+    updateTokenSupport();
+}
+
+void RequestEditor::updateTokenSupport() {
+    TokenSupport support;
+    support.broker = currentSendContext().tokens;
+    support.owner = itemOwner_;
+    support.ownerLabel = "request";
+    support.environment = [this] { return currentSendContext().environmentSlug; };
+    support.scopes = [this] { return core::toScopes(currentSendContext().scopeValues); };
+    support.secretNames = [this] { return currentSendContext().secretNames; };
+    support.options = [this] {
+        const SendContext context = currentSendContext();
+        return detail::tokenRequestOptions(context.options, core::toScopes(context.scopeValues),
+                                           context.collectionDir);
+    };
+    authEditor_->setTokenSupport(std::move(support));
 }
 
 void RequestEditor::setVariableDescriber(
@@ -296,6 +320,7 @@ void RequestEditor::refreshVariables() {
 
 void RequestEditor::setSendContextProvider(std::function<SendContext()> provider) {
     sendContext_ = std::move(provider);
+    updateTokenSupport();
 }
 
 core::RequestItem RequestEditor::item() const {
@@ -332,7 +357,11 @@ core::Request RequestEditor::currentRequest() const {
 }
 
 SendContext RequestEditor::currentSendContext() const {
-    return sendContext_ ? sendContext_() : detail::ownSendContext(currentRequest());
+    SendContext context = sendContext_ ? sendContext_() : detail::ownSendContext(currentRequest());
+    if (context.tokens == nullptr) {
+        context.tokens = ownTokens_; // what Get New Access Token kept is what Send uses
+    }
+    return context;
 }
 
 void RequestEditor::sendOrCancel() {
@@ -349,6 +378,7 @@ void RequestEditor::sendOrCancel() {
                             std::chrono::system_clock::now().time_since_epoch())
                             .count();
     pending_.request = currentRequest(); // as typed: variables stay unresolved
+    tokenNote_.clear();
     controller_->send(currentRequest(), context);
 }
 
@@ -397,21 +427,43 @@ void RequestEditor::setBusy(bool busy) {
 void RequestEditor::showResponse(const core::Response& response) {
     setBusy(false);
     responseView_->showResponse(response);
+    responseView_->showTokenNote(tokenNote_);
 }
 
 void RequestEditor::showFailure(const QString& message) {
     setBusy(false);
     emitStatus(variablesProblem_.isEmpty() ? message : message + " — " + variablesProblem_);
     responseView_->showError(message);
+    responseView_->showTokenNote(tokenNote_);
 }
 
 void RequestEditor::copyAsCurl() {
     // The same preparation as Send, minus the refusal on unresolved variables: they stay as
     // `{{name}}` in the command. Scripts never run here: the values are those stored and current.
     const SendContext context = currentSendContext();
-    detail::PreparedRequest prepared =
-        detail::prepareRequest(currentRequest(), core::toScopes(context.scopeValues), context.auth,
-                               context.options, context.collectionDir);
+    const core::VariableScopes scopes = core::toScopes(context.scopeValues);
+    detail::PreparedRequest prepared = detail::prepareRequest(
+        currentRequest(), scopes, context.auth, context.options, context.collectionDir);
+    // OAuth 2.0: a valid stored token only; Copy as curl never fetches or refreshes.
+    bool withoutToken = false;
+    {
+        detail::PipelineInput owner;
+        owner.tokens = context.tokens != nullptr ? context.tokens : detail::makeTokenBroker({});
+        owner.authOwner = context.authOwner;
+        owner.authOwnerLabel = context.authOwnerLabel;
+        owner.environmentSlug = context.environmentSlug;
+        owner.secretNames = context.secretNames;
+        const http::CancelToken never;
+        const detail::OAuth2Step step =
+            detail::oauth2Step(prepared.request, context.auth, scopes, owner,
+                               detail::toSendOptions(prepared.options), false, never);
+        withoutToken = step.applies && !step.accessToken;
+        if (step.accessToken && !detail::addBearer(prepared.request, *step.accessToken)) {
+            // A line break in the token: the header filter below leaves it out and says so.
+            prepared.request.headers.push_back(
+                {.name = "Authorization", .value = "Bearer " + *step.accessToken, .enabled = true});
+        }
+    }
     prepared.request.options = prepared.options;
     // A line break in a header would add another header when the command runs: leave it out.
     std::vector<std::string> leftOut;
@@ -430,7 +482,8 @@ void RequestEditor::copyAsCurl() {
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
     prepared.request.options.verifyTls = prepared.options.verifyTls.value_or(true);
     QGuiApplication::clipboard()->setText(QString::fromStdString(core::toCurl(prepared.request)));
-    QString message = "Copied as curl";
+    QString message = withoutToken ? QString("No valid access token; copied without Authorization")
+                                   : QString("Copied as curl");
     if (!prepared.unresolved.empty()) {
         QStringList names;
         for (const std::string& name : prepared.unresolved) {

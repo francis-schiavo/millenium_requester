@@ -12,6 +12,7 @@
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
 #include "send_prepare.h"
+#include "token_broker.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -110,12 +111,21 @@ void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
 } // namespace detail
 
 CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObject* parent)
-    : QObject(parent), tabs_(tabs), tree_(tree) {
+    : QObject(parent), tabs_(tabs), tree_(tree), scratchTokens_(detail::makeTokenBroker({})) {
     connect(tree_, &CollectionTree::requestActivated, this, &CollectionWiring::openRequest);
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
     connect(tree_, &CollectionTree::propertiesDialogOpening, this,
             [this](PropertiesDialog* dialog, CollectionSession* session) {
                 dialog->setVariableSupport(lookupFor(session), listerFor(session));
+                dialog->setTokenContext([this, guard = QPointer<CollectionSession>(session)] {
+                    SendContext context;
+                    if (guard != nullptr) {
+                        detail::fillScopes(context, &guard->collection(), &guard->localState(),
+                                           guard->activeEnvironment(), globals_);
+                        context.collectionDir = guard->directory();
+                    }
+                    return context;
+                });
             });
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         CollectionSession* session = sessionOf(editor);
@@ -123,6 +133,8 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
             // A scratch tab: globals only.
             const core::RequestItem own = editor->item();
             SendContext scratch = detail::ownSendContext(own.request);
+            // One memory-only token store for every scratch tab, owner `""` (the request).
+            scratch.tokens = scratchTokens_;
             detail::fillScopes(scratch, nullptr, nullptr, std::nullopt, globals_);
             fillScripts(scratch, nullptr, {}, own, std::nullopt);
             detail::fillCookies(scratch, cookieJars_, QString(), QString());
@@ -145,6 +157,12 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     tabs_->setVariableLister(
         [this](RequestEditor* editor) { return listerFor(sessionOf(editor))(); });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
+    // Every tab of a collection learns what it inherits (and its token store), however opened.
+    connect(tabs_, &RequestTabs::editorAdded, this, [this](RequestEditor* editor) {
+        if (CollectionSession* session = sessionOf(editor)) {
+            refreshInherited(session, editor);
+        }
+    });
     connect(tabs_, &RequestTabs::aboutToClose, this, [this](RequestEditor* editor) {
         orphans_.remove(editor);
         touchedOrphans_.remove(editor);
@@ -394,7 +412,8 @@ void CollectionWiring::openRequest(CollectionSession* session, const core::ItemP
         emit statusMessage("That request no longer exists");
         return;
     }
-    refreshInherited(session, tabs_->openItem(keyOf(session), path, *item));
+    // A new tab is told what it inherits (editorAdded).
+    tabs_->openItem(keyOf(session), path, *item);
     emit locationsChanged();
 }
 

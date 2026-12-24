@@ -20,6 +20,7 @@ class AuthEditor;
 class CodeEditor;
 class CollectionSession;
 class OptionsEditor;
+struct SendContext;
 
 /// Edits the auth, the option defaults and the pre-request and test scripts (tabs `Pre-request
 /// Script` and `Tests`, editors `propertiesPreScript` and `propertiesTestScript`) of the folder at
@@ -52,6 +53,12 @@ class PropertiesDialog : public QDialog {
     void
     setVariableSupport(std::function<std::optional<core::VariableSource>(std::string_view)> lookup,
                        std::function<std::vector<core::NamedVariable>()> lister);
+
+    /// Shows the OAuth 2.0 token line (own or inherited auth) acting on the session's tokens:
+    /// `provider` gives the variables (`scopeValues`, `secretNames`) Get New Access Token resolves
+    /// the dialog's current values with, read when it is pressed; the token request uses the
+    /// dialog's current options over the inherited ones. Not called once the session is gone.
+    void setTokenContext(std::function<SendContext()> provider);
 
   private:
     QPointer<CollectionSession> session_;

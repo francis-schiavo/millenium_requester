@@ -11,6 +11,7 @@ my-collection/
   .gitignore               contains *.local.yaml (created with new collections, or before the
                            first local file is written if the collection has none)
   collection.local.yaml    optional, local only: current values of the collection variables
+  tokens.local.yaml        optional, local only: OAuth 2.0 tokens (see "Token store")
   environments/            optional: one file per environment
     dev.yaml               environment "dev" (tracked)
     dev.local.yaml         its current values (local only)
@@ -136,7 +137,8 @@ body:
 
 ### Auth
 
-`auth` is `{kind, ...}` with `kind` one of `inherit`, `none`, `basic`, `bearer`, `apikey`:
+`auth` is `{kind, ...}` with `kind` one of `inherit`, `none`, `basic`, `bearer`, `apikey`,
+`oauth2`:
 
 | Kind | Keys |
 |---|---|
@@ -145,6 +147,7 @@ body:
 | `basic` | `username`, `password` |
 | `bearer` | `token` |
 | `apikey` | `key` (the name), `value`, `in` (`header` or `query`, default `header`) |
+| `oauth2` | `grant`, `authUrl`, `tokenUrl`, `clientId`, `clientSecret`, `scope`, `callbackUrl`, `clientAuth`; see [OAuth 2.0](#oauth-20) |
 
 Requests and folders default to `inherit`, the collection to `none`; the default is not written.
 Values may contain `{{variables}}`, defined in an environment, the collection or the globals (see
@@ -189,15 +192,85 @@ defaults:
 ```
 
 **Secrets in auth fields are stored exactly as typed**, in the file that is committed to git. Put
-`{{variables}}` in `password`, `token`, `value` and `clientKeyPassphrase` and keep the real values
-out of the collection: define each as a **secret variable** (Environment › Manage Environments, tick
-Secret). A secret has no stored value; its value is typed once per machine and lives only in
-`*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each secret is set:
+`{{variables}}` in `password`, `token`, `value`, `clientSecret` and `clientKeyPassphrase` and keep
+the real values out of the collection: define each as a **secret variable** (Environment › Manage
+Environments, tick Secret). A secret has no stored value; its value is typed once per machine and
+lives only in `*.local.yaml`, which git ignores. A fresh clone therefore sends nothing until each
+secret is set:
 `Secret variable "token" has no value on this machine; set its current value in Environment ›
 Manage Environments`.
 
 `in` is read only when `kind: apikey`; a stray `in:` next to another kind is ignored (and dropped
 the next time the file is rewritten).
+
+#### OAuth 2.0
+
+`kind: oauth2` gets an access token from the token endpoint and sends it as
+`Authorization: Bearer <token>`. Its keys (none is written when it has its default):
+
+| Key | Meaning | Default (not written) |
+|---|---|---|
+| `grant` | `client_credentials` or `authorization_code` | `client_credentials` |
+| `authUrl` | Authorization endpoint (Authorization Code only) | empty |
+| `tokenUrl` | Token endpoint | empty |
+| `clientId` | Client ID | empty |
+| `clientSecret` | Client secret; empty means a public client | empty |
+| `scope` | Space-separated scopes, sent as typed; empty sends no `scope` | empty |
+| `callbackUrl` | Redirect URI (Authorization Code only); empty means `http://127.0.0.1:<random port>/callback` | empty |
+| `clientAuth` | `basic` (HTTP Basic header) or `body` (`client_id`/`client_secret` form fields) | `basic` |
+
+Every value may hold `{{variables}}`. An unknown `grant` or `clientAuth` refuses the file, like an
+unknown `kind`; these keys are read only when `kind: oauth2`.
+
+```yaml
+auth:
+  kind: oauth2
+  grant: authorization_code
+  authUrl: https://id.example.com/authorize
+  tokenUrl: https://id.example.com/token
+  clientId: '{{client_id}}'
+  clientSecret: '{{client_secret}}'
+  scope: openid profile
+  callbackUrl: http://127.0.0.1:8765/callback
+  clientAuth: body
+```
+
+As with the other credentials, put the client secret in a **secret variable**
+(`clientSecret: '{{client_secret}}'`) so its value stays out of the collection. Tokens are never
+written to `collection.yaml`, `folder.yaml` or a request file.
+
+#### Token store
+
+The app keeps the OAuth 2.0 tokens it fetches in `tokens.local.yaml` at the collection root, one
+entry per owner (the collection, a folder or a request) and environment:
+
+```yaml
+tokens:
+  - owner: ""              # "" = the collection; else the item path, e.g. pets or pets/list-pets
+    environment: dev       # "" = no environment active
+    grant: client_credentials
+    tokenUrl: https://auth.example.com/token   # resolved values the token was fetched with
+    authUrl: https://id.example.com/authorize  # only when not empty
+    clientId: my-app
+    scope: read write
+    accessToken: eyJ...
+    refreshToken: ...      # omitted when none
+    expiresAt: 2026-12-23T18:04:00Z            # UTC; omitted when the server sent no expiry
+```
+
+- The client secret is never stored here.
+- Like the other `*.local.yaml` files it is kept out of git by the `.gitignore` (created before the
+  first local file when the collection has none; the same warning when an existing one does not
+  cover it). It is created only when the first token is saved; clearing the last token leaves
+  `tokens: []`, the file is never deleted.
+- Every save re-reads the file and changes only its own entry (same owner and environment), so two
+  windows can share it; other entries are kept as read, also those of folders, requests or
+  environments that no longer exist. The file is written only when its meaning changes.
+- A file that cannot be parsed (a malformed `expiresAt` included) is reported and never overwritten;
+  tokens then live in memory for the session.
+- It is not a request or an environment: loading ignores it and it reserves no name.
+- Renaming or moving a folder or request changes its owner path, so its token is not found and a new
+  one is needed.
 
 ### Options
 

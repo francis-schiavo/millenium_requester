@@ -18,8 +18,9 @@ using namespace mr;
 
 namespace {
 
-/// True when the environment variable `name` is set (portable: no std::getenv on MSVC).
-bool envIsSet(const char* name) {
+/// True when the environment variable `name` is set (portable: no std::getenv on MSVC). Used only
+/// in optimized builds (NDEBUG).
+[[maybe_unused]] bool envIsSet(const char* name) {
 #ifdef _WIN32
     char* value = nullptr;
     std::size_t length = 0;

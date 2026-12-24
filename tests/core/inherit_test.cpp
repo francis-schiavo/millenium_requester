@@ -227,3 +227,49 @@ TEST(Inherit, OwnSettingsStandInForTheStoredRequest) {
     EXPECT_EQ(effectiveAuth(c, gone, inherit).token, "collection");
     EXPECT_EQ(effectiveOptions(c, gone, mine).timeoutMs, 7);
 }
+
+TEST(Inherit, SourceOfOAuth2IsFolder) {
+    Collection c;
+    c.name = "c";
+    const auto pets = *addFolder(c, {}, "Pets");
+    addRequest(c, pets, "list", Request{});
+    const ItemPath list{"pets", "list"};
+    c.auth = bearer("collection");
+    Auth oauth;
+    oauth.kind = AuthKind::OAuth2;
+    oauth.oauth2.clientId = "folder";
+    findFolder(c, pets)->auth = oauth;
+
+    const AuthSource fromFolder = effectiveAuthSource(c, list, Auth{});
+    EXPECT_EQ(fromFolder.auth.kind, AuthKind::OAuth2);
+    EXPECT_EQ(fromFolder.auth.oauth2.clientId, "folder");
+    EXPECT_EQ(fromFolder.owner, "pets");
+    EXPECT_EQ(fromFolder.ownerLabel, "folder \"Pets\"");
+    EXPECT_EQ(effectiveAuth(c, list, Auth{}), fromFolder.auth);
+
+    Auth own = oauth;
+    own.oauth2.clientId = "own";
+    const AuthSource fromRequest = effectiveAuthSource(c, list, own);
+    EXPECT_EQ(fromRequest.auth.oauth2.clientId, "own");
+    EXPECT_EQ(fromRequest.owner, "pets/list");
+    EXPECT_EQ(fromRequest.ownerLabel, "request");
+
+    findFolder(c, pets)->auth = Auth{};
+    oauth.oauth2.clientId = "collection";
+    c.auth = oauth;
+    const AuthSource fromCollection = effectiveAuthSource(c, list, Auth{});
+    EXPECT_EQ(fromCollection.auth.oauth2.clientId, "collection");
+    EXPECT_EQ(fromCollection.owner, "");
+    EXPECT_EQ(fromCollection.ownerLabel, "collection");
+}
+
+TEST(Inherit, ApplyAuthLeavesOAuth2Alone) {
+    Request r;
+    r.url = "https://x.test/";
+    Auth oauth;
+    oauth.kind = AuthKind::OAuth2;
+    oauth.oauth2.clientId = "id";
+    applyAuth(r, oauth);
+    EXPECT_TRUE(r.headers.empty());
+    EXPECT_EQ(r.url, "https://x.test/");
+}
