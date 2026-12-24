@@ -201,20 +201,59 @@ URL  [ https://{{ba|                                 ]
   bundled resource, every page is reachable from `index.md`.
 - 8d later publishes the same Markdown on GitHub Pages; chapter links are relative so both work.
 
-## 8c Sample requests and mock server — outline
+## 8c Sample requests and mock server — design (maintainer approved 2026-12-24)
 
-- File › Open Sample Collection copies the bundled sample collection to a folder the user picks
-  (never edits the bundled copy) and opens it. Covers basics, query params, headers, JSON and form
-  bodies, auth, variables and environments, and scripts with tests.
-- Samples send to `{{baseUrl}}`, which a sample environment sets to the mock server's address.
-- The mock server: in-app, 127.0.0.1 only, off by default, started and stopped by the user (Tools ›
-  Mock Server, status in the status bar), fixed routes with deterministic answers (echo, status codes,
-  delays, auth checks, JSON and form handling, cookies, redirects). It runs no scripts and reads no
-  user files.
-- This needs a new AGENTS.md rule: the mock server is the one listener the app may open, and only
-  when the user starts it. Short design pass before the plan: route list, port choice, library.
+### Sample collection
 
-## 8d GitHub Pages — outline
+- **File › Open Sample Collection...** asks for an empty or new folder, copies the bundled sample
+  collection there (bundled as Qt resources; the bundled copy is never edited) and opens it. A folder
+  that is not empty is refused with `Choose an empty folder for the samples`.
+- Folders: 1 Basics (GET, POST, PUT, PATCH, DELETE), 2 Query params and headers, 3 Bodies (JSON,
+  form, multipart, raw), 4 Auth (Basic, Bearer, API key, OAuth 2.0 Client Credentials and
+  Authorization Code), 5 Variables and scripts (tests, chaining a value into the next request),
+  6 Cookies and redirects.
+- Every sample sends to `{{base_url}}` (snake_case, per 8a). A sample environment `Mock server` sets
+  `base_url` to `http://127.0.0.1:8086` and is active after the copy. Fake credentials for the mock
+  (e.g. its OAuth client secret) are plain values: they open nothing outside the mock.
+- A test sends every sample request against the mock server and every sample's tests pass.
+
+### Mock server
+
+- **Tools › Mock Server** starts and stops it (a checkable action); the status bar shows
+  `Mock server: http://127.0.0.1:<port>` while it runs. Off by default; never starts by itself; binds
+  127.0.0.1 only; stops when the app quits. Port: default 8086, `Mock server port` in Preferences
+  (1024–65535). A busy port: `Port <port> is in use; change it in Preferences`.
+- Lives in `mr_http` (Qt-free), built on cpp-httplib (already used by the tests; becomes a shipped
+  dependency, listed in `THIRD_PARTY_NOTICES.txt`). Runs on its own threads; the UI never blocks.
+- Routes, deterministic:
+  - `/anything` and `/anything/...` (every method): echo method, URL, query, headers, body, and the
+    parsed JSON or form fields as JSON.
+  - `/status/{code}` (100–599), `/delay/{s}` (0–10 s, cancelled when the server stops),
+    `/bytes/{n}` (0–1 MB, deterministic bytes), `/json`, `/xml`, `/html`.
+  - Auth: `/basic-auth/{user}/{pass}` (401 + `WWW-Authenticate` otherwise), `/bearer` (any bearer
+    token; 401 without), `/api-key` (header `X-API-Key: mock-key`).
+  - Cookies: `/cookies` (echo), `/cookies/set?name=value` (sets, then 302 to `/cookies`),
+    `/cookies/delete?name`.
+  - Redirects: `/redirect/{n}` (n ≤ 10), `/redirect-to?url=` only to a path on the mock (anything
+    else 400).
+  - OAuth 2.0: `/oauth/token` (client_credentials, authorization_code with PKCE S256 check,
+    refresh_token; client `mock-client` / `mock-secret`, Basic or body), `/oauth/authorize` (validates
+    the parameters and 302s straight back to `redirect_uri` with `code` and `state`; only a loopback
+    `redirect_uri`). Tokens expire in 3600 s.
+  - `/pets`: in-memory store reset on every start (GET list, POST create returns the id, GET/PUT/
+    DELETE `/pets/{id}`), at most 1,000 pets, bodies at most 1 MB.
+  - Anything else: 404 with a JSON body listing the routes.
+- It runs no scripts, reads and writes no files, and makes no outgoing connections.
+- AGENTS.md rule: "The mock server (`mr_http`) is the only other listener the app may open: only
+  when the user starts it (Tools › Mock Server), on 127.0.0.1 only; it runs no scripts, touches no
+  files and makes no outgoing connections."
+
+### Docs
+
+- A manual chapter `13-samples-and-mock-server.md` (route table, the sample folders, the port), listed
+  in `index.md`; README and AGENTS updated.
+
+## 8d GitHub Pages — outline (deferred by the maintainer 2026-12-24; not part of Plan 8)
 
 - A workflow builds a static site from `docs/manual/` (plus the scripting reference) and publishes
   it to GitHub Pages on each `v*` tag; PRs that touch the manual build it without publishing.
