@@ -21,6 +21,11 @@ include(cmake/Dependencies.cmake)
 function(mr_target_defaults target)
     if(NOT MSVC)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
+            # GCC 12 at -O2 gives false -Wrestrict errors inside libstdc++ string code
+            # (GCC bug 105329, fixed in 13); the Linux release build uses GCC 12.
+            target_compile_options(${target} PRIVATE -Wno-restrict)
+        endif()
     else()
         target_compile_options(${target} PRIVATE /W4 /utf-8)
     endif()
