@@ -156,10 +156,13 @@ if(MR_MANUAL_IMAGES)
 endif()
 
 # The sample collection (samples/collection/, a normal collection folder) at
-# :/samples/collection/..., copied by File › Open Sample Collection. Every file is bundled.
+# :/samples/collection/..., copied by File › Open Sample Collection. Only the collection's own file
+# types are bundled: never local values (*.local.yaml), editor backups or OS litter.
 set(MR_SAMPLES_DIR "${PROJECT_SOURCE_DIR}/samples")
 file(GLOB_RECURSE MR_SAMPLE_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
-     "${MR_SAMPLES_DIR}/collection/*")
+     "${MR_SAMPLES_DIR}/collection/*.yaml" "${MR_SAMPLES_DIR}/collection/*.js"
+     "${MR_SAMPLES_DIR}/collection/.gitignore")
+list(FILTER MR_SAMPLE_FILES EXCLUDE REGEX "\\.local\\.yaml$")
 qt_add_resources(mr_ui samples
     PREFIX "/samples"
     BASE "${MR_SAMPLES_DIR}"

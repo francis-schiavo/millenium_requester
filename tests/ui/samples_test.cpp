@@ -292,6 +292,12 @@ TEST_F(Samples, LoadAndAreValid) {
     EXPECT_TRUE(bundled.contains(".gitignore"));
     EXPECT_TRUE(bundled.contains("environments/mock-server.yaml"));
     for (const auto& [file, bytes] : bundled) {
+        const QString name = QFileInfo(file).fileName();
+        EXPECT_TRUE((name.endsWith(".yaml") && !name.endsWith(".local.yaml")) ||
+                    name.endsWith(".js") || name == ".gitignore")
+            << file.toStdString() << " should not be bundled";
+        EXPECT_FALSE(name.endsWith("~") || name.endsWith(".swp") || name == ".DS_Store")
+            << file.toStdString();
         EXPECT_FALSE(bytes.contains('\r')) << file.toStdString() << " is not LF";
         EXPECT_FALSE(bytes.contains("\t")) << file.toStdString() << " has a tab";
     }
@@ -447,7 +453,8 @@ TEST_F(Samples, RefusesNonEmptyAndCleansUp) {
     EXPECT_EQ(detail::copySamples(parent + "/hidden"), QString(detail::kSamplesNeedEmptyFolder));
     EXPECT_EQ(entriesOf(parent + "/hidden"), QStringList{".keep"});
 
-    // A folder that cannot be written: an error, no temporary directory left behind.
+    // A parent that cannot be written: a new folder there is an error and nothing is left; an
+    // existing empty folder there works (the copy never touches anything outside it).
     const QString locked = tmp.path() + "/locked";
     ASSERT_TRUE(QDir().mkpath(locked + "/empty"));
     const auto writable = QFile::permissions(locked);
@@ -458,13 +465,13 @@ TEST_F(Samples, RefusesNonEmptyAndCleansUp) {
         enforced = !probe.open(QIODevice::WriteOnly);
     }
     if (enforced) {
-        for (const QString& target : {locked + "/new", locked + "/empty"}) {
-            const std::optional<QString> error = detail::copySamples(target);
-            ASSERT_TRUE(error.has_value()) << target.toStdString();
-            EXPECT_TRUE(error->startsWith("Could not copy the samples: ")) << error->toStdString();
-            EXPECT_EQ(entriesOf(locked), QStringList{"empty"});
-            EXPECT_TRUE(entriesOf(locked + "/empty").isEmpty());
-        }
+        const std::optional<QString> error = detail::copySamples(locked + "/new");
+        ASSERT_TRUE(error.has_value());
+        EXPECT_TRUE(error->startsWith("Could not copy the samples: ")) << error->toStdString();
+        EXPECT_EQ(entriesOf(locked), QStringList{"empty"});
+        EXPECT_EQ(detail::copySamples(locked + "/empty"), std::nullopt);
+        EXPECT_EQ(filesIn(locked + "/empty"), bundle());
+        EXPECT_EQ(entriesOf(locked), QStringList{"empty"});
     } else {
         QFile::remove(locked + "/probe"); // running as root, or on a file system without modes
     }
@@ -474,6 +481,8 @@ TEST_F(Samples, RefusesNonEmptyAndCleansUp) {
     ASSERT_TRUE(QDir().mkpath(parent + "/empty"));
     EXPECT_EQ(detail::copySamples(parent + "/empty"), std::nullopt);
     EXPECT_EQ(filesIn(parent + "/empty"), bundle());
+    EXPECT_EQ(entriesOf(parent + "/empty").size(), 9)
+        << entriesOf(parent + "/empty").join(", ").toStdString();
     const QString unicode = tmp.path() + QString::fromUtf8("/My Sämples ü/new folder ü");
     ASSERT_TRUE(QDir().mkpath(QFileInfo(unicode).absolutePath()));
     openSamples(unicode);
@@ -481,8 +490,67 @@ TEST_F(Samples, RefusesNonEmptyAndCleansUp) {
     EXPECT_EQ(QFileInfo(unicode).isDir(), true);
     session->flush();
     EXPECT_EQ(filesIn(unicode), bundle());
-    EXPECT_EQ(entriesOf(QFileInfo(unicode).absolutePath()), QStringList{"new folder ü"});
+    const QStringList names = entriesOf(QFileInfo(unicode).absolutePath());
+    ASSERT_EQ(names.size(), 1);
+    // Compared in NFC: HFS+ returns decomposed names.
+    EXPECT_EQ(names.front().normalized(QString::NormalizationForm_C),
+              QString::fromUtf8("new folder ü").normalized(QString::NormalizationForm_C));
 }
+
+TEST_F(Samples, FailedMoveLeavesTheFolderAsItWas) {
+    struct Reset {
+        Reset() = default;
+        Reset(const Reset&) = delete;
+        Reset& operator=(const Reset&) = delete;
+        Reset(Reset&&) = delete;
+        Reset& operator=(Reset&&) = delete;
+        ~Reset() { detail::setSampleMoveFailureForTesting(0); }
+    } reset;
+    const QString parent = tmp.path() + "/targets";
+    ASSERT_TRUE(QDir().mkpath(parent + "/empty"));
+    const QStringList before = entriesOf(parent);
+
+    // An existing empty folder: the third entry fails to move in; the two moved ones and the
+    // staging directory go, the user's folder stays, empty.
+    detail::setSampleMoveFailureForTesting(3);
+    const std::optional<QString> error = detail::copySamples(parent + "/empty");
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(*error, "Could not copy the samples: " + QDir::toNativeSeparators(parent + "/empty") +
+                          ": cannot move the samples into place");
+    EXPECT_TRUE(QFileInfo(parent + "/empty").isDir());
+    EXPECT_TRUE(entriesOf(parent + "/empty").isEmpty())
+        << entriesOf(parent + "/empty").join(", ").toStdString();
+    EXPECT_EQ(entriesOf(parent), before);
+
+    // A new folder: the rename of the staging directory fails; nothing is left.
+    detail::setSampleMoveFailureForTesting(1);
+    EXPECT_TRUE(detail::copySamples(parent + "/new").has_value());
+    EXPECT_EQ(entriesOf(parent), before);
+
+    // The menu shows the error; once moves work again the same folder takes the samples.
+    detail::setSampleMoveFailureForTesting(2);
+    openSamples(parent + "/empty");
+    EXPECT_TRUE(statusText().startsWith("Could not copy the samples: "))
+        << statusText().toStdString();
+    QMessageBox* warning = box("sampleCopyError");
+    ASSERT_NE(warning, nullptr);
+    warning->close();
+    EXPECT_TRUE(entriesOf(parent + "/empty").isEmpty());
+    detail::setSampleMoveFailureForTesting(0);
+    EXPECT_EQ(detail::copySamples(parent + "/empty"), std::nullopt);
+    EXPECT_EQ(filesIn(parent + "/empty"), bundle());
+}
+
+#ifndef Q_OS_WIN
+TEST_F(Samples, CopyHasNormalPermissions) {
+    const QString parent = tmp.path() + "/perms";
+    ASSERT_TRUE(QDir().mkpath(parent + "/reference"));
+    const auto normal = QFile::permissions(parent + "/reference");
+    ASSERT_EQ(detail::copySamples(parent + "/new"), std::nullopt);
+    EXPECT_EQ(QFile::permissions(parent + "/new"), normal);
+    EXPECT_EQ(QFile::permissions(parent + "/new/1-basics"), normal);
+}
+#endif
 
 TEST_F(Samples, AllPassAgainstTheMock) {
     http::MockServer mock;
@@ -572,4 +640,24 @@ TEST_F(Samples, MockStoppedIsAConnectionError) {
     ASSERT_TRUE(waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }));
     EXPECT_TRUE(response->toPlainText().startsWith("Could not connect to 127.0.0.1"))
         << response->toPlainText().toStdString();
+}
+
+TEST_F(Samples, NoEnvironmentUsesTheCollectionBaseUrl) {
+    const QString dir = tmp.path() + "/samples";
+    openSamples(dir);
+    ASSERT_NE(session, nullptr) << statusText().toStdString();
+    ASSERT_TRUE(session->setActiveEnvironment(std::nullopt));
+    FIND(combo, QComboBox, *window, "environmentCombo");
+    EXPECT_EQ(combo->currentText(), QString("No environment"));
+    // The collection's base_url (here its current value: a port nothing listens on) resolves.
+    const std::uint16_t port = freePort();
+    ASSERT_TRUE(session->setCurrentValue(std::nullopt, "base_url",
+                                         "http://127.0.0.1:" + std::to_string(port)));
+    RequestEditor* editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    FIND(send, QPushButton, *editor, "sendButton");
+    QTest::mouseClick(send, Qt::LeftButton);
+    ASSERT_TRUE(waitForContains([&] { return statusText(); },
+                                QString("Could not connect to 127.0.0.1"), 10000));
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }));
 }

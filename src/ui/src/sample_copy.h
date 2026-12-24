@@ -26,11 +26,20 @@ QStringList sampleFiles();
 
 /// Copies the bundled sample collection into `targetDir`, which must not exist or be an empty
 /// directory (else `Choose an empty folder for the samples`, nothing written). The files are
-/// written into a new temporary sibling directory (`.<name>-samples-XXXXXX`), byte-identical to
-/// the bundle, which is then renamed to `targetDir`; on any failure the temporary directory is
-/// removed and an empty `targetDir` that existed before is left in place, so no partial
-/// collection remains. Returns the error text, or nothing on success. UI thread or any thread.
+/// written byte-identical to the bundle into a new staging directory with normal permissions:
+/// inside an existing empty `targetDir` (`.samples-<random>`; nothing outside it is touched, and
+/// the folder itself is never removed or replaced), else beside it (`.<name>-samples-<random>`).
+/// Then each top-level entry is moved into `targetDir` (an existing one), or the staging
+/// directory is renamed to `targetDir` (a new one); each move is retried for a short while (under
+/// a second in all) when the file system refuses it, as Windows does while a scanner has a file
+/// open. On any failure the entries already moved in and the staging directory are removed, so
+/// `targetDir` is left as it was. Returns the error text (`Could not copy the samples: ...`), or
+/// nothing on success. UI thread or any thread.
 std::optional<QString> copySamples(const QString& targetDir);
+
+/// Test hook: makes the `nth` move of the next `copySamples` calls fail (1 = the first move;
+/// 0 = none, the default). Process-wide.
+void setSampleMoveFailureForTesting(int nth);
 
 /// Asks for the folder File › Open Sample Collection copies into; returns an empty string when
 /// the user cancels. `parent` parents the dialog.

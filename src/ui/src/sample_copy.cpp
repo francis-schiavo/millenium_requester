@@ -5,7 +5,9 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QTemporaryDir>
+#include <QRandomGenerator>
+#include <QThread>
+#include <atomic>
 #include <utility>
 
 namespace mr::ui::detail {
@@ -43,7 +45,55 @@ std::optional<QString> copyOne(const QString& relative, const QString& root) {
     return std::nullopt;
 }
 
+/// `setSampleMoveFailureForTesting`: the move that fails (1-based), 0 for none.
+std::atomic<int> failingMove{0};
+
+/// Creates a new directory `<base><random>` with the default permissions (not owner-only like a
+/// mkdtemp directory); its path, or empty when none could be created.
+QString makeStagingDir(const QString& base) {
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const QString path = base + QString::number(QRandomGenerator::global()->generate64(), 36);
+        if (!QFileInfo::exists(path) && QDir().mkdir(path)) {
+            return path;
+        }
+    }
+    return {};
+}
+
+/// Removes `path` (a file or a directory tree) that `copySamples` created.
+void removeOurs(const QString& path) {
+    const QFileInfo info(path);
+    if (info.isDir() && !info.isSymLink()) {
+        QDir(path).removeRecursively();
+    } else {
+        QFile::remove(path);
+    }
+}
+
+/// Renames `from` to `to` (never over an existing entry), retrying for up to about 0.5 s while
+/// the file system refuses (Windows: a virus scanner or indexer holds a file open). `move` counts
+/// the moves for the test hook.
+bool moveWithRetry(const QString& from, const QString& to, int move) {
+    if (move == failingMove.load()) {
+        return false;
+    }
+    constexpr int kAttempts = 10;
+    constexpr unsigned long kPauseMs = 50;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        if (QFileInfo::exists(to)) {
+            return false;
+        }
+        if (QDir().rename(from, to)) {
+            return true;
+        }
+        QThread::msleep(kPauseMs);
+    }
+    return false;
+}
+
 } // namespace
+
+void setSampleMoveFailureForTesting(int nth) { failingMove.store(nth); }
 
 QStringList sampleFiles() {
     const QString root = QString::fromLatin1(kSamplesResourceDir);
@@ -66,32 +116,53 @@ std::optional<QString> copySamples(const QString& targetDir) {
         return QString::fromLatin1(kSamplesNeedEmptyFolder);
     }
     const QString parent = info.absolutePath();
-    if (!QFileInfo(parent).isDir()) {
+    if (!existed && !QFileInfo(parent).isDir()) {
         return failure(QDir::toNativeSeparators(parent) + " does not exist");
     }
     const QStringList files = sampleFiles();
     if (files.isEmpty()) {
         return failure("the bundled samples are missing");
     }
-    QTemporaryDir staging(parent + "/." + info.fileName() + "-samples-XXXXXX");
-    if (!staging.isValid()) {
-        return failure(QDir::toNativeSeparators(parent) + ": " + staging.errorString());
+    // An existing folder is the user's: stage inside it and never remove or replace it.
+    const QString stagingBase =
+        existed ? target + "/.samples-" : parent + "/." + info.fileName() + "-samples-";
+    const QString staging = makeStagingDir(stagingBase);
+    if (staging.isEmpty()) {
+        return failure(QDir::toNativeSeparators(existed ? target : parent) +
+                       ": cannot create a folder there");
     }
     for (const QString& file : files) {
-        if (auto error = copyOne(file, staging.path())) {
-            return error; // `staging` removes what was written
+        if (auto error = copyOne(file, staging)) {
+            removeOurs(staging);
+            return error;
         }
     }
-    if (existed && !QDir().rmdir(target)) {
-        return failure(QDir::toNativeSeparators(target) + ": cannot replace the empty folder");
-    }
-    if (!QDir().rename(staging.path(), target)) {
-        if (existed) {
-            QDir().mkdir(target); // put the user's empty folder back
+    int moves = 0;
+    if (!existed) {
+        if (!moveWithRetry(staging, target, ++moves)) {
+            removeOurs(staging);
+            return failure(QDir::toNativeSeparators(target) +
+                           ": cannot move the samples into place");
         }
-        return failure(QDir::toNativeSeparators(target) + ": cannot move the samples into place");
+        return std::nullopt;
     }
-    staging.setAutoRemove(false);
+    QStringList moved;
+    const QStringList entries = QDir(staging).entryList(
+        QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
+    for (const QString& entry : entries) {
+        const QString to = target + "/" + entry;
+        if (!moveWithRetry(staging + "/" + entry, to, ++moves)) {
+            for (const QString& done : moved) {
+                removeOurs(done);
+            }
+            removeOurs(staging);
+            return failure(QDir::toNativeSeparators(target) +
+                           ": cannot move the samples into place");
+        }
+        moved << to;
+    }
+    // Empty now; a leftover (a locked, empty directory) is ignored by loading.
+    removeOurs(staging);
     return std::nullopt;
 }
 
