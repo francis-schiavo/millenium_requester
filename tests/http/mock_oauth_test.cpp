@@ -134,7 +134,7 @@ TEST(MockOAuth, ClientCredentialsBasicAndBody) {
 
     const auto error = [&](const MockResponse& r, int status, std::string_view code) {
         EXPECT_EQ(r.status, status) << r.body;
-        EXPECT_EQ(bodyJson(r)["error"], code) << r.body;
+        EXPECT_EQ(bodyJson(r)["error"], std::string(code)) << r.body;
         EXPECT_TRUE(bodyJson(r)["error_description"].is_string()) << r.body;
     };
     error(tokenCall(state, "grant_type=client_credentials", ""), 401, "invalid_client");

@@ -102,7 +102,7 @@ TEST(MockPets, RejectsBadBodies) {
         const auto res = pets(state, std::move(method), target, std::move(body));
         EXPECT_EQ(res.status, status) << target << " " << res.body;
         EXPECT_EQ(header(res, "Content-Type"), "application/json") << target;
-        EXPECT_EQ(bodyJson(res)["error"], message) << target << " " << res.body;
+        EXPECT_EQ(bodyJson(res)["error"], std::string(message)) << target << " " << res.body;
     };
     constexpr std::string_view kObject = "The body must be a JSON object with a name";
     constexpr std::string_view kName = "name must be a string of 1 to 200 characters";
