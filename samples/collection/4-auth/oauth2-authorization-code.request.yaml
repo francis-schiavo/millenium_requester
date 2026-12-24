@@ -1,0 +1,12 @@
+name: OAuth 2.0 Authorization Code
+method: GET
+url: "{{base_url}}/bearer"
+auth:
+  kind: oauth2
+  grant: authorization_code
+  authUrl: "{{base_url}}/oauth/authorize"
+  tokenUrl: "{{base_url}}/oauth/token"
+  clientId: mock-client
+  clientSecret: mock-secret
+  scope: pets:read pets:write
+  callbackUrl: http://127.0.0.1:0/callback

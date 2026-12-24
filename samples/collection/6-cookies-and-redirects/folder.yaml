@@ -1,0 +1,7 @@
+name: 6 Cookies and redirects
+order:
+  - set-cookie
+  - read-cookies
+  - delete-cookie
+  - follow-redirects
+  - no-redirects

@@ -142,6 +142,18 @@ TEST_F(AppData, SessionCookiesAreNotWritten) {
     EXPECT_EQ(error, "");
 }
 
+TEST_F(AppData, DeeplyNestedCookieJarIsReportedNotParsed) {
+    const auto file = dir / "k.json";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << R"({"version":1,"cookies":)" << std::string(100000, '[') << std::string(100000, ']')
+            << "}";
+    }
+    std::string error;
+    EXPECT_TRUE(storage::loadCookieJar(file, error).empty());
+    EXPECT_NE(error.find("not a cookie jar (invalid JSON)"), std::string::npos) << error;
+}
+
 TEST_F(AppData, UnreadableCookieJarIsKeptAndReported) {
     const auto file = dir / "k.json";
     {

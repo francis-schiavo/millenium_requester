@@ -51,6 +51,10 @@ it only as `Bearer ••••••`.
 Tokens are kept per collection and environment in `tokens.local.yaml` in the collection folder,
 which git ignores; they never go into the collection's tracked files, the history or an export.
 
+To try both grants without a real provider, use the mock server: its client is `mock-client`
+with the secret `mock-secret`, and the sample collection has a request for each grant
+([Try OAuth 2.0 with the mock](13-samples-and-mock-server.md#try-oauth-20-with-the-mock)).
+
 Everything else (the fields, the redirect URI to register with your provider, the waiting dialog,
 error messages) is in the [OAuth 2.0 reference](../oauth2.md): start with
 [Setting it up](../oauth2.md#setting-it-up) and

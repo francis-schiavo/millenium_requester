@@ -1,0 +1,3 @@
+name: Get the pet
+method: GET
+url: "{{base_url}}/pets/{{pet_id}}"

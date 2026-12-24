@@ -1,0 +1,11 @@
+name: Create a pet
+method: POST
+url: "{{base_url}}/pets"
+body:
+  kind: json
+  contentType: application/json
+  text: |-
+    {
+      "name": "Rex",
+      "tag": "dog"
+    }

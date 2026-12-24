@@ -1,0 +1,5 @@
+name: Do not follow redirects
+method: GET
+url: "{{base_url}}/redirect-to?url=/json"
+options:
+  followRedirects: false

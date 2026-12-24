@@ -1,0 +1,9 @@
+name: Raw text body
+method: PUT
+url: "{{base_url}}/anything/notes"
+body:
+  kind: raw
+  contentType: text/plain
+  text: |
+    Hello from Millenium Requester.
+    Raw bodies are sent exactly as typed.

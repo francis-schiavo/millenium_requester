@@ -1,0 +1,7 @@
+version: 1
+name: Mock server
+variables:
+  - name: base_url
+    value: http://127.0.0.1:8086
+  - name: pet_id
+    value: "1"

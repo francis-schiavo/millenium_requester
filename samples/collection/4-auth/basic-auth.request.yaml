@@ -1,0 +1,7 @@
+name: Basic auth
+method: GET
+url: "{{base_url}}/basic-auth/mock-user/mock-pass"
+auth:
+  kind: basic
+  username: mock-user
+  password: mock-pass

@@ -1,6 +1,7 @@
 #include "mr/ui/preferences_dialog.h"
 
 #include "collection_wiring_scripts.h"
+#include "mock_controller.h"
 #include "mr/ui/appearance.h"
 
 #include <QApplication>
@@ -19,7 +20,8 @@ namespace mr::ui {
 
 PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     : QDialog(parent), settings_(settings), timeLimit_(new QSpinBox), memoryLimit_(new QSpinBox),
-      fontFamily_(new QFontComboBox), fontSize_(new QSpinBox), highlightLimit_(new QSpinBox) {
+      fontFamily_(new QFontComboBox), fontSize_(new QSpinBox), highlightLimit_(new QSpinBox),
+      mockPort_(new QSpinBox) {
     setObjectName("preferencesDialog");
     setWindowTitle("Preferences");
     // The same reader as Send, so the dialog shows what scripts will really run under.
@@ -47,6 +49,11 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
         "Larger bodies are shown without highlighting or pretty printing "
         "until you press Highlight anyway. Bodies are displayed up to 8 MB.");
     highlightLimit_->setSuffix(" MB");
+    mockPort_->setObjectName("mockPortSpin");
+    mockPort_->setRange(detail::kMockMinPort, detail::kMockMaxPort);
+    mockPort_->setToolTip("Used the next time you start Tools › Mock Server");
+    mockPort_->setValue(settings != nullptr ? detail::mockServerPort(*settings)
+                                            : http::kMockDefaultPort);
     if (settings != nullptr) {
         const int family = fontFamily_->findText(settings->value(kFontFamilyKey, "").toString());
         fontFamily_->setCurrentIndex(std::max(family, 0));
@@ -68,12 +75,16 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     auto* form = new QFormLayout(group);
     form->addRow("Time limit per script:", timeLimit_);
     form->addRow("Memory limit per script:", memoryLimit_);
+    auto* mock = new QGroupBox("Mock server");
+    auto* mockForm = new QFormLayout(mock);
+    mockForm->addRow("Mock server port:", mockPort_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &PreferencesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(appearance);
     layout->addWidget(group);
+    layout->addWidget(mock);
     layout->addWidget(buttons);
 }
 
@@ -88,6 +99,7 @@ void PreferencesDialog::accept() {
                                                 : fontFamily_->currentText());
         settings_->setValue(kFontSizeKey, fontSize_->value());
         settings_->setValue(kHighlightLimitKey, highlightLimit_->value());
+        settings_->setValue(detail::kMockPortKey, mockPort_->value());
         applyHighlightLimit(*qApp, *settings_);
         emit appearanceChanged();
     }

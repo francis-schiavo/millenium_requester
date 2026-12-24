@@ -3,6 +3,7 @@
 #include "collection_wiring.h"
 #include "elided_label.h"
 #include "manual_window.h"
+#include "mock_controller.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/appearance.h"
@@ -18,6 +19,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/response_view.h"
+#include "sample_copy.h"
 #include "send_pipeline.h"
 
 #include <QAction>
@@ -140,6 +142,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     exportAction_->setObjectName("exportAction");
     exportAction_->setToolTip("Export the selected collection or folder to OpenAPI");
     connect(exportAction_, &QAction::triggered, this, [this] { exportCurrent(); });
+    mock_ = new detail::MockController(settings_, this);
     buildMenus();
     QToolBar* toolbar = addToolBar("Main");
     toolbar->addAction(sendAction_);
@@ -157,7 +160,23 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     statusBar()->addWidget(statusMessage_, 1);
     environmentStatus_ = new QLabel("Env: none");
     environmentStatus_->setObjectName("statusEnvironment");
+    mockStatus_ = new QLabel;
+    mockStatus_->setObjectName("mockStatus");
+    mockStatus_->setVisible(false);
+    statusBar()->addPermanentWidget(mockStatus_);
     statusBar()->addPermanentWidget(environmentStatus_);
+    connect(mock_, &detail::MockController::runningChanged, this,
+            [this](bool running, const QString& message) {
+                mockAction_->setChecked(running);
+                mockStatus_->setVisible(running);
+                if (running) {
+                    mockStatus_->setText(message);
+                } else if (!message.isEmpty()) {
+                    // A failed start (a busy port): on the status bar and in a box, so it is seen.
+                    statusMessage_->setText(message);
+                    showWarning(message, "mockServerError");
+                }
+            });
     statusBar()->addPermanentWidget(fileLabel_);
     statusBar()->addPermanentWidget(offlineLabel_);
 
@@ -232,6 +251,8 @@ MainWindow::~MainWindow() {
         controller->settle();
     }
     detail::pipelinePool().waitForDone();
+    mock_->disconnect(this);
+    mock_->stop();
     // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
     // of this window: those handlers use the wiring.
     tree_->disconnect(this);
@@ -384,6 +405,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     wiring_->closeRunners(); // before the flushes: a run writes local values and cookies
+    mock_->stop();
     saveState();
     cookieJars_->flush();
     history_->flush();
@@ -537,6 +559,39 @@ void MainWindow::askOpenCollection() {
     }
 }
 
+void MainWindow::askOpenSampleCollection() {
+    const QString dir = detail::chooseSampleFolder(this);
+    if (dir.isEmpty()) {
+        return;
+    }
+    if (const auto error = detail::copySamples(dir)) {
+        statusMessage_->setText(*error);
+        showWarning(*error, "sampleCopyError");
+        return;
+    }
+    CollectionSession* session = openCollection(dir);
+    if (session == nullptr) {
+        return;
+    }
+    session->setActiveEnvironment(std::string(detail::kSamplesEnvironment));
+    // Its first request in a tab makes it the current collection (environment combo, title).
+    if (const auto first = firstRequest(session->collection().root, {})) {
+        wiring_->openRequest(session, *first);
+    }
+    tree_->selectSession(session);
+    statusMessage_->setText(mock_->isRunning()
+                                ? QString("Opened the sample collection")
+                                : QString("Opened the sample collection; start Tools › Mock "
+                                          "Server to send its requests"));
+}
+
+void MainWindow::showWarning(const QString& text, const char* objectName) {
+    auto* box = new QMessageBox(QMessageBox::Warning, kAppTitle, text, QMessageBox::Ok, this);
+    box->setObjectName(objectName);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open(); // window-modal without blocking
+}
+
 void MainWindow::closeCurrentCollection() {
     CollectionSession* session = tree_->currentSession();
     if (session == nullptr) {
@@ -622,6 +677,10 @@ void MainWindow::buildMenus() {
             [this] { askNewCollection(); });
     connect(file->addAction("&Open Collection..."), &QAction::triggered, this,
             [this] { askOpenCollection(); });
+    QAction* samples = file->addAction("Open &Sample Collection...");
+    samples->setObjectName("actionOpenSampleCollection");
+    samples->setToolTip("Copies the sample requests into an empty folder and opens them");
+    connect(samples, &QAction::triggered, this, [this] { askOpenSampleCollection(); });
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
     buildRecentMenu(file);
@@ -657,6 +716,17 @@ void MainWindow::buildMenus() {
     cookiesAction_ = tools->addAction("&Cookies…");
     cookiesAction_->setObjectName("cookiesAction");
     connect(cookiesAction_, &QAction::triggered, this, [this] { openCookiesDialog(); });
+    mockAction_ = tools->addAction("Mock Server");
+    mockAction_->setObjectName("actionMockServer");
+    mockAction_->setCheckable(true);
+    mockAction_->setToolTip("Serves the sample requests on 127.0.0.1 (port in Preferences)");
+    connect(mockAction_, &QAction::triggered, this, [this](bool on) {
+        if (on) {
+            mock_->start();
+        } else {
+            mock_->stop();
+        }
+    });
     tools->addSeparator();
     preferencesAction_ = tools->addAction("&Preferences…");
     preferencesAction_->setObjectName("preferencesAction");

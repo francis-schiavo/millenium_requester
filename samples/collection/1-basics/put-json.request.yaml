@@ -1,0 +1,11 @@
+name: PUT with a JSON body
+method: PUT
+url: "{{base_url}}/anything"
+body:
+  kind: json
+  contentType: application/json
+  text: |-
+    {
+      "name": "Rex",
+      "tag": "dog"
+    }

@@ -36,6 +36,19 @@ Every script limit and message is in [Limits](../scripting-api.md#limits).
 
 See [The listener](../oauth2.md#the-listener).
 
+### Mock server
+
+| What | Limit |
+|---|---|
+| Request body | 1 MB (`413`, `The request body is larger than 1 MB`); a chunked body gets `411` |
+| JSON in a request body | nested at most 64 levels (`400`, `JSON nested deeper than 64 levels`) |
+| `/delay/{s}` | 10 seconds |
+| `/bytes/{n}` | 1048576 bytes (1 MB) |
+| `/redirect/{n}` | 10 redirects |
+| Pets | 1000 (`409`); emptied on every start of the server |
+
+Every route and its limits are in [Routes](13-samples-and-mock-server.md#routes).
+
 ### History, collections, skins and OpenAPI
 
 | What | Limit |
@@ -87,6 +100,19 @@ See [The listener](../oauth2.md#the-listener).
 
 Every message is in [Token request errors](../oauth2.md#token-request-errors) and
 [The listener](../oauth2.md#the-listener).
+
+## The mock server and the samples
+
+| Message | What to do |
+|---|---|
+| `Port 8086 is in use; change it in Preferences` | Shown in a box and on the status bar; **Tools › Mock Server** stays unticked. Another program, or another copy of the app, uses the port. Change **Mock server port:** in **Tools › Preferences…** and `base_url` in the `Mock server` environment to match. |
+| `Cannot start the mock server: <reason>` | The server could not start for the reason given. |
+| `Choose an empty folder for the samples` | **File › Open Sample Collection...** copies only into a folder with nothing in it (hidden files count). Pick or create an empty one. |
+| `Choose an empty folder for the samples (it holds .samples-<random> from an earlier attempt; delete it first)` | An interrupted copy left its working folder (`.samples-<random>`, named in the message) in the folder. Delete it, or pick another empty folder. |
+| `Could not copy the samples: <reason>` | The copy failed, for example in a folder you cannot write to; the files it copied were removed again. Pick another folder. |
+| `Could not connect to 127.0.0.1: …` on a sample | The mock server is stopped, or listens on another port than `base_url`. Start it with **Tools › Mock Server**. |
+
+See [When something goes wrong](13-samples-and-mock-server.md#when-something-goes-wrong).
 
 ## Files and collections
 

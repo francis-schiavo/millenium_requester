@@ -294,6 +294,17 @@ TEST(OAuth2, TokenErrors) {
     EXPECT_EQ(mr::http::parseTokenResponse(401, "").error, "Token request failed: HTTP 401");
     EXPECT_EQ(mr::http::parseTokenResponse(200, "{}").error, kNoToken);
     EXPECT_EQ(mr::http::parseTokenResponse(200, "not json").error, kNoToken);
+    // A hostile token endpoint's deeply nested JSON is not parsed (no stack overflow).
+    const std::string deep = std::string(100000, '[') + std::string(100000, ']');
+    EXPECT_EQ(mr::http::parseTokenResponse(200, deep).error, kNoToken);
+    EXPECT_EQ(mr::http::parseTokenResponse(400, deep).error, "Token request failed: HTTP 400");
+    std::string deepObject;
+    for (int i = 0; i < 100000; ++i) {
+        deepObject += R"({"error":)";
+    }
+    deepObject += "1" + std::string(100000, '}');
+    EXPECT_EQ(mr::http::parseTokenResponse(400, deepObject).error,
+              "Token request failed: HTTP 400");
     EXPECT_EQ(mr::http::parseTokenResponse(200, "[1]").error, kNoToken);
     EXPECT_EQ(mr::http::parseTokenResponse(200, R"({"access_token":""})").error, kNoToken);
     EXPECT_EQ(mr::http::parseTokenResponse(200, R"({"access_token":5})").error, kNoToken);

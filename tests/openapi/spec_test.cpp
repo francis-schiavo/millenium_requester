@@ -314,16 +314,22 @@ TEST(Spec, DeepNestingIsRefused) {
     EXPECT_EQ(result.error, kTooLarge);
 }
 
-TEST(Spec, FourHundredLevelsAreFine) {
-    std::string text = std::string(kHeader) + "x-deep: ";
-    for (int i = 0; i < 400; ++i) {
-        text += "{a: ";
-    }
-    text += "1" + std::string(400, '}') + "\n";
+TEST(Spec, TwoHundredFiftyLevelsAreFineThreeHundredAreNot) {
+    const auto nested = [](int levels) {
+        std::string text = std::string(kHeader) + "x-deep: ";
+        for (int i = 0; i < levels; ++i) {
+            text += "{a: ";
+        }
+        return text + "1" + std::string(static_cast<std::size_t>(levels), '}') + "\n";
+    };
     TempDir dir;
-    writeFile(dir.path() / "deep.yaml", text);
-    EXPECT_TRUE(
-        mr::openapi::loadSpec(dir.path() / "deep.yaml").spec.has_value()); // 400 levels are fine
+    writeFile(dir.path() / "fine.yaml", nested(250));
+    EXPECT_TRUE(mr::openapi::loadSpec(dir.path() / "fine.yaml").spec.has_value());
+    // 300 is below yaml-cpp's own limit (500): the 256-level limit refuses it.
+    writeFile(dir.path() / "deep.yaml", nested(300));
+    const auto deep = mr::openapi::loadSpec(dir.path() / "deep.yaml");
+    EXPECT_FALSE(deep.spec.has_value());
+    EXPECT_EQ(deep.error, kTooLarge);
 }
 
 TEST(Spec, HugeFileOfTinyScalarsIsRefusedQuicklyAndCheaply) {

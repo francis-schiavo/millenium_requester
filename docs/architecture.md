@@ -252,11 +252,24 @@ temporary settings and paths and exits, anything else prints usage with exit cod
 scripts in `packaging/` and the release workflow run both options on every package before it is
 published. See [releasing.md](releasing.md).
 
+## Mock server
+
+`http::MockServer` (`mr_http`, cpp-httplib) serves the mock routes on `127.0.0.1` only; it runs
+no scripts, reads and writes no files and makes no outgoing connections. In `mr_ui`,
+`detail::MockController` (`mock_controller.*`), owned by `MainWindow`, holds the one server. It is
+off at every start; Tools › Mock Server starts it on the `Mock server port` preference
+(`mock/port`, 1024 to 65535, default 8086), read at each start, so a changed port applies at the next
+start. `start` only binds the port and spawns the listener thread, so it runs on the UI thread
+(a few milliseconds); a busy port reports `Port <port> is in use; change it in Preferences` and leaves the
+action unchecked. Requests are answered on the server's own threads. While it runs, the status bar
+shows `Mock server: http://127.0.0.1:<port>`. Unchecking the action, closing the main window and
+destroying it stop the server; `stop` wakes any `/delay` wait and returns within about a second.
+
 ## Threading rule
 
 Network I/O and scripts never block the UI: they only run inside the send pipeline on a worker
 thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
-thread through Qt signals. Collection saves run on the UI thread and
+thread through Qt signals. The mock server answers on its own threads (see [Mock server](#mock-server)). Collection saves run on the UI thread and
 re-read the collection first (so a change made on disk is never overwritten); that costs about
 0.1 s per save for a 1,000-request collection. This is a known limit; moving storage off the
 UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per

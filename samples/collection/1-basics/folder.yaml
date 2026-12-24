@@ -1,0 +1,8 @@
+name: 1 Basics
+order:
+  - get-json
+  - post-json
+  - put-json
+  - patch-json
+  - delete
+  - status-404

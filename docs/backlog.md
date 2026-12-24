@@ -610,6 +610,53 @@ design, listed so they can be picked up when someone asks.
   out; give the timing tests a margin or mark them `RUN_SERIAL`.
 - **Done when:** each item is gone. `good first issue`
 
+## Samples and the mock server (`mr_http`, `mr_ui`)
+
+### Sample descriptions live only in the test scripts
+
+- **What happens:** the request model has no description field, so each sample explains itself in
+  the first comment lines of its `.test.js`. A user has to open the **Tests** tab to read it,
+  and the tree shows no hint.
+- **Where:** `samples/collection/*/*.test.js`, `src/core/include/mr/core/model.h`.
+- **Fix:** add a `description` field to requests (file format, editor, OpenAPI import and export)
+  and move the comments there.
+- **Done when:** each sample shows its description without opening a script, and the file format
+  doc lists the field.
+
+### The sample copy runs on the UI thread
+
+- **What happens:** **File › Open Sample Collection...** copies about 60 small files and moves them
+  into place on the UI thread (a refused move is retried every 50 ms, for at most 1 s per copy).
+  That is quick on a local disk but could pause the window on a slow network share.
+- **Where:** `src/ui/src/sample_copy.cpp` (`copySamples`), `src/ui/src/main_window.cpp`
+  (`askOpenSampleCollection`).
+- **Fix:** run the copy off the UI thread and open the collection when it finishes.
+- **Done when:** the window repaints during a copy that is slowed down by a test hook.
+
+### The mock binds a port another app holds on `0.0.0.0` (macOS, Windows)
+
+- **What happens:** on macOS (BSD `SO_REUSEADDR`) and Windows, binding `127.0.0.1:<port>` succeeds
+  while another program listens on `0.0.0.0:<port>`. No `Port <port> is in use; change it in
+  Preferences` appears, and the mock takes that program's loopback traffic on the port. The OAuth
+  callback listener has the same gap.
+- **Where:** `src/http/src/mock_server.cpp` (`setSocketOptions`, `start`),
+  `src/http/src/callback_listener.cpp`.
+- **Fix:** before binding, try a probe bind of `0.0.0.0:<port>` without `SO_REUSEADDR` and report
+  the port as in use when it fails.
+- **Done when:** on macOS and Windows, starting the mock on a port another socket holds on
+  `0.0.0.0` gives the "in use" message.
+
+### Eight concurrent `/delay/10` requests stall the mock
+
+- **What happens:** requests are served by httplib's worker pool: 8 threads, or one fewer than the
+  CPU cores on a machine with more than 9. That many `/delay/10` requests at once hold every
+  worker, so other requests wait for up to 10 s.
+- **Where:** `src/http/src/mock_server.cpp`, `src/http/src/mock_routes.cpp` (`/delay`).
+- **Fix:** answer delayed requests from a timer instead of a sleeping worker, or cap how many
+  delays may wait at once and answer the rest with `503`.
+- **Done when:** a test with 8 `/delay/10` requests in flight gets an answer from `/json` within
+  1 s.
+
 ## Tests and build
 
 ### Test gaps from earlier plans

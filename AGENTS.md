@@ -17,10 +17,10 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 |---|---|---|---|
 | `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing, digests, HMAC and Base64 | std, nlohmann/json |
 | `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
-| `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation; OAuth2 token requests and the 127.0.0.1 callback listener | core, libcurl |
+| `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation; OAuth2 token requests and the 127.0.0.1 callback listener; the in-app mock server (`MockServer`, 127.0.0.1) | core, libcurl, cpp-httplib |
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
 | `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |
-| `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, the bundled manual (library: pages, anchors, links, search; viewer window, F1 context help), main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
+| `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), Tools › Mock Server (`MockController`), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, the bundled manual (library: pages, anchors, links, search; viewer window, F1 context help), main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
 | `mr_app_cli` | `src/app` | `--version`, `--smoke-test`, usage (exit codes 0/1/2) | ui |
 | `millenium_requester` | `src/app` | `main()`: CLI, then saved skin and font, then the main window | app_cli |
 
@@ -30,11 +30,14 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 ## Rules that bite
 
 - No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`; `mr_core` uses only std and nlohmann/json.
-- No network access outside `mr_http`, and none except the user's own requests and the token requests of the OAuth2 auth they configured.
+- No network access outside `mr_http`, and none except the user's own requests, the token requests of the OAuth2 auth they configured and the mock server the user started.
 - The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token for an
   Authorization Code auth, binds 127.0.0.1 only, serves only the reply page, and stops after the first
   reply that carries the expected `state`, on Cancel, or after 5 minutes. The OAuth2 login opens the
   browser only then, and only at the auth URL the user configured.
+- The mock server (`mr_http`) is the only other listener the app may open:
+  only when the user starts it (Tools › Mock Server), on 127.0.0.1 only; it runs no scripts, touches no
+  files and makes no outgoing connections.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).

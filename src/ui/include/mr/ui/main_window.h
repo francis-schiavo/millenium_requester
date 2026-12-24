@@ -34,6 +34,10 @@ class HistoryDock;
 class HistoryStore;
 class RequestTabs;
 
+namespace detail {
+class MockController;
+} // namespace detail
+
 /// Where the About box reads the third-party notices, given the directory of the executable:
 /// `<appDir>/THIRD_PARTY_NOTICES.txt` (Windows packages), else
 /// `<appDir>/../share/doc/millenium-requester/THIRD_PARTY_NOTICES.txt` (the Linux install layout,
@@ -135,6 +139,13 @@ class MainWindow : public QMainWindow {
     void updateLocation();
     void askNewCollection();
     void askOpenCollection();
+    /// File › Open Sample Collection...: asks for an empty folder, copies the bundled samples
+    /// there (`detail::copySamples`), opens them with the `Mock server` environment active and
+    /// opens the first request. A refusal or failure shows on the status bar and in a warning.
+    void askOpenSampleCollection();
+    /// Shows `text` in a window-modal warning box named `objectName` that does not block and
+    /// deletes itself when closed.
+    void showWarning(const QString& text, const char* objectName);
     void closeCurrentCollection();
     void askCloseCollection(CollectionSession* session);
     bool confirmLosingEdits(CollectionSession* only, const QString& proceed);
@@ -185,6 +196,13 @@ class MainWindow : public QMainWindow {
     QAction* globalsAction_ = nullptr;
     QAction* cookiesAction_ = nullptr;
     QAction* preferencesAction_ = nullptr;
+    /// Tools › Mock Server (checkable; follows whether the server runs).
+    QAction* mockAction_ = nullptr;
+    /// The in-app mock server; off until the user starts it, stopped on quit and destruction.
+    detail::MockController* mock_ = nullptr;
+    /// `Mock server: http://127.0.0.1:<port>` on the status bar; hidden while the server is
+    /// stopped.
+    QLabel* mockStatus_ = nullptr;
     /// The per-environment items at the end of the Environment menu.
     QList<QAction*> environmentItems_;
     bool refreshingEnvironments_ = false;

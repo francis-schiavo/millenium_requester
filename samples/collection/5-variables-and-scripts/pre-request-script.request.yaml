@@ -1,0 +1,10 @@
+name: Pre-request script
+method: POST
+url: "{{base_url}}/anything"
+body:
+  kind: json
+  contentType: application/json
+  text: |-
+    {
+      "greeting": "hello"
+    }

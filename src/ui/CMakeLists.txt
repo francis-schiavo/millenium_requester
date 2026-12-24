@@ -75,6 +75,10 @@ add_library(mr_ui STATIC
     src/manual_library.h
     src/manual_window.cpp
     src/manual_window.h
+    src/mock_controller.cpp
+    src/mock_controller.h
+    src/sample_copy.cpp
+    src/sample_copy.h
     src/script_examples.cpp
     src/script_examples.h
     include/mr/ui/skin.h
@@ -132,7 +136,8 @@ qt_add_resources(mr_ui manual
           "${MR_DOCS_DIR}/manual/09-history-and-cookies.md"
           "${MR_DOCS_DIR}/manual/10-skins-and-preferences.md"
           "${MR_DOCS_DIR}/manual/11-keyboard-shortcuts.md"
-          "${MR_DOCS_DIR}/manual/12-limits-and-troubleshooting.md")
+          "${MR_DOCS_DIR}/manual/12-limits-and-troubleshooting.md"
+          "${MR_DOCS_DIR}/manual/13-samples-and-mock-server.md")
 qt_add_resources(mr_ui manual_reference
     PREFIX "/manual/reference"
     BASE "${MR_DOCS_DIR}"
@@ -150,3 +155,16 @@ if(MR_MANUAL_IMAGES)
         BASE "${MR_DOCS_DIR}/manual/images"
         FILES ${MR_MANUAL_IMAGES})
 endif()
+
+# The sample collection (samples/collection/, a normal collection folder) at
+# :/samples/collection/..., copied by File › Open Sample Collection. Only the collection's own file
+# types are bundled: never local values (*.local.yaml), editor backups or OS litter.
+set(MR_SAMPLES_DIR "${PROJECT_SOURCE_DIR}/samples")
+file(GLOB_RECURSE MR_SAMPLE_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
+     "${MR_SAMPLES_DIR}/collection/*.yaml" "${MR_SAMPLES_DIR}/collection/*.js"
+     "${MR_SAMPLES_DIR}/collection/.gitignore")
+list(FILTER MR_SAMPLE_FILES EXCLUDE REGEX "\\.local\\.yaml$")
+qt_add_resources(mr_ui samples
+    PREFIX "/samples"
+    BASE "${MR_SAMPLES_DIR}"
+    FILES ${MR_SAMPLE_FILES})
