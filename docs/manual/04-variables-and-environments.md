@@ -103,7 +103,8 @@ the request is, so the editor does not mark it; Send stops with
 - **OAuth 2.0 fields** do not take functions: there a function is red and underlined, and its
   tooltip is the refusal. Send stops with `OAuth 2.0 fields cannot use functions: {{<text>}}` for
   one in the fields it uses (Token URL, Client ID, Client Secret, Scope and, for Authorization
-  Code, Auth URL); **Get New Access Token** also for one in the Callback URL.
+  Code, Auth URL); for Authorization Code, **Get New Access Token** also stops for one in the
+  Callback URL.
 - **Scripts** can call the same functions: `Uuidv4()`, `ParentDir(1)`, `Timestamp("iso")`; wrong
   use throws an `Error` with the same reason. See the [Scripting API](../scripting-api.md).
 - **History** keeps the request as you typed it, functions included.
