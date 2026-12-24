@@ -84,7 +84,7 @@ redirect: a Callback URL whose scheme is not `http`, or whose host is not `127.0
 `localhost`, starts no listener, and the dialog says
 `This callback URL is not on this machine; paste the redirect URL after logging in`.
 
-The browser opens only when you press Get New Access Token, and only at the Auth URL you
+The login opens the browser only when you press Get New Access Token, and only at the Auth URL you
 configured. Send never opens it. Only an `http` or `https` Auth URL is ever opened: a `file:` URL,
 a network share or another protocol handler (`search-ms:`, `ms-msdt:`, ...) could start a program,
 so it is refused (see above), and OpenAPI import leaves such a URL empty.

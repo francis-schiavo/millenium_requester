@@ -31,6 +31,23 @@ namespace mr::ui {
 namespace {
 
 const QString kIndexPage = QStringLiteral("index.md");
+
+/// The window that owns a manual opened from `from`: the root window (the one with no parent)
+/// above it, or null when there is none or it is a popup, modal or deleted on close.
+QWidget* rootOwner(QWidget* from) {
+    if (from == nullptr) {
+        return nullptr;
+    }
+    QWidget* root = from->window();
+    while (root->parentWidget() != nullptr) {
+        root = root->parentWidget()->window();
+    }
+    if (root->windowType() == Qt::Popup || root->windowModality() != Qt::NonModal ||
+        root->testAttribute(Qt::WA_DeleteOnClose)) {
+        return nullptr;
+    }
+    return root;
+}
 const char* const kTopicPage = "mrHelpPage";
 const char* const kTopicAnchor = "mrHelpAnchor";
 constexpr int kPathRole = Qt::UserRole;
@@ -340,12 +357,9 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
     QWidget* modal = QApplication::activeModalWidget();
     QPointer<ManualWindow>& instance = manualInstance();
     if (instance == nullptr) {
-        // Owned by the first window that is not modal, so the manual outlives a dialog.
-        QWidget* owner = from != nullptr ? from->window() : nullptr;
-        while (owner != nullptr && owner->windowModality() != Qt::NonModal &&
-               owner->parentWidget() != nullptr) {
-            owner = owner->parentWidget()->window();
-        }
+        // Owned by the root window, so the manual outlives a dialog, a popup menu or a window
+        // deleted on close (the runner).
+        QWidget* owner = rootOwner(from);
         instance = new ManualWindow(detail::ManualLibrary::instance(), owner);
         if (owner == nullptr) {
             instance->setAttribute(Qt::WA_DeleteOnClose);
@@ -397,8 +411,10 @@ void ManualWindow::returnFromOwner() {
     if (owner == nullptr || owner != modalOwner_) {
         return;
     }
-    QWidget* above = owner->parentWidget();
-    moveUnder(above != nullptr ? above->window() : nullptr);
+    // Under the next modal widget up when there is one (nested dialogs), else the root window.
+    QWidget* above = owner->parentWidget() != nullptr ? owner->parentWidget()->window() : nullptr;
+    moveUnder(above != nullptr && above->windowModality() != Qt::NonModal ? above
+                                                                          : rootOwner(above));
 }
 
 bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
@@ -506,8 +522,11 @@ void ManualWindow::onLinkClicked(const QUrl& url) {
         navigate({.page = link.page, .anchor = link.anchor});
         break;
     case detail::ManualLink::Kind::External:
-        status_->clear();
-        openUrl(link.url);
+        if (openUrl(link.url)) {
+            status_->clear();
+        } else {
+            status_->setText(QString::fromLatin1(detail::kBrowserNotOpened));
+        }
         break;
     case detail::ManualLink::Kind::Refused:
         status_->setText(kRefusedLink);

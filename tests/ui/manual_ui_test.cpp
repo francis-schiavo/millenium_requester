@@ -560,3 +560,57 @@ TEST(ManualUi, ModalWithoutParentDoesNotTakeTheManualAlong) {
     EXPECT_EQ(shown->currentPage(), QStringLiteral("index.md"));
     delete shown.data();
 }
+
+TEST(ManualUi, F1InPopupMenuIsOwnedByTheMainWindow) {
+    MainWindow window;
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    FIND(tabs, mr::ui::RequestTabs, window, "requestTabs");
+    QPointer<mr::ui::RequestEditor> editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    FIND(parts, QTabWidget, *editor, "requestPartTabs");
+    FIND(tests, CodeEditor, *editor, "testScriptEditor");
+    parts->setCurrentWidget(tests->parentWidget());
+    auto* button = tests->parentWidget()->findChild<QToolButton*>(QStringLiteral("insertExample"));
+    ASSERT_NE(button, nullptr);
+    QPointer<QMenu> menu = button->menu();
+    ASSERT_NE(menu, nullptr);
+    menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+    ASSERT_TRUE(waitFor([&] { return menu->isVisible(); }, [] { return QString("menu hidden"); }));
+    QTest::keyClick(menu, Qt::Key_F1);
+    ASSERT_TRUE(waitFor([&] { return ManualWindow::current() != nullptr; },
+                        [] { return QString("no manual"); }));
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("06-scripting-tutorial.md"));
+    EXPECT_EQ(manual->parentWidget(), &window);
+    // Close the menu, then the request tab (which deletes the menu with the editor).
+    menu->hide();
+    tabs->closeEditor(editor);
+    ASSERT_TRUE(waitFor([&] { return editor.isNull() && menu.isNull(); },
+                        [] { return QString("the editor or its menu is still there"); }));
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("06-scripting-tutorial.md"));
+}
+
+TEST(ManualUi, FailedBrowserOpenIsReported) {
+    std::vector<QUrl> asked;
+    mr::ui::setUrlOpener([&asked](const QUrl& url) {
+        asked.push_back(url);
+        return false;
+    });
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    FIND(page, QTextBrowser, window, "manualPage");
+    FIND(status, QLabel, window, "manualStatus");
+    window.showPage(QStringLiteral("d-links.md"));
+    ASSERT_TRUE(clickLink(page, QStringLiteral("https://example.com/page")));
+    mr::ui::setUrlOpener({});
+    EXPECT_EQ(asked.size(), 1U);
+    EXPECT_EQ(status->text(), QStringLiteral("Could not open the browser"));
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+    // A page link clears the message.
+    ASSERT_TRUE(clickLink(page, QStringLiteral("b-beta.md")));
+    EXPECT_TRUE(status->text().isEmpty());
+}

@@ -33,8 +33,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - No network access outside `mr_http`, and none except the user's own requests and the token requests of the OAuth2 auth they configured.
 - The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token for an
   Authorization Code auth, binds 127.0.0.1 only, serves only the reply page, and stops after the first
-  reply that carries the expected `state`, on Cancel, or after 5 minutes. The app opens the browser
-  only then, and only at the auth URL the user configured.
+  reply that carries the expected `state`, on Cancel, or after 5 minutes. The OAuth2 login opens the
+  browser only then, and only at the auth URL the user configured.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).

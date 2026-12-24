@@ -31,8 +31,9 @@ auth you set up.
   current value (this machine only, in `*.local.yaml`); secret variables have no stored value and
   are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E` opens the
   editor); unresolved names are red in the URL and body, resolved ones navy, with the value in the
-  tooltip. Typing `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A secret without a value on this machine uses the value of a lower scope (collection or
-  globals) if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
+  tooltip. Typing `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A
+  secret without a value on this machine uses the value of a lower scope (collection or globals)
+  if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
   of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
   one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
   neither current or secret values nor cookies.

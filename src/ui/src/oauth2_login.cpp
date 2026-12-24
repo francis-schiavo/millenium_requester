@@ -255,7 +255,7 @@ void OAuth2Login::startLogin() {
         const std::string url = http::authorizationUrl(request_.resolved, redirectUri_, state_,
                                                        http::pkceChallenge(verifier_));
         if (!openUrl(QUrl::fromEncoded(QByteArray::fromStdString(url)))) {
-            waiting->setPasteError("Could not open the browser");
+            waiting->setPasteError(detail::kBrowserNotOpened);
         }
         return;
     }
@@ -297,7 +297,7 @@ void OAuth2Login::onListening(int port) {
     const std::string url = http::authorizationUrl(request_.resolved, redirectUri_, state_,
                                                    http::pkceChallenge(verifier_));
     if (!openUrl(QUrl::fromEncoded(QByteArray::fromStdString(url)))) {
-        dialog_->setPasteError("Could not open the browser");
+        dialog_->setPasteError(detail::kBrowserNotOpened);
     }
 }
 

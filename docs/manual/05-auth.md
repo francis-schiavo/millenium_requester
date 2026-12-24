@@ -40,8 +40,8 @@ folder and leave the requests on Inherit. Two **Grant type:** values are support
   and waits on `127.0.0.1` for the reply; when you have logged in, the token is saved and Send uses
   it, refreshing it while the provider allows.
 
-The browser opens only when you press Get New Access Token, and only at an Auth URL that starts
-with `http://` or `https://`. Any other Auth URL gives
+The login opens the browser only when you press Get New Access Token, and only at an Auth URL that
+starts with `http://` or `https://`. Any other Auth URL gives
 `The Auth URL must start with http:// or https://` and opens nothing.
 
 Below the fields, the token line tells you the state of the token, such as `No token` or

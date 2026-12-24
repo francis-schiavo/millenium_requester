@@ -80,6 +80,7 @@ See [The listener](../oauth2.md#the-listener).
 | Message | What to do |
 |---|---|
 | `The Auth URL must start with http:// or https://` | Fix the **Auth URL:**. |
+| `Could not open the browser` | No browser could be started. In the login dialog, use **Paste redirect URL**; in the manual, copy the link and open it yourself. |
 | `Login timed out after 5 minutes` | Press **Get New Access Token** again and finish the login in the browser sooner. |
 | `Port 8765 is in use; change the Callback URL` | Another program uses the port of your **Callback URL:**. Pick another port, and register the new URL with your provider. |
 | `Token request failed: HTTP 401` | The provider refused the token request: check the **Client ID:**, **Client Secret:** and **Token URL:**. |

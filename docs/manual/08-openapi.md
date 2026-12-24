@@ -56,8 +56,9 @@ you chose, never to a URL or outside it; see
 1. Choose **File › Export…**, **Export…** on the toolbar, or right-click a collection or folder in
    the tree and choose **Export…**.
 2. Pick the **Format:** `YAML` or `JSON` and press **Export…**.
-3. Choose where to save. The file name starts as `<name>.openapi.yaml` (or `.json`); you are
-   asked before an existing file is replaced.
+3. Choose where to save. The file name starts as `<slug>.openapi.yaml` (or `.json`): the
+   folder's slug, or the slug of the collection name, so the collection "Pets API" gives
+   `pets-api.openapi.yaml`. You are asked before an existing file is replaced.
 
 The file is OpenAPI 3.1. Folders become tags, and the stored values of the variable a URL
 starts with (such as `{{base_url}}`) become servers, one per environment. When something cannot be

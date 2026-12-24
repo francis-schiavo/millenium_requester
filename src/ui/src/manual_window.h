@@ -78,9 +78,9 @@ class ManualBrowser : public QTextBrowser {
 /// (`QKeySequence::Back` / `Forward`: Alt+Left / Alt+Right, Cmd+[ / Cmd+] on macOS) in this window.
 ///
 /// A click on a link to a bundled page opens it (a history entry); an http(s) link opens in the
-/// system browser (`openUrl`) and adds no entry; any other link is refused with
-/// `This link cannot be opened from the manual`; a relative link to a page that is not bundled
-/// shows `This page is not in the in-app manual`.
+/// system browser (`openUrl`; `Could not open the browser` when it fails) and adds no entry; any
+/// other link is refused with `This link cannot be opened from the manual`; a relative link to a
+/// page that is not bundled shows `This page is not in the in-app manual`.
 class ManualWindow : public QWidget {
     Q_OBJECT
   public:
@@ -89,10 +89,13 @@ class ManualWindow : public QWidget {
 
     /// The app's manual window (over `ManualLibrary::instance()`), made on first use: shows the
     /// window, opens `path` at `anchor` (a heading anchor; empty for the page start), then raises
-    /// and activates it. `from` is the widget asking (its first non-modal window owns the
-    /// manual). While a modal widget is open the manual moves under it, so it is not blocked; when
-    /// that widget is hidden or destroyed it moves back under the window above it (none: it
-    /// becomes a parentless window, deleted on close), keeping its geometry and window state.
+    /// and activates it. `from` is the widget asking: the root window above it (the one
+    /// with no parent) owns the manual, never a popup menu, a modal widget or a window deleted on
+    /// close such as the runner (then the manual is a parentless window, deleted on close). While
+    /// a modal widget is open the manual moves under it, so it is not blocked; when that widget is
+    /// hidden or destroyed it moves back under the next modal widget up, else the root window
+    /// above it (none: a parentless window, deleted on close), keeping its geometry and window
+    /// state.
     static ManualWindow* show(QWidget* from, const QString& path, const QString& anchor = {});
 
     /// The app's manual window, or null when it was not made yet (or was destroyed).

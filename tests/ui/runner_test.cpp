@@ -1,4 +1,5 @@
 #include "collection_wiring.h"
+#include "manual_window.h"
 #include "mr/core/collection.h"
 #include "mr/storage/store.h"
 #include "mr/ui/app_paths.h"
@@ -14,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -414,4 +416,21 @@ TEST_F(Runner, SecondRunFocusesWindow) {
     EXPECT_EQ(runners().size(), 1U);
     ASSERT_TRUE(waitDone(first));
     EXPECT_EQ(seen.ok.load(), 1);
+}
+
+TEST_F(Runner, ManualOpenedFromTheRunnerOutlivesIt) {
+    TestServer server;
+    open({{.name = "a", .url = server.url("/ok")}});
+    QPointer<RunnerWindow> runner = run(pets);
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitDone(runner));
+    QTest::keyClick(runner, Qt::Key_F1);
+    ASSERT_TRUE(waitFor([] { return mr::ui::ManualWindow::current() != nullptr; },
+                        [] { return QString("no manual"); }));
+    QPointer<mr::ui::ManualWindow> manual = mr::ui::ManualWindow::current();
+    EXPECT_EQ(manual->parentWidget(), window.get());
+    runner->close();
+    ASSERT_TRUE(waitFor([&] { return runner.isNull(); }, [] { return QString("runner open"); }));
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
 }

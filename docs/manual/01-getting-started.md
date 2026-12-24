@@ -53,4 +53,6 @@ collection is a plain folder of readable files, so you can put it in git and sha
 
 Press `F1` to open this manual. In a script editor it opens the scripting tutorial and in an
 Auth tab the auth chapter; elsewhere it opens the start page, like **Help › User Manual**.
-**Help › Scripting Reference** opens the scripting reference.
+**Help › Scripting Reference** opens the scripting reference. A web link in the manual opens in
+your browser when you click it; if no browser can be started, the manual says
+`Could not open the browser`.
