@@ -5,12 +5,12 @@
 #include <QAction>
 #include <QBoxLayout>
 #include <QMenu>
-#include <QPointer>
-#include <QTextBlock>
 #include <QTextCursor>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <Qt>
+#include <vector>
 
 namespace mr::ui::detail {
 
@@ -72,36 +72,32 @@ const std::vector<ScriptExample>& scriptExamples() {
 }
 
 QToolButton* addInsertExampleButton(CodeEditor* editor, ScriptKind kind) {
+    QWidget* page = editor->parentWidget();
+    auto* layout = page != nullptr ? qobject_cast<QBoxLayout*>(page->layout()) : nullptr;
+    const int at = layout != nullptr ? layout->indexOf(editor) : -1;
+    if (at < 0) {
+        return nullptr; // nowhere to put the button above the editor
+    }
     auto* button = new QToolButton;
     button->setObjectName(QStringLiteral("insertExample"));
     button->setText(QStringLiteral("Insert example"));
     button->setToolTip(QStringLiteral("Insert an example script at the cursor (it does not run)"));
     button->setPopupMode(QToolButton::InstantPopup);
     auto* menu = new QMenu(button);
-    const QPointer<CodeEditor> target(editor);
     for (const ScriptExample& example : scriptExamples()) {
         if (example.kind != kind) {
             continue;
         }
         QAction* action = menu->addAction(example.title);
-        // The table is static: the reference stays valid.
-        QObject::connect(action, &QAction::triggered, editor, [target, &example] {
-            if (target != nullptr) {
-                insertExample(target, example);
-                target->setFocus();
-            }
+        // The editor is the connection context (no call after it is gone); the table is static,
+        // so the reference stays valid.
+        QObject::connect(action, &QAction::triggered, editor, [editor, &example] {
+            insertExample(editor, example);
+            editor->setFocus();
         });
     }
     button->setMenu(menu);
-
-    QWidget* page = editor->parentWidget();
-    auto* layout = page != nullptr ? qobject_cast<QBoxLayout*>(page->layout()) : nullptr;
-    const int at = layout != nullptr ? layout->indexOf(editor) : -1;
-    if (at >= 0) {
-        layout->insertWidget(at, button, 0, Qt::AlignLeft);
-    } else {
-        button->setParent(page);
-    }
+    layout->insertWidget(at, button, 0, Qt::AlignLeft);
     return button;
 }
 

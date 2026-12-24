@@ -2,6 +2,8 @@
 // script editor has the button.
 #include "mr/core/collection.h"
 #include "mr/core/digest.h"
+#include "mr/core/environment.h"
+#include "mr/core/model.h"
 #include "mr/core/variables.h"
 #include "mr/scripting/api.h"
 #include "mr/storage/store.h"
@@ -14,18 +16,24 @@
 #include "script_examples.h"
 
 #include <QAction>
+#include <QDialog>
+#include <QGridLayout>
 #include <QMenu>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QString>
 #include <QStringList>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTextCursor>
 #include <QToolButton>
+#include <QWidget>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <qt_wait.h>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -150,6 +158,11 @@ TEST(ScriptExamples, EverySnippetRuns) {
         EXPECT_TRUE(code.starts_with("// "));
         EXPECT_TRUE(code.ends_with("\n"));
         EXPECT_LE(example.code.count('\n'), 8);
+        for (const QString& line : example.code.split('\n')) {
+            if (!line.trimmed().startsWith(QStringLiteral("//"))) {
+                EXPECT_FALSE(line.contains(QStringLiteral("{{"))) << line.toStdString();
+            }
+        }
         if (example.kind == ScriptKind::PreRequest) {
             scripting::PreRequestInput in;
             in.request = cannedRequest();
@@ -312,4 +325,30 @@ TEST(ScriptExamples, ButtonInEveryScriptEditor) {
         action->trigger();
         EXPECT_EQ(editor->toPlainText(), exampleNamed(title).code);
     }
+    // OK stores both scripts, in the session and on disk.
+    dialog.accept();
+    EXPECT_EQ(dialog.result(), QDialog::Accepted);
+    const std::string storedPre = exampleNamed("Sign with HMAC").code.toStdString();
+    const std::string storedTests = exampleNamed("Check the response time").code.toStdString();
+    EXPECT_EQ(session->collection().root.preRequestScript, storedPre);
+    EXPECT_EQ(session->collection().root.testScript, storedTests);
+    const mr::storage::LoadResult loaded = mr::storage::loadCollection(pathOf(dir));
+    ASSERT_TRUE(loaded.collection.has_value()) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.preRequestScript, storedPre);
+    EXPECT_EQ(loaded.collection->root.testScript, storedTests);
+}
+
+TEST(ScriptExamples, NoButtonWithoutBoxLayout) {
+    CodeEditor alone;
+    EXPECT_EQ(mr::ui::detail::addInsertExampleButton(&alone, ScriptKind::Test), nullptr);
+    QWidget page;
+    auto* inPage = new CodeEditor(&page); // a parent without a layout
+    EXPECT_EQ(mr::ui::detail::addInsertExampleButton(inPage, ScriptKind::Test), nullptr);
+    EXPECT_EQ(page.findChild<QToolButton*>(), nullptr);
+    QWidget grid;
+    auto* layout = new QGridLayout(&grid);
+    auto* inGrid = new CodeEditor;
+    layout->addWidget(inGrid, 0, 0);
+    EXPECT_EQ(mr::ui::detail::addInsertExampleButton(inGrid, ScriptKind::PreRequest), nullptr);
+    EXPECT_EQ(grid.findChild<QToolButton*>(), nullptr);
 }

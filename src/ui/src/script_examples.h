@@ -34,7 +34,8 @@ const std::vector<ScriptExample>& scriptExamples();
 /// Adds a `QToolButton` named `insertExample` ("Insert example") with a menu of the `kind`
 /// examples above `editor`, which must already sit in a box layout of its parent widget (the
 /// button goes into that layout, just before the editor). Choosing an item calls `insertExample`;
-/// nothing runs. Returns the button.
+/// nothing runs. Returns the button, or nullptr (and creates nothing) when `editor` is not in a
+/// box layout of its parent.
 QToolButton* addInsertExampleButton(CodeEditor* editor, ScriptKind kind);
 
 /// A page holding an Insert example button for `kind` above `editor` (margins 0), for a tab.
