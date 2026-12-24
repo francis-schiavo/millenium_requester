@@ -751,6 +751,75 @@ TEST_F(Store, RenameFolderOnDiskKeepsEveryFile) {
     EXPECT_EQ(std::ranges::find(names, "list-pets.request.yaml"), names.end());
 }
 
+TEST_F(Store, MoveRequestRenamesItsFiles) {
+    auto model = sampleCollection();
+    model.root.requests[0].preRequestScript = "pre();\n";
+    model.root.requests[0].testScript = "test();\n";
+    ASSERT_TRUE(save(model).ok);
+    const auto yaml = slurp(dir / "health.request.yaml");
+    spit(dir / "health.notes.txt", "stray");
+    const auto r = storage::moveItemOnDisk(dir, {"health"}, {"pets"}, "health", false);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(slurp(dir / "pets" / "health.request.yaml"), yaml);
+    EXPECT_EQ(slurp(dir / "pets" / "health.pre.js"), "pre();\n");
+    EXPECT_EQ(slurp(dir / "pets" / "health.test.js"), "test();\n");
+    EXPECT_FALSE(fs::exists(dir / "health.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "health.pre.js"));
+    EXPECT_FALSE(fs::exists(dir / "health.test.js"));
+    EXPECT_EQ(slurp(dir / "health.notes.txt"), "stray");
+    EXPECT_EQ(r.written.size(), 3U);
+}
+
+TEST_F(Store, MoveFolderTakesUnknownFiles) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "other" / "folder.yaml", "name: Other\n");
+    spit(dir / "pets" / "README.md", "readme");
+    spit(dir / "pets" / "x.local.yaml", "l");
+    const auto r = storage::moveItemOnDisk(dir, {"pets"}, {"other"}, "pets", true);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_FALSE(fs::exists(dir / "pets"));
+    EXPECT_EQ(slurp(dir / "other" / "pets" / "README.md"), "readme");
+    EXPECT_TRUE(fs::exists(dir / "other" / "pets" / "x.local.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "other" / "pets" / "list-pets.request.yaml"));
+    // A folder never moves into itself.
+    EXPECT_FALSE(storage::moveItemOnDisk(dir, {"other"}, {"other", "pets"}, "other", true).ok);
+}
+
+TEST_F(Store, MoveRefusesNameInUse) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    spit(dir / "pets" / "X" / "a.txt", "a");
+    auto r = storage::moveItemOnDisk(dir, {"health"}, {"pets"}, "x", false);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, "Cannot move health: x already exists in pets");
+    EXPECT_TRUE(fs::exists(dir / "health.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "x.request.yaml"));
+    r = storage::moveItemOnDisk(dir, {"pets", "list-pets"}, {}, "pets", false);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, "Cannot move list-pets: pets already exists in the collection");
+    EXPECT_TRUE(fs::exists(dir / "pets" / "list-pets.request.yaml"));
+}
+
+TEST_F(Store, MoveRollsBackOnFailure) {
+#ifdef _WIN32
+    GTEST_SKIP() << "relies on POSIX rename semantics";
+#else
+    auto model = sampleCollection();
+    model.root.requests[0].preRequestScript = "pre();\n";
+    model.root.requests[0].testScript = "test();\n";
+    ASSERT_TRUE(save(model).ok);
+    // A directory named like the target request file makes the last rename fail.
+    fs::create_directories(dir / "pets" / "x.request.yaml");
+    const auto r = storage::moveItemOnDisk(dir, {"health"}, {"pets"}, "x", false);
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
+    EXPECT_EQ(slurp(dir / "health.pre.js"), "pre();\n");
+    EXPECT_EQ(slurp(dir / "health.test.js"), "test();\n");
+    EXPECT_TRUE(fs::exists(dir / "health.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "x.pre.js"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "x.test.js"));
+#endif
+}
+
 TEST_F(Store, FolderAndCollectionScriptsRoundTrip) {
     auto model = sampleCollection();
     model.root.preRequestScript = "console.log('collection pre');\r\n";

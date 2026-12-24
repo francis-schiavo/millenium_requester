@@ -157,6 +157,18 @@ std::vector<std::string> namesInUse(const std::filesystem::path& folderDir,
 SaveResult renameItemOnDisk(const std::filesystem::path& dir, const core::ItemPath& path,
                             const std::string& newSlug, bool isFolder);
 
+/// Moves the folder or request at `path` (relative to `dir`) into the folder `newParent` (empty:
+/// the collection root) under `newSlug`, by renaming on disk: a folder's directory with
+/// everything in it; a request's `.pre.js` and `.test.js` (those that exist) first, its
+/// `.request.yaml` last. If a rename fails, what moved is renamed back and the error returned.
+/// Refused when `newSlug` is in use in the target (see `namesInUse`; the error reads `Cannot
+/// move <old>: <new> already exists in <folder or "the collection">`), when the target is not a
+/// folder, when a folder would move into itself, or through a symbolic link. `written` lists the
+/// new files of a request. Contents are not rewritten.
+SaveResult moveItemOnDisk(const std::filesystem::path& dir, const core::ItemPath& path,
+                          const core::ItemPath& newParent, const std::string& newSlug,
+                          bool isFolder);
+
 /// Writes `contents` to `.<name>.tmp-<random>` next to `file` and renames it over `file`.
 /// The permissions of an existing `file` are copied to the temp file first. The temp file is
 /// removed on failure; `error` is set and false returned. On Windows a failed rename is retried

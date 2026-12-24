@@ -13,6 +13,8 @@
 #include <mr/storage/store.h>
 #include <optional>
 #include <random>
+#include <ranges>
+#include <span>
 #include <system_error>
 #include <thread>
 
@@ -597,6 +599,26 @@ std::vector<std::string> namesInUse(const fs::path& folderDir, std::string_view 
     return names;
 }
 
+/// Resolves `dir` / `slugs...` for `verb` ("rename", "move"): every slug must be safe and no
+/// step may be a symbolic link. Sets `r` and returns false on a refusal.
+static bool resolveDir(const fs::path& dir, std::span<const std::string> slugs,
+                       std::string_view verb, fs::path& out, SaveResult& r) {
+    out = dir;
+    for (const auto& slug : slugs) {
+        if (!safeSlug(slug)) {
+            fail(r, "Invalid path: " + slug);
+            return false;
+        }
+        out /= pathFromUtf8(slug);
+        if (isSymlink(out)) {
+            fail(r, "Refusing to " + std::string(verb) +
+                        " through a symbolic link: " + relPath(dir, out));
+            return false;
+        }
+    }
+    return true;
+}
+
 SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
                             const std::string& newSlug, bool isFolder) {
     SaveResult r;
@@ -604,17 +626,9 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         fail(r, "Invalid name for a file: " + newSlug);
         return r;
     }
-    fs::path parent = dir;
-    for (std::size_t i = 0; i + 1 < path.size(); ++i) {
-        if (!safeSlug(path[i])) {
-            fail(r, "Invalid path: " + path[i]);
-            return r;
-        }
-        parent /= pathFromUtf8(path[i]);
-        if (isSymlink(parent)) {
-            fail(r, "Refusing to rename through a symbolic link: " + relPath(dir, parent));
-            return r;
-        }
+    fs::path parent;
+    if (!resolveDir(dir, std::span(path).first(path.size() - 1), "rename", parent, r)) {
+        return r;
     }
     const std::string& oldSlug = path.back();
     if (!safeSlug(oldSlug)) {
@@ -649,6 +663,79 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         }
         ctx.result.written.emplace_back(
             pathFromUtf8(relPath(dir, withSuffix(parent, newSlug, suffix))));
+    }
+    return r;
+}
+
+SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
+                          const core::ItemPath& newParent, const std::string& newSlug,
+                          bool isFolder) {
+    SaveResult r;
+    if (path.empty() || !safeSlug(newSlug)) {
+        fail(r, "Invalid name for a file: " + newSlug);
+        return r;
+    }
+    fs::path parent;
+    fs::path target;
+    if (!resolveDir(dir, std::span(path).first(path.size() - 1), "move", parent, r) ||
+        !resolveDir(dir, newParent, "move", target, r)) {
+        return r;
+    }
+    const std::string& oldSlug = path.back();
+    if (!safeSlug(oldSlug)) {
+        fail(r, "Invalid path: " + oldSlug);
+        return r;
+    }
+    if (isFolder && newParent.size() >= path.size() &&
+        std::equal(path.begin(), path.end(), newParent.begin())) {
+        fail(r, "Cannot move " + oldSlug + " into itself");
+        return r;
+    }
+    if (!isDirectory(target)) {
+        fail(r, "Not a folder of this collection: " + relPath(dir, target));
+        return r;
+    }
+    const bool sameDir = parent == target;
+    if (sameDir && oldSlug == newSlug) {
+        return r;
+    }
+    if (std::ranges::binary_search(namesInUse(target, sameDir ? oldSlug : std::string_view{}),
+                                   asciiLower(newSlug))) {
+        const auto where = newParent.empty() ? std::string("the collection") : relPath(dir, target);
+        fail(r, "Cannot move " + oldSlug + ": " + newSlug + " already exists in " + where);
+        return r;
+    }
+    std::string error;
+    if (isFolder) {
+        const auto from = parent / pathFromUtf8(oldSlug);
+        if (isSymlink(from) || !isDirectory(from)) {
+            fail(r, "Not a folder of this collection: " + relPath(dir, from));
+            return r;
+        }
+        if (!renamePath(from, target / pathFromUtf8(newSlug), error)) {
+            fail(r, error);
+        }
+        return r;
+    }
+    // Scripts first, the request file last, so a request is never half-visible at the target.
+    std::vector<std::pair<fs::path, fs::path>> moved;
+    for (const auto suffix : {kPreSuffix, kTestSuffix, kRequestSuffix}) {
+        const auto from = withSuffix(parent, oldSlug, suffix);
+        if (!pathExists(from)) {
+            continue;
+        }
+        const auto to = withSuffix(target, newSlug, suffix);
+        if (!renamePath(from, to, error)) {
+            std::string ignored;
+            for (const auto& [src, dst] : std::views::reverse(moved)) {
+                renamePath(dst, src, ignored);
+            }
+            r.written.clear();
+            fail(r, error);
+            return r;
+        }
+        moved.emplace_back(from, to);
+        r.written.emplace_back(pathFromUtf8(relPath(dir, to)));
     }
     return r;
 }
