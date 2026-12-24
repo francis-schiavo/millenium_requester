@@ -687,7 +687,10 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         return r;
     }
     if (isFolder && newParent.size() >= path.size() &&
-        std::equal(path.begin(), path.end(), newParent.begin())) {
+        std::equal(path.begin(), path.end(), newParent.begin(),
+                   [](const std::string& a, const std::string& b) {
+                       return asciiLower(a) == asciiLower(b);
+                   })) {
         fail(r, "Cannot move " + oldSlug + " into itself");
         return r;
     }
@@ -726,11 +729,16 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         }
         const auto to = withSuffix(target, newSlug, suffix);
         if (!renamePath(from, to, error)) {
-            std::string ignored;
+            // Undo in reverse; a failed undo is reported and its file stays listed in `written`.
+            std::vector<fs::path> stranded;
             for (const auto& [src, dst] : std::views::reverse(moved)) {
-                renamePath(dst, src, ignored);
+                std::string undoError;
+                if (!renamePath(dst, src, undoError)) {
+                    error += "; could not move back " + relPath(dir, dst) + ": " + undoError;
+                    stranded.push_back(pathFromUtf8(relPath(dir, dst)));
+                }
             }
-            r.written.clear();
+            r.written = std::move(stranded);
             fail(r, error);
             return r;
         }

@@ -160,7 +160,9 @@ SaveResult renameItemOnDisk(const std::filesystem::path& dir, const core::ItemPa
 /// Moves the folder or request at `path` (relative to `dir`) into the folder `newParent` (empty:
 /// the collection root) under `newSlug`, by renaming on disk: a folder's directory with
 /// everything in it; a request's `.pre.js` and `.test.js` (those that exist) first, its
-/// `.request.yaml` last. If a rename fails, what moved is renamed back and the error returned.
+/// `.request.yaml` last. If a rename fails, what moved is renamed back and the error returned;
+/// if a rename back fails too, the error also says `; could not move back <path>: <reason>` for
+/// each such file, and `written` then lists exactly the files that stayed in the target.
 /// Refused when `newSlug` is in use in the target (see `namesInUse`; the error reads `Cannot
 /// move <old>: <new> already exists in <folder or "the collection">`), when the target is not a
 /// folder, when a folder would move into itself, or through a symbolic link. `written` lists the
