@@ -1,6 +1,7 @@
 #include "mr/http/oauth2.h"
 
 #include "mr/core/digest.h"
+#include "mr/core/json_format.h"
 #include "text.h"
 
 #include <array>
@@ -272,7 +273,10 @@ TokenResult requestToken(const TokenRequest& request, SendOptions options,
 }
 
 TokenResult parseTokenResponse(int status, std::string_view body) {
-    const nlohmann::json json = nlohmann::json::parse(body, nullptr, false);
+    // Deeper nesting than any token response could overflow the stack while parsing.
+    const nlohmann::json json = core::jsonNestingWithin(body, core::kMaxJsonDepth)
+                                    ? nlohmann::json::parse(body, nullptr, false)
+                                    : nlohmann::json(nullptr);
     const bool isObject = json.is_object();
     if (isObject) {
         const std::string error = stringMember(json, "error");

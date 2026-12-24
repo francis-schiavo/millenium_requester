@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <mr/core/json_format.h>
 #include <mr/storage/app_data.h>
 #include <mr/storage/format.h>
 #include <mr/storage/store.h>
@@ -128,7 +129,9 @@ namespace {
 /// The cookies of a jar file's text, or false with `error` when it is not a jar.
 bool parseJar(const std::string& text, std::vector<core::Cookie>& out, std::string& error) {
     using nlohmann::json;
-    const json doc = json::parse(text, nullptr, false);
+    const json doc = core::jsonNestingWithin(text, core::kMaxJsonDepth)
+                         ? json::parse(text, nullptr, false)
+                         : json(nullptr);
     if (!doc.is_object()) {
         error = "not a cookie jar (invalid JSON)";
         return false;

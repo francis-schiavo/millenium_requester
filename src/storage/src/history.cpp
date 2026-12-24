@@ -7,6 +7,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <mr/core/json_format.h>
 #include <mr/core/variables.h>
 #include <mr/storage/app_data.h>
 #include <mr/storage/store.h>
@@ -274,7 +275,9 @@ core::Request requestFromJson(const json& o) {
 
 /// The entry of one line, or false when the line is not a history entry.
 bool parseLine(std::string_view raw, core::HistoryEntry& out) {
-    const json doc = json::parse(raw.begin(), raw.end(), nullptr, false);
+    const json doc = core::jsonNestingWithin(raw, core::kMaxJsonDepth)
+                         ? json::parse(raw.begin(), raw.end(), nullptr, false)
+                         : json(nullptr);
     if (!doc.is_object() || !doc.contains("sentAtMs") || !doc["sentAtMs"].is_number_integer()) {
         return false;
     }

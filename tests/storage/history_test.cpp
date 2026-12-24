@@ -129,6 +129,19 @@ TEST_F(History, CorruptLineIsSkipped) {
     EXPECT_NE(slurp(storage::historyFile(dir)).find("this is not json"), std::string::npos);
 }
 
+TEST_F(History, DeeplyNestedLineIsSkipped) {
+    const storage::HistoryLimits limits;
+    ASSERT_TRUE(storage::appendHistory(dir, entry(0), limits, error));
+    {
+        std::ofstream out(storage::historyFile(dir), std::ios::binary | std::ios::app);
+        out << R"({"sentAtMs":1,"request":)" << std::string(100000, '[') << std::string(100000, ']')
+            << "}\n";
+    }
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 1U);
+    EXPECT_EQ(error, "1 unreadable history line was skipped");
+}
+
 TEST_F(History, ClearEmptiesHistory) {
     const storage::HistoryLimits limits;
     ASSERT_TRUE(storage::clearHistory(dir, error)); // nothing to clear yet
