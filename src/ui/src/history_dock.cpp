@@ -1,5 +1,7 @@
 #include "mr/ui/history_dock.h"
 
+#include "method_colors.h"
+#include "method_delegate.h"
 #include "mr/ui/history_store.h"
 
 #include <QDateTime>
@@ -26,6 +28,7 @@ HistoryDock::HistoryDock(HistoryStore* store, QWidget* parent)
     filter_->setClearButtonEnabled(true);
     list_ = new QListWidget;
     list_->setObjectName("historyList");
+    list_->setItemDelegate(new detail::MethodDelegate(list_));
     auto* clear = new QPushButton("Clear History");
     clear->setObjectName("clearHistoryButton");
     layout->addWidget(filter_);
@@ -82,6 +85,7 @@ void HistoryDock::refresh() {
     for (std::size_t i = entries.size(); i-- > 0;) { // newest first
         auto* item = new QListWidgetItem(rowText(entries[i]));
         item->setData(Qt::UserRole, static_cast<qulonglong>(i));
+        item->setData(detail::kMethodRole, QString::fromStdString(entries[i].request.method));
         list_->addItem(item);
     }
     applyFilter();

@@ -8,7 +8,8 @@ server sends back. This chapter walks through each part of a request tab.
 The method list at the left of the address field has `GET`, `POST`, `PUT`, `PATCH`, `DELETE`,
 `HEAD` and `OPTIONS`; you can also type another method. `GET` reads something, `POST` creates
 something, `PUT` and `PATCH` change it and `DELETE` removes it, but what each one does is up to the
-server.
+server. The method word is coloured in the collection tree, the request tabs and the History list,
+with colours set by the skin (see [Skins](../skins.md)).
 
 Type the full URL, including `http://` or `https://`. The URL may contain variables such as
 `{{base_url}}/pets`; see [Variables and environments](04-variables-and-environments.md).

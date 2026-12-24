@@ -415,6 +415,8 @@ void applySkin(QApplication& app, const Skin& skin) {
     if (style == nullptr) {
         style = QStyleFactory::create("Fusion");
     }
+    // A style sheet hides the style's name; the request tab bar needs it to follow a switch.
+    app.setProperty("mr.styleName", style != nullptr ? style->name() : QString());
     if (style != nullptr) {
         app.setStyle(style);
     }

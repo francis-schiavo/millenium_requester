@@ -1,6 +1,7 @@
 #include "mr/ui/request_tabs.h"
 
 #include "mr/ui/request_editor.h"
+#include "request_tab_bar.h"
 
 #include <QAction>
 #include <QEvent>
@@ -17,6 +18,7 @@ namespace mr::ui {
 
 RequestTabs::RequestTabs(QWidget* parent) : QTabWidget(parent) {
     setObjectName("requestTabs");
+    setTabBar(new detail::RequestTabBar(this));
     setTabsClosable(true);
     setMovable(true);
     installTabBar();

@@ -4,6 +4,10 @@ add_library(mr_ui STATIC
     src/skin.cpp
     src/method_colors.cpp
     src/method_colors.h
+    src/method_delegate.cpp
+    src/method_delegate.h
+    src/request_tab_bar.cpp
+    src/request_tab_bar.h
     src/appearance.cpp
     src/code_editor.cpp
     src/request_controller.cpp
