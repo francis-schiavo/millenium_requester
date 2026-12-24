@@ -9,7 +9,7 @@ highlighting. Built with C++20, Qt 6 Widgets and libcurl.
 
 ## Status
 
-Early development; v0.1.0 is the first release. Collections and scripting work: requests live in
+Early development; the latest release is v0.2.0. Collections and scripting work: requests live in
 folders of readable YAML files, shown as a tree on the left and opened in tabs on the right. Edits
 are saved automatically, changes made by other programs are picked up live, and open collections
 and tabs come back on restart.
