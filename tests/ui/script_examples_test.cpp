@@ -13,6 +13,7 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/properties_dialog.h"
 #include "mr/ui/request_editor.h"
+#include "script_canned.h"
 #include "script_examples.h"
 
 #include <QAction>
@@ -28,7 +29,6 @@
 #include <QTextCursor>
 #include <QToolButton>
 #include <QWidget>
-#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -50,34 +50,11 @@ std::filesystem::path pathOf(const QString& text) {
     return std::filesystem::path(text.toStdU16String());
 }
 
-const std::string kBody = R"({"name":"Rex"})";
-const std::string kSigningKey = "test-key";
-
-core::Request cannedRequest() {
-    core::Request r;
-    r.method = "POST";
-    r.url = "http://127.0.0.1:1/pets";
-    r.headers = {{"Accept", "application/json", true}};
-    r.body.kind = core::BodyKind::Json;
-    r.body.text = kBody;
-    return r;
-}
-
-core::ScopeValues cannedScopes() {
-    core::ScopeValues scopes;
-    scopes.environment = core::VariableMap{{"signing_key", kSigningKey}};
-    return scopes;
-}
-
-core::Response cannedResponse() {
-    core::Response r;
-    r.status = 200;
-    r.reason = "OK";
-    r.headers = {{"Content-Type", "application/json", true}};
-    r.body = R"({"id": 7, "token": "abc", "items": [1,2]})";
-    r.timings.total = std::chrono::milliseconds(120);
-    return r;
-}
+using mr_test::cannedRequest;
+using mr_test::cannedResponse;
+using mr_test::cannedScopes;
+const std::string& kBody = mr_test::kCannedBody;
+const std::string& kSigningKey = mr_test::kCannedSigningKey;
 
 ScriptExample exampleNamed(const QString& title) {
     for (const ScriptExample& example : scriptExamples()) {

@@ -1,3 +1,70 @@
 # Requests and responses
 
-This chapter is being written.
+A request is what you send: a method, a URL, headers and maybe a body. The response is what the
+server sends back. This chapter walks through each part of a request tab.
+
+## Method and URL
+
+The method list at the left of the address field has `GET`, `POST`, `PUT`, `PATCH`, `DELETE`,
+`HEAD` and `OPTIONS`; you can also type another method. `GET` reads something, `POST` creates
+something, `PUT` and `PATCH` change it and `DELETE` removes it, but what each one does is up to the
+server.
+
+Type the full URL, including `http://` or `https://`. The URL may contain variables such as
+`{{base_url}}/pets`; see [Variables and environments](04-variables-and-environments.md).
+
+## The request tabs
+
+Below the address field, a request has these tabs:
+
+| Tab | What it holds |
+|---|---|
+| **Params** | The query parameters of the URL (`?name=value&...`) as a table. Editing the table changes the URL and editing the URL changes the table. |
+| **Headers** | Extra headers, one per row, each with a check box to turn it off without deleting it. The tab title counts them, for example `Headers (2)`. |
+| **Body** | What the request carries: `None`, `JSON`, `Form`, `Multipart`, `Raw` (any text with a **Content type:**) or `File` (a file sent as it is). |
+| **Auth** | How the request proves who you are; see [Auth](05-auth.md). |
+| **Options** | **Follow redirects**, **Timeout:**, **Verify TLS certificates**, a **Client certificate:** and **Client key:**, and a **Proxy:**. Each one can say **Use default**, which takes the value of the folder or collection. |
+| **Pre-request Script** | JavaScript that runs before the request is sent. |
+| **Tests** | JavaScript that runs after the response arrived. |
+
+The two script tabs are explained in the [Scripting tutorial](06-scripting-tutorial.md).
+
+The **Proxy:** option **System (environment variables)** means the `http_proxy` family of
+environment variables (as curl reads them), not your operating system's proxy settings.
+
+## Sending
+
+Press **Send**, `Ctrl+Return`, or Enter in the address field. While the request runs the button
+reads **Cancel**. If a `{{variable}}` has no value, nothing is sent and the response pane says,
+for example, `Unresolved variable: base_url`. Errors such as a server that cannot be reached show
+there too.
+
+## The response
+
+The line above the response shows the HTTP version, the status (coloured: green for success,
+navy for redirects, red for errors), the time and the size. Hold the mouse over the time to see
+its phases (DNS, Connect, TLS, First byte, Total).
+
+The response has four tabs:
+
+- **Response**: the body. JSON is shown pretty-printed and highlighted; the list next to it
+  switches between `Pretty`, `Raw`, `Hex` and, for images, `Image`.
+- **Headers**: the response headers, counted in the title (`Headers (5)`).
+- **Test Results**: the results of your test scripts.
+- **Console**: what your scripts wrote with `console.log`.
+
+Large bodies stay fast: a body above the highlight limit (2 MB by default; 1 to 8 MB in
+**Tools › Preferences…**, **Highlight bodies up to:**) is shown without highlighting or pretty
+printing until you press **Highlight anyway**. A body above 200 MB is cut, and the response says
+`Response truncated at 200 MB`.
+
+## Copy as curl
+
+**Request › Copy as curl** (`Ctrl+Shift+C`) copies the current request as a `curl` command, with
+its variables filled in as Send would, ready to paste into a terminal (bash or zsh). Scripts do not
+run for Copy as curl.
+
+## History
+
+Every request you send is also recorded in **View › History**; see
+[History and cookies](09-history-and-cookies.md).

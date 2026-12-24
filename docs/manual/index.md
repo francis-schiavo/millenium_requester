@@ -1,7 +1,8 @@
 # Millenium Requester manual
 
 The manual of Millenium Requester, an offline desktop HTTP client. Chapters explain how to do
-things; the reference pages give the exact rules.
+things; the reference pages give the exact rules. New to HTTP clients? Start with
+[Getting started](01-getting-started.md). Press `F1` in the app to open this manual.
 
 ## Chapters
 

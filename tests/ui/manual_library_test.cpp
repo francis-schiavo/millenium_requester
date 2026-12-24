@@ -223,8 +223,17 @@ TEST(Bundle, LinksAndImagesResolve) {
             }
             EXPECT_NE(link.kind, ManualLink::Kind::Refused) << where;
             if (link.kind == ManualLink::Kind::Page) {
-                EXPECT_NE(library.page(link.page), nullptr) << where;
+                const auto* targetPage = library.page(link.page);
+                EXPECT_NE(targetPage, nullptr) << where;
                 graph[page.path] << link.page;
+                // A chapter's `#anchor` must name a heading of the page it leads to.
+                if (chapter && targetPage != nullptr && !link.anchor.isEmpty()) {
+                    const bool found =
+                        std::ranges::any_of(targetPage->headings, [&](const auto& heading) {
+                            return heading.anchor == link.anchor;
+                        });
+                    EXPECT_TRUE(found) << where << ": no heading with this anchor";
+                }
             }
         }
         for (const auto& source : page.images) {

@@ -222,10 +222,12 @@ TEST(ManualUi, UsableOverModalDialog) {
     FIND(results, QListWidget, *manual, "manualResults");
     FIND(page, QTextBrowser, *manual, "manualPage");
     search->setFocus();
-    for (const char c : std::string("script")) {
+    // A word of the scripting reference that the chapters do not repeat often: with a common
+    // word ("script") the chapters' hits fill the result list before the reference's.
+    for (const char c : std::string("quickjs")) {
         QTest::keyClick(manual->windowHandle(), c);
     }
-    EXPECT_EQ(search->text(), QStringLiteral("script"));
+    EXPECT_EQ(search->text(), QStringLiteral("quickjs"));
     ASSERT_TRUE(waitFor([&] { return results->count() > 1; },
                         [&] { return QString::number(results->count()); }));
     // Open a hit on the long scripting reference with the mouse, then scroll it with the keyboard.
