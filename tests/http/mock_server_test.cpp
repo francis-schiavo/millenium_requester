@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <future>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -319,6 +320,80 @@ TEST(MockRoutes, RejectsBadInput) {
     }
     EXPECT_EQ(call(req("GET", "/")).status, 404);
     EXPECT_EQ(call(req("GET", "/anythingelse")).status, 404);
+}
+
+TEST(MockRoutes, RejectsDeepJson) {
+    const auto deepArrays = std::string(100000, '[') + std::string(100000, ']');
+    std::string deepObjects;
+    for (int i = 0; i < 100000; ++i) {
+        deepObjects += R"({"a":)";
+    }
+    deepObjects += "1" + std::string(100000, '}');
+    // 20 KB of nested arrays: below the crash depth, but its indented echo would be 200 MB.
+    const auto twentyKb = std::string(10000, '[') + std::string(10000, ']');
+    for (const std::string* body :
+         std::initializer_list<const std::string*>{&deepArrays, &deepObjects, &twentyKb}) {
+        for (const char* type : {"application/json", "application/problem+json; charset=utf-8"}) {
+            for (const char* path : {"/anything", "/delay/1"}) {
+                const auto t0 = std::chrono::steady_clock::now();
+                const auto res = call(req("POST", path, *body, {{"Content-Type", type}}));
+                EXPECT_LT(std::chrono::steady_clock::now() - t0, 1s);
+                EXPECT_EQ(res.status, 400) << path;
+                EXPECT_EQ(res.delay, 0ms);
+                EXPECT_EQ(bodyJson(res)["error"], "JSON nested deeper than 64 levels");
+            }
+        }
+    }
+    // 64 levels are fine.
+    const auto ok = call(req("POST", "/anything", std::string(64, '[') + std::string(64, ']'),
+                             {{"Content-Type", "application/json"}}));
+    EXPECT_EQ(ok.status, 200);
+    EXPECT_TRUE(bodyJson(ok)["json"].is_array());
+    EXPECT_EQ(call(req("POST", "/anything", std::string(65, '[') + std::string(65, ']'),
+                       {{"Content-Type", "application/json"}}))
+                  .status,
+              400);
+    // Not a JSON content type: echoed as text, never parsed.
+    EXPECT_EQ(call(req("POST", "/anything", deepArrays, {{"Content-Type", "text/plain"}})).status,
+              200);
+
+    using mr::http::detail::parseJsonLimited;
+    using Result = mr::http::detail::MockJson::Result;
+    EXPECT_EQ(parseJsonLimited(deepArrays).result, Result::TooDeep);
+    EXPECT_EQ(parseJsonLimited("{nope").result, Result::Invalid);
+    const auto parsed = parseJsonLimited(R"({"a":[1]})");
+    EXPECT_EQ(parsed.result, Result::Ok);
+    EXPECT_EQ(parsed.value["a"][0], 1);
+    EXPECT_EQ(parseJsonLimited("[[]]", 1).result, Result::TooDeep);
+}
+
+TEST(MockServer, LongPathsAreAnswered) {
+    Running mock;
+    // An 8000-character segment: answered by the route (no regex over the path).
+    const auto longSegment = sendTo(mock.url("/" + std::string(8000, 'a')));
+    ASSERT_EQ(longSegment.error, ErrorKind::None) << longSegment.message;
+    EXPECT_EQ(longSegment.response->status, 404);
+    EXPECT_TRUE(json::parse(longSegment.response->body)["routes"].is_array());
+    const auto longEcho = sendTo(mock.url("/anything/" + std::string(8000, 'b')));
+    ASSERT_EQ(longEcho.error, ErrorKind::None) << longEcho.message;
+    EXPECT_EQ(longEcho.response->status, 200);
+    // A 60 KB target is past httplib's request-line cap (8192): 414 with a JSON error.
+    const auto huge = sendTo(mock.url("/anything/" + std::string(60 * 1024, 'c')));
+    ASSERT_EQ(huge.error, ErrorKind::None) << huge.message;
+    EXPECT_EQ(huge.response->status, 414);
+    EXPECT_EQ(json::parse(huge.response->body)["error"], "URI Too Long");
+    // A status without a reason phrase httplib knows.
+    const auto odd = sendTo(mock.url("/status/450"));
+    ASSERT_EQ(odd.error, ErrorKind::None) << odd.message;
+    EXPECT_EQ(json::parse(odd.response->body)["error"], "Status 450");
+    EXPECT_EQ(json::parse(sendTo(mock.url("/status/500")).response->body)["error"],
+              "Internal Server Error");
+    // TRACE reaches the routes too.
+    const auto trace = sendTo(mock.url("/anything/t"), "TRACE");
+    ASSERT_EQ(trace.error, ErrorKind::None) << trace.message;
+    EXPECT_EQ(json::parse(trace.response->body)["method"], "TRACE");
+    // Still serving.
+    EXPECT_EQ(sendTo(mock.url("/json")).error, ErrorKind::None);
 }
 
 TEST(MockServer, ServesOnLoopbackOnly) {

@@ -53,11 +53,21 @@ start the mock server: <reason>`. Port 0 picks a free port (tests only; the app 
 `stop()` (also the destructor) wakes every `/delay` wait (answered `503`) and returns within about a
 second (socket read and write timeouts are 0.5 s). Request bodies above 1 MB get `413`
 (`{"error": "The request body is larger than 1 MB"}`); an error status without a body (for example
-`/status/418`, or httplib's own `400`) gets `{"error": "<reason phrase>"}`; a `1xx` from
-`/status/{code}` is sent and the connection closed at once, since it cannot be a final response.
+`/status/418`, or httplib's own `400`) gets `{"error": "<reason phrase>"}` (`Status <code>` for a
+code without a known phrase); a `1xx` from `/status/{code}` is sent and the connection closed at
+once, since it cannot be a final response. A request line over 8192 bytes gets `414`
+(`{"error": "URI Too Long"}`). Routing never runs a regular expression over the path (a long path
+cannot exhaust a thread's stack). A JSON body is parsed only through `detail::parseJsonLimited`:
+nested deeper than 64 levels it gets `400` (`{"error": "JSON nested deeper than 64 levels"}`).
+On macOS (BSD `SO_REUSEADDR`) and on Windows, binding `127.0.0.1:<port>` succeeds while another app
+listens on `0.0.0.0:<port>`, so no "in use" message is shown and the mock takes that app's loopback
+traffic on the port (same as the callback listener). Requests are served by httplib's worker pool
+(at least 8 threads); eight `/delay/10` at once hold other requests back for up to 10 s.
 
 The routes are the pure function `detail::route` (`src/mock_routes.h`), which the tests call
-directly. Every route answers every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS):
+directly. Every route answers every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE;
+CONNECT reaches the routes and gets `400 Invalid path`). Methods outside httplib's list, such as
+`PROPFIND`, get `400` (`{"error": "Bad Request"}`) before routing:
 
 | Route | Answer |
 |---|---|

@@ -38,8 +38,8 @@ namespace {
 
 constexpr std::string_view kLoopback = "127.0.0.1";
 
-/// Every route pattern: any path, newlines included (`.` would not match them).
-constexpr const char* kAnyPath = R"([\s\S]*)";
+/// The one path every request is routed under (see the pre-routing handler in `configure`).
+constexpr const char* kRoutedPath = "/";
 
 /// Headers httplib adds to every request; they are not part of what the client sent.
 bool isAddedByHttplib(std::string_view name) {
@@ -166,20 +166,43 @@ void MockServer::Impl::configure(httplib::Server& s) {
     const auto handler = [this](const httplib::Request& in, httplib::Response& out) {
         handle(in, out);
     };
-    s.Get(kAnyPath, handler); // GET and HEAD
-    s.Post(kAnyPath, handler);
-    s.Put(kAnyPath, handler);
-    s.Patch(kAnyPath, handler);
-    s.Delete(kAnyPath, handler);
-    s.Options(kAnyPath, handler);
+    // httplib matches handler patterns with std::regex, whose matcher recurses once per character
+    // of the path: a long path could overflow a worker thread's stack. `handle` routes on
+    // `req.target` and never reads `req.path`, so the pre-routing handler (which runs before the
+    // match, on the server's own non-const Request) sets the path to "/" and one literal pattern
+    // takes every request; the body is still read by httplib as usual.
+    // TRACE and CONNECT (no body read, no handler list in httplib) are answered here directly.
+    s.set_pre_routing_handler([this](const httplib::Request& in, httplib::Response& out) {
+        if (in.method == "TRACE" || in.method == "CONNECT") {
+            handle(in, out);
+            return httplib::Server::HandlerResponse::Handled;
+        }
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): not a const object, see above.
+        const_cast<httplib::Request&>(in).path = kRoutedPath;
+        return httplib::Server::HandlerResponse::Unhandled;
+    });
+    s.Get(kRoutedPath, handler); // GET and HEAD
+    s.Post(kRoutedPath, handler);
+    s.Put(kRoutedPath, handler);
+    s.Patch(kRoutedPath, handler);
+    s.Delete(kRoutedPath, handler);
+    s.Options(kRoutedPath, handler);
     // Errors httplib answers itself (413 for a body above 1 MB, 400 for a malformed request, ...)
     // and route answers without a body (`/status/{code}`) get a JSON error too.
     s.set_error_handler([](const httplib::Request&, httplib::Response& res) {
         if (!res.body.empty()) {
             return httplib::Server::HandlerResponse::Unhandled;
         }
-        const std::string message = res.status == 413 ? "The request body is larger than 1 MB"
-                                                      : httplib::status_message(res.status);
+        // httplib says "Internal Server Error" for any code it has no phrase for.
+        const std::string_view phrase = httplib::status_message(res.status);
+        std::string message;
+        if (res.status == 413) {
+            message = "The request body is larger than 1 MB";
+        } else if (res.status != 500 && phrase == "Internal Server Error") {
+            message = "Status " + std::to_string(res.status);
+        } else {
+            message = phrase;
+        }
         res.set_content(nlohmann::json{{"error", message}}.dump(), "application/json");
         return httplib::Server::HandlerResponse::Handled;
     });
@@ -199,10 +222,15 @@ MockStart MockServer::start(std::uint16_t port) {
     if (impl_->server) {
         return {.ok = false, .error = "Cannot start the mock server: it is already running"};
     }
+    // httplib's Server constructor ignores SIGPIPE process-wide (POSIX), so a client that closes
+    // early cannot kill the app through a write; nothing else in the app relies on SIGPIPE.
     auto server = std::make_unique<httplib::Server>();
     impl_->configure(*server);
 
     errno = 0;
+#ifdef _WIN32
+    ::WSASetLastError(0);
+#endif
     int bound = 0;
     if (port == 0) {
         bound = server->bind_to_any_port(std::string(kLoopback));
@@ -227,9 +255,26 @@ MockStart MockServer::start(std::uint16_t port) {
         impl_->stopping = false;
     }
     httplib::Server* raw = server.get();
-    impl_->thread = std::thread([raw] { raw->listen_after_bind(); });
-    raw->wait_until_ready();
-    if (!raw->is_running()) {
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    impl_->thread = std::thread([raw, done] {
+        raw->listen_after_bind();
+        *done = true;
+    });
+    // Wait (at most 5 s) until it listens or its thread ended; httplib's wait_until_ready() has no
+    // bound.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!raw->is_running() && !*done && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    if (!raw->is_running() || *done) {
+        bool stopCalled = false;
+        while (!*done) {
+            if (!stopCalled && raw->is_running()) {
+                raw->stop();
+                stopCalled = true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         impl_->thread.join();
         return {.ok = false, .error = "Cannot start the mock server: it stopped at once"};
     }

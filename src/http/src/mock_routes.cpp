@@ -1,6 +1,7 @@
 #include "mock_routes.h"
 
 #include "mr/core/digest.h"
+#include "mr/core/json_format.h"
 
 #include <algorithm>
 #include <cctype>
@@ -307,8 +308,9 @@ void parseMultipart(std::string_view body, std::string_view boundary, Params& fi
     }
 }
 
-/// The `/anything` echo of @p request.
-json echo(const MockRequest& request, const Params& args) {
+/// The `/anything` echo of @p request: `200` with the echo, or `400` for a JSON body nested too
+/// deeply.
+MockResponse echo(const MockRequest& request, const Params& args) {
     json headers = json::object();
     for (const auto& [name, value] : request.headers) {
         const auto key = lowered(name);
@@ -330,19 +332,24 @@ json echo(const MockRequest& request, const Params& args) {
     const auto contentType = findHeader(request, "Content-Type").value_or("");
     const auto media = mediaType(contentType);
     if (media == "application/json" || (media.size() > 5 && media.ends_with("+json"))) {
-        parsed = json::parse(request.body, nullptr, false);
-        if (parsed.is_discarded()) {
-            parsed = nullptr;
+        auto body = parseJsonLimited(request.body);
+        if (body.result == MockJson::Result::TooDeep) {
+            return errorResponse(400, std::string(kMockJsonTooDeepMessage));
         }
+        parsed = std::move(body.value);
     } else if (media == "application/x-www-form-urlencoded") {
         form = parsedParams(request.body).value_or(Params{});
     } else if (media == "multipart/form-data") {
         parseMultipart(request.body, headerParam(contentType, "boundary"), form, files);
     }
-    return json{{"method", request.method}, {"url", url},
-                {"args", paramsJson(args)}, {"headers", headers},
-                {"body", request.body},     {"json", parsed},
-                {"form", paramsJson(form)}, {"files", paramsJson(files)}};
+    return jsonResponse(200, json{{"method", request.method},
+                                  {"url", url},
+                                  {"args", paramsJson(args)},
+                                  {"headers", headers},
+                                  {"body", request.body},
+                                  {"json", parsed},
+                                  {"form", paramsJson(form)},
+                                  {"files", paramsJson(files)}});
 }
 
 /// The same bytes on every call: xorshift32 from a fixed seed.
@@ -516,7 +523,7 @@ MockResponse dispatch(const MockRequest& request, const std::vector<std::string>
     const auto second = count > 1 ? std::string_view(segments[1]) : std::string_view{};
 
     if (first == "anything") {
-        return jsonResponse(200, echo(request, params));
+        return echo(request, params);
     }
     if (first == "status" && count == 2) {
         const auto code = number(second, 100, 599);
@@ -532,8 +539,10 @@ MockResponse dispatch(const MockRequest& request, const std::vector<std::string>
         if (!seconds) {
             return errorResponse(400, "The delay must be a whole number of seconds from 0 to 10");
         }
-        auto res = jsonResponse(200, echo(request, params));
-        res.delay = std::chrono::seconds(*seconds);
+        auto res = echo(request, params);
+        if (res.status == 200) {
+            res.delay = std::chrono::seconds(*seconds);
+        }
         return res;
     }
     if (first == "bytes" && count == 2) {
@@ -585,7 +594,22 @@ MockResponse dispatch(const MockRequest& request, const std::vector<std::string>
 
 } // namespace
 
-void MockState::reset() { const std::lock_guard<std::mutex> lock(mutex); }
+MockJson parseJsonLimited(std::string_view body, int maxDepth) {
+    MockJson out;
+    if (!mr::core::jsonNestingWithin(body, maxDepth)) {
+        out.result = MockJson::Result::TooDeep;
+        return out;
+    }
+    auto value = json::parse(body, nullptr, false);
+    if (value.is_discarded()) {
+        return out;
+    }
+    out.result = MockJson::Result::Ok;
+    out.value = std::move(value);
+    return out;
+}
+
+void MockState::reset() { const std::lock_guard<std::mutex> lock(mutex_); }
 
 MockResponse route(const MockRequest& request, [[maybe_unused]] MockState& state) {
     try {

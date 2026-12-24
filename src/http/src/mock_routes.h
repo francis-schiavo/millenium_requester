@@ -5,8 +5,11 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,6 +26,36 @@ inline constexpr int kMockMaxDelaySeconds = 10;
 
 /// Most hops of `/redirect/{n}`.
 inline constexpr int kMockMaxRedirects = 10;
+
+/// Deepest nesting of arrays and objects a route parses from a request body.
+inline constexpr int kMockMaxJsonDepth = 64;
+
+/// The `error` of a `400` for a body nested deeper than `kMockMaxJsonDepth`.
+inline constexpr std::string_view kMockJsonTooDeepMessage = "JSON nested deeper than 64 levels";
+
+/// Outcome of `parseJsonLimited`.
+struct MockJson {
+    /// How the parse went.
+    enum class Result : std::uint8_t {
+        /// `value` holds the document.
+        Ok,
+        /// Not JSON; `value` is null.
+        Invalid,
+        /// Nested deeper than allowed; not parsed, `value` is null.
+        TooDeep
+    };
+    /// How the parse went.
+    Result result = Result::Invalid;
+    /// The document when `result` is `Ok`.
+    nlohmann::json value;
+};
+
+/// Parses a request body as JSON, refusing it unparsed when arrays and objects nest deeper than
+/// @p maxDepth (`core::jsonNestingWithin`): nlohmann/json parses, copies and dumps recursively, so
+/// a deep body would overflow the stack, and a moderately deep one would make a huge indented echo.
+/// Every route that reads a JSON body uses it and answers `TooDeep` with `400` and
+/// `kMockJsonTooDeepMessage`.
+MockJson parseJsonLimited(std::string_view body, int maxDepth = kMockMaxJsonDepth);
 
 /// One request as the mock server received it.
 struct MockRequest {
@@ -50,15 +83,15 @@ struct MockResponse {
     std::chrono::milliseconds delay{0};
 };
 
-/// In-memory state of one mock server run (pets, issued codes and tokens). Thread-safe: routes
-/// lock `mutex` around every access.
+/// In-memory state of one mock server run (pets, issued codes and tokens). Thread-safe: every
+/// method locks the private mutex (routes run on several server threads at once).
 class MockState {
   public:
     /// Empties the state; the server calls it on every start.
     void reset();
 
-    /// Guards every member below; routes run on several server threads at once.
-    std::mutex mutex;
+  private:
+    std::mutex mutex_;
 };
 
 /// Answers @p request. Never throws for any input; bad input gives a 4xx with a JSON body
