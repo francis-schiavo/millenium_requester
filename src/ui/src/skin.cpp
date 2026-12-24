@@ -197,6 +197,37 @@ void readMethods(const QJsonValue& value, const QString& id, Skin& skin, QString
     }
 }
 
+/// Reads the manifest "variables" object into `skin.placeholderColors`: each valid key overrides
+/// the default for the skin's `Base`; the other keys keep it.
+void readVariables(const QJsonValue& value, const QString& id, Skin& skin, QStringList* warnings) {
+    skin.placeholderColors = detail::defaultPlaceholderColors(skin.palette);
+    if (!value.isObject()) {
+        warn(warnings, id, R"("variables" must be an object)");
+        return;
+    }
+    const QJsonObject object = value.toObject();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        const QString key = it.key();
+        if (!skin.placeholderColors.contains(key)) {
+            warn(warnings, id, QString("unknown placeholder kind \"%1\"").arg(shownText(key)));
+            continue;
+        }
+        const QString text = it.value().toString();
+        const QColor color = QColor::fromString(text);
+        if (!it.value().isString() || !color.isValid()) {
+            QString shown = text;
+            if (!it.value().isString()) {
+                shown = QString::fromUtf8(
+                    QJsonDocument(QJsonArray{it.value()}).toJson(QJsonDocument::Compact));
+                shown = shown.mid(1, shown.size() - 2); // the array brackets
+            }
+            warn(warnings, id, QString("\"%1\" is not a colour for %2").arg(shownText(shown), key));
+            continue;
+        }
+        skin.placeholderColors.insert(key, color);
+    }
+}
+
 /// Loads the skin in `dir`. `fsDir` is the same folder as a filesystem path, or empty for
 /// built-ins (resources: no symlink checks). Returns false when the skin must be skipped.
 bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QString& id,
@@ -267,6 +298,11 @@ bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QStri
         readMethods(root.value("methods"), id, skin, warnings);
     } else {
         skin.methodColors = detail::defaultMethodColors(skin.palette);
+    }
+    if (root.contains("variables")) {
+        readVariables(root.value("variables"), id, skin, warnings);
+    } else {
+        skin.placeholderColors = detail::defaultPlaceholderColors(skin.palette);
     }
 
     if (root.value("font").isObject()) {
@@ -410,6 +446,11 @@ void applySkin(QApplication& app, const Skin& skin) {
         methods.insert(it.key(), it.value());
     }
     app.setProperty("mr.methodColors", methods);
+    QVariantHash placeholders;
+    for (auto it = skin.placeholderColors.cbegin(); it != skin.placeholderColors.cend(); ++it) {
+        placeholders.insert(it.key(), it.value());
+    }
+    app.setProperty("mr.placeholderColors", placeholders);
     app.setProperty("mr.skinId", skin.id);
     QStyle* style = QStyleFactory::create(skin.baseStyle);
     if (style == nullptr) {

@@ -37,4 +37,55 @@ QColor methodColor(const QString& method) {
     return it == colors.constEnd() ? QColor() : it->value<QColor>();
 }
 
+namespace {
+
+QString placeholderKey(PlaceholderKind kind) {
+    switch (kind) {
+    case PlaceholderKind::Global:
+        return QStringLiteral("global");
+    case PlaceholderKind::Collection:
+        return QStringLiteral("collection");
+    case PlaceholderKind::Environment:
+        return QStringLiteral("environment");
+    case PlaceholderKind::Local:
+        return QStringLiteral("local");
+    case PlaceholderKind::Function:
+        return QStringLiteral("function");
+    case PlaceholderKind::Unresolved:
+        break;
+    }
+    return QStringLiteral("unresolved");
+}
+
+} // namespace
+
+// The light and dark sets copy the "variables" of the modern-light and modern-dark skin.json
+// files (src/ui/skins/); change both together.
+QHash<QString, QColor> defaultPlaceholderColors(const QPalette& palette) {
+    const bool light = palette.color(QPalette::Base).lightnessF() >= 0.5;
+    const auto make = [](const char* global, const char* collection, const char* environment,
+                         const char* local, const char* function, const char* unresolved) {
+        return QHash<QString, QColor>{{"global", QColor(QLatin1String(global))},
+                                      {"collection", QColor(QLatin1String(collection))},
+                                      {"environment", QColor(QLatin1String(environment))},
+                                      {"local", QColor(QLatin1String(local))},
+                                      {"function", QColor(QLatin1String(function))},
+                                      {"unresolved", QColor(QLatin1String(unresolved))}};
+    };
+    return light ? make("#6a2fa8", "#0a4f9c", "#17702f", "#8a4b00", "#a3216f", "#b0151d")
+                 : make("#c99cff", "#7cb8ff", "#6cd38a", "#e6c15c", "#ff8fd0", "#ff7b7b");
+}
+
+QColor placeholderColor(PlaceholderKind kind) {
+    const QCoreApplication* app = QCoreApplication::instance();
+    if (app != nullptr) {
+        const QVariantHash colors = app->property("mr.placeholderColors").toHash();
+        const auto it = colors.constFind(placeholderKey(kind));
+        if (it != colors.constEnd()) {
+            return it->value<QColor>();
+        }
+    }
+    return defaultPlaceholderColors(QPalette(QColor("#ffffff")))[placeholderKey(kind)];
+}
+
 } // namespace mr::ui::detail

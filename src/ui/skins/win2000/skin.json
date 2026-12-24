@@ -48,5 +48,13 @@
     "HEAD": "#474e57",
     "OPTIONS": "#474e57"
   },
+  "variables": {
+    "global": "#6a2fa8",
+    "collection": "#0a4f9c",
+    "environment": "#17702f",
+    "local": "#8a4b00",
+    "function": "#a3216f",
+    "unresolved": "#b0151d"
+  },
   "editorTheme": "Default"
 }

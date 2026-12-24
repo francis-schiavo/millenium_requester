@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QPalette>
 #include <QString>
+#include <cstdint>
 
 namespace mr::ui::detail {
 
@@ -20,5 +21,25 @@ QHash<QString, QColor> defaultMethodColors(const QPalette& palette);
 /// `applySkin`). Matches without case; `DEL` is DELETE and `OPT` is OPTIONS. Invalid when there is
 /// no application, no skin colours or no entry for the method. For the GUI thread only.
 QColor methodColor(const QString& method);
+
+/// The kinds of `{{...}}` placeholder that get their own colour.
+enum class PlaceholderKind : std::uint8_t {
+    Global,
+    Collection,
+    Environment,
+    Local,
+    Function,
+    Unresolved
+};
+
+/// The default placeholder colours for `palette`: the light set when its `Base` has `lightnessF()
+/// >= 0.5`, else the dark set. Keys: `global`, `collection`, `environment`, `local`, `function`,
+/// `unresolved`.
+QHash<QString, QColor> defaultPlaceholderColors(const QPalette& palette);
+
+/// The colour of placeholders of `kind` in the active skin (the application property
+/// `mr.placeholderColors`, set by `applySkin`). Without an application or an entry: the light
+/// default. For the GUI thread only.
+QColor placeholderColor(PlaceholderKind kind);
 
 } // namespace mr::ui::detail

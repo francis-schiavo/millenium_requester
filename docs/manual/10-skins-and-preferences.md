@@ -32,6 +32,11 @@ A skin can colour the method words (GET, POST, ...) with a `"methods"` object, f
 `"methods": {"GET": "#17702f", "PURGE": "teal"}`. Without it the skin gets a light or dark set to
 match its `Base` colour; `{}` turns the colours off, as in High Contrast.
 
+A `"variables"` object colours the `{{...}}` placeholders by kind: `global`, `collection`,
+`environment`, `local`, `function` and `unresolved`, for example
+`"variables": {"function": "#a3216f"}`. A kind you leave out keeps the default for the skin's
+`Base` colour.
+
 Treat a skin from someone else like any file you download: its stylesheet can load images from
 your disk. Every field, the folder on each system, the limits and every message are in the
 [Skins reference](../skins.md).

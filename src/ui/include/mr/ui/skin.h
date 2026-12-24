@@ -37,6 +37,9 @@ struct Skin {
     int fontPointSize = 0;
     /// Colours of the HTTP method words, upper-case method name to colour; empty = no colours.
     QHash<QString, QColor> methodColors;
+    /// Colours of the `{{...}}` placeholders by kind: keys `global`, `collection`, `environment`,
+    /// `local`, `function` and `unresolved`; always all six after loading.
+    QHash<QString, QColor> placeholderColors;
     /// True for the skins shipped inside the application.
     bool builtIn = false;
 };
@@ -54,7 +57,7 @@ const Skin* findSkin(const std::vector<Skin>& skins, const QString& id);
 
 /// Applies `skin` to `app`: style (Fusion if unavailable), palette, font, stylesheet (empty
 /// clears it) and stores the editor theme name in the application property `mr.editorTheme` and the
-/// method colours in `mr.methodColors`.
+/// method colours in `mr.methodColors` and the placeholder colours in `mr.placeholderColors`.
 void applySkin(QApplication& app, const Skin& skin);
 
 /// Where user skins live: `paths.configDir / "skins"`.
