@@ -15,6 +15,14 @@ namespace mr::ui::detail {
 /// The refusal for a target folder that is not empty (or is a file).
 inline constexpr const char* kSamplesNeedEmptyFolder = "Choose an empty folder for the samples";
 
+/// The refusal for a target that holds only `.samples-<random>` staging directories left by an
+/// earlier attempt; `%1` is the first one's name.
+inline constexpr const char* kSamplesLeftoverHint =
+    "Choose an empty folder for the samples (it holds %1 from an earlier attempt; delete it first)";
+
+/// The most time, in milliseconds, spent retrying refused moves in one `copySamples`.
+inline constexpr int kSampleMoveRetryMs = 1000;
+
 /// The resource directory of the bundled sample collection.
 inline constexpr const char* kSamplesResourceDir = ":/samples/collection";
 
@@ -30,16 +38,19 @@ QStringList sampleFiles();
 /// inside an existing empty `targetDir` (`.samples-<random>`; nothing outside it is touched, and
 /// the folder itself is never removed or replaced), else beside it (`.<name>-samples-<random>`).
 /// Then each top-level entry is moved into `targetDir` (an existing one), or the staging
-/// directory is renamed to `targetDir` (a new one); each move is retried for a short while (under
-/// a second in all) when the file system refuses it, as Windows does while a scanner has a file
-/// open. On any failure the entries already moved in and the staging directory are removed, so
-/// `targetDir` is left as it was. Returns the error text (`Could not copy the samples: ...`), or
-/// nothing on success. UI thread or any thread.
+/// directory is renamed to `targetDir` (a new one); a move the file system refuses (as Windows
+/// does while a scanner has a file open) is retried, for at most `kSampleMoveRetryMs` across all
+/// moves. On any failure only what the copy wrote is removed: the bundle's files below the
+/// entries already moved in and below the staging directory, then those directories bottom-up if
+/// they are empty; anything else (a file someone put there meanwhile) stays. A target whose only
+/// entries are staging directories of an earlier attempt is refused with
+/// `kSamplesLeftoverHint`. Returns the error text (`Could not copy the samples: ...` or a
+/// refusal), or nothing on success. UI thread or any thread.
 std::optional<QString> copySamples(const QString& targetDir);
 
 /// Test hook: makes the `nth` move of the next `copySamples` calls fail (1 = the first move;
-/// 0 = none, the default). Process-wide.
-void setSampleMoveFailureForTesting(int nth);
+/// 0 = none, the default), after calling `beforeFailing` (may be empty). Process-wide.
+void setSampleMoveFailureForTesting(int nth, std::function<void()> beforeFailing = {});
 
 /// Asks for the folder File › Open Sample Collection copies into; returns an empty string when
 /// the user cancels. `parent` parents the dialog.

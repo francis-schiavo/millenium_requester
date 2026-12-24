@@ -522,6 +522,20 @@ TEST_F(Samples, FailedMoveLeavesTheFolderAsItWas) {
         << entriesOf(parent + "/empty").join(", ").toStdString();
     EXPECT_EQ(entriesOf(parent), before);
 
+    // A file someone else put into a moved-in folder before the failure is kept, and so is that
+    // folder; only the copy's own files go. (Moves in name order: .gitignore, 1-basics, ...)
+    ASSERT_TRUE(QDir().mkpath(parent + "/busy"));
+    detail::setSampleMoveFailureForTesting(3, [&] {
+        QFile stray(parent + "/busy/1-basics/notes.txt");
+        ASSERT_TRUE(stray.open(QIODevice::WriteOnly));
+        stray.write("mine\n");
+    });
+    EXPECT_TRUE(detail::copySamples(parent + "/busy").has_value());
+    EXPECT_EQ(filesIn(parent + "/busy"),
+              (std::map<QString, QByteArray>{{"1-basics/notes.txt", QByteArray("mine\n")}}));
+    EXPECT_EQ(entriesOf(parent + "/busy"), QStringList{"1-basics"});
+    ASSERT_TRUE(QDir(parent + "/busy").removeRecursively());
+
     // A new folder: the rename of the staging directory fails; nothing is left.
     detail::setSampleMoveFailureForTesting(1);
     EXPECT_TRUE(detail::copySamples(parent + "/new").has_value());
@@ -539,6 +553,25 @@ TEST_F(Samples, FailedMoveLeavesTheFolderAsItWas) {
     detail::setSampleMoveFailureForTesting(0);
     EXPECT_EQ(detail::copySamples(parent + "/empty"), std::nullopt);
     EXPECT_EQ(filesIn(parent + "/empty"), bundle());
+}
+
+TEST_F(Samples, LeftoverStagingIsNamed) {
+    const QString target = tmp.path() + "/again";
+    ASSERT_TRUE(QDir().mkpath(target + "/.samples-abc123/1-basics"));
+    EXPECT_EQ(detail::copySamples(target),
+              QString("Choose an empty folder for the samples (it holds .samples-abc123 from an "
+                      "earlier attempt; delete it first)"));
+    EXPECT_EQ(entriesOf(target), QStringList{".samples-abc123"});
+    // Anything else beside it: the plain refusal.
+    {
+        QFile other(target + "/notes.txt");
+        ASSERT_TRUE(other.open(QIODevice::WriteOnly));
+    }
+    EXPECT_EQ(detail::copySamples(target), QString(detail::kSamplesNeedEmptyFolder));
+    // Once deleted, the folder takes the samples.
+    ASSERT_TRUE(QDir(target + "/.samples-abc123").removeRecursively());
+    ASSERT_TRUE(QFile::remove(target + "/notes.txt"));
+    EXPECT_EQ(detail::copySamples(target), std::nullopt);
 }
 
 #ifndef Q_OS_WIN
