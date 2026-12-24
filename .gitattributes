@@ -1,0 +1,2 @@
+# Bundled manual pages and tests compare text exactly: keep LF on every platform.
+*.md text eol=lf

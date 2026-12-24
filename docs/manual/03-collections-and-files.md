@@ -1,0 +1,81 @@
+# Collections and files
+
+A collection keeps related requests together, for example every call of one API. It is an ordinary
+folder on your disk with one small, readable file per request, so you can back it up, put it in git
+and share it with your team. This chapter shows how to create, organise and share one.
+
+## Create or open a collection
+
+- **File › New Collection...** asks for an empty folder (you can create one in the dialog), then a
+  **Collection name:**.
+- **File › Open Collection...** opens a folder that already holds a collection.
+- **File › Recent Collections** lists the last 10 collections you opened. One that no longer
+  exists is greyed out; **Forget Missing Collections** removes those from the list.
+- **File › Close Collection** closes the current one (its files stay where they are).
+
+Collections and tabs that were open when you quit come back the next time you start the app.
+
+## Organise requests
+
+Right-click a collection, folder or request in the tree (or use the **Collection** menu):
+
+| Command | What it does |
+|---|---|
+| **New Request...** | Adds a request in the selected folder. |
+| **New Folder...** | Adds a folder. Folders can hold folders. |
+| **Rename...** (`F2`) | Renames the item. |
+| **Duplicate** | Makes a copy next to it. |
+| **Delete...** (`Del`) | Deletes the item and its files, after asking. |
+| **Properties...** | The settings of a folder or of the whole collection: its name, Auth, Options, Pre-request Script and Tests. |
+| **Run Folder...** / **Run Collection...** | Sends every request in it; see [Run Folder and Run Collection](07-run-folder.md). |
+| **Export…** | Writes it as an OpenAPI file; see [OpenAPI import and export](08-openapi.md). |
+
+Click a request (or press Enter on it) to open it in a tab. A request that is already open just
+gets its tab back.
+
+## Folders share settings
+
+Auth, options and scripts set on a folder (or on the collection) apply to every request below it.
+A request whose Auth is **Inherit** uses the nearest folder's auth, and an option with **Use
+default** ticked takes the folder's or collection's value. Scripts run collection first, then each
+folder from the outside in, then the request.
+
+## Saving is automatic
+
+There is no Save command. Every edit is saved by itself half a second after you stop typing, and
+at once when you close a tab or a collection or quit. If another program changes the files (an
+editor, `git pull`), the app picks up the change; open tabs you have not edited show the new
+version.
+
+The app is careful with your files: it never deletes or overwrites a file it did not write, and a
+file it cannot read is kept as it is and named in a warning.
+
+## What is in the folder
+
+A small collection looks like this:
+
+```text
+my-collection/
+  collection.yaml          the collection
+  .gitignore               keeps *.local.yaml out of git
+  create-pet.request.yaml  one request
+  create-pet.test.js       its tests, if it has any
+  pets/                    a folder
+    folder.yaml
+    list-pets.request.yaml
+  environments/
+    dev.yaml               an environment
+```
+
+Every key of every file is described in [File format](../file-format.md).
+
+## Share it with git
+
+Commit the collection folder. Values that belong to you alone (current values, secrets and OAuth
+tokens) live in files ending in `.local.yaml`, and the `.gitignore` the app creates keeps them out
+of git. If the collection already has a `.gitignore` that does not exclude them, the app warns
+you; add the line `*.local.yaml` to it. See
+[Scripts and .gitignore](../file-format.md#scripts-and-gitignore).
+
+Scripts never run when you open a collection, so opening one you received is safe. Read its
+scripts before you send its requests: a script can change where a request goes.

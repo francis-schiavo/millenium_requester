@@ -1,0 +1,58 @@
+# Getting started
+
+Millenium Requester sends HTTP requests and shows you the answers. You type an address (a URL),
+press Send, and see what the server replied: its status, headers and body. You can keep requests
+in collections, fill in values from variables, log in with OAuth 2.0 and check responses with small
+scripts. Everything stays on your computer: there is no account and no cloud, and the app makes no
+network calls except the requests you send (and the token requests of an OAuth 2.0 auth you set
+up).
+
+## The main window
+
+- **Collections** (left): a tree of your open collections, their folders and requests.
+- **Request tabs** (right): one tab per open request. Each tab has the request at the top and the
+  response below it.
+- **Toolbar**: **Send**, **Import OpenAPI…**, **Export…** and the **Environment:** list.
+- **Status bar**: messages such as `Ready` or `Sending…`, the active environment (`Env: none`
+  when there is none), the file of the current request, and `Offline`.
+
+When the app starts with nothing open, it shows one empty tab called `Untitled`.
+
+## Send your first request
+
+1. In the `Untitled` tab, leave the method on `GET` and type a URL into the address field, for
+   example `https://example.com`.
+2. Press **Send** (or `Ctrl+Return`, or Enter in the address field).
+3. The response appears under the request: the status (for example `200 OK`), the time, the size
+   and the body. The **Headers** tab of the response lists what the server sent back.
+
+While a request runs, the Send button reads **Cancel**; press it to stop the request.
+
+The `Untitled` tab is a *scratch* tab: it belongs to no collection and is not saved. To keep a
+request, put it in a collection.
+
+## Keep your requests in a collection
+
+1. Choose **File › New Collection...** and pick an empty folder (or create one).
+2. Type a **Collection name:** and press OK. The collection appears in the tree.
+3. Right-click the collection and choose **New Request...**, give it a name, and fill it in.
+
+Your edits are saved by themselves: there is no Save command and no "save?" question. A
+collection is a plain folder of readable files, so you can put it in git and share it.
+[Collections and files](03-collections-and-files.md) explains how.
+
+## Where to go next
+
+- [Requests and responses](02-requests-and-responses.md): methods, params, headers, bodies and
+  the response view.
+- [Variables and environments](04-variables-and-environments.md): write `{{base_url}}` once and
+  switch between servers.
+- [Auth](05-auth.md): passwords, tokens, API keys and OAuth 2.0.
+- [Scripting tutorial](06-scripting-tutorial.md): check responses and pass values from one request
+  to the next.
+
+Press `F1` to open this manual. In a script editor it opens the scripting tutorial and in an
+Auth tab the auth chapter; elsewhere it opens the start page, like **Help › User Manual**.
+**Help › Scripting Reference** opens the scripting reference. A web link in the manual opens in
+your browser when you click it; if no browser can be started, the manual says
+`Could not open the browser`.

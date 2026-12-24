@@ -695,3 +695,68 @@ design, listed so they can be picked up when someone asks.
   `src/openapi/README.md:7` and `README.md:27`.
 - **Done when:** no Markdown line outside tables, code and links is over 100 characters.
   `good first issue`
+
+## Manual
+
+### Manual screenshots
+
+- **What happens:** the manual (`docs/manual/`) has no pictures; chapters describe each window in
+  words only. The viewer already shows bundled images from `:/manual/images/`.
+- **Where:** `docs/manual/`, `docs/manual/images/` (bundled by the glob in
+  `src/ui/CMakeLists.txt`).
+- **Fix:** take screenshots in the Windows 2000 skin, add them under `docs/manual/images/` and
+  link them from the chapters with alt text.
+- **Done when:** chapters 01–03 and 06 have at least one screenshot each, and
+  `Bundle.LinksAndImagesResolve` passes. `good first issue`
+
+### Manual opened before a modal dialog stays blocked
+
+- **What happens:** the manual moves under a modal dialog only when F1 is pressed in that dialog.
+  A manual window that was open before the dialog opened stays blocked behind it (no scrolling,
+  no search) until the user presses F1 in the dialog.
+- **Where:** `src/ui/src/manual_window.cpp` (`ManualWindow::show`).
+- **Fix:** follow `QApplication::focusChanged` or the modal widget's show event and reparent the
+  manual then, without the flicker a plain reparent on every focus change gives.
+- **Done when:** a manual opened before the Properties dialog can be scrolled and searched while
+  the dialog is open, with no F1 press.
+
+### Refused images show `[image]` before Qt 6.8
+
+- **What happens:** an image the viewer refuses (not bundled) is replaced by its alt text, but the
+  alt text is only readable with Qt 6.8 or newer; with Qt 6.5 to 6.7 every refused image shows
+  `[image]`.
+- **Where:** `src/ui/src/manual_window.cpp` (`imageStandIn`).
+- **Fix:** read the alt text from the Markdown source (`ManualPage::images` with its alt) when
+  `QTextFormat::ImageAltText` is not available.
+- **Done when:** a refused image shows its alt text on Qt 6.5.
+
+### Manual search matches within one paragraph only
+
+- **What happens:** search looks at each rendered text block (paragraph, list item, table cell)
+  alone, so a phrase that spans two blocks is not found.
+- **Where:** `src/ui/src/manual_library.cpp` (`ManualLibrary::search`).
+- **Fix:** also match across the boundary of adjacent blocks of one section, joined by a space.
+- **Done when:** a phrase made of the end of one list item and the start of the next is found.
+
+### macOS: request-tab cycling shortcut is taken by the system app switcher
+
+- **What happens:** the request tabs cycle with `Qt::CTRL | Qt::Key_Tab` and
+  `Qt::CTRL | Qt::SHIFT | Qt::Key_Tab`. On macOS `Qt::CTRL` is Cmd, so the keys are Cmd+Tab and
+  Cmd+Shift+Tab, which the system app switcher takes: the app never sees them and tabs cannot be
+  switched by keyboard.
+- **Where:** `src/ui/src/request_tabs.cpp:26-31`; `docs/manual/11-keyboard-shortcuts.md`.
+- **Fix:** on macOS bind `Qt::META | Qt::Key_Tab` (the physical Control key) and its Shift form,
+  or the macOS convention Cmd+Shift+] / Cmd+Shift+[; update the chapter's macOS note and keep
+  `ManualShortcuts.TableMatchesApp` passing on the macOS runner.
+- **Done when:** on macOS the keys in the chapter switch request tabs. `good first issue`
+
+### F1 topics only for script editors and Auth
+
+- **What happens:** F1 opens a matching chapter only from a script editor (the scripting
+  tutorial) and the Auth tab (the Auth chapter); everywhere else it opens the start page.
+- **Where:** `setHelpTopic` calls in `src/ui/src/request_editor.cpp`, `src/ui/src/auth_tab.cpp`,
+  `src/ui/src/properties_dialog.cpp`.
+- **Fix:** add topics for the environment editor (chapter 04), the import wizard and export dialog
+  (chapter 08), the runner window (chapter 07), the cookies dialog and history (chapter 09) and the
+  Preferences dialog (chapter 10).
+- **Done when:** F1 in each of those opens its chapter. `good first issue`

@@ -2,12 +2,14 @@
 
 #include "auth_editor.h"
 #include "inherit_info.h"
+#include "manual_window.h"
 #include "mr/core/inherit.h"
 #include "mr/core/oauth2.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/request_controller.h"
 #include "options_editor.h"
+#include "script_examples.h"
 #include "send_prepare.h"
 #include "token_broker.h"
 
@@ -54,6 +56,8 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
 
     preScript_->setObjectName("propertiesPreScript");
     testScript_->setObjectName("propertiesTestScript");
+    setHelpTopic(preScript_, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(testScript_, QStringLiteral("06-scripting-tutorial.md"));
     preScript_->setLanguage("JavaScript");
     testScript_->setLanguage("JavaScript");
     const core::Folder& scripted = folder != nullptr ? *folder : collection.root;
@@ -68,8 +72,15 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     auto* tabs = new QTabWidget;
     tabs->addTab(auth_, "Auth");
     tabs->addTab(options_, "Options");
-    tabs->addTab(preScript_, "Pre-request Script");
-    tabs->addTab(testScript_, "Tests");
+    QWidget* prePage = detail::scriptEditorPage(preScript_, detail::ScriptKind::PreRequest);
+    prePage->setObjectName("propertiesPreScriptPage");
+    QWidget* testPage = detail::scriptEditorPage(testScript_, detail::ScriptKind::Test);
+    testPage->setObjectName("propertiesTestScriptPage");
+    // F1 on the Insert example button opens the scripting chapter too.
+    setHelpTopic(prePage, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(testPage, QStringLiteral("06-scripting-tutorial.md"));
+    tabs->addTab(prePage, "Pre-request Script");
+    tabs->addTab(testPage, "Tests");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &PropertiesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

@@ -31,8 +31,9 @@ auth you set up.
   current value (this machine only, in `*.local.yaml`); secret variables have no stored value and
   are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E` opens the
   editor); unresolved names are red in the URL and body, resolved ones navy, with the value in the
-  tooltip. A secret without a value on this machine uses the value of a lower scope (collection or
-  globals) if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
+  tooltip. Typing `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A
+  secret without a value on this machine uses the value of a lower scope (collection or globals)
+  if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
   of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
   one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
   neither current or secret values nor cookies.
@@ -70,14 +71,18 @@ auth you set up.
   skins as folders with a `skin.json` ([docs/skins.md](docs/skins.md)). Font and size are set in
   Tools › Preferences, independently of the skin.
 
+## Manual
+
+The user manual is built into the app: **Help › User Manual** (or `F1`) opens it, with contents,
+search and the reference pages, and works offline. The same pages are in
+[docs/manual/](docs/manual/index.md).
+
 ## Planned
 
 Plan 8, in order:
 
-1. A good manual and in-app help, especially how to use the scripting system.
-2. Autocomplete of the available variables everywhere `{{var}}` can be used.
-3. Sample requests.
-4. GitHub Pages or a wiki documenting the features.
+1. Sample requests.
+2. GitHub Pages or a wiki documenting the features.
 
 Known bugs and smaller items are in [docs/backlog.md](docs/backlog.md).
 

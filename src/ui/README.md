@@ -21,7 +21,11 @@ and the recent collections list kept in `QSettings` across runs), the send pipel
 (`send_pipeline.h`: pre-request scripts, send, tests on a worker thread, shared by the request
 editor and the runner), `RunnerWindow` (Run Folder / Run Collection and its results list),
 `ImportWizard` and `ExportDialog` (File › Import OpenAPI… / Export…: `mr_openapi` on a worker
-thread), `PreferencesDialog` (script limits, font, highlight limit) and the script editors, Test
+thread), the bundled manual (`docs/manual/` and the reference docs as `:/manual/` resources;
+`src/manual_library.*`: pages, GitHub-style heading anchors, link resolution, search;
+`src/manual_window.*`: the `ManualWindow` viewer (Help › User Manual, Help › Scripting Reference;
+contents, search, Back/Forward; only bundled pages and images, http(s) links open in the browser
+on click), `setHelpTopic` and the app-wide F1 context help, usable over modal dialogs), `PreferencesDialog` (script limits, font, highlight limit) and the script editors (each with an Insert example menu: `src/script_examples.*`, snippets the tests run in the engine), Test
 Results and Console views and `MainWindow` (owns the sessions; the internal `CollectionWiring` in
 `src/collection_wiring.*` ties sessions, tree and tabs together).
 

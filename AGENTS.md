@@ -20,7 +20,7 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation; OAuth2 token requests and the 127.0.0.1 callback listener | core, libcurl |
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
 | `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |
-| `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
+| `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, the bundled manual (library: pages, anchors, links, search; viewer window, F1 context help), main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
 | `mr_app_cli` | `src/app` | `--version`, `--smoke-test`, usage (exit codes 0/1/2) | ui |
 | `millenium_requester` | `src/app` | `main()`: CLI, then saved skin and font, then the main window | app_cli |
 
@@ -33,8 +33,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - No network access outside `mr_http`, and none except the user's own requests and the token requests of the OAuth2 auth they configured.
 - The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token for an
   Authorization Code auth, binds 127.0.0.1 only, serves only the reply page, and stops after the first
-  reply that carries the expected `state`, on Cancel, or after 5 minutes. The app opens the browser
-  only then, and only at the auth URL the user configured.
+  reply that carries the expected `state`, on Cancel, or after 5 minutes. The OAuth2 login opens the
+  browser only then, and only at the auth URL the user configured.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
@@ -73,6 +73,7 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - A user skin is untrusted input: a broken, huge or hostile one is skipped with a warning and the
   app still starts (limits and messages in `docs/skins.md`). The saved skin falling back to
   `win2000` must never crash. Skins are read only at start.
+- The manual viewer loads only bundled pages and images; it opens http(s) links in the browser only when the user clicks them.
 - Every limit or message quoted in the docs matches the code; change both together.
 - The release tag `vX.Y.Z` must equal `project(VERSION)`. Packaging is in `packaging/`; a packaged
   build must pass `--version` and `--smoke-test` with Qt dev paths removed (`docs/releasing.md`).
@@ -83,6 +84,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [README.md](README.md): what it is, how to build.
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
 - [docs/architecture.md](docs/architecture.md): layers, request flow, scripting, threading.
+- [docs/manual/](docs/manual/index.md): the user manual (chapters bundled into the app with the
+  reference pages; a new chapter is also listed in `src/ui/CMakeLists.txt`).
 - [docs/openapi.md](docs/openapi.md): OpenAPI import and export rules, warnings, limits.
 - [docs/oauth2.md](docs/oauth2.md): OAuth 2.0 auth: grants, the login listener, tokens, messages.
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.

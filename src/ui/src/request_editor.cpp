@@ -3,6 +3,7 @@
 #include "auth_editor.h"
 #include "body_tab.h"
 #include "field_table.h"
+#include "manual_window.h"
 #include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
 #include "mr/ui/code_editor.h"
@@ -10,6 +11,7 @@
 #include "mr/ui/response_view.h"
 #include "options_editor.h"
 #include "params_tab.h"
+#include "script_examples.h"
 #include "send_pipeline.h"
 #include "send_prepare.h"
 #include "token_broker.h"
@@ -99,11 +101,19 @@ QWidget* RequestEditor::buildRequestPane() {
     preScriptEditor_ = new CodeEditor;
     preScriptEditor_->setObjectName("preScriptEditor");
     preScriptEditor_->setLanguage("JavaScript");
-    tabs->addTab(preScriptEditor_, "Pre-request Script");
+    QWidget* prePage = detail::scriptEditorPage(preScriptEditor_, detail::ScriptKind::PreRequest);
+    prePage->setObjectName("preScriptPage");
+    tabs->addTab(prePage, "Pre-request Script");
     testScriptEditor_ = new CodeEditor;
     testScriptEditor_->setObjectName("testScriptEditor");
     testScriptEditor_->setLanguage("JavaScript");
-    tabs->addTab(testScriptEditor_, "Tests");
+    QWidget* testPage = detail::scriptEditorPage(testScriptEditor_, detail::ScriptKind::Test);
+    testPage->setObjectName("testScriptPage");
+    tabs->addTab(testPage, "Tests");
+    setHelpTopic(preScriptEditor_, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(testScriptEditor_, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(prePage, QStringLiteral("06-scripting-tutorial.md")); // the Insert example button
+    setHelpTopic(testPage, QStringLiteral("06-scripting-tutorial.md"));
     requestTabs_ = tabs;
     connect(preScriptEditor_, &QPlainTextEdit::textChanged, this,
             [this] { onScriptTextChanged(preScriptEditor_); });

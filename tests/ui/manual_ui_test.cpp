@@ -1,0 +1,616 @@
+// The manual window: Help menu, F1 context help (also over a modal dialog), links, history,
+// images and search.
+#include "manual_library.h"
+#include "manual_window.h"
+#include "mr/core/collection.h"
+#include "mr/storage/store.h"
+#include "mr/ui/app_paths.h"
+#include "mr/ui/code_editor.h"
+#include "mr/ui/collection_session.h"
+#include "mr/ui/main_window.h"
+#include "mr/ui/properties_dialog.h"
+#include "mr/ui/request_editor.h"
+#include "mr/ui/request_tabs.h"
+#include "oauth2_login.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QPointer>
+#include <QScrollBar>
+#include <QSettings>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextBrowser>
+#include <QTextDocument>
+#include <QTextFragment>
+#include <QTextImageFormat>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QUrl>
+#include <QWindow>
+#include <algorithm>
+#include <filesystem>
+#include <gtest/gtest.h>
+#include <memory>
+#include <qt_wait.h>
+#include <vector>
+
+namespace {
+
+namespace core = mr::core;
+using mr::ui::CodeEditor;
+using mr::ui::MainWindow;
+using mr::ui::ManualWindow;
+using mr::ui::detail::ManualBrowser;
+using mr::ui::detail::ManualLibrary;
+
+const QString kFixture = QStringLiteral(MR_MANUAL_FIXTURE);
+const QString kLinkedText = QStringLiteral("This link cannot be opened from the manual");
+const QString kMissingText = QStringLiteral("This page is not in the in-app manual");
+
+std::filesystem::path pathOf(const QString& text) { return {text.toStdU16String()}; }
+
+/// Records the URLs the app asks the system browser to open; none is really opened.
+struct FakeOpener {
+    std::vector<QUrl> opened;
+    FakeOpener() {
+        mr::ui::setUrlOpener([this](const QUrl& url) {
+            opened.push_back(url);
+            return true;
+        });
+    }
+    ~FakeOpener() { mr::ui::setUrlOpener({}); }
+    FakeOpener(const FakeOpener&) = delete;
+    FakeOpener& operator=(const FakeOpener&) = delete;
+    FakeOpener(FakeOpener&&) = delete;
+    FakeOpener& operator=(FakeOpener&&) = delete;
+};
+
+/// Clicks the first link to `href` on the shown page with the mouse.
+::testing::AssertionResult clickLink(QTextBrowser* page, const QString& href) {
+    for (QTextBlock block = page->document()->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (fragment.isValid() && fragment.charFormat().anchorHref() == href) {
+                QTextCursor cursor(page->document());
+                cursor.setPosition(fragment.position() + 1);
+                page->setTextCursor(cursor);
+                page->ensureCursorVisible();
+                const QPoint at = page->cursorRect(cursor).center();
+                QTest::mouseClick(page->viewport(), Qt::LeftButton, {}, at);
+                return ::testing::AssertionSuccess();
+            }
+        }
+    }
+    return ::testing::AssertionFailure() << "no link " << href.toStdString();
+}
+
+/// The heading block the text cursor of `page` is in, or an empty string.
+QString cursorBlockText(const QTextBrowser* page) { return page->textCursor().block().text(); }
+
+/// Clicks row `row` of `list` with the mouse.
+void clickRow(QListWidget* list, int row) {
+    const QRect rect = list->visualItemRect(list->item(row));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, rect.center());
+}
+
+QString describe(const ManualWindow* window) {
+    if (window == nullptr) {
+        return QStringLiteral("no manual window");
+    }
+    return window->currentPage() + QLatin1Char('#') + window->currentAnchor() +
+           (window->isVisible() ? QStringLiteral(" (shown)") : QStringLiteral(" (hidden)"));
+}
+
+} // namespace
+
+TEST(ManualUi, MenuOpensIndexAndReference) {
+    MainWindow window;
+    window.show();
+    FIND(manual, QAction, window, "actionUserManual");
+    FIND(reference, QAction, window, "actionScriptingReference");
+    EXPECT_EQ(manual->text().remove(QLatin1Char('&')), QStringLiteral("User Manual"));
+    EXPECT_EQ(manual->shortcut(), QKeySequence(Qt::Key_F1));
+    EXPECT_EQ(reference->text().remove(QLatin1Char('&')), QStringLiteral("Scripting Reference"));
+    manual->trigger();
+    ManualWindow* first = ManualWindow::current();
+    ASSERT_NE(first, nullptr);
+    EXPECT_TRUE(waitFor([&] { return first->isVisible(); }, [&] { return describe(first); }));
+    EXPECT_EQ(first->objectName(), QStringLiteral("manualWindow"));
+    EXPECT_EQ(first->windowTitle(), QStringLiteral("Millenium Requester Manual"));
+    EXPECT_EQ(first->currentPage(), QStringLiteral("index.md"));
+    reference->trigger();
+    EXPECT_EQ(ManualWindow::current(), first);
+    EXPECT_EQ(first->currentPage(), QStringLiteral("reference/scripting-api.md"));
+    FIND(page, QTextBrowser, *first, "manualPage");
+    EXPECT_TRUE(page->toPlainText().contains(QStringLiteral("Scripting API")));
+    EXPECT_FALSE(page->openLinks());
+    // The Help menu lists the manual entries before About.
+    FIND(about, QAction, window, "aboutAction");
+    ASSERT_FALSE(manual->associatedObjects().isEmpty());
+    auto* menu = qobject_cast<QMenu*>(manual->associatedObjects().first());
+    ASSERT_NE(menu, nullptr);
+    const auto actions = menu->actions();
+    EXPECT_LT(actions.indexOf(manual), actions.indexOf(reference));
+    EXPECT_LT(actions.indexOf(reference), actions.indexOf(about));
+}
+
+TEST(ManualUi, F1OpensContextTopic) {
+    MainWindow window;
+    window.show();
+    FIND(tabs, mr::ui::RequestTabs, window, "requestTabs");
+    auto* editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    FIND(parts, QTabWidget, *editor, "requestPartTabs");
+    FIND(tests, CodeEditor, *editor, "testScriptEditor");
+    parts->setCurrentWidget(tests->parentWidget()); // the tab page holding Insert example
+    tests->setFocus();
+    QTest::keyClick(tests, Qt::Key_F1);
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return ManualWindow::current() != nullptr &&
+                   ManualWindow::current()->currentPage() == "06-scripting-tutorial.md";
+        },
+        [&] { return describe(ManualWindow::current()); }));
+    EXPECT_TRUE(ManualWindow::current()->isVisible());
+    // Typing in the editor did not change: F1 is not text.
+    EXPECT_TRUE(tests->toPlainText().isEmpty());
+
+    FIND(auth, QWidget, *editor, "authTab");
+    parts->setCurrentWidget(auth);
+    FIND(kind, QComboBox, *auth, "authKind");
+    kind->setCurrentIndex(kind->findText(QStringLiteral("Basic")));
+    FIND(username, QLineEdit, *auth, "authUsername");
+    ASSERT_TRUE(username->isVisible());
+    username->setFocus();
+    QTest::keyClick(username, Qt::Key_F1);
+    EXPECT_TRUE(waitFor([&] { return ManualWindow::current()->currentPage() == "05-auth.md"; },
+                        [&] { return describe(ManualWindow::current()); }));
+
+    FIND(url, QLineEdit, *editor, "urlEdit");
+    url->setFocus();
+    QTest::keyClick(url, Qt::Key_F1);
+    EXPECT_TRUE(waitFor([&] { return ManualWindow::current()->currentPage() == "index.md"; },
+                        [&] { return describe(ManualWindow::current()); }));
+}
+
+TEST(ManualUi, UsableOverModalDialog) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                                 .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/settings.ini", QSettings::IniFormat);
+    MainWindow window(paths, &settings);
+    window.show();
+    const QString dir = tmp.path() + "/pets";
+    core::Collection collection;
+    collection.name = "Pets API";
+    ASSERT_TRUE(core::addFolder(collection, {}, "Pets").has_value());
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), collection.name).ok);
+    ASSERT_TRUE(mr::storage::saveCollection(pathOf(dir), collection).ok);
+    mr::ui::CollectionSession* session = window.openCollection(dir);
+    ASSERT_NE(session, nullptr);
+
+    mr::ui::PropertiesDialog dialog(session, {"pets"}, &window);
+    dialog.setWindowModality(Qt::ApplicationModal);
+    dialog.show();
+    ASSERT_EQ(QApplication::activeModalWidget(), &dialog);
+    FIND(pre, CodeEditor, dialog, "propertiesPreScript");
+    auto* tabs = dialog.findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentWidget(pre->parentWidget());
+    pre->setFocus();
+    // Through the window system, as a real key press: a blocked window would drop it.
+    QTest::keyClick(dialog.windowHandle(), Qt::Key_F1);
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return ManualWindow::current() != nullptr && ManualWindow::current()->isVisible() &&
+                   ManualWindow::current()->currentPage() == "06-scripting-tutorial.md";
+        },
+        [&] { return describe(ManualWindow::current()); }));
+    ManualWindow* manual = ManualWindow::current();
+    FIND(search, QLineEdit, *manual, "manualSearch");
+    FIND(results, QListWidget, *manual, "manualResults");
+    FIND(page, QTextBrowser, *manual, "manualPage");
+    search->setFocus();
+    // A phrase of the scripting reference, so one of the hits is on that page.
+    for (const char c : std::string("host function")) {
+        QTest::keyClick(manual->windowHandle(), c);
+    }
+    EXPECT_EQ(search->text(), QStringLiteral("host function"));
+    const auto hasReferenceRow = [&] {
+        for (int i = 0; i < results->count(); ++i) {
+            if (results->item(i)->data(Qt::UserRole).toString() == "reference/scripting-api.md") {
+                return true;
+            }
+        }
+        return false;
+    };
+    ASSERT_TRUE(waitFor(hasReferenceRow, [&] { return QString::number(results->count()); }));
+    // Open a hit on the long scripting reference with the mouse, then scroll it with the keyboard.
+    int row = -1;
+    for (int i = 0; i < results->count(); ++i) {
+        if (results->item(i)->data(Qt::UserRole).toString() == "reference/scripting-api.md") {
+            row = i;
+            break;
+        }
+    }
+    ASSERT_GE(row, 0);
+    results->scrollToItem(results->item(row));
+    const QRect rect = results->visualItemRect(results->item(row));
+    QTest::mouseClick(manual->windowHandle(), Qt::LeftButton, {},
+                      results->viewport()->mapTo(manual, rect.center()));
+    ASSERT_TRUE(waitFor([&] { return manual->currentPage() == "reference/scripting-api.md"; },
+                        [&] { return describe(manual); }));
+    page->verticalScrollBar()->setValue(0);
+    page->setFocus();
+    QTest::keyClick(manual->windowHandle(), Qt::Key_PageDown);
+    EXPECT_GT(page->verticalScrollBar()->value(), 0);
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_EQ(QApplication::activeModalWidget(), &dialog);
+    // The manual outlives the dialog: it moves back under the main window, still shown.
+    dialog.reject();
+    EXPECT_EQ(ManualWindow::current(), manual);
+    EXPECT_EQ(manual->parentWidget(), &window);
+    EXPECT_TRUE(manual->isVisible());
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("reference/scripting-api.md"));
+}
+
+TEST(ManualUi, LinksFollowRules) {
+    const FakeOpener opener;
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    FIND(page, QTextBrowser, window, "manualPage");
+    FIND(status, QLabel, window, "manualStatus");
+    window.showPage(QStringLiteral("d-links.md"));
+    ASSERT_TRUE(clickLink(page, QStringLiteral("b-beta.md")));
+    EXPECT_EQ(window.currentPage(), QStringLiteral("b-beta.md"));
+    EXPECT_TRUE(status->text().isEmpty());
+
+    window.showPage(QStringLiteral("d-links.md"));
+    ASSERT_TRUE(clickLink(page, QStringLiteral("https://example.com/page")));
+    ASSERT_EQ(opener.opened.size(), 1U);
+    EXPECT_EQ(opener.opened[0], QUrl(QStringLiteral("https://example.com/page")));
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+
+    ASSERT_TRUE(clickLink(page, QStringLiteral("file:///etc/hosts")));
+    EXPECT_EQ(status->text(), kLinkedText);
+    EXPECT_EQ(opener.opened.size(), 1U);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+
+    ASSERT_TRUE(clickLink(page, QStringLiteral("z-missing.md")));
+    EXPECT_EQ(status->text(), kMissingText);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+    EXPECT_EQ(opener.opened.size(), 1U);
+
+    // A page link clears the message.
+    ASSERT_TRUE(clickLink(page, QStringLiteral("#far-end")));
+    EXPECT_EQ(window.currentAnchor(), QStringLiteral("far-end"));
+    EXPECT_TRUE(status->text().isEmpty());
+}
+
+TEST(ManualUi, HistoryRules) {
+    const FakeOpener opener;
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    FIND(page, QTextBrowser, window, "manualPage");
+    FIND(back, QToolButton, window, "manualBack");
+    FIND(forward, QToolButton, window, "manualForward");
+    FIND(search, QLineEdit, window, "manualSearch");
+    FIND(results, QListWidget, window, "manualResults");
+    window.showPage(QStringLiteral("index.md"));
+    EXPECT_FALSE(back->isEnabled());
+    EXPECT_FALSE(forward->isEnabled());
+
+    ASSERT_TRUE(clickLink(page, QStringLiteral("a-alpha.md")));
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+    EXPECT_TRUE(back->isEnabled());
+
+    search->setFocus();
+    QTest::keyClicks(search, QStringLiteral("quokka"));
+    ASSERT_TRUE(waitFor(
+        [&] {
+            return results->count() == 1 && results->item(0)->data(Qt::UserRole) == "d-links.md";
+        },
+        [&] { return QString::number(results->count()); }));
+    clickRow(results, 0);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+    EXPECT_EQ(window.currentAnchor(), QStringLiteral("target-zone"));
+    EXPECT_EQ(page->textCursor().selectedText(), QStringLiteral("quokka"));
+
+    ASSERT_TRUE(clickLink(page, QStringLiteral("#far-end")));
+    EXPECT_EQ(window.currentAnchor(), QStringLiteral("far-end"));
+    EXPECT_EQ(cursorBlockText(page), QStringLiteral("Far end"));
+    EXPECT_GT(page->verticalScrollBar()->value(), 0);
+
+    // An external link adds no history entry.
+    ASSERT_TRUE(clickLink(page, QStringLiteral("https://example.com/page")));
+    EXPECT_EQ(opener.opened.size(), 1U);
+    EXPECT_EQ(window.currentAnchor(), QStringLiteral("far-end"));
+
+    QTest::mouseClick(back, Qt::LeftButton);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+    EXPECT_EQ(window.currentAnchor(), QStringLiteral("target-zone"));
+    EXPECT_EQ(cursorBlockText(page), QStringLiteral("Target zone"));
+    QTest::mouseClick(back, Qt::LeftButton);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+    QTest::mouseClick(back, Qt::LeftButton);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("index.md"));
+    EXPECT_FALSE(back->isEnabled());
+    EXPECT_TRUE(forward->isEnabled());
+    QTest::mouseClick(forward, Qt::LeftButton);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+    EXPECT_TRUE(forward->isEnabled());
+
+    // Navigating from the middle drops the forward entries.
+    window.showPage(QStringLiteral("b-beta.md"));
+    EXPECT_FALSE(forward->isEnabled());
+    QTest::mouseClick(back, Qt::LeftButton);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+}
+
+TEST(ManualUi, NoRemoteImages) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    ASSERT_TRUE(QDir(tmp.path()).mkpath("manual/images"));
+    QImage image(4, 4, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    ASSERT_TRUE(image.save(tmp.path() + "/b.png"));
+    ASSERT_TRUE(image.save(tmp.path() + "/manual/b.png"));
+    ASSERT_TRUE(image.save(tmp.path() + "/manual/images/dot.png"));
+    const QUrl local = QUrl::fromLocalFile(tmp.path() + "/b.png");
+    const QUrl localPath(local.toLocalFile()); // How Qt Markdown passes a file URL on.
+    const QUrl remote(QStringLiteral("https://example.com/a.png"));
+    const QUrl bundled(QStringLiteral("images/dot.png"));
+    QFile index(tmp.path() + "/manual/index.md");
+    ASSERT_TRUE(index.open(QIODevice::WriteOnly));
+    index.write("# Images\n\n![remote picture](https://example.com/a.png) ![local picture](" +
+                local.toEncoded() + ") ![](b.png) ![bundled](images/dot.png)\n");
+    index.close();
+
+    const ManualLibrary library(tmp.path() + "/manual");
+    ManualWindow window(library);
+    window.show();
+    window.showPage(QStringLiteral("index.md"));
+    auto* page = window.findChild<ManualBrowser*>("manualPage");
+    ASSERT_NE(page, nullptr);
+    const auto asked = [&](const QUrl& url) {
+        return std::ranges::find(page->resourceRequests(), url) != page->resourceRequests().end();
+    };
+    const auto seen = [&] {
+        QStringList urls;
+        for (const auto& url : page->resourceRequests()) {
+            urls << url.toString();
+        }
+        return urls.join(QLatin1Char(' '));
+    };
+    ASSERT_TRUE(waitFor(
+        [&] { return asked(bundled) && asked(remote) && (asked(local) || asked(localPath)); },
+        seen));
+    // Foreign images are refused by the loader and shown as their alt text; nothing reads the
+    // local file (Qt's own image handler would).
+    EXPECT_TRUE(page->toPlainText().contains(QStringLiteral("remote picture")))
+        << seen().toStdString();
+    EXPECT_TRUE(page->toPlainText().contains(QStringLiteral("local picture")));
+    QStringList images;
+    for (QTextBlock block = page->document()->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            if (it.fragment().charFormat().isImageFormat()) {
+                images << it.fragment().charFormat().toImageFormat().name();
+            }
+        }
+    }
+    EXPECT_EQ(images, QStringList{bundled.toString()});
+    EXPECT_FALSE(page->document()->resource(QTextDocument::ImageResource, localPath).isValid());
+    EXPECT_FALSE(page->document()
+                     ->resource(QTextDocument::ImageResource, QUrl(QStringLiteral("b.png")))
+                     .isValid());
+    // Asked directly, the loader refuses them too.
+    EXPECT_FALSE(page->loadResource(QTextDocument::ImageResource, remote).isValid());
+    EXPECT_FALSE(page->loadResource(QTextDocument::ImageResource, local).isValid());
+    EXPECT_FALSE(page->loadResource(QTextDocument::ImageResource, localPath).isValid());
+    EXPECT_FALSE(page->document()->resource(QTextDocument::ImageResource, local).isValid());
+    EXPECT_FALSE(page->document()->resource(QTextDocument::ImageResource, remote).isValid());
+    EXPECT_TRUE(page->document()->resource(QTextDocument::ImageResource, bundled).isValid());
+    // Nothing but images is ever loaded.
+    EXPECT_FALSE(
+        page->loadResource(QTextDocument::MarkdownResource, QUrl(QStringLiteral("index.md")))
+            .isValid());
+}
+
+TEST(ManualUi, SearchUi) {
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    FIND(search, QLineEdit, window, "manualSearch");
+    FIND(results, QListWidget, window, "manualResults");
+    EXPECT_EQ(search->placeholderText(), QStringLiteral("Search the manual"));
+    search->setFocus();
+    QTest::keyClicks(search, QStringLiteral("snippet"));
+    EXPECT_EQ(results->count(), 0); // Not before the typing pause.
+    ASSERT_TRUE(waitFor([&] { return results->count() == 3; },
+                        [&] { return QString::number(results->count()); }, 1000));
+    EXPECT_EQ(results->item(0)->data(Qt::UserRole).toString(), QStringLiteral("a-alpha.md"));
+
+    search->clear();
+    EXPECT_EQ(results->count(), 0);
+    QTest::keyClicks(search, QStringLiteral("   "));
+    EXPECT_EQ(results->count(), 0);
+
+    search->clear();
+    QTest::keyClicks(search, QStringLiteral("zzqqxx"));
+    ASSERT_TRUE(waitFor([&] { return results->count() == 1; },
+                        [&] { return QString::number(results->count()); }, 1000));
+    EXPECT_EQ(results->item(0)->text(), QStringLiteral("No results"));
+    // Choosing "No results" does nothing.
+    window.showPage(QStringLiteral("b-beta.md"));
+    clickRow(results, 0);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("b-beta.md"));
+
+    // Regex-looking queries are plain text and do not crash.
+    search->clear();
+    QTest::keyClicks(search, QStringLiteral("[a-"));
+    ASSERT_TRUE(waitFor([&] { return results->count() == 1; },
+                        [&] { return QString::number(results->count()); }, 1000));
+    EXPECT_EQ(results->item(0)->text(), QStringLiteral("No results"));
+}
+
+TEST(ManualUi, ContentsListPagesAndSections) {
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    FIND(contents, QTreeWidget, window, "manualContents");
+    ASSERT_EQ(contents->topLevelItemCount(), static_cast<int>(library.pages().size()));
+    QTreeWidgetItem* alpha = contents->topLevelItem(1);
+    EXPECT_EQ(alpha->text(0), QStringLiteral("Alpha"));
+    ASSERT_EQ(alpha->childCount(), 3);
+    EXPECT_EQ(alpha->child(1)->text(0), QStringLiteral("Setup"));
+    contents->expandAll();
+    const QRect rect = contents->visualItemRect(alpha->child(1));
+    QTest::mouseClick(contents->viewport(), Qt::LeftButton, {}, rect.center());
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+    EXPECT_EQ(window.currentAnchor(), QStringLiteral("setup-1"));
+}
+
+TEST(ManualUi, F1InsideTheManualOnlyRaisesIt) {
+    MainWindow window;
+    window.show();
+    FIND(manual, QAction, window, "actionUserManual");
+    FIND(reference, QAction, window, "actionScriptingReference");
+    manual->trigger();
+    reference->trigger();
+    ManualWindow* shown = ManualWindow::current();
+    ASSERT_NE(shown, nullptr);
+    FIND(search, QLineEdit, *shown, "manualSearch");
+    FIND(page, QTextBrowser, *shown, "manualPage");
+    FIND(forward, QToolButton, *shown, "manualForward");
+    for (QWidget* target : {static_cast<QWidget*>(search), static_cast<QWidget*>(page)}) {
+        target->setFocus();
+        QTest::keyClick(target, Qt::Key_F1);
+        EXPECT_EQ(shown->currentPage(), QStringLiteral("reference/scripting-api.md"));
+        EXPECT_TRUE(shown->isVisible());
+    }
+    // No history entry was added: one Back reaches the index, with Forward to the reference.
+    FIND(back, QToolButton, *shown, "manualBack");
+    QTest::mouseClick(back, Qt::LeftButton);
+    EXPECT_EQ(shown->currentPage(), QStringLiteral("index.md"));
+    EXPECT_FALSE(back->isEnabled());
+    EXPECT_TRUE(forward->isEnabled());
+}
+
+TEST(ManualUi, BackForwardKeys) {
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    window.activateWindow();
+    FIND(page, QTextBrowser, window, "manualPage");
+    FIND(search, QLineEdit, window, "manualSearch");
+    window.showPage(QStringLiteral("index.md"));
+    window.showPage(QStringLiteral("a-alpha.md"));
+    window.showPage(QStringLiteral("b-beta.md"));
+    const QKeySequence backKey = QKeySequence::keyBindings(QKeySequence::Back).value(0);
+    const QKeySequence forwardKey = QKeySequence::keyBindings(QKeySequence::Forward).value(0);
+    ASSERT_FALSE(backKey.isEmpty());
+    ASSERT_FALSE(forwardKey.isEmpty());
+    page->setFocus();
+    QTest::keySequence(window.windowHandle(), backKey);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+    search->setFocus();
+    QTest::keySequence(window.windowHandle(), backKey);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("index.md"));
+    QTest::keySequence(window.windowHandle(), forwardKey);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+}
+
+TEST(ManualUi, ModalWithoutParentDoesNotTakeTheManualAlong) {
+    MainWindow window;
+    window.show();
+    FIND(manual, QAction, window, "actionUserManual");
+    manual->trigger();
+    QPointer<ManualWindow> shown = ManualWindow::current();
+    ASSERT_NE(shown, nullptr);
+    {
+        // A modal widget that is not a QDialog and has no parent.
+        auto modal = std::make_unique<QLineEdit>();
+        modal->setWindowModality(Qt::ApplicationModal);
+        QLineEdit* field = modal.get();
+        modal->show();
+        ASSERT_EQ(QApplication::activeModalWidget(), modal.get());
+        field->setFocus();
+        QTest::keyClick(field, Qt::Key_F1);
+        ASSERT_EQ(ManualWindow::current(), shown.data());
+        EXPECT_EQ(shown->parentWidget(), modal.get());
+        modal->hide();
+        ASSERT_FALSE(shown.isNull());
+        EXPECT_EQ(shown->parentWidget(), nullptr);
+        EXPECT_TRUE(shown->isVisible());
+    }
+    ASSERT_FALSE(shown.isNull());
+    EXPECT_EQ(shown->currentPage(), QStringLiteral("index.md"));
+    delete shown.data();
+}
+
+TEST(ManualUi, F1InPopupMenuIsOwnedByTheMainWindow) {
+    MainWindow window;
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    FIND(tabs, mr::ui::RequestTabs, window, "requestTabs");
+    QPointer<mr::ui::RequestEditor> editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    FIND(parts, QTabWidget, *editor, "requestPartTabs");
+    FIND(tests, CodeEditor, *editor, "testScriptEditor");
+    parts->setCurrentWidget(tests->parentWidget());
+    auto* button = tests->parentWidget()->findChild<QToolButton*>(QStringLiteral("insertExample"));
+    ASSERT_NE(button, nullptr);
+    QPointer<QMenu> menu = button->menu();
+    ASSERT_NE(menu, nullptr);
+    menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+    ASSERT_TRUE(waitFor([&] { return menu->isVisible(); }, [] { return QString("menu hidden"); }));
+    QTest::keyClick(menu, Qt::Key_F1);
+    ASSERT_TRUE(waitFor([&] { return ManualWindow::current() != nullptr; },
+                        [] { return QString("no manual"); }));
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("06-scripting-tutorial.md"));
+    EXPECT_EQ(manual->parentWidget(), &window);
+    // Close the menu, then the request tab (which deletes the menu with the editor).
+    menu->hide();
+    tabs->closeEditor(editor);
+    ASSERT_TRUE(waitFor([&] { return editor.isNull() && menu.isNull(); },
+                        [] { return QString("the editor or its menu is still there"); }));
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("06-scripting-tutorial.md"));
+}
+
+TEST(ManualUi, FailedBrowserOpenIsReported) {
+    std::vector<QUrl> asked;
+    mr::ui::setUrlOpener([&asked](const QUrl& url) {
+        asked.push_back(url);
+        return false;
+    });
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    FIND(page, QTextBrowser, window, "manualPage");
+    FIND(status, QLabel, window, "manualStatus");
+    window.showPage(QStringLiteral("d-links.md"));
+    ASSERT_TRUE(clickLink(page, QStringLiteral("https://example.com/page")));
+    mr::ui::setUrlOpener({});
+    EXPECT_EQ(asked.size(), 1U);
+    EXPECT_EQ(status->text(), QStringLiteral("Could not open the browser"));
+    EXPECT_EQ(window.currentPage(), QStringLiteral("d-links.md"));
+    // A page link clears the message.
+    ASSERT_TRUE(clickLink(page, QStringLiteral("b-beta.md")));
+    EXPECT_TRUE(status->text().isEmpty());
+}

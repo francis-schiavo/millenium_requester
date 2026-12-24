@@ -1,0 +1,643 @@
+#include "manual_window.h"
+
+#include "oauth2_login.h"
+
+#include <QAbstractTextDocumentLayout>
+#include <QApplication>
+#include <QHBoxLayout>
+#include <QImage>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPainter>
+#include <QPointer>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QSplitter>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextFragment>
+#include <QTextImageFormat>
+#include <QTimer>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+#include <utility>
+#include <vector>
+
+namespace mr::ui {
+
+namespace {
+
+const QString kIndexPage = QStringLiteral("index.md");
+
+/// The window that owns a manual opened from `from`: the root window (the one with no parent)
+/// above it, or null when there is none or it is a popup, modal or deleted on close.
+QWidget* rootOwner(QWidget* from) {
+    if (from == nullptr) {
+        return nullptr;
+    }
+    QWidget* root = from->window();
+    while (root->parentWidget() != nullptr) {
+        root = root->parentWidget()->window();
+    }
+    if (root->windowType() == Qt::Popup || root->windowModality() != Qt::NonModal ||
+        root->testAttribute(Qt::WA_DeleteOnClose)) {
+        return nullptr;
+    }
+    return root;
+}
+const char* const kTopicPage = "mrHelpPage";
+const char* const kTopicAnchor = "mrHelpAnchor";
+constexpr int kPathRole = Qt::UserRole;
+constexpr int kAnchorRole = Qt::UserRole + 1;
+constexpr int kDefaultWidth = 960;
+constexpr int kDefaultHeight = 680;
+
+/// The refusal for a link that is neither a bundled page nor http(s).
+const QString kRefusedLink = QStringLiteral("This link cannot be opened from the manual");
+/// The message for a relative link to a page that is not bundled.
+const QString kMissingPage = QStringLiteral("This page is not in the in-app manual");
+/// The single row of a search without hits.
+const QString kNoResults = QStringLiteral("No results");
+
+QPointer<ManualWindow>& manualInstance() {
+    static QPointer<ManualWindow> instance;
+    return instance;
+}
+
+/// The document of the manual page: resources come only from the browser's `loadResource`; the
+/// stock fallback (reading local files and `data:` URLs) never runs. Loaded images are kept.
+class ManualDocument : public QTextDocument {
+  public:
+    explicit ManualDocument(detail::ManualBrowser* browser)
+        : QTextDocument(browser), browser_(browser) {
+        documentLayout()->registerHandler(QTextFormat::ImageObject,
+                                          new detail::ManualImageHandler(this));
+    }
+
+  protected:
+    QVariant loadResource(int type, const QUrl& name) override {
+        QVariant resource = browser_->loadResource(type, name);
+        if (resource.isValid()) {
+            addResource(type, name, resource);
+        }
+        return resource;
+    }
+
+  private:
+    detail::ManualBrowser* browser_;
+};
+
+/// The text shown instead of an image that is not bundled: its alt text, else `[image]`.
+QString imageStandIn(const QTextImageFormat& format) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QString alt = format.stringProperty(QTextFormat::ImageAltText).trimmed();
+    if (!alt.isEmpty()) {
+        return alt;
+    }
+#else
+    Q_UNUSED(format);
+#endif
+    return QStringLiteral("[image]");
+}
+
+/// Replaces every image of `document` that `bundled` refuses by its stand-in text (italic, still
+/// a link when the image was one). Qt's image handler would otherwise read a local file itself
+/// when `loadResource` gives nothing.
+template <class Bundled> void replaceForeignImages(QTextDocument* document, Bundled bundled) {
+    struct Foreign {
+        int position;
+        int length;
+        QTextCharFormat format;
+        QString text;
+    };
+    std::vector<Foreign> foreign;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()) {
+                continue;
+            }
+            const QTextImageFormat image = fragment.charFormat().toImageFormat();
+            if (bundled(image.name())) {
+                continue;
+            }
+            QTextCharFormat plain;
+            plain.setFontItalic(true);
+            if (image.isAnchor()) {
+                plain.setAnchor(true);
+                plain.setAnchorHref(image.anchorHref());
+            }
+            foreign.push_back({fragment.position(), fragment.length(), plain, imageStandIn(image)});
+        }
+    }
+    QTextCursor cursor(document);
+    for (auto it = foreign.rbegin(); it != foreign.rend(); ++it) {
+        cursor.setPosition(it->position);
+        cursor.setPosition(it->position + it->length, QTextCursor::KeepAnchor);
+        cursor.insertText(it->text, it->format);
+    }
+}
+
+/// The app-wide F1 key: context help from the focused widget, in every window.
+class HelpKeyFilter : public QObject {
+  public:
+    using QObject::QObject;
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const QEvent::Type type = event->type();
+        if (type != QEvent::KeyPress && type != QEvent::ShortcutOverride) {
+            return false;
+        }
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() != Qt::Key_F1 ||
+            (key->modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier ||
+            !watched->isWidgetType()) {
+            return false;
+        }
+        if (type == QEvent::ShortcutOverride) {
+            // Claim F1 so no shortcut takes it; the key press then comes here.
+            event->accept();
+            return true;
+        }
+        if (!key->isAutoRepeat()) {
+            auto* widget = static_cast<QWidget*>(watched);
+            QString page = kIndexPage;
+            QString anchor;
+            for (QWidget* w = widget; w != nullptr; w = w->parentWidget()) {
+                if (auto* manual = qobject_cast<ManualWindow*>(w)) {
+                    // F1 in the manual: it is the help already; keep the page.
+                    manual->raise();
+                    manual->activateWindow();
+                    return true;
+                }
+                const QString topic = w->property(kTopicPage).toString();
+                if (!topic.isEmpty()) {
+                    page = topic;
+                    anchor = w->property(kTopicAnchor).toString();
+                    break;
+                }
+            }
+            ManualWindow::show(widget, page, anchor);
+        }
+        return true;
+    }
+};
+
+} // namespace
+
+namespace detail {
+
+namespace {
+
+/// The image `format` names, from `doc`'s resources only (a null image when there is none).
+QImage resourceImage(QTextDocument* doc, const QTextFormat& format) {
+    const QVariant data =
+        doc->resource(QTextDocument::ImageResource, QUrl(format.toImageFormat().name()));
+    return data.userType() == QMetaType::QImage ? qvariant_cast<QImage>(data) : QImage();
+}
+
+} // namespace
+
+QSizeF ManualImageHandler::intrinsicSize(QTextDocument* doc, int posInDocument,
+                                         const QTextFormat& format) {
+    Q_UNUSED(posInDocument);
+    const QImage image = resourceImage(doc, format);
+    if (image.isNull()) {
+        return {};
+    }
+    const QTextImageFormat imageFormat = format.toImageFormat();
+    QSizeF size = image.deviceIndependentSize();
+    const bool hasWidth = imageFormat.hasProperty(QTextFormat::ImageWidth);
+    const bool hasHeight = imageFormat.hasProperty(QTextFormat::ImageHeight);
+    if (hasWidth && hasHeight) {
+        size = QSizeF(imageFormat.width(), imageFormat.height());
+    } else if (hasWidth && size.width() > 0) {
+        size = QSizeF(imageFormat.width(), size.height() * imageFormat.width() / size.width());
+    } else if (hasHeight && size.height() > 0) {
+        size = QSizeF(size.width() * imageFormat.height() / size.height(), imageFormat.height());
+    }
+    return size;
+}
+
+void ManualImageHandler::drawObject(QPainter* painter, const QRectF& rect, QTextDocument* doc,
+                                    int posInDocument, const QTextFormat& format) {
+    Q_UNUSED(posInDocument);
+    const QImage image = resourceImage(doc, format);
+    if (!image.isNull()) {
+        painter->drawImage(rect, image);
+    }
+}
+
+ManualBrowser::ManualBrowser(const ManualLibrary& library, QWidget* parent)
+    : QTextBrowser(parent), library_(library) {
+    setDocument(new ManualDocument(this));
+    document()->setUndoRedoEnabled(false);
+    setOpenLinks(false);
+    setOpenExternalLinks(false);
+}
+
+void ManualBrowser::setCurrentPage(const QString& path) { currentPage_ = path; }
+
+QVariant ManualBrowser::loadResource(int type, const QUrl& name) {
+    requests_.push_back(name);
+    if (type != QTextDocument::ImageResource) {
+        return {};
+    }
+    const QString path = library_.imagePath(currentPage_, name.toString());
+    if (path.isEmpty()) {
+        return {};
+    }
+    QImage image(path);
+    if (image.isNull()) {
+        return {};
+    }
+    return image;
+}
+
+const std::vector<QUrl>& ManualBrowser::resourceRequests() const { return requests_; }
+
+} // namespace detail
+
+ManualWindow::ManualWindow(const detail::ManualLibrary& library, QWidget* parent)
+    : QWidget(parent, Qt::Window), library_(library), page_(new detail::ManualBrowser(library)),
+      contents_(new QTreeWidget), back_(new QToolButton), forward_(new QToolButton),
+      search_(new QLineEdit), results_(new QListWidget), status_(new QLabel),
+      searchTimer_(new QTimer(this)) {
+    setObjectName("manualWindow");
+    setWindowTitle("Millenium Requester Manual");
+    resize(kDefaultWidth, kDefaultHeight);
+
+    page_->setObjectName("manualPage");
+    contents_->setObjectName("manualContents");
+    contents_->setHeaderHidden(true);
+    back_->setObjectName("manualBack");
+    back_->setText("Back");
+    back_->setArrowType(Qt::LeftArrow);
+    back_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    forward_->setObjectName("manualForward");
+    forward_->setText("Forward");
+    forward_->setArrowType(Qt::RightArrow);
+    forward_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    search_->setObjectName("manualSearch");
+    search_->setPlaceholderText("Search the manual");
+    search_->setClearButtonEnabled(true);
+    results_->setObjectName("manualResults");
+    results_->setWordWrap(true);
+    results_->hide();
+    status_->setObjectName("manualStatus");
+    status_->setWordWrap(true);
+    searchTimer_->setSingleShot(true);
+    searchTimer_->setInterval(kSearchDelayMs);
+
+    for (const auto& manualPage : library_.pages()) {
+        auto* item = new QTreeWidgetItem(contents_, {manualPage.title});
+        item->setData(0, kPathRole, manualPage.path);
+        for (const auto& heading : manualPage.headings) {
+            if (heading.level == 2) {
+                auto* child = new QTreeWidgetItem(item, {heading.text});
+                child->setData(0, kPathRole, manualPage.path);
+                child->setData(0, kAnchorRole, heading.anchor);
+            }
+        }
+    }
+
+    auto* bar = new QHBoxLayout;
+    bar->addWidget(back_);
+    bar->addWidget(forward_);
+    bar->addWidget(search_, 1);
+
+    auto* side = new QWidget;
+    auto* sideLayout = new QVBoxLayout(side);
+    sideLayout->setContentsMargins(0, 0, 0, 0);
+    sideLayout->addWidget(results_, 1);
+    sideLayout->addWidget(contents_, 2);
+
+    auto* splitter = new QSplitter(Qt::Horizontal);
+    splitter->addWidget(side);
+    splitter->addWidget(page_);
+    splitter->setStretchFactor(0, 1);
+    splitter->setStretchFactor(1, 3);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->addLayout(bar);
+    layout->addWidget(splitter, 1);
+    layout->addWidget(status_);
+
+    // Alt+Left / Alt+Right (Cmd+[ / Cmd+] on macOS), anywhere in this window.
+    new QShortcut(QKeySequence::Back, this, [this] { goBack(); });
+    new QShortcut(QKeySequence::Forward, this, [this] { goForward(); });
+    connect(back_, &QToolButton::clicked, this, [this] { goBack(); });
+    connect(forward_, &QToolButton::clicked, this, [this] { goForward(); });
+    connect(page_, &QTextBrowser::anchorClicked, this,
+            [this](const QUrl& url) { onLinkClicked(url); });
+    connect(search_, &QLineEdit::textChanged, this,
+            [this](const QString& text) { onSearchEdited(text); });
+    connect(search_, &QLineEdit::returnPressed, this, [this] {
+        searchTimer_->stop();
+        runSearch();
+    });
+    connect(searchTimer_, &QTimer::timeout, this, [this] { runSearch(); });
+    connect(results_, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem* item) { openHit(results_->row(item)); });
+    connect(results_, &QListWidget::itemActivated, this,
+            [this](QListWidgetItem* item) { openHit(results_->row(item)); });
+    const auto openItem = [this](QTreeWidgetItem* item) {
+        showPage(item->data(0, kPathRole).toString(), item->data(0, kAnchorRole).toString());
+    };
+    connect(contents_, &QTreeWidget::itemClicked, this, openItem);
+    connect(contents_, &QTreeWidget::itemActivated, this, openItem);
+    updateButtons();
+}
+
+ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QString& anchor) {
+    QWidget* modal = QApplication::activeModalWidget();
+    QPointer<ManualWindow>& instance = manualInstance();
+    if (instance == nullptr) {
+        // Owned by the root window, so the manual outlives a dialog, a popup menu or a window
+        // deleted on close (the runner).
+        QWidget* owner = rootOwner(from);
+        instance = new ManualWindow(detail::ManualLibrary::instance(), owner);
+        if (owner == nullptr) {
+            instance->setAttribute(Qt::WA_DeleteOnClose);
+        }
+    }
+    if (modal != nullptr && modal != instance && instance->parentWidget() != modal &&
+        !instance->isAncestorOf(modal)) {
+        instance->moveUnder(modal);
+    }
+    // Shown first, so the page is laid out at its real size before it scrolls to the anchor.
+    instance->QWidget::show();
+    instance->showPage(path, anchor);
+    instance->raise();
+    instance->activateWindow();
+    return instance;
+}
+
+ManualWindow* ManualWindow::current() { return manualInstance(); }
+
+void ManualWindow::moveUnder(QWidget* owner) {
+    const QRect geometry = this->geometry();
+    const Qt::WindowStates state = windowState();
+    const bool visible = isVisible();
+    if (modalOwner_ != nullptr) {
+        modalOwner_->removeEventFilter(this);
+    }
+    disconnect(ownerDestroyed_);
+    modalOwner_ = nullptr;
+    setParent(owner, Qt::Window);
+    setGeometry(geometry);
+    setWindowState(state);
+    if (owner == nullptr) {
+        setAttribute(Qt::WA_DeleteOnClose);
+    }
+    if (visible) {
+        QWidget::show();
+    }
+    // Back out when the modal widget is hidden (a dialog finishing) or destroyed, so the manual
+    // outlives it.
+    if (owner != nullptr && owner->windowModality() != Qt::NonModal) {
+        modalOwner_ = owner;
+        owner->installEventFilter(this);
+        ownerDestroyed_ = connect(owner, &QObject::destroyed, this, [this] { returnFromOwner(); });
+    }
+}
+
+void ManualWindow::returnFromOwner() {
+    QWidget* owner = parentWidget();
+    if (owner == nullptr || owner != modalOwner_) {
+        return;
+    }
+    // Under the next modal widget up when there is one (nested dialogs), else the root window.
+    QWidget* above = owner->parentWidget() != nullptr ? owner->parentWidget()->window() : nullptr;
+    moveUnder(above != nullptr && above->windowModality() != Qt::NonModal ? above
+                                                                          : rootOwner(above));
+}
+
+bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == modalOwner_ && event->type() == QEvent::Hide && !event->spontaneous()) {
+        returnFromOwner();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ManualWindow::showPage(const QString& path, const QString& anchor) {
+    navigate({.page = path, .anchor = anchor});
+}
+
+QString ManualWindow::currentPage() const {
+    return history_.empty() ? QString() : history_[index_].page;
+}
+
+QString ManualWindow::currentAnchor() const {
+    return history_.empty() ? QString() : history_[index_].anchor;
+}
+
+bool ManualWindow::navigate(const Location& location) {
+    if (library_.page(location.page) == nullptr) {
+        status_->setText(kMissingPage);
+        return false;
+    }
+    status_->clear();
+    if (history_.empty() || history_[index_] != location) {
+        if (!history_.empty()) {
+            history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(index_) + 1,
+                           history_.end());
+        }
+        history_.push_back(location);
+        index_ = history_.size() - 1;
+    }
+    render(location);
+    return true;
+}
+
+void ManualWindow::render(const Location& location) {
+    if (shownPage_ != location.page) {
+        const detail::ManualPage* manualPage = library_.page(location.page);
+        page_->setCurrentPage(location.page);
+        page_->document()->setMarkdown(manualPage != nullptr ? manualPage->markdown : QString(),
+                                       QTextDocument::MarkdownDialectGitHub);
+        replaceForeignImages(page_->document(), [this, &location](const QString& name) {
+            return !library_.imagePath(location.page, name).isEmpty();
+        });
+        shownPage_ = location.page;
+    }
+    scrollToAnchor(location.anchor);
+    syncContents();
+    updateButtons();
+}
+
+void ManualWindow::scrollToAnchor(const QString& anchor) {
+    // Qt Markdown keeps no heading anchors: find the heading by its place among the page's
+    // headings (the library numbered them from the same rendering).
+    const detail::ManualPage* manualPage = library_.page(shownPage_);
+    int wanted = -1;
+    if (manualPage != nullptr && !anchor.isEmpty()) {
+        for (std::size_t i = 0; i < manualPage->headings.size(); ++i) {
+            if (manualPage->headings[i].anchor == anchor) {
+                wanted = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    QTextBlock target = page_->document()->begin();
+    if (wanted >= 0) {
+        int seen = -1;
+        for (QTextBlock block = page_->document()->begin(); block.isValid(); block = block.next()) {
+            if (block.blockFormat().headingLevel() > 0 && ++seen == wanted) {
+                target = block;
+                break;
+            }
+        }
+    }
+    page_->setTextCursor(QTextCursor(target));
+    const auto top =
+        static_cast<int>(page_->document()->documentLayout()->blockBoundingRect(target).top());
+    page_->verticalScrollBar()->setValue(top);
+}
+
+void ManualWindow::goBack() {
+    if (index_ > 0) {
+        --index_;
+        status_->clear();
+        render(history_[index_]);
+    }
+}
+
+void ManualWindow::goForward() {
+    if (index_ + 1 < history_.size()) {
+        ++index_;
+        status_->clear();
+        render(history_[index_]);
+    }
+}
+
+void ManualWindow::onLinkClicked(const QUrl& url) {
+    const detail::ManualLink link = library_.resolve(currentPage(), url);
+    switch (link.kind) {
+    case detail::ManualLink::Kind::Page:
+        navigate({.page = link.page, .anchor = link.anchor});
+        break;
+    case detail::ManualLink::Kind::External:
+        if (openUrl(link.url)) {
+            status_->clear();
+        } else {
+            status_->setText(QString::fromLatin1(detail::kBrowserNotOpened));
+        }
+        break;
+    case detail::ManualLink::Kind::Refused:
+        status_->setText(kRefusedLink);
+        break;
+    case detail::ManualLink::Kind::Missing:
+        status_->setText(kMissingPage);
+        break;
+    }
+}
+
+void ManualWindow::onSearchEdited(const QString& text) {
+    if (text.trimmed().isEmpty()) {
+        searchTimer_->stop();
+        hits_.clear();
+        hitQuery_.clear();
+        results_->clear();
+        results_->hide();
+        return;
+    }
+    searchTimer_->start();
+}
+
+void ManualWindow::runSearch() {
+    hitQuery_ = search_->text().trimmed();
+    hits_ = library_.search(hitQuery_);
+    results_->clear();
+    if (hitQuery_.isEmpty()) {
+        results_->hide();
+        return;
+    }
+    if (hits_.empty()) {
+        auto* item = new QListWidgetItem(kNoResults, results_);
+        item->setFlags(Qt::NoItemFlags);
+    }
+    for (const auto& hit : hits_) {
+        const detail::ManualPage* manualPage = library_.page(hit.page);
+        const QString title = manualPage != nullptr ? manualPage->title : hit.page;
+        const QString where =
+            hit.heading == title ? title : title + QStringLiteral(" › ") + hit.heading;
+        auto* item = new QListWidgetItem(where + QLatin1Char('\n') + hit.snippet, results_);
+        item->setData(kPathRole, hit.page);
+        item->setData(kAnchorRole, hit.anchor);
+    }
+    results_->show();
+}
+
+void ManualWindow::openHit(int row) {
+    if (row < 0 || static_cast<std::size_t>(row) >= hits_.size()) {
+        return;
+    }
+    const detail::ManualHit hit = hits_[static_cast<std::size_t>(row)];
+    // Which match under that heading it is: the library counts them in the same order.
+    int nth = 0;
+    for (int i = 0; i < row; ++i) {
+        const auto& earlier = hits_[static_cast<std::size_t>(i)];
+        if (earlier.page == hit.page && earlier.anchor == hit.anchor) {
+            ++nth;
+        }
+    }
+    if (!navigate({.page = hit.page, .anchor = hit.anchor})) {
+        return;
+    }
+    QTextCursor cursor = page_->textCursor();
+    for (int i = 0; i <= nth; ++i) {
+        const QTextCursor next = page_->document()->find(hitQuery_, cursor);
+        if (next.isNull()) {
+            return; // Not found as rendered (e.g. across a line break): stay at the heading.
+        }
+        cursor = next;
+    }
+    page_->setTextCursor(cursor);
+    page_->ensureCursorVisible();
+}
+
+void ManualWindow::syncContents() {
+    const QString path = currentPage();
+    const QString anchor = currentAnchor();
+    for (int i = 0; i < contents_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* item = contents_->topLevelItem(i);
+        if (item->data(0, kPathRole).toString() != path) {
+            continue;
+        }
+        QTreeWidgetItem* chosen = item;
+        for (int c = 0; c < item->childCount(); ++c) {
+            if (!anchor.isEmpty() && item->child(c)->data(0, kAnchorRole).toString() == anchor) {
+                chosen = item->child(c);
+            }
+        }
+        contents_->setCurrentItem(chosen);
+        contents_->scrollToItem(chosen);
+        return;
+    }
+}
+
+void ManualWindow::updateButtons() {
+    back_->setEnabled(!history_.empty() && index_ > 0);
+    forward_->setEnabled(index_ + 1 < history_.size());
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a page, then the anchor in it
+void setHelpTopic(QWidget* widget, const QString& page, const QString& anchor) {
+    widget->setProperty(kTopicPage, page);
+    widget->setProperty(kTopicAnchor, anchor);
+}
+
+void installHelpKey() {
+    static QPointer<HelpKeyFilter> filter;
+    if (filter == nullptr && qApp != nullptr) {
+        filter = new HelpKeyFilter(qApp);
+        qApp->installEventFilter(filter);
+    }
+}
+
+} // namespace mr::ui

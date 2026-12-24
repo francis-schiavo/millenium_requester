@@ -37,6 +37,9 @@ namespace detail {
 /// The refusal for an Auth URL that does not start with `http://` or `https://`.
 inline constexpr const char* kAuthUrlNotHttp = "The Auth URL must start with http:// or https://";
 
+/// The message when `openUrl` could not open the system browser (OAuth2 login and the manual).
+inline constexpr const char* kBrowserNotOpened = "Could not open the browser";
+
 class TokenBroker;
 
 /// The waiting dialog of an Authorization Code login: what it waits for, a Paste redirect URL
