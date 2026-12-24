@@ -1,0 +1,12 @@
+name: URL-encoded form
+method: POST
+url: "{{base_url}}/anything"
+body:
+  kind: form
+  fields:
+    - name: name
+      value: Rex
+      enabled: true
+    - name: tag
+      value: good dog
+      enabled: true

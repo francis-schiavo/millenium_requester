@@ -1,0 +1,7 @@
+name: 4 Auth
+order:
+  - basic-auth
+  - bearer-token
+  - api-key
+  - oauth2-client-credentials
+  - oauth2-authorization-code

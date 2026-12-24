@@ -1,0 +1,8 @@
+name: API key
+method: GET
+url: "{{base_url}}/api-key"
+auth:
+  kind: apikey
+  key: X-API-Key
+  value: mock-key
+  in: header

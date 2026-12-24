@@ -77,6 +77,8 @@ add_library(mr_ui STATIC
     src/manual_window.h
     src/mock_controller.cpp
     src/mock_controller.h
+    src/sample_copy.cpp
+    src/sample_copy.h
     src/script_examples.cpp
     src/script_examples.h
     include/mr/ui/skin.h
@@ -152,3 +154,13 @@ if(MR_MANUAL_IMAGES)
         BASE "${MR_DOCS_DIR}/manual/images"
         FILES ${MR_MANUAL_IMAGES})
 endif()
+
+# The sample collection (samples/collection/, a normal collection folder) at
+# :/samples/collection/..., copied by File › Open Sample Collection. Every file is bundled.
+set(MR_SAMPLES_DIR "${PROJECT_SOURCE_DIR}/samples")
+file(GLOB_RECURSE MR_SAMPLE_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false
+     "${MR_SAMPLES_DIR}/collection/*")
+qt_add_resources(mr_ui samples
+    PREFIX "/samples"
+    BASE "${MR_SAMPLES_DIR}"
+    FILES ${MR_SAMPLE_FILES})

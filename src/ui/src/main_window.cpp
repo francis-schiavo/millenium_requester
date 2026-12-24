@@ -19,6 +19,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/response_view.h"
+#include "sample_copy.h"
 #include "send_pipeline.h"
 
 #include <QAction>
@@ -171,7 +172,9 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
                 if (running) {
                     mockStatus_->setText(message);
                 } else if (!message.isEmpty()) {
+                    // A failed start (a busy port): on the status bar and in a box, so it is seen.
                     statusMessage_->setText(message);
+                    showWarning(message, "mockServerError");
                 }
             });
     statusBar()->addPermanentWidget(fileLabel_);
@@ -556,6 +559,39 @@ void MainWindow::askOpenCollection() {
     }
 }
 
+void MainWindow::askOpenSampleCollection() {
+    const QString dir = detail::chooseSampleFolder(this);
+    if (dir.isEmpty()) {
+        return;
+    }
+    if (const auto error = detail::copySamples(dir)) {
+        statusMessage_->setText(*error);
+        showWarning(*error, "sampleCopyError");
+        return;
+    }
+    CollectionSession* session = openCollection(dir);
+    if (session == nullptr) {
+        return;
+    }
+    session->setActiveEnvironment(std::string(detail::kSamplesEnvironment));
+    // Its first request in a tab makes it the current collection (environment combo, title).
+    if (const auto first = firstRequest(session->collection().root, {})) {
+        wiring_->openRequest(session, *first);
+    }
+    tree_->selectSession(session);
+    statusMessage_->setText(mock_->isRunning()
+                                ? QString("Opened the sample collection")
+                                : QString("Opened the sample collection; start Tools › Mock "
+                                          "Server to send its requests"));
+}
+
+void MainWindow::showWarning(const QString& text, const char* objectName) {
+    auto* box = new QMessageBox(QMessageBox::Warning, kAppTitle, text, QMessageBox::Ok, this);
+    box->setObjectName(objectName);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open(); // window-modal without blocking
+}
+
 void MainWindow::closeCurrentCollection() {
     CollectionSession* session = tree_->currentSession();
     if (session == nullptr) {
@@ -641,6 +677,10 @@ void MainWindow::buildMenus() {
             [this] { askNewCollection(); });
     connect(file->addAction("&Open Collection..."), &QAction::triggered, this,
             [this] { askOpenCollection(); });
+    QAction* samples = file->addAction("Open &Sample Collection...");
+    samples->setObjectName("actionOpenSampleCollection");
+    samples->setToolTip("Copies the sample requests into an empty folder and opens them");
+    connect(samples, &QAction::triggered, this, [this] { askOpenSampleCollection(); });
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
     buildRecentMenu(file);

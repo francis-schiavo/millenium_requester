@@ -1,0 +1,12 @@
+name: JSON body
+method: POST
+url: "{{base_url}}/anything"
+body:
+  kind: json
+  contentType: application/json
+  text: |-
+    {
+      "name": "Rex",
+      "tags": ["dog", "good boy"],
+      "age": 3
+    }

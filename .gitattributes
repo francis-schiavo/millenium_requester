@@ -1,2 +1,4 @@
 # Bundled manual pages and tests compare text exactly: keep LF on every platform.
 *.md text eol=lf
+# The bundled sample collection is copied byte for byte: keep LF on every platform.
+samples/** text eol=lf

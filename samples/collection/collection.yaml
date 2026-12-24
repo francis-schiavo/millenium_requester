@@ -1,0 +1,12 @@
+version: 1
+name: Sample requests
+variables:
+  - name: base_url
+    value: http://127.0.0.1:8086
+order:
+  - 1-basics
+  - 2-query-params-and-headers
+  - 3-bodies
+  - 4-auth
+  - 5-variables-and-scripts
+  - 6-cookies-and-redirects

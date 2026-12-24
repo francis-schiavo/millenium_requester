@@ -1,8 +1,8 @@
 # Skins and preferences
 
 The app looks like Windows 2000 out of the box, but you can switch to a modern look, a dark one or
-a high-contrast one, make your own, and change the font. **Tools › Preferences…** also holds the
-few limits you may want to change. This chapter lists them all.
+a high-contrast one, make your own, and change the font. **Tools › Preferences…** also holds
+limits and settings you may want to change. This chapter lists them all.
 
 ## Switch the skin
 

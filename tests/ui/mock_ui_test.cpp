@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -123,6 +124,17 @@ TEST_F(MockUi, PortInUse) {
     EXPECT_FALSE(action->isChecked());
     EXPECT_TRUE(label->isHidden());
     EXPECT_EQ(message->text(), QString("Port %1 is in use; change it in Preferences").arg(port));
+    // Also in a warning box over the window, so it cannot be missed.
+    auto* box = window->findChild<QMessageBox*>("mockServerError");
+    ASSERT_NE(box, nullptr);
+    EXPECT_TRUE(box->isVisible());
+    EXPECT_EQ(box->parentWidget(), window.get());
+    EXPECT_EQ(box->icon(), QMessageBox::Warning);
+    EXPECT_EQ(box->text(), QString("Port %1 is in use; change it in Preferences").arg(port));
+    box->close();
+    ASSERT_TRUE(
+        waitFor([&] { return window->findChild<QMessageBox*>("mockServerError") == nullptr; },
+                [] { return QString("box still there"); }));
     auto* controller = window->findChild<mr::ui::detail::MockController*>();
     ASSERT_NE(controller, nullptr);
     EXPECT_FALSE(controller->isRunning());
@@ -139,6 +151,8 @@ TEST_F(MockUi, PortPreference) {
         QSettings ini(iniPath, QSettings::IniFormat);
         EXPECT_EQ(mr::ui::detail::mockServerPort(ini), mr::http::kMockDefaultPort);
         ini.setValue(mr::ui::detail::kMockPortKey, 80);
+        EXPECT_EQ(mr::ui::detail::mockServerPort(ini), 1024);
+        ini.setValue(mr::ui::detail::kMockPortKey, 0);
         EXPECT_EQ(mr::ui::detail::mockServerPort(ini), 1024);
         ini.setValue(mr::ui::detail::kMockPortKey, 70000);
         EXPECT_EQ(mr::ui::detail::mockServerPort(ini), 65535);

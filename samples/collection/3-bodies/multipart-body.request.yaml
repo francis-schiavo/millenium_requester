@@ -1,0 +1,13 @@
+name: Multipart form
+method: POST
+url: "{{base_url}}/anything"
+body:
+  kind: multipart
+  fields:
+    - name: name
+      value: Rex
+      enabled: true
+    - name: notes
+      value: "{\"likes\": \"walks\"}"
+      enabled: true
+      contentType: application/json

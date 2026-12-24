@@ -25,7 +25,7 @@ thread), the bundled manual (`docs/manual/` and the reference docs as `:/manual/
 `src/manual_library.*`: pages, GitHub-style heading anchors, link resolution, search;
 `src/manual_window.*`: the `ManualWindow` viewer (Help › User Manual, Help › Scripting Reference;
 contents, search, Back/Forward; only bundled pages and images, http(s) links open in the browser
-on click), `setHelpTopic` and the app-wide F1 context help, usable over modal dialogs), `PreferencesDialog` (script limits, font, highlight limit, mock server port), `MockController` (`src/mock_controller.*`: Tools › Mock Server starts and stops the `mr_http` mock server on the port preference; the `mockStatus` status bar label; stopped on quit) and the script editors (each with an Insert example menu: `src/script_examples.*`, snippets the tests run in the engine), Test
+on click), `setHelpTopic` and the app-wide F1 context help, usable over modal dialogs), `PreferencesDialog` (script limits, font, highlight limit, mock server port), `MockController` (`src/mock_controller.*`: Tools › Mock Server starts and stops the `mr_http` mock server on the port preference; the `mockStatus` status bar label; stopped on quit), File › Open Sample Collection (`src/sample_copy.*`: copies `samples/collection/`, bundled as `:/samples/collection/` resources, into an empty folder through a temporary sibling directory, then opens it with the `Mock server` environment active) and the script editors (each with an Insert example menu: `src/script_examples.*`, snippets the tests run in the engine), Test
 Results and Console views and `MainWindow` (owns the sessions; the internal `CollectionWiring` in
 `src/collection_wiring.*` ties sessions, tree and tabs together).
 

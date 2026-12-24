@@ -139,6 +139,13 @@ class MainWindow : public QMainWindow {
     void updateLocation();
     void askNewCollection();
     void askOpenCollection();
+    /// File › Open Sample Collection...: asks for an empty folder, copies the bundled samples
+    /// there (`detail::copySamples`), opens them with the `Mock server` environment active and
+    /// opens the first request. A refusal or failure shows on the status bar and in a warning.
+    void askOpenSampleCollection();
+    /// Shows `text` in a window-modal warning box named `objectName` that does not block and
+    /// deletes itself when closed.
+    void showWarning(const QString& text, const char* objectName);
     void closeCurrentCollection();
     void askCloseCollection(CollectionSession* session);
     bool confirmLosingEdits(CollectionSession* only, const QString& proceed);

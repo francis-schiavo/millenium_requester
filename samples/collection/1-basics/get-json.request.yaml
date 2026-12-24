@@ -1,0 +1,3 @@
+name: GET a JSON document
+method: GET
+url: "{{base_url}}/json"

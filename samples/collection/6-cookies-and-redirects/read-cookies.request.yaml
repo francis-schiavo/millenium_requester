@@ -1,0 +1,3 @@
+name: Read the cookies
+method: GET
+url: "{{base_url}}/cookies"

@@ -1,0 +1,13 @@
+name: Request headers
+method: GET
+url: "{{base_url}}/anything"
+headers:
+  - name: Accept
+    value: application/json
+    enabled: true
+  - name: X-Sample
+    value: hello
+    enabled: true
+  - name: X-Disabled
+    value: not sent
+    enabled: false

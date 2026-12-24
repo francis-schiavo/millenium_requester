@@ -1,0 +1,6 @@
+name: Bearer token
+method: GET
+url: "{{base_url}}/bearer"
+auth:
+  kind: bearer
+  token: mock-token

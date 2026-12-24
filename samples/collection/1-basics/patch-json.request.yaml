@@ -1,0 +1,11 @@
+name: PATCH with a JSON body
+method: PATCH
+url: "{{base_url}}/anything"
+body:
+  kind: json
+  contentType: application/json
+  text: |-
+    {
+      "name": "Rex",
+      "tag": "dog"
+    }

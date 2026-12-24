@@ -1,0 +1,3 @@
+name: DELETE
+method: DELETE
+url: "{{base_url}}/anything/42"
