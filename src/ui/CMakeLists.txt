@@ -71,6 +71,8 @@ add_library(mr_ui STATIC
     src/history_dock.cpp
     src/import_wizard.cpp
     src/export_dialog.cpp
+    src/manual_library.cpp
+    src/manual_library.h
     include/mr/ui/skin.h
     include/mr/ui/appearance.h
     include/mr/ui/code_editor.h
@@ -106,3 +108,38 @@ qt_add_resources(mr_ui skins
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES skins/win2000/skin.json skins/win2000/skin.qss skins/modern-light/skin.json
           skins/modern-dark/skin.json skins/high-contrast/skin.json)
+
+# The user manual (docs/manual/) and the reference pages it links (docs/), read by ManualLibrary at
+# :/manual/<chapter>.md and :/manual/reference/<name>.md. List every file: a new chapter must be
+# added here.
+set(MR_DOCS_DIR "${PROJECT_SOURCE_DIR}/docs")
+qt_add_resources(mr_ui manual
+    PREFIX "/manual"
+    BASE "${MR_DOCS_DIR}/manual"
+    FILES "${MR_DOCS_DIR}/manual/index.md"
+          "${MR_DOCS_DIR}/manual/01-getting-started.md"
+          "${MR_DOCS_DIR}/manual/02-requests-and-responses.md"
+          "${MR_DOCS_DIR}/manual/03-collections-and-files.md"
+          "${MR_DOCS_DIR}/manual/04-variables-and-environments.md"
+          "${MR_DOCS_DIR}/manual/05-auth.md"
+          "${MR_DOCS_DIR}/manual/06-scripting-tutorial.md"
+          "${MR_DOCS_DIR}/manual/07-run-folder.md"
+          "${MR_DOCS_DIR}/manual/08-openapi.md"
+          "${MR_DOCS_DIR}/manual/09-history-and-cookies.md"
+          "${MR_DOCS_DIR}/manual/10-skins-and-preferences.md"
+          "${MR_DOCS_DIR}/manual/11-keyboard-shortcuts.md"
+          "${MR_DOCS_DIR}/manual/12-limits-and-troubleshooting.md")
+qt_add_resources(mr_ui manual_reference
+    PREFIX "/manual/reference"
+    BASE "${MR_DOCS_DIR}"
+    FILES "${MR_DOCS_DIR}/scripting-api.md" "${MR_DOCS_DIR}/oauth2.md" "${MR_DOCS_DIR}/file-format.md"
+          "${MR_DOCS_DIR}/openapi.md" "${MR_DOCS_DIR}/skins.md" "${MR_DOCS_DIR}/history.md")
+# Images of the manual (:/manual/images/<file>); none yet is fine.
+file(GLOB MR_MANUAL_IMAGES CONFIGURE_DEPENDS "${MR_DOCS_DIR}/manual/images/*.png"
+     "${MR_DOCS_DIR}/manual/images/*.svg" "${MR_DOCS_DIR}/manual/images/*.jpg")
+if(MR_MANUAL_IMAGES)
+    qt_add_resources(mr_ui manual_images
+        PREFIX "/manual/images"
+        BASE "${MR_DOCS_DIR}/manual/images"
+        FILES ${MR_MANUAL_IMAGES})
+endif()
