@@ -3,6 +3,7 @@
 #include "collection_wiring.h"
 #include "elided_label.h"
 #include "manual_window.h"
+#include "mock_controller.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/appearance.h"
@@ -140,6 +141,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     exportAction_->setObjectName("exportAction");
     exportAction_->setToolTip("Export the selected collection or folder to OpenAPI");
     connect(exportAction_, &QAction::triggered, this, [this] { exportCurrent(); });
+    mock_ = new detail::MockController(settings_, this);
     buildMenus();
     QToolBar* toolbar = addToolBar("Main");
     toolbar->addAction(sendAction_);
@@ -157,7 +159,21 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     statusBar()->addWidget(statusMessage_, 1);
     environmentStatus_ = new QLabel("Env: none");
     environmentStatus_->setObjectName("statusEnvironment");
+    mockStatus_ = new QLabel;
+    mockStatus_->setObjectName("mockStatus");
+    mockStatus_->setVisible(false);
+    statusBar()->addPermanentWidget(mockStatus_);
     statusBar()->addPermanentWidget(environmentStatus_);
+    connect(mock_, &detail::MockController::runningChanged, this,
+            [this](bool running, const QString& message) {
+                mockAction_->setChecked(running);
+                mockStatus_->setVisible(running);
+                if (running) {
+                    mockStatus_->setText(message);
+                } else if (!message.isEmpty()) {
+                    statusMessage_->setText(message);
+                }
+            });
     statusBar()->addPermanentWidget(fileLabel_);
     statusBar()->addPermanentWidget(offlineLabel_);
 
@@ -232,6 +248,8 @@ MainWindow::~MainWindow() {
         controller->settle();
     }
     detail::pipelinePool().waitForDone();
+    mock_->disconnect(this);
+    mock_->stop();
     // Nothing the tree, the tabs or the wiring emit while they are torn down may reach a handler
     // of this window: those handlers use the wiring.
     tree_->disconnect(this);
@@ -384,6 +402,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     wiring_->closeRunners(); // before the flushes: a run writes local values and cookies
+    mock_->stop();
     saveState();
     cookieJars_->flush();
     history_->flush();
@@ -657,6 +676,17 @@ void MainWindow::buildMenus() {
     cookiesAction_ = tools->addAction("&Cookies…");
     cookiesAction_->setObjectName("cookiesAction");
     connect(cookiesAction_, &QAction::triggered, this, [this] { openCookiesDialog(); });
+    mockAction_ = tools->addAction("Mock Server");
+    mockAction_->setObjectName("actionMockServer");
+    mockAction_->setCheckable(true);
+    mockAction_->setToolTip("Serves the sample requests on 127.0.0.1 (port in Preferences)");
+    connect(mockAction_, &QAction::triggered, this, [this](bool on) {
+        if (on) {
+            mock_->start();
+        } else {
+            mock_->stop();
+        }
+    });
     tools->addSeparator();
     preferencesAction_ = tools->addAction("&Preferences…");
     preferencesAction_->setObjectName("preferencesAction");

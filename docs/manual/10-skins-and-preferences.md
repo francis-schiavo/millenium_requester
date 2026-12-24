@@ -34,7 +34,7 @@ your disk. Every field, the folder on each system, the limits and every message 
 
 ## Preferences
 
-**Tools › Preferences…** has two groups. Changes apply when you press OK.
+**Tools › Preferences…** has three groups. Changes apply when you press OK.
 
 **Appearance**
 
@@ -57,6 +57,15 @@ highlight limit is shown plain, without highlighting or pretty printing, until y
 
 The limits apply to each script on its own, not to a whole send; what counts towards the memory
 limit is explained in [Limits](../scripting-api.md#limits).
+
+**Mock server**
+
+| Setting | Values | Default |
+|---|---|---|
+| **Mock server port:** | 1024 to 65535 | 8086 |
+
+The port that **Tools › Mock Server** listens on, on 127.0.0.1 only. A changed port is used the
+next time you start the mock server; a running one keeps its port until you stop and start it.
 
 ## What else is remembered
 

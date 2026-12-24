@@ -1,5 +1,5 @@
 /// @file
-/// Tools › Preferences: the limits scripts run under.
+/// Tools › Preferences: appearance, the limits scripts run under and the mock server port.
 #pragma once
 
 #include <QDialog>
@@ -14,7 +14,8 @@ namespace mr::ui {
 /// "(skin default)"), `Size:` (0 = skin default, 6 to 24; `ui/fontSize`) and
 /// `Highlight bodies up to:` (1 to 8 MB, default 2; `ui/highlightLimitMb`). Scripts: `Time limit
 /// per script:` (1 to 300 s, default 5; `scripts/timeLimitMs`) and `Memory limit per script:` (8 to
-/// 1024 MB, default 64; `scripts/memoryLimitMb`). OK saves, Cancel discards.
+/// 1024 MB, default 64; `scripts/memoryLimitMb`). Mock server: `Mock server port:` (1024 to 65535,
+/// default 8086; `mock/port`; used at the next start). OK saves, Cancel discards.
 class PreferencesDialog : public QDialog {
     Q_OBJECT
   public:
@@ -41,6 +42,7 @@ class PreferencesDialog : public QDialog {
     QComboBox* fontFamily_;
     QSpinBox* fontSize_;
     QSpinBox* highlightLimit_;
+    QSpinBox* mockPort_;
 };
 
 } // namespace mr::ui

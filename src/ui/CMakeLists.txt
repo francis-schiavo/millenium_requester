@@ -75,6 +75,8 @@ add_library(mr_ui STATIC
     src/manual_library.h
     src/manual_window.cpp
     src/manual_window.h
+    src/mock_controller.cpp
+    src/mock_controller.h
     src/script_examples.cpp
     src/script_examples.h
     include/mr/ui/skin.h
