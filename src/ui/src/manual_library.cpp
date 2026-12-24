@@ -76,8 +76,15 @@ QString snippetAround(const QString& text, qsizetype pos, qsizetype length) {
     const qsizetype room = kSnippetChars - 2; // Two ellipses at most.
     qsizetype start = pos - std::max<qsizetype>(0, (room - length) / 2);
     start = std::clamp<qsizetype>(start, 0, text.size() - room);
-    const qsizetype end = start + room;
-    QString out = text.mid(start, room);
+    qsizetype end = start + room;
+    // Never cut inside a surrogate pair.
+    if (start > 0 && text[start].isLowSurrogate()) {
+        ++start;
+    }
+    if (end < text.size() && text[end - 1].isHighSurrogate()) {
+        --end;
+    }
+    QString out = text.mid(start, end - start);
     if (start > 0) {
         out.prepend(QChar(0x2026));
     }
@@ -85,6 +92,17 @@ QString snippetAround(const QString& text, qsizetype pos, qsizetype length) {
         out.append(QChar(0x2026));
     }
     return out;
+}
+
+/// `base`, or (as GitHub's slugger does) `base-N` with N bumped until the result is not in
+/// `occurrences`; the result is recorded there.
+QString uniqueAnchor(const QString& base, QHash<QString, int>& occurrences) {
+    QString result = base;
+    while (occurrences.contains(result)) {
+        result = base + QLatin1Char('-') + QString::number(++occurrences[base]);
+    }
+    occurrences.insert(result, 0);
+    return result;
 }
 
 /// The sorted `*.md` file names in `dir`.
@@ -169,10 +187,7 @@ ManualLibrary::ManualLibrary(QString root) : root_(std::move(root)) {
                 ManualHeading heading;
                 heading.level = level;
                 heading.text = text.trimmed();
-                const QString base = headingAnchor(heading.text);
-                const int seen = anchorCounts.value(base, 0);
-                heading.anchor = seen == 0 ? base : base + QLatin1Char('-') + QString::number(seen);
-                anchorCounts[base] = seen + 1;
+                heading.anchor = uniqueAnchor(headingAnchor(heading.text), anchorCounts);
                 if (page.title.isEmpty() && level == 1) {
                     page.title = heading.text;
                 }

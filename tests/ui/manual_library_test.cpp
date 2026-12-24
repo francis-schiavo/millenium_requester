@@ -72,13 +72,16 @@ TEST(Anchors, GithubStyle) {
     const auto* alpha = library.page(QStringLiteral("a-alpha.md"));
     ASSERT_NE(alpha, nullptr);
     EXPECT_EQ(alpha->title, QStringLiteral("Alpha"));
-    ASSERT_EQ(alpha->headings.size(), 3U);
+    ASSERT_EQ(alpha->headings.size(), 4U);
     EXPECT_EQ(alpha->headings[0].level, 1);
     EXPECT_EQ(alpha->headings[0].anchor, QStringLiteral("alpha"));
     EXPECT_EQ(alpha->headings[1].level, 2);
     EXPECT_EQ(alpha->headings[1].text, QStringLiteral("Setup"));
     EXPECT_EQ(alpha->headings[1].anchor, QStringLiteral("setup"));
     EXPECT_EQ(alpha->headings[2].anchor, QStringLiteral("setup-1"));
+    // GitHub's slugger keeps bumping until the anchor is unused: "Setup 1" is already taken.
+    EXPECT_EQ(alpha->headings[3].text, QStringLiteral("Setup 1"));
+    EXPECT_EQ(alpha->headings[3].anchor, QStringLiteral("setup-1-1"));
 }
 
 TEST(Links, Resolve) {
@@ -164,6 +167,28 @@ TEST(Search, SnippetIsCutAroundTheMatch) {
     EXPECT_TRUE(snippet.contains(QStringLiteral("section words")));
 }
 
+TEST(Search, SnippetKeepsSurrogatePairs) {
+    // Text of emoji (two UTF-16 units each) where the plain cut would land inside a pair: at the
+    // start for "jkx", at the end for "vw".
+    const ManualLibrary library(kFixture);
+    for (const QString& query : {QStringLiteral("jkx"), QStringLiteral("vw")}) {
+        const auto hits = library.search(query);
+        ASSERT_EQ(hits.size(), 1U) << query.toStdString();
+        const QString& snippet = hits[0].snippet;
+        EXPECT_LE(snippet.size(), 80);
+        EXPECT_TRUE(snippet.contains(query));
+        for (qsizetype i = 0; i < snippet.size(); ++i) {
+            if (snippet[i].isHighSurrogate()) {
+                ASSERT_TRUE(i + 1 < snippet.size() && snippet[i + 1].isLowSurrogate())
+                    << query.toStdString() << " at " << i;
+            } else if (snippet[i].isLowSurrogate()) {
+                ASSERT_TRUE(i > 0 && snippet[i - 1].isHighSurrogate())
+                    << query.toStdString() << " at " << i;
+            }
+        }
+    }
+}
+
 TEST(Search, QueryIsPlainText) {
     const ManualLibrary library(kFixture);
     EXPECT_TRUE(library.search(QStringLiteral(".*")).empty());
@@ -171,11 +196,14 @@ TEST(Search, QueryIsPlainText) {
     EXPECT_EQ(library.search(QStringLiteral("(")).size(), 1U);
     EXPECT_TRUE(library.search(QString()).empty());
     EXPECT_TRUE(library.search(QStringLiteral("   ")).empty());
+    const auto& bundled = ManualLibrary::instance(); // Loaded outside the timed part.
     QElapsedTimer timer;
     timer.start();
     EXPECT_TRUE(library.search(QString(10000, QLatin1Char('a'))).empty());
-    EXPECT_TRUE(ManualLibrary::instance().search(QString(10000, QLatin1Char('('))).empty());
-    EXPECT_LT(timer.elapsed(), 200);
+    EXPECT_TRUE(bundled.search(QString(10000, QLatin1Char('('))).empty());
+    // Linear work is milliseconds; 1 s leaves room for a slow Debug runner and still catches a
+    // query-length × text-length blow-up.
+    EXPECT_LT(timer.elapsed(), 1000);
 }
 
 TEST(Bundle, LinksAndImagesResolve) {

@@ -134,9 +134,12 @@ qt_add_resources(mr_ui manual_reference
     BASE "${MR_DOCS_DIR}"
     FILES "${MR_DOCS_DIR}/scripting-api.md" "${MR_DOCS_DIR}/oauth2.md" "${MR_DOCS_DIR}/file-format.md"
           "${MR_DOCS_DIR}/openapi.md" "${MR_DOCS_DIR}/skins.md" "${MR_DOCS_DIR}/history.md")
-# Images of the manual (:/manual/images/<file>); none yet is fine.
+# Images of the manual at :/manual/images/<file> (none yet is fine): lowercase .png, .svg, .jpg,
+# .jpeg, .gif or .webp; other files there are not bundled.
 file(GLOB MR_MANUAL_IMAGES CONFIGURE_DEPENDS "${MR_DOCS_DIR}/manual/images/*.png"
-     "${MR_DOCS_DIR}/manual/images/*.svg" "${MR_DOCS_DIR}/manual/images/*.jpg")
+     "${MR_DOCS_DIR}/manual/images/*.svg" "${MR_DOCS_DIR}/manual/images/*.jpg"
+     "${MR_DOCS_DIR}/manual/images/*.jpeg" "${MR_DOCS_DIR}/manual/images/*.gif"
+     "${MR_DOCS_DIR}/manual/images/*.webp")
 if(MR_MANUAL_IMAGES)
     qt_add_resources(mr_ui manual_images
         PREFIX "/manual/images"
