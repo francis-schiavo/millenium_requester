@@ -29,6 +29,19 @@ Below the address field, a request has these tabs:
 
 The two script tabs are explained in the [Scripting tutorial](06-scripting-tutorial.md).
 
+### Closing tabs
+
+Each open request has its own tab at the top. Close one with its **x** button or a middle-click on
+it. Right-click a tab for **Close**, **Close Others**, **Close to the Left**, **Close to the
+Right** and **Close All**; an entry that would close nothing is greyed out. A request that is
+still sending when its tab closes is cancelled. Closing every tab leaves one empty `Untitled` tab.
+
+Only a bulk close (everything but **Close**) can ask a question: when it would drop `Untitled` tabs
+you typed in (they are not saved anywhere), it asks `Close 1 Untitled tab you typed in? It is not
+saved.` (or `Close <n> Untitled tabs you typed in? They are not saved.`). **Close anyway** goes
+on; **Cancel** closes nothing. Tabs from the History list and tabs you have not typed in close
+without asking.
+
 The **Proxy:** option **System (environment variables)** means the `http_proxy` family of
 environment variables (as curl reads them), not your operating system's proxy settings.
 

@@ -11,10 +11,13 @@
 #include <QList>
 #include <QString>
 #include <QTabWidget>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string_view>
 #include <vector>
+
+class QMenu;
 
 namespace mr::ui {
 
@@ -24,6 +27,15 @@ class RequestEditor;
 class RequestTabs : public QTabWidget {
     Q_OBJECT
   public:
+    /// Which tabs `closeTabs` closes, relative to the given tab.
+    enum class CloseScope : std::uint8_t {
+        This,   ///< Only that tab.
+        Others, ///< Every tab but that one.
+        Left,   ///< Every tab left of it.
+        Right,  ///< Every tab right of it.
+        All     ///< Every tab (a fresh Untitled tab is left).
+    };
+
     /// Creates the widget with one scratch tab.
     explicit RequestTabs(QWidget* parent = nullptr);
 
@@ -91,6 +103,25 @@ class RequestTabs : public QTabWidget {
     /// Recomputes the tab text of `editor` from its method and name.
     void refreshTitle(RequestEditor* editor);
 
+    /// Closes the tabs `scope` selects relative to the tab at `index`, each through the same path
+    /// as a click on its close button (a running send is cancelled). For any scope but `This`,
+    /// first asks once when the closed tabs include scratch tabs the user typed in; Cancel closes
+    /// nothing.
+    void closeTabs(CloseScope scope, int index);
+
+    /// Builds the tab context menu for the tab at `index` (Close, Close Others, Close to the Left,
+    /// Close to the Right, Close All; entries that would close nothing are disabled). The menu is
+    /// owned by this widget.
+    QMenu* tabMenu(int index);
+
+    /// True when `editor` is a scratch tab (no collection) the user edited after it was opened.
+    /// Loading a history entry does not count.
+    [[nodiscard]] bool isTypedScratch(RequestEditor* editor) const;
+
+    /// Replaces the "close typed scratch tabs?" question with `confirm` (given the number of such
+    /// tabs, returns true to go on); for tests. `nullptr` restores the question.
+    void setCloseConfirmForTesting(std::function<bool(int typedScratchCount)> confirm);
+
   signals:
     /// The current tab changed (nullptr only while the last tab is being replaced).
     void currentEditorChanged(mr::ui::RequestEditor* editor);
@@ -116,12 +147,15 @@ class RequestTabs : public QTabWidget {
         QString collectionDir;
         core::ItemPath path;
         bool modified = false;
+        bool typed = false; ///< The user edited the request after the tab was opened.
     };
 
     RequestEditor* addEditor(const core::RequestItem& item, const TabInfo& info);
     void closeTabAt(int index);
     void cycle(int step);
+    void installTabBar();
 
+    std::function<bool(int)> closeConfirm_;
     QHash<RequestEditor*, TabInfo> infos_;
     std::function<SendContext(RequestEditor*)> sendContext_;
     std::function<std::optional<core::VariableSource>(RequestEditor*, std::string_view)> describer_;
