@@ -21,7 +21,7 @@ Collection...** again makes a fresh copy in another empty folder; it never touch
 
 ## What each folder shows
 
-Each request explains itself in the first lines of its test script (the **Scripts** tab). Send
+Each request explains itself in the first lines of its test script (the **Tests** tab). Send
 it, then look at **Test Results** under the response.
 
 | Folder | Requests | What it shows |
@@ -114,7 +114,11 @@ is in [Auth](05-auth.md#oauth-20).
   `http://127.0.0.1:0/callback`, so the app picks a free port for the reply.
 
 Tokens last 3600 seconds (an hour); the mock issues refresh tokens for Authorization Code, so the
-app renews the token by itself. A wrong client id or secret is refused with `Token request failed:
+app renews the token by itself. The mock forgets its codes and refresh tokens when it stops. A
+saved access token still works after a restart (`/bearer` accepts any token), but once it expires
+the refresh is refused and Send stops with `No access token: press Get New Access Token in the
+request auth`: press **Get New Access Token** again. Client Credentials needs nothing: Send
+fetches a new token by itself. A wrong client id or secret is refused with `Token request failed:
 invalid_client: The mock server's client is mock-client with the secret mock-secret`.
 
 ## What the mock server does not do
@@ -131,7 +135,7 @@ invalid_client: The mock server's client is mock-client with the secret mock-sec
 | `Port 8086 is in use; change it in Preferences` | Another program, or a second copy of the app, uses the port. The message appears in a box and on the status bar, and **Tools › Mock Server** stays unticked. Pick another **Mock server port:** and change `base_url` to match; see [Change the port](#change-the-port). |
 | `Cannot start the mock server: <reason>` | The server could not start for another reason, named in the message. |
 | `Choose an empty folder for the samples` | **Open Sample Collection...** needs a folder with nothing in it. Pick or create an empty one. |
-| `Choose an empty folder for the samples (it holds .samples-<random> from an earlier attempt; delete it first)` | An earlier copy into this folder was interrupted and left its hidden working folder behind (the message names it). Delete that folder, or pick another empty one. |
+| `Choose an empty folder for the samples (it holds .samples-<random> from an earlier attempt; delete it first)` | An earlier copy into this folder was interrupted and left its working folder (`.samples-<random>`) behind (the message names it). Delete that folder, or pick another empty one. |
 | `Could not copy the samples: <reason>` | The copy failed, for example in a folder you cannot write to. The files it copied are removed again; anything else in the folder stays. Pick another folder. |
 | `Could not connect to 127.0.0.1: …` | The mock server is not running, or runs on another port than `base_url`. Start it with **Tools › Mock Server**, or fix the port. |
 

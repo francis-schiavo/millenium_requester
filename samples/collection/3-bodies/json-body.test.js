@@ -1,4 +1,4 @@
-// A JSON body. Ctrl+Shift+F in the body editor (or Format) pretty-prints it.
+// A JSON body. The mock parses it and echoes it back in "json".
 test("the mock parsed the JSON", () => {
   const body = res.json().json;
   expect(body.name).toBe("Rex");

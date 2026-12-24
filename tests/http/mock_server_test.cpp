@@ -401,8 +401,9 @@ TEST(MockServer, ServesOnLoopbackOnly) {
     EXPECT_FALSE(j["headers"].contains("local_addr"));
     EXPECT_EQ(j["headers"]["host"], "127.0.0.1:" + std::to_string(mock.server.port()));
 
-    // The listener is bound to 127.0.0.1 only: another loopback address (127.0.0.2, present on
-    // Linux; absent on macOS and Windows, where the request fails anyway) does not reach it.
+    // The listener is bound to 127.0.0.1 only: another loopback address does not reach it.
+    // Linux and Windows route all of 127.0.0.0/8 to loopback, so 127.0.0.2 is reachable there and
+    // the request fails because nothing listens on it; macOS has no 127.0.0.2 unless configured.
     const auto other = sendTo("http://127.0.0.2:" + std::to_string(mock.server.port()) + "/json");
     EXPECT_NE(other.error, ErrorKind::None);
 
@@ -491,6 +492,32 @@ TEST(MockServer, PortInUse) {
     const auto retry = second.start(port);
     EXPECT_TRUE(retry.ok) << retry.error;
     EXPECT_TRUE(second.isRunning());
+}
+
+TEST(MockServer, RestartsOnTheSamePort) {
+    MockServer server;
+    ASSERT_TRUE(server.start(0).ok);
+    const std::uint16_t port = server.port();
+    for (int i = 0; i < 3; ++i) {
+        // A 1xx makes the server close the connection itself (its side of it may still be
+        // closing when it stops); the same port can still be used again at once.
+        const std::string base = "http://127.0.0.1:" + std::to_string(port);
+        EXPECT_EQ(sendTo(base + "/json").error, ErrorKind::None);
+        (void)sendTo(base + "/status/103");
+        server.stop();
+        const auto again = server.start(port);
+        ASSERT_TRUE(again.ok) << again.error;
+        EXPECT_EQ(server.port(), port);
+    }
+
+    // A port that another server took after the stop is still reported as in use.
+    server.stop();
+    MockServer other;
+    ASSERT_TRUE(other.start(port).ok);
+    const auto clash = server.start(port);
+    EXPECT_FALSE(clash.ok);
+    EXPECT_EQ(clash.error, "Port " + std::to_string(port) + " is in use; change it in Preferences");
+    EXPECT_FALSE(server.isRunning());
 }
 
 TEST(MockServer, StopDuringDelayIsPrompt) {

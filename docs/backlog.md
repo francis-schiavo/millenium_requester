@@ -615,7 +615,7 @@ design, listed so they can be picked up when someone asks.
 ### Sample descriptions live only in the test scripts
 
 - **What happens:** the request model has no description field, so each sample explains itself in
-  the first comment lines of its `.test.js`. A user has to open the **Scripts** tab to read it,
+  the first comment lines of its `.test.js`. A user has to open the **Tests** tab to read it,
   and the tree shows no hint.
 - **Where:** `samples/collection/*/*.test.js`, `src/core/include/mr/core/model.h`.
 - **Fix:** add a `description` field to requests (file format, editor, OpenAPI import and export)

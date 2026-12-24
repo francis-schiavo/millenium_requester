@@ -49,13 +49,19 @@ cpp-httplib (plain HTTP; no TLS, zlib or Brotli; linked privately, its headers s
 writes no files and makes no outgoing connections. `start(port)` returns once it listens; a busy port
 gives `Port <port> is in use; change it in Preferences` (POSIX binds with `SO_REUSEADDR`, never
 httplib's default `SO_REUSEPORT`; Windows with `SO_EXCLUSIVEADDRUSE`), any other failure `Cannot
-start the mock server: <reason>`. Port 0 picks a free port (tests only; the app never offers it).
+start the mock server: <reason>`. Starting again on the port a mock server just stopped on retries
+for up to 0.5 s, without `SO_EXCLUSIVEADDRUSE` on Windows (which would refuse the port while a
+connection the old server accepted is still closing; Windows' default still refuses a port another
+socket listens on). Port 0 picks a free port (tests only; the app never offers it).
 `stop()` (also the destructor) wakes every `/delay` wait (answered `503`) and returns within about a
 second (socket read and write timeouts are 0.5 s). Request bodies above 1 MB get `413`
 (`{"error":"The request body is larger than 1 MB"}`). A request with a `Transfer-Encoding` other
 than `identity` (such as `chunked`) gets `411`
 (`{"error":"Send a Content-Length; chunked bodies are not accepted"}`) before any of its body is
-read, and the connection is closed (httplib would read a chunked body without the 1 MB limit). A
+read, and the connection is closed (httplib would read a chunked body without the 1 MB limit).
+A connection left with unread request bytes (that `411`, a `413`) is closed gracefully: FIN first,
+then what the client still sends is read and discarded until it closes, for at most 200 ms and
+16 MB, so no reset (which on Windows drops the reply the client has not read) races the reply. A
 POST, PUT or PATCH without `Content-Length` has no body (RFC 9112) and is routed with
 `Content-Length: 0`, which the echo shows. An error status without a body (for example
 `/status/418`, or httplib's own `400`) gets `{"error":"<reason phrase>"}` (`Status <code>` for a
@@ -105,9 +111,10 @@ mock-client with the secret mock-secret`; a public client without a secret is re
 `redirect_uri` or `code_challenge`; a refresh token that is unknown or was used),
 `unsupported_grant_type` (`400`) and `invalid_request` (`400`; a missing or repeated parameter,
 another content type, two client authentications; `405` with `Allow: POST` for another method).
-A code is spent by its first exchange, even a failed one; refresh tokens rotate (each refresh
-returns a new one and spends the old). At most 1,000 codes and 1,000 refresh tokens are kept (the
-oldest is dropped), so a loop cannot grow memory. Access tokens are not stored.
+A code is spent by its first exchange, even a failed one (a request refused before the code is
+looked up, such as a wrong client or a missing or repeated parameter, leaves it unspent); refresh
+tokens rotate (each refresh returns a new one and spends the old). At most 1,000 codes and 1,000
+refresh tokens are kept (the oldest is dropped), so a loop cannot grow memory. Access tokens are not stored.
 
 **Pets:** at most 1,000 pets (`409`, `The mock server holds at most 1000 pets; delete some or
 restart it`). A body that is not a JSON object gives `400` `The body must be a JSON object with a

@@ -1,4 +1,4 @@
-// GET a fixed JSON document. Send it, then look at the Tests tab of the response.
+// GET a fixed JSON document. Send it, then look at the Test Results tab of the response.
 test("answers 200 OK", () => {
   expect(res.status).toBe(200);
 });

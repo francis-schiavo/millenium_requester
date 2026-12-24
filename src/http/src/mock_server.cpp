@@ -53,6 +53,76 @@ constexpr const char* kHiddenContentType = "X-Mock-Content-Type";
 constexpr std::string_view kChunkedMessage =
     "Send a Content-Length; chunked bodies are not accepted";
 
+/// Set on a worker thread while it answers a request whose body it leaves unread (a refused
+/// transfer coding, a body above the limit), so `MockHttpServer` closes that connection gracefully.
+thread_local bool tBodyLeftUnread = false;
+
+/// How long, and how many bytes at most, a graceful close reads and discards.
+constexpr auto kDrainTime = std::chrono::milliseconds(200);
+constexpr std::size_t kDrainMaxBytes = std::size_t{16} * 1024 * 1024;
+
+/// Closes @p sock without a reset: closing a socket with unread data sends RST, and on Windows an
+/// RST makes the client drop the reply it has not read yet (the `411`, say). So send FIN first,
+/// read and discard what the client still sends until it closes, for at most `kDrainTime` and
+/// `kDrainMaxBytes`, then close.
+void closeGracefully(socket_t sock) {
+#ifdef _WIN32
+    ::shutdown(sock, SD_SEND);
+#else
+    ::shutdown(sock, SHUT_WR);
+#endif
+    const auto deadline = std::chrono::steady_clock::now() + kDrainTime;
+    std::size_t drained = 0;
+    std::vector<char> buffer(std::size_t{64} * 1024);
+    while (drained < kDrainMaxBytes) {
+        const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
+            deadline - std::chrono::steady_clock::now());
+        if (left.count() <= 0 ||
+            httplib::detail::select_read(sock, static_cast<time_t>(left.count() / 1000000),
+                                         static_cast<time_t>(left.count() % 1000000)) <= 0) {
+            break;
+        }
+        const auto n = httplib::detail::read_socket(sock, buffer.data(), buffer.size(), 0);
+        if (n <= 0) {
+            break; // the client closed (or reset)
+        }
+        drained += static_cast<std::size_t>(n);
+    }
+    httplib::detail::close_socket(sock);
+}
+
+/// httplib's `Server` with one change: a connection whose request bytes were left unread is
+/// closed by `closeGracefully`, not by httplib's `shutdown(both)` and `close`.
+class MockHttpServer final : public httplib::Server {
+  private:
+    /// httplib's own `process_and_close_socket` (v0.18.3, pinned in cmake/Dependencies.cmake)
+    /// with the graceful close; check it again when httplib is updated.
+    bool process_and_close_socket(socket_t sock) override {
+        std::string remoteAddr;
+        int remotePort = 0;
+        httplib::detail::get_remote_ip_and_port(sock, remoteAddr, remotePort);
+        std::string localAddr;
+        int localPort = 0;
+        httplib::detail::get_local_ip_and_port(sock, localAddr, localPort);
+        tBodyLeftUnread = false;
+        const bool ok = httplib::detail::process_server_socket(
+            svr_sock_, sock, keep_alive_max_count_, keep_alive_timeout_sec_, read_timeout_sec_,
+            read_timeout_usec_, write_timeout_sec_, write_timeout_usec_,
+            [&](httplib::Stream& stream, bool closeConnection, bool& connectionClosed) {
+                return process_request(stream, remoteAddr, remotePort, localAddr, localPort,
+                                       closeConnection, connectionClosed, nullptr);
+            });
+        // Also when bytes are waiting (or the client closed): reading them is cheap.
+        if (std::exchange(tBodyLeftUnread, false) || httplib::detail::select_read(sock, 0, 0) > 0) {
+            closeGracefully(sock);
+        } else {
+            httplib::detail::shutdown_socket(sock);
+            httplib::detail::close_socket(sock);
+        }
+        return ok;
+    }
+};
+
 /// Whether @p request has a `Transfer-Encoding` other than `identity`. httplib reads a chunked body
 /// (and a body without `Content-Length`) with no size limit, so the mock refuses one unread.
 bool hasTransferCoding(const httplib::Request& request) {
@@ -75,6 +145,7 @@ bool hasTransferCoding(const httplib::Request& request) {
 /// taken for the next request. The content provider writes the body, then fails, which makes
 /// httplib close the connection after the response.
 void refuseTransferCoding(httplib::Response& out) {
+    tBodyLeftUnread = true;
     out.status = 411;
     out.set_header("Connection", "close");
     std::string body = nlohmann::json{{"error", kChunkedMessage}}.dump();
@@ -129,21 +200,32 @@ bool isAddressInUse(int error) {
 
 /// Our socket options: never SO_REUSEPORT (httplib's default on POSIX, which would let a second
 /// server share the port), so a busy port is reported. POSIX gets SO_REUSEADDR (it only allows
-/// ports in TIME_WAIT), Windows SO_EXCLUSIVEADDRUSE (no other socket may bind the port).
-void setSocketOptions(socket_t sock) {
+/// ports in TIME_WAIT), Windows SO_EXCLUSIVEADDRUSE (no other socket may bind the port), unless
+/// @p exclusive is false: then Windows gets no option, and its default still refuses a port another
+/// socket listens on.
+void setSocketOptions(socket_t sock, bool exclusive) {
     int on = 1;
 #ifdef _WIN32
-    ::setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on),
-                 sizeof(on));
+    if (exclusive) {
+        ::setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on),
+                     sizeof(on));
+    }
 #else
+    (void)exclusive;
     ::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
 #endif
 }
 
+/// The port the last mock server of this process stopped on (0: none yet).
+std::atomic<std::uint16_t> gLastStoppedPort{0};
+
+/// How long `start` keeps trying the port a mock server has just stopped on.
+constexpr auto kRestartBindTime = std::chrono::milliseconds(500);
+
 } // namespace
 
 struct MockServer::Impl {
-    std::unique_ptr<httplib::Server> server;
+    std::unique_ptr<MockHttpServer> server;
     std::thread thread;
     detail::MockState state;
     std::mutex wakeMutex;
@@ -153,7 +235,7 @@ struct MockServer::Impl {
     std::atomic<std::uint16_t> port{0};
 
     void handle(const httplib::Request& in, httplib::Response& out);
-    void configure(httplib::Server& s);
+    void configure(httplib::Server& s, bool exclusive);
 };
 
 void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out) {
@@ -205,8 +287,8 @@ void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out
     }
 }
 
-void MockServer::Impl::configure(httplib::Server& s) {
-    s.set_socket_options(setSocketOptions);
+void MockServer::Impl::configure(httplib::Server& s, bool exclusive) {
+    s.set_socket_options([exclusive](socket_t sock) { setSocketOptions(sock, exclusive); });
     s.set_payload_max_length(detail::kMockMaxBodyBytes);
     // Short socket timeouts so stop() never waits long for a slow or silent client.
     s.set_read_timeout(std::chrono::milliseconds(500));
@@ -262,6 +344,9 @@ void MockServer::Impl::configure(httplib::Server& s) {
     // Errors httplib answers itself (413 for a body above 1 MB, 400 for a malformed request, ...)
     // and route answers without a body (`/status/{code}`) get a JSON error too.
     s.set_error_handler([](const httplib::Request&, httplib::Response& res) {
+        if (res.status == 413) {
+            tBodyLeftUnread = true; // httplib refused the body without reading it
+        }
         // 411 comes only from `refuseTransferCoding`, which streams its own body.
         if (!res.body.empty() || res.status == 411) {
             return httplib::Server::HandlerResponse::Unhandled;
@@ -297,21 +382,38 @@ MockStart MockServer::start(std::uint16_t port) {
     }
     // httplib's Server constructor ignores SIGPIPE process-wide (POSIX), so a client that closes
     // early cannot kill the app through a write; nothing else in the app relies on SIGPIPE.
-    auto server = std::make_unique<httplib::Server>();
-    impl_->configure(*server);
-
-    errno = 0;
-#ifdef _WIN32
-    ::WSASetLastError(0);
-#endif
+    std::unique_ptr<MockHttpServer> server;
     int bound = 0;
-    if (port == 0) {
-        bound = server->bind_to_any_port(std::string(kLoopback));
-    } else {
-        bound = server->bind_to_port(std::string(kLoopback), port) ? port : -1;
+    int error = 0;
+    const auto tryBind = [&](bool exclusive) {
+        server = std::make_unique<MockHttpServer>();
+        impl_->configure(*server, exclusive);
+        errno = 0;
+#ifdef _WIN32
+        ::WSASetLastError(0);
+#endif
+        if (port == 0) {
+            bound = server->bind_to_any_port(std::string(kLoopback));
+        } else {
+            bound = server->bind_to_port(std::string(kLoopback), port) ? port : -1;
+        }
+        error = bound > 0 ? 0 : lastSocketError();
+    };
+    tryBind(true);
+    // Restarting on the port a mock server has just stopped on: on Windows, SO_EXCLUSIVEADDRUSE
+    // keeps a port from being bound again while a connection the old socket accepted is still
+    // closing (TIME_WAIT). Retry for a short while without that option (Windows' default still
+    // refuses a port another socket listens on, so a port that is truly taken is still reported).
+    if (bound <= 0 && port != 0 && port == gLastStoppedPort &&
+        (error == 0 || isAddressInUse(error))) {
+        const auto deadline = std::chrono::steady_clock::now() + kRestartBindTime;
+        while (bound <= 0 && (error == 0 || isAddressInUse(error)) &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            tryBind(false);
+        }
     }
     if (bound <= 0) {
-        const int error = lastSocketError();
         if (port != 0 && (error == 0 || isAddressInUse(error))) {
             return {.ok = false,
                     .error =
@@ -372,6 +474,7 @@ void MockServer::stop() {
     }
     impl_->server.reset();
     impl_->running = false;
+    gLastStoppedPort = impl_->port.load();
     impl_->port = 0;
 }
 

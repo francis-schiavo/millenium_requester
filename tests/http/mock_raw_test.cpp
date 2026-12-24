@@ -2,6 +2,7 @@
 
 #include "mock_test_helpers.h"
 
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
