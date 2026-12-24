@@ -23,6 +23,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPointer>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTabWidget>
@@ -146,7 +147,8 @@ TEST(ManualUi, MenuOpensIndexAndReference) {
 TEST(ManualUi, F1OpensContextTopic) {
     MainWindow window;
     window.show();
-    auto* editor = window.findChild<mr::ui::RequestTabs*>("requestTabs")->currentEditor();
+    FIND(tabs, mr::ui::RequestTabs, window, "requestTabs");
+    auto* editor = tabs->currentEditor();
     ASSERT_NE(editor, nullptr);
     FIND(parts, QTabWidget, *editor, "requestPartTabs");
     FIND(tests, CodeEditor, *editor, "testScriptEditor");
@@ -471,4 +473,82 @@ TEST(ManualUi, ContentsListPagesAndSections) {
     QTest::mouseClick(contents->viewport(), Qt::LeftButton, {}, rect.center());
     EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
     EXPECT_EQ(window.currentAnchor(), QStringLiteral("setup-1"));
+}
+
+TEST(ManualUi, F1InsideTheManualOnlyRaisesIt) {
+    MainWindow window;
+    window.show();
+    FIND(manual, QAction, window, "actionUserManual");
+    FIND(reference, QAction, window, "actionScriptingReference");
+    manual->trigger();
+    reference->trigger();
+    ManualWindow* shown = ManualWindow::current();
+    ASSERT_NE(shown, nullptr);
+    FIND(search, QLineEdit, *shown, "manualSearch");
+    FIND(page, QTextBrowser, *shown, "manualPage");
+    FIND(forward, QToolButton, *shown, "manualForward");
+    for (QWidget* target : {static_cast<QWidget*>(search), static_cast<QWidget*>(page)}) {
+        target->setFocus();
+        QTest::keyClick(target, Qt::Key_F1);
+        EXPECT_EQ(shown->currentPage(), QStringLiteral("reference/scripting-api.md"));
+        EXPECT_TRUE(shown->isVisible());
+    }
+    // No history entry was added: one Back reaches the index, with Forward to the reference.
+    FIND(back, QToolButton, *shown, "manualBack");
+    QTest::mouseClick(back, Qt::LeftButton);
+    EXPECT_EQ(shown->currentPage(), QStringLiteral("index.md"));
+    EXPECT_FALSE(back->isEnabled());
+    EXPECT_TRUE(forward->isEnabled());
+}
+
+TEST(ManualUi, BackForwardKeys) {
+    const ManualLibrary library(kFixture);
+    ManualWindow window(library);
+    window.show();
+    window.activateWindow();
+    FIND(page, QTextBrowser, window, "manualPage");
+    FIND(search, QLineEdit, window, "manualSearch");
+    window.showPage(QStringLiteral("index.md"));
+    window.showPage(QStringLiteral("a-alpha.md"));
+    window.showPage(QStringLiteral("b-beta.md"));
+    const QKeySequence backKey = QKeySequence::keyBindings(QKeySequence::Back).value(0);
+    const QKeySequence forwardKey = QKeySequence::keyBindings(QKeySequence::Forward).value(0);
+    ASSERT_FALSE(backKey.isEmpty());
+    ASSERT_FALSE(forwardKey.isEmpty());
+    page->setFocus();
+    QTest::keySequence(window.windowHandle(), backKey);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+    search->setFocus();
+    QTest::keySequence(window.windowHandle(), backKey);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("index.md"));
+    QTest::keySequence(window.windowHandle(), forwardKey);
+    EXPECT_EQ(window.currentPage(), QStringLiteral("a-alpha.md"));
+}
+
+TEST(ManualUi, ModalWithoutParentDoesNotTakeTheManualAlong) {
+    MainWindow window;
+    window.show();
+    FIND(manual, QAction, window, "actionUserManual");
+    manual->trigger();
+    QPointer<ManualWindow> shown = ManualWindow::current();
+    ASSERT_NE(shown, nullptr);
+    {
+        // A modal widget that is not a QDialog and has no parent.
+        auto modal = std::make_unique<QLineEdit>();
+        modal->setWindowModality(Qt::ApplicationModal);
+        QLineEdit* field = modal.get();
+        modal->show();
+        ASSERT_EQ(QApplication::activeModalWidget(), modal.get());
+        field->setFocus();
+        QTest::keyClick(field, Qt::Key_F1);
+        ASSERT_EQ(ManualWindow::current(), shown.data());
+        EXPECT_EQ(shown->parentWidget(), modal.get());
+        modal->hide();
+        ASSERT_FALSE(shown.isNull());
+        EXPECT_EQ(shown->parentWidget(), nullptr);
+        EXPECT_TRUE(shown->isVisible());
+    }
+    ASSERT_FALSE(shown.isNull());
+    EXPECT_EQ(shown->currentPage(), QStringLiteral("index.md"));
+    delete shown.data();
 }

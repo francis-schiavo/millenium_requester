@@ -6,6 +6,7 @@
 #include "manual_library.h"
 
 #include <QMetaObject>
+#include <QPointer>
 #include <QString>
 #include <QTextBrowser>
 #include <QTextObjectInterface>
@@ -73,7 +74,8 @@ class ManualBrowser : public QTextBrowser {
 /// window with the contents (`manualContents`: pages, then their `##` headings), the search field
 /// (`manualSearch`; results in `manualResults` 250 ms after typing stops, `No results` when there
 /// are none), Back and Forward (`manualBack`, `manualForward`), the page (`manualPage`) and a
-/// message line (`manualStatus`).
+/// message line (`manualStatus`). Back and Forward also have the standard keys
+/// (`QKeySequence::Back` / `Forward`: Alt+Left / Alt+Right, Cmd+[ / Cmd+] on macOS) in this window.
 ///
 /// A click on a link to a bundled page opens it (a history entry); an http(s) link opens in the
 /// system browser (`openUrl`) and adds no entry; any other link is refused with
@@ -85,11 +87,12 @@ class ManualWindow : public QWidget {
     /// A hidden window over `library` (must outlive it) with no page shown.
     explicit ManualWindow(const detail::ManualLibrary& library, QWidget* parent = nullptr);
 
-    /// The app's manual window (over `ManualLibrary::instance()`), made on first use: shows
-    /// `path` at `anchor` (a heading anchor; empty for the page start), then shows, raises and
-    /// activates the window. `from` is the widget asking (its window owns the manual). While a
-    /// modal dialog is open the manual moves under it, so it is not blocked; it moves back when
-    /// the dialog finishes.
+    /// The app's manual window (over `ManualLibrary::instance()`), made on first use: shows the
+    /// window, opens `path` at `anchor` (a heading anchor; empty for the page start), then raises
+    /// and activates it. `from` is the widget asking (its first non-modal window owns the
+    /// manual). While a modal widget is open the manual moves under it, so it is not blocked; when
+    /// that widget is hidden or destroyed it moves back under the window above it (none: it
+    /// becomes a parentless window, deleted on close), keeping its geometry and window state.
     static ManualWindow* show(QWidget* from, const QString& path, const QString& anchor = {});
 
     /// The app's manual window, or null when it was not made yet (or was destroyed).
@@ -131,6 +134,8 @@ class ManualWindow : public QWidget {
     void syncContents();
     void updateButtons();
     void moveUnder(QWidget* owner);
+    void returnFromOwner();
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
     const detail::ManualLibrary& library_;
     detail::ManualBrowser* page_;
@@ -146,7 +151,9 @@ class ManualWindow : public QWidget {
     QString shownPage_;
     std::vector<detail::ManualHit> hits_;
     QString hitQuery_;
-    QMetaObject::Connection ownerFinished_;
+    /// The modal widget the window was moved under (watched for its hide), if any.
+    QPointer<QWidget> modalOwner_;
+    QMetaObject::Connection ownerDestroyed_;
 };
 
 /// Sets the help topic of `widget`: F1 with the focus in it (or in a child without a topic of
@@ -155,7 +162,7 @@ void setHelpTopic(QWidget* widget, const QString& page, const QString& anchor = 
 
 /// Installs the app-wide F1 key once (later calls do nothing): F1 anywhere in the app, modal
 /// dialogs included, walks from the focused widget up its parents and opens the first help topic
-/// found, else `index.md`. Needs a `QApplication`.
+/// found, else `index.md`. F1 inside the manual window only raises it. Needs a `QApplication`.
 void installHelpKey();
 
 } // namespace mr::ui

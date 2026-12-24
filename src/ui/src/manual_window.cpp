@@ -4,7 +4,6 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
-#include <QDialog>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QKeyEvent>
@@ -14,6 +13,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QSplitter>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -150,7 +150,13 @@ class HelpKeyFilter : public QObject {
             auto* widget = static_cast<QWidget*>(watched);
             QString page = kIndexPage;
             QString anchor;
-            for (const QWidget* w = widget; w != nullptr; w = w->parentWidget()) {
+            for (QWidget* w = widget; w != nullptr; w = w->parentWidget()) {
+                if (auto* manual = qobject_cast<ManualWindow*>(w)) {
+                    // F1 in the manual: it is the help already; keep the page.
+                    manual->raise();
+                    manual->activateWindow();
+                    return true;
+                }
                 const QString topic = w->property(kTopicPage).toString();
                 if (!topic.isEmpty()) {
                     page = topic;
@@ -304,6 +310,9 @@ ManualWindow::ManualWindow(const detail::ManualLibrary& library, QWidget* parent
     layout->addWidget(splitter, 1);
     layout->addWidget(status_);
 
+    // Alt+Left / Alt+Right (Cmd+[ / Cmd+] on macOS), anywhere in this window.
+    new QShortcut(QKeySequence::Back, this, [this] { goBack(); });
+    new QShortcut(QKeySequence::Forward, this, [this] { goForward(); });
     connect(back_, &QToolButton::clicked, this, [this] { goBack(); });
     connect(forward_, &QToolButton::clicked, this, [this] { goForward(); });
     connect(page_, &QTextBrowser::anchorClicked, this,
@@ -346,8 +355,9 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
         !instance->isAncestorOf(modal)) {
         instance->moveUnder(modal);
     }
-    instance->showPage(path, anchor);
+    // Shown first, so the page is laid out at its real size before it scrolls to the anchor.
     instance->QWidget::show();
+    instance->showPage(path, anchor);
     instance->raise();
     instance->activateWindow();
     return instance;
@@ -357,22 +367,45 @@ ManualWindow* ManualWindow::current() { return manualInstance(); }
 
 void ManualWindow::moveUnder(QWidget* owner) {
     const QRect geometry = this->geometry();
+    const Qt::WindowStates state = windowState();
     const bool visible = isVisible();
-    disconnect(ownerFinished_);
+    if (modalOwner_ != nullptr) {
+        modalOwner_->removeEventFilter(this);
+    }
+    disconnect(ownerDestroyed_);
+    modalOwner_ = nullptr;
     setParent(owner, Qt::Window);
     setGeometry(geometry);
+    setWindowState(state);
+    if (owner == nullptr) {
+        setAttribute(Qt::WA_DeleteOnClose);
+    }
     if (visible) {
         QWidget::show();
     }
-    // Back under the dialog's own window when it finishes, so the manual outlives it.
-    if (auto* dialog = qobject_cast<QDialog*>(owner)) {
-        ownerFinished_ = connect(dialog, &QDialog::finished, this, [this, dialog] {
-            QWidget* above = dialog->parentWidget();
-            if (above != nullptr && parentWidget() == dialog) {
-                moveUnder(above->window());
-            }
-        });
+    // Back out when the modal widget is hidden (a dialog finishing) or destroyed, so the manual
+    // outlives it.
+    if (owner != nullptr && owner->windowModality() != Qt::NonModal) {
+        modalOwner_ = owner;
+        owner->installEventFilter(this);
+        ownerDestroyed_ = connect(owner, &QObject::destroyed, this, [this] { returnFromOwner(); });
     }
+}
+
+void ManualWindow::returnFromOwner() {
+    QWidget* owner = parentWidget();
+    if (owner == nullptr || owner != modalOwner_) {
+        return;
+    }
+    QWidget* above = owner->parentWidget();
+    moveUnder(above != nullptr ? above->window() : nullptr);
+}
+
+bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == modalOwner_ && event->type() == QEvent::Hide && !event->spontaneous()) {
+        returnFromOwner();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void ManualWindow::showPage(const QString& path, const QString& anchor) {
