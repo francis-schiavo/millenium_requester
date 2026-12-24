@@ -1,4 +1,5 @@
 #include "auth_editor.h"
+#include "manual_window.h"
 #include "mr/core/url.h"
 #include "oauth2_login.h"
 #include "send_pipeline.h"
@@ -99,6 +100,7 @@ AuthEditor::AuthEditor(bool allowInherit, QWidget* parent)
       tokenRow_(new QWidget), tokenStatus_(new QLabel), getToken_(new QPushButton(kGetTokenText)),
       clearToken_(new QPushButton("Clear Token")), tokenTimer_(new QTimer(this)),
       tokenEditTimer_(new QTimer(this)) {
+    setHelpTopic(this, QStringLiteral("05-auth.md"));
     kind_->setObjectName("authKind");
     for (const core::AuthKind kind : kKinds) {
         if (kind != core::AuthKind::Inherit || allowInherit) {

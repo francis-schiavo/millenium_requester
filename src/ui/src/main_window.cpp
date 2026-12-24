@@ -2,6 +2,7 @@
 
 #include "collection_wiring.h"
 #include "elided_label.h"
+#include "manual_window.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/appearance.h"
@@ -96,6 +97,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     globals_ = storage::loadGlobals(paths_.configDir / "globals.yaml", globalsError);
     setWindowTitle(kAppTitle);
     resize(900, 650);
+    installHelpKey();
 
     auto* left = new QWidget;
     auto* leftLayout = new QVBoxLayout(left);
@@ -666,6 +668,19 @@ void MainWindow::buildMenus() {
         dialog->open();
     });
     QMenu* help = menuBar()->addMenu("&Help");
+    auto* userManual = help->addAction("User &Manual");
+    userManual->setObjectName("actionUserManual");
+    // F1 itself is the app-wide context help (installHelpKey); the menu shows it and opens the
+    // start page.
+    userManual->setShortcut(QKeySequence(Qt::Key_F1));
+    userManual->setShortcutContext(Qt::WidgetShortcut);
+    connect(userManual, &QAction::triggered, this,
+            [this] { ManualWindow::show(this, QStringLiteral("index.md")); });
+    auto* scriptingReference = help->addAction("&Scripting Reference");
+    scriptingReference->setObjectName("actionScriptingReference");
+    connect(scriptingReference, &QAction::triggered, this,
+            [this] { ManualWindow::show(this, QStringLiteral("reference/scripting-api.md")); });
+    help->addSeparator();
     QAction* about = help->addAction("&About");
     about->setObjectName("aboutAction");
     connect(about, &QAction::triggered, this, [this] { showAbout(); });

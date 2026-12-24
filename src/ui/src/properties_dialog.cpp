@@ -2,6 +2,7 @@
 
 #include "auth_editor.h"
 #include "inherit_info.h"
+#include "manual_window.h"
 #include "mr/core/inherit.h"
 #include "mr/core/oauth2.h"
 #include "mr/ui/code_editor.h"
@@ -54,6 +55,8 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
 
     preScript_->setObjectName("propertiesPreScript");
     testScript_->setObjectName("propertiesTestScript");
+    setHelpTopic(preScript_, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(testScript_, QStringLiteral("06-scripting-tutorial.md"));
     preScript_->setLanguage("JavaScript");
     testScript_->setLanguage("JavaScript");
     const core::Folder& scripted = folder != nullptr ? *folder : collection.root;

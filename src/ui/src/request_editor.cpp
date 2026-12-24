@@ -3,6 +3,7 @@
 #include "auth_editor.h"
 #include "body_tab.h"
 #include "field_table.h"
+#include "manual_window.h"
 #include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
 #include "mr/ui/code_editor.h"
@@ -104,6 +105,8 @@ QWidget* RequestEditor::buildRequestPane() {
     testScriptEditor_->setObjectName("testScriptEditor");
     testScriptEditor_->setLanguage("JavaScript");
     tabs->addTab(testScriptEditor_, "Tests");
+    setHelpTopic(preScriptEditor_, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(testScriptEditor_, QStringLiteral("06-scripting-tutorial.md"));
     requestTabs_ = tabs;
     connect(preScriptEditor_, &QPlainTextEdit::textChanged, this,
             [this] { onScriptTextChanged(preScriptEditor_); });

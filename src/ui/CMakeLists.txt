@@ -73,6 +73,8 @@ add_library(mr_ui STATIC
     src/export_dialog.cpp
     src/manual_library.cpp
     src/manual_library.h
+    src/manual_window.cpp
+    src/manual_window.h
     include/mr/ui/skin.h
     include/mr/ui/appearance.h
     include/mr/ui/code_editor.h
