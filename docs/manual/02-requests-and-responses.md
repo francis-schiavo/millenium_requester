@@ -29,7 +29,10 @@ Below the address field, a request has these tabs:
 
 The two script tabs are explained in the [Scripting tutorial](06-scripting-tutorial.md).
 
-### Closing tabs
+The **Proxy:** option **System (environment variables)** means the `http_proxy` family of
+environment variables (as curl reads them), not your operating system's proxy settings.
+
+## Closing tabs
 
 Each open request has its own tab at the top. Close one with its **x** button or a middle-click on
 it. Right-click a tab for **Close**, **Close Others**, **Close to the Left**, **Close to the
@@ -41,9 +44,6 @@ you typed in (they are not saved anywhere), it asks `Close 1 Untitled tab you ty
 saved.` (or `Close <n> Untitled tabs you typed in? They are not saved.`). **Close anyway** goes
 on; **Cancel** closes nothing. Tabs from the History list and tabs you have not typed in close
 without asking.
-
-The **Proxy:** option **System (environment variables)** means the `http_proxy` family of
-environment variables (as curl reads them), not your operating system's proxy settings.
 
 ## Sending
 

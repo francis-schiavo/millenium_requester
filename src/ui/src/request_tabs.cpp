@@ -7,6 +7,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QShortcut>
 #include <QTabBar>
@@ -243,7 +244,7 @@ void RequestTabs::closeTabs(CloseScope scope, int index) {
     if (index < 0 || index >= n) {
         return;
     }
-    QList<RequestEditor*> doomed;
+    QList<QPointer<RequestEditor>> doomed;
     for (int i = 0; i < n; ++i) {
         const bool pick = (scope == CloseScope::This && i == index) ||
                           (scope == CloseScope::Others && i != index) ||
@@ -255,7 +256,7 @@ void RequestTabs::closeTabs(CloseScope scope, int index) {
     }
     if (scope != CloseScope::This) {
         int typed = 0;
-        for (RequestEditor* editor : std::as_const(doomed)) {
+        for (const QPointer<RequestEditor>& editor : std::as_const(doomed)) {
             typed += isTypedScratch(editor) ? 1 : 0;
         }
         if (typed > 0) {
@@ -280,8 +281,10 @@ void RequestTabs::closeTabs(CloseScope scope, int index) {
             }
         }
     }
-    for (RequestEditor* editor : std::as_const(doomed)) {
-        closeEditor(editor);
+    for (const QPointer<RequestEditor>& editor : std::as_const(doomed)) {
+        if (!editor.isNull()) {
+            closeEditor(editor);
+        }
     }
 }
 

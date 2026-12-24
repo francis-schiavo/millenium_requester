@@ -455,24 +455,21 @@ TEST(RequestTabs, QuestionText) {
     QString title;
     QString text;
     QStringList buttons;
-    QTimer::singleShot(0, [&] {
-        const auto poll = std::make_shared<std::function<void()>>();
-        *poll = [&, poll] {
-            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-            if (box == nullptr) {
-                QTimer::singleShot(10, *poll);
-                return;
-            }
-            title = box->windowTitle();
-            text = box->text();
-            for (QAbstractButton* button : box->buttons()) {
-                buttons << button->text();
-            }
-            box->button(QMessageBox::Cancel) != nullptr ? box->button(QMessageBox::Cancel)->click()
-                                                        : box->reject();
-        };
-        (*poll)();
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr) {
+            return;
+        }
+        poll.stop();
+        title = box->windowTitle();
+        text = box->text();
+        for (QAbstractButton* button : box->buttons()) {
+            buttons << button->text();
+        }
+        box->reject();
     });
+    poll.start(10);
     tabs.closeTabs(RequestTabs::CloseScope::All, 0);
     EXPECT_EQ(title, "Close tabs");
     EXPECT_EQ(text, "Close 2 Untitled tabs you typed in? They are not saved.");
