@@ -149,16 +149,57 @@ URL  [ https://{{ba|                                 ]
 - How the popup attaches to line edits, the code editor and table cell editors (one helper class).
 - The table-cell colouring mechanism (an item delegate is the expected route).
 
-## 8b Manual and in-app help — outline
+## 8b Manual and in-app help — design (maintainer approved 2026-12-23)
 
-- Markdown chapters under `docs/manual/`, the scripting chapter a step-by-step tutorial with copyable
-  examples; `docs/scripting-api.md` stays the reference and is linked.
-- Bundled as Qt resources; Help › User Manual opens a viewer (table of contents, search, links between
-  chapters, images); Help › Scripting Reference opens the reference. Scripts get an Insert example
-  button.
-- The viewer never loads remote content (images and links to `http(s)` open in the system browser
-  only when clicked).
-- Short design pass before the plan: viewer widget, search scope, how chapters map to Pages.
+### What gets written
+
+- **Chapters** in `docs/manual/`, Markdown, one file each, numbered for order:
+  `01-getting-started.md`, `02-requests-and-responses.md`, `03-collections-and-files.md`,
+  `04-variables-and-environments.md` (including the `{{` completion list and the snake_case rule),
+  `05-auth.md` (including OAuth 2.0), `06-scripting-tutorial.md` (step by step, every example
+  copyable and correct against the real API), `07-run-folder.md`, `08-openapi.md`,
+  `09-history-and-cookies.md`, `10-skins-and-preferences.md`, `11-keyboard-shortcuts.md`,
+  `12-limits-and-troubleshooting.md`, plus `index.md` (the table of contents a reader sees first).
+- **Reference section**: the existing `docs/scripting-api.md`, `docs/oauth2.md`, `docs/file-format.md`,
+  `docs/openapi.md`, `docs/skins.md` and `docs/history.md` are bundled as they are and linked from the
+  chapters, never copied into them (one source for each fact).
+- Every limit, message and shortcut a chapter quotes matches the code (AGENTS.md rule). No screenshots
+  at first (maintainer's call: they go stale with every skin); diagrams in text where they help.
+
+### The viewer
+
+- **Help › User Manual** (F1) and **Help › Scripting Reference** open one non-modal window
+  (`manualWindow`): a contents tree on the left (chapters, then their `##` headings), the page on the
+  right, Back and Forward buttons, and a search box.
+- Pages are rendered from Markdown with Qt's own Markdown support (`QTextDocument::setMarkdown`,
+  CommonMark + GitHub tables). Links between chapters (`other.md`, `other.md#heading`, `#heading`)
+  move inside the viewer.
+- **Search** covers every bundled page: case-insensitive, plain text (no regex), results list the
+  page, the nearest heading and a short snippet; choosing one opens the page at that spot with the
+  match selected. Results appear as you type (debounced).
+- **F1 is context help**: in the Pre-request Script or Tests tab, or a Properties dialog's script
+  editors, it opens the scripting tutorial; in the Auth tab, the auth chapter; elsewhere the index.
+- **Safety**: the viewer never loads anything from outside the app. Images come only from the bundled
+  resources; a page that names any other image shows its alt text. An `http(s)` link opens in the
+  system browser only when clicked; any other scheme (file:, UNC, custom handlers) is refused with
+  `This link cannot be opened from the manual`. Same rule in AGENTS.md: "The manual viewer loads only
+  bundled pages and images; it opens http(s) links in the browser only when the user clicks them."
+
+### Insert example
+
+- Each script editor (request Pre-request Script and Tests, the Properties dialog's two) gets an
+  **Insert example** button with a menu of snippets for that kind of script: check the status, read a
+  JSON field, save a value from the response into a variable, chain a token to the next request,
+  check the response time (tests); set a header, set a variable, sign a request with HMAC
+  (pre-request). Chosen text goes in at the cursor as one undo step; nothing runs.
+- The snippets live in one place and the tests run each one against the real scripting engine
+  (on a canned request and response) so they can't rot.
+
+### Checks
+
+- A test walks every bundled page: every link to another page or heading resolves, every image is a
+  bundled resource, every page is reachable from `index.md`.
+- 8d later publishes the same Markdown on GitHub Pages; chapter links are relative so both work.
 
 ## 8c Sample requests and mock server — outline
 
