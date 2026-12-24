@@ -48,6 +48,7 @@ using mr::ui::PropertiesDialog;
 using mr::ui::RequestEditor;
 using mr::ui::RequestTabs;
 using mr::ui::VariableSpan;
+using Kind = mr::ui::detail::PlaceholderKind;
 
 constexpr int kParamsTab = 0;
 constexpr int kHeadersTab = 1;
@@ -295,7 +296,9 @@ TEST_F(VariableFields, HeadersCellsColourAndComplete) {
     FIND(headers, FieldTable, *editor, "headersTable");
     headers->setCellText(0, 0, "X-Base");
     headers->setCellText(0, 1, "{{base_url}}/{{nope}}");
-    EXPECT_EQ(headers->cellSpans(0, 1), (std::vector<VariableSpan>{{0, 12, true}, {13, 8, false}}));
+    EXPECT_EQ(headers->cellSpans(0, 1),
+              (std::vector<VariableSpan>{{0, 12, true, Kind::Environment},
+                                         {13, 8, false, Kind::Unresolved}}));
     EXPECT_TRUE(headers->cellSpans(0, 0).empty());
 
     // The tooltip of a placeholder in a shown cell.
@@ -316,7 +319,8 @@ TEST_F(VariableFields, HeadersCellsColourAndComplete) {
     QTest::keyClick(edit, Qt::Key_Return); // commits the cell
     ASSERT_TRUE(waitFor([&] { return headers->item(1, 1)->text() == "{{base_url}}"; },
                         [&] { return headers->item(1, 1)->text(); }));
-    EXPECT_EQ(headers->cellSpans(1, 1), (std::vector<VariableSpan>{{0, 12, true}}));
+    EXPECT_EQ(headers->cellSpans(1, 1),
+              (std::vector<VariableSpan>{{0, 12, true, Kind::Environment}}));
 
     // Esc closes the popup first, then cancels the cell.
     edit = editCell(headers, 2, 1);
@@ -343,7 +347,8 @@ TEST_F(VariableFields, CellEditorClickAcceptsAndKeepsEditing) {
     const QModelIndex index = headers->model()->index(0, 1);
     QTest::keyClicks(edit, "{{");
     QTreeWidget* popup = popupOf(edit);
-    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 3; },
+    // Three variables, then the three functions.
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 6; },
                         [&] { return rowsOf(popup); }));
     ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
     const QRect rect = popup->visualItemRect(popup->topLevelItem(1));

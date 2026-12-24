@@ -31,13 +31,17 @@ start, both on 127.0.0.1.
   of precedence). Each has a stored value (in the collection, shared through git) and an optional
   current value (this machine only, in `*.local.yaml`); secret variables have no stored value and
   are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E` opens the
-  editor); unresolved names are red in the URL and body, resolved ones navy, with the value in the
-  tooltip. Typing `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A
+  editor); placeholders are coloured by scope (global, collection, environment, local-only), with
+  the value in the tooltip, and unresolved names are red and underlined. Typing `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A
   secret without a value on this machine uses the value of a lower scope (collection or globals)
   if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
   of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
   one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
   neither current or secret values nor cookies.
+- **Functions:** `{{Uuidv4}}`, `{{ParentDir(n)}}` (a folder name from the collection tree) and
+  `{{Timestamp("iso")}}` (seven formats) work wherever variables do, are offered after typing `{{`
+  and are callable from scripts; Copy as curl keeps them as typed
+  ([manual](docs/manual/04-variables-and-environments.md#functions)).
 - **OAuth 2.0:** Client Credentials and Authorization Code with PKCE (log in in your own browser).
   Get New Access Token fetches a token; Send uses it, refreshes it, and for Client Credentials
   fetches a new one by itself. Tokens stay on this machine in `tokens.local.yaml`, never in the
@@ -91,11 +95,6 @@ search and the reference pages, and works offline. The same pages are in
 Still to do:
 
 1. GitHub Pages or a wiki documenting the features (Plan 8, deferred).
-2. Functions wherever `{{variables}}` work, written `{{function.name}}`:
-   - `uuidv4`: a random UUID (version 4).
-   - `parentDir(n)`: the name of a folder above the request in the collection tree; `0` is the
-     request's own folder, `1` the one above it, and so on.
-   - `timestamp(format)`: the current time in a chosen format (`http_date`, ISO 8601 forms, UTC).
 
 Known bugs and smaller items are in [docs/backlog.md](docs/backlog.md).
 

@@ -10,9 +10,27 @@ shows how to create variables, use them and keep secrets out of git.
 Type `{{name}}` in the URL, a param, a header, the body or an auth field, for example
 `{{base_url}}/pets/{{pet_id}}`. When you send, each placeholder is replaced by its value.
 
-The app colours placeholders as you type: a name it knows is navy and a name with no value is red.
-Hold the mouse over one to see its value and where it comes from. A request that still has a name
-with no value is not sent (`Unresolved variable: pet_id`).
+The app colours placeholders as you type, by where the value comes from (see
+[Placeholder colours](#placeholder-colours)); a name with no value is red and underlined. Hold the
+mouse over one to see its value and where it comes from. A request that still has a name with no
+value is not sent (`Unresolved variable: pet_id`).
+
+## Placeholder colours
+
+Each kind of placeholder has its own colour. The colours come from the skin (a skin can change them
+with its `"variables"` entry, see [Skins](../skins.md)); these are the ones of the light skins
+(Windows 2000 and Modern Light), the dark and high-contrast skins use brighter ones:
+
+| Placeholder | Example | Light skins |
+|---|---|---|
+| A global | `{{user_name}}` | purple `#6a2fa8` |
+| A collection variable | `{{base_path}}` | blue `#0a4f9c` |
+| An environment variable | `{{base_url}}` | green `#17702f` |
+| A value no scope declares (for example set by a script) | `{{last_id}}` | brown `#8a4b00` |
+| A function | `{{Uuidv4}}` | magenta `#a3216f` |
+| No value, or a function that cannot work | `{{missing}}`, `{{Foo}}` | red `#b0151d`, underlined |
+
+The tooltip always names the scope in words too, so you never have to tell colours apart.
 
 ## Pick a variable from the list
 
@@ -28,6 +46,60 @@ you). Up and Down move in the list and Esc closes it.
 - A secret is shown as `••••••`, and a secret with no value on this machine as
   `no value on this machine`. In a password field every value shows as `••••••`.
 - With no variables at all, the list says `No variables defined — add some in Environments`.
+- The [functions](#functions) come after the variables, with `Function` as their scope and what
+  they give as their value. Typing a capital letter (`{{Ti`) lists only functions. Accepting one
+  that takes an argument inserts `Timestamp(` with the cursor after `(`; type the argument and
+  `)}}` yourself. `Uuidv4` gets its closing `}}` like a variable.
+
+## Functions
+
+A function gives a value computed when you send: a new id, the current time, the name of a folder.
+Use it wherever a variable works (URL, params, headers, body and auth fields, except OAuth 2.0
+fields), for example `{{base_url}}/orders/{{Uuidv4}}`.
+
+- Function names are PascalCase: they start with a capital letter (`Uuidv4`, `Timestamp`), so they
+  never clash with a variable, whose name is snake_case.
+- A dot separates namespaces (`Name.Sub`); no function uses one yet.
+- Arguments go in brackets: strings in double quotes (`"iso"`, with `\"` and `\\` as the only
+  escapes), numbers plain (`2`). Spaces around arguments and commas are fine. `{{Uuidv4}}` and
+  `{{Uuidv4()}}` are the same call.
+
+| Function | Gives | Example |
+|---|---|---|
+| `Uuidv4` | A random UUID (version 4), lower-case. A new value at every use, also twice in one request. | `{{Uuidv4}}` → `3f2b8c1e-9d4a-4e7b-a1c2-5d6e7f8a9b0c` |
+| `ParentDir(n)` | The name of the folder `n` levels above the request, as the tree shows it: `0` is the folder holding the request, `1` the one above, and so on. At the top the folder is the collection itself, so you get the collection name. | `{{ParentDir(0)}}` → `Orders` |
+| `Timestamp(format)` | The current time in `format` (below); without an argument, `"unix"`. | `{{Timestamp("iso")}}` → `2026-12-24T15:04:05Z` |
+
+The `Timestamp` formats (UTC unless noted):
+
+| Format | Example |
+|---|---|
+| `"http_date"` | `Thu, 24 Dec 2026 15:04:05 GMT` (English names, whatever your language) |
+| `"iso"` | `2026-12-24T15:04:05Z` |
+| `"iso_ms"` | `2026-12-24T15:04:05.123Z` |
+| `"iso_local"` | `2026-12-24T16:04:05+01:00` (your local time and offset; `+00:00` in UTC, never `Z`) |
+| `"date"` | `2026-12-24` |
+| `"unix"` | `1798124645` (seconds) |
+| `"unix_ms"` | `1798124645123` (milliseconds) |
+
+Every `Timestamp` of one send uses the same instant, so two headers always agree; in a folder run
+each request gets its own.
+
+A function that cannot work is red and underlined, and its tooltip says why, for example
+`Unknown function Foo`, `Not a valid function call`, `ParentDir(3) is above the collection` or
+`Unknown Timestamp format "x"; use http_date, iso, iso_ms, iso_local, date, unix or unix_ms`.
+Send then stops with `Function {{<text>}}: <reason>`, plus ` (and <k> more)` when more than one
+fails, for example `Function {{Timestamp("x")}}: Unknown Timestamp format "x"; use http_date, iso,
+iso_ms, iso_local, date, unix or unix_ms`. `ParentDir` also fails in a tab that is not in a
+collection (`ParentDir needs a request in a collection`).
+
+- **Copy as curl** keeps functions as typed (`{{Uuidv4}}` stays in the command) and never refuses
+  because of them; variables are still filled in.
+- **OAuth 2.0 fields** do not take functions: Send and **Get New Access Token** stop with
+  `OAuth 2.0 fields cannot use functions: {{<text>}}`.
+- **Scripts** can call the same functions: `Uuidv4()`, `ParentDir(1)`, `Timestamp("iso")`; wrong
+  use throws an `Error` with the same reason. See the [Scripting API](../scripting-api.md).
+- **History** keeps the request as you typed it, functions included.
 
 ## Create variables
 

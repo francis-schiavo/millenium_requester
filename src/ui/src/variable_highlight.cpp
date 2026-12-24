@@ -1,5 +1,6 @@
 #include "variable_highlight.h"
 
+#include "mr/core/functions.h"
 #include "mr/core/variables.h"
 #include "mr/ui/appearance.h"
 
@@ -42,8 +43,27 @@ class OffsetWalker {
     int index_ = 0;
 };
 
+/// The tooltip of a function call: its signature and description, or why it can never work.
+QString describeFunction(const std::string& text) {
+    const std::string reason = core::checkFunctionCall(text);
+    if (!reason.empty()) {
+        return QString::fromStdString(reason);
+    }
+    const std::optional<core::FunctionCall> call = core::parseFunctionCall(text);
+    for (const core::FunctionInfo& info : core::functionList()) {
+        if (call && call->name == info.name) {
+            return QString::fromStdString(info.signature) + ": " +
+                   QString::fromStdString(info.description) + " (function)";
+        }
+    }
+    return QString::fromStdString(core::shownFunctionText(text)) + " (function)";
+}
+
 QString describe(const core::Placeholder& placeholder, const VariableLookup& lookup,
                  bool maskValues) {
+    if (core::isFunctionName(placeholder.name)) {
+        return describeFunction(placeholder.name);
+    }
     const QString name = QString::fromStdString(placeholder.name);
     const std::optional<core::VariableSource> source = lookup(placeholder.name);
     if (!source) {
@@ -90,10 +110,29 @@ QString describe(const core::Placeholder& placeholder, const VariableLookup& loo
 
 } // namespace
 
-QTextCharFormat variableFormat(bool resolved) {
+detail::PlaceholderKind placeholderKind(const core::VariableSource& source) {
+    using detail::PlaceholderKind;
+    if (isMissingSecret(source)) {
+        return PlaceholderKind::Unresolved;
+    }
+    const std::string_view scope = source.scope;
+    if (scope.ends_with(" (local only)")) {
+        return PlaceholderKind::Local;
+    }
+    if (scope == "Globals") {
+        return PlaceholderKind::Global;
+    }
+    if (scope == "Collection") {
+        return PlaceholderKind::Collection;
+    }
+    // `Environment: <name>`; every other scope label is an environment too (as in `scopeValues`).
+    return PlaceholderKind::Environment;
+}
+
+QTextCharFormat variableFormat(detail::PlaceholderKind kind) {
     QTextCharFormat format;
-    format.setForeground(QColor(resolved ? kResolvedColour : kUnresolvedColour));
-    if (!resolved) {
+    format.setForeground(detail::placeholderColor(kind));
+    if (kind == detail::PlaceholderKind::Unresolved) {
         format.setFontUnderline(true);
     }
     return format;
@@ -144,8 +183,18 @@ std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLo
         }
         const int start = walker.at(p.begin);
         const int end = walker.at(p.end);
-        const std::optional<core::VariableSource> source = lookup(p.name);
-        spans.push_back({start, end - start, source && !isMissingSecret(*source)});
+        detail::PlaceholderKind kind = detail::PlaceholderKind::Unresolved;
+        if (core::isFunctionName(p.name)) {
+            if (core::checkFunctionCall(p.name).empty()) {
+                kind = detail::PlaceholderKind::Function;
+            }
+        } else if (const std::optional<core::VariableSource> source = lookup(p.name)) {
+            kind = placeholderKind(*source);
+        }
+        spans.push_back({.start = start,
+                         .length = end - start,
+                         .resolved = kind != detail::PlaceholderKind::Unresolved,
+                         .kind = kind});
     }
     return spans;
 }
@@ -192,7 +241,7 @@ void UrlVariableHighlighter::refresh() {
     for (const VariableSpan& span : spans_) {
         attributes.append(QInputMethodEvent::Attribute(QInputMethodEvent::TextFormat,
                                                        span.start - cursor, span.length,
-                                                       variableFormat(span.resolved)));
+                                                       variableFormat(span.kind)));
     }
     QInputMethodEvent event(QString(), attributes);
     QCoreApplication::sendEvent(edit_, &event);
@@ -203,7 +252,20 @@ void UrlVariableHighlighter::setMaskValues(std::function<bool()> masked) {
     masked_ = std::move(masked);
 }
 
+namespace {
+
+/// True for the events a skin switch sends: the placeholder colours may have changed.
+bool isPaletteChange(const QEvent* event) {
+    return event->type() == QEvent::PaletteChange ||
+           event->type() == QEvent::ApplicationPaletteChange;
+}
+
+} // namespace
+
 bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == edit_ && isPaletteChange(event)) {
+        refresh();
+    }
     if (watched == edit_ && event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<QHelpEvent*>(event);
         const QString text = edit_->text();
@@ -224,6 +286,7 @@ BodyVariableHighlighter::BodyVariableHighlighter(QPlainTextEdit* editor, Variabl
     connect(timer_, &QTimer::timeout, this, [this] { refresh(); });
     connect(editor_, &QPlainTextEdit::textChanged, timer_, qOverload<>(&QTimer::start));
     editor_->viewport()->installEventFilter(this);
+    editor_->installEventFilter(this); // skin switches
     refresh();
 }
 
@@ -248,13 +311,16 @@ void BodyVariableHighlighter::refresh() {
         selection.cursor = QTextCursor(editor_->document());
         selection.cursor.setPosition(span.start);
         selection.cursor.setPosition(span.start + span.length, QTextCursor::KeepAnchor);
-        selection.format = variableFormat(span.resolved);
+        selection.format = variableFormat(span.kind);
         selections.append(selection);
     }
     editor_->setExtraSelections(selections);
 }
 
 bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == editor_ && isPaletteChange(event)) {
+        timer_->start(); // recoloured with the new skin's colours
+    }
     if (watched == editor_->viewport() && event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<QHelpEvent*>(event);
         if (editor_->document()->characterCount() >

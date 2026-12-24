@@ -69,7 +69,8 @@ TEST(Completer, Start) {
     EXPECT_EQ(completionStart("{{a}} {{"), 8);
     EXPECT_EQ(completionStart("{{"), 2);
     EXPECT_EQ(completionStart("{{a}}"), std::nullopt);
-    EXPECT_EQ(completionStart("{{Ba"), std::nullopt);
+    EXPECT_EQ(completionStart("{{Ti"), 2); // a function name being typed
+    EXPECT_EQ(completionStart("{{Timestamp("), std::nullopt);
     EXPECT_EQ(completionStart("{{a b"), std::nullopt);
     EXPECT_EQ(completionStart("abc"), std::nullopt);
     EXPECT_EQ(completionStart(""), std::nullopt);
@@ -88,6 +89,25 @@ TEST(Completer, Filter) {
                                                 named("url_2")};
     EXPECT_EQ(names(filterCompletions(more, "url")),
               (std::vector<std::string>{"url", "url_2", "a_url", "my_url"}));
+}
+
+TEST(Completer, FilterFunctions) {
+    const auto namesOf = [](const std::vector<core::FunctionInfo>& list) {
+        std::vector<std::string> result;
+        for (const auto& f : list) {
+            result.push_back(f.name);
+        }
+        return result;
+    };
+    EXPECT_EQ(namesOf(mr::ui::filterFunctionCompletions("")),
+              (std::vector<std::string>{"Uuidv4", "ParentDir", "Timestamp"}));
+    EXPECT_EQ(namesOf(mr::ui::filterFunctionCompletions("Ti")),
+              std::vector<std::string>{"Timestamp"});
+    EXPECT_EQ(namesOf(mr::ui::filterFunctionCompletions("Dir")),
+              std::vector<std::string>{"ParentDir"});
+    // A lower-case start is a variable name: no functions.
+    EXPECT_TRUE(mr::ui::filterFunctionCompletions("ti").empty());
+    EXPECT_TRUE(mr::ui::filterFunctionCompletions("Zz").empty());
 }
 
 TEST(Completer, Insertion) {
@@ -228,7 +248,8 @@ TEST_F(CompleterUi, UrlTypingBracesOpensPopup) {
     QTest::keyClicks(urlEdit, "{{");
     QTreeWidget* popup = urlPopup();
     ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
-    ASSERT_EQ(popup->topLevelItemCount(), 3) << rowsOf(popup).toStdString();
+    // Three variables, then the three functions.
+    ASSERT_EQ(popup->topLevelItemCount(), 6) << rowsOf(popup).toStdString();
     EXPECT_EQ(popup->headerItem()->text(0), "Name");
     EXPECT_EQ(popup->headerItem()->text(1), "Scope");
     EXPECT_EQ(popup->headerItem()->text(2), "Value");
@@ -384,7 +405,7 @@ TEST_F(CompleterUi, ClickAccepts) {
     focusUrl();
     QTest::keyClicks(urlEdit, "{{");
     QTreeWidget* popup = urlPopup();
-    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 3; },
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 6; },
                         [&] { return rowsOf(popup); }));
     ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
     const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
@@ -403,7 +424,7 @@ TEST_F(CompleterUi, BodyClickAccepts) {
     bodyEditor->setFocus();
     QTest::keyClicks(bodyEditor, "{{");
     QTreeWidget* popup = bodyPopup();
-    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 3; },
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 6; },
                         [&] { return rowsOf(popup); }));
     ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
     const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
@@ -492,7 +513,8 @@ TEST_F(CompleterUi, PopupClosesWhenEnvironmentSwitches) {
     focusUrl();
     QTest::keyClicks(urlEdit, "{{");
     ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
-    ASSERT_EQ(popup->topLevelItemCount(), 1) << rowsOf(popup).toStdString();
+    // The collection variable, then the three functions.
+    ASSERT_EQ(popup->topLevelItemCount(), 4) << rowsOf(popup).toStdString();
     EXPECT_EQ(popup->topLevelItem(0)->text(0), "base_path");
 }
 
@@ -501,20 +523,13 @@ TEST_F(CompleterUi, NoVariablesRow) {
     QTest::keyClicks(urlEdit, "{{");
     QTreeWidget* popup = urlPopup();
     ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
-    ASSERT_EQ(popup->topLevelItemCount(), 1);
+    ASSERT_EQ(popup->topLevelItemCount(), 4) << rowsOf(popup).toStdString();
     const QTreeWidgetItem* row = popup->topLevelItem(0);
     EXPECT_EQ(row->text(0), "No variables defined — add some in Environments");
     EXPECT_FALSE(row->flags().testFlag(Qt::ItemIsEnabled));
-    // Enter does nothing to the text, closes the popup and reaches the field: it sends.
-    QSignalSpy status(editor, &RequestEditor::statusMessage);
-    QTest::keyClick(urlEdit, Qt::Key_Return);
-    EXPECT_EQ(urlEdit->text(), "{{");
-    EXPECT_FALSE(shown(popup));
-    QStringList messages;
-    for (const QList<QVariant>& args : status) {
-        messages << args.at(0).toString();
-    }
-    EXPECT_TRUE(messages.contains("Sending…")) << messages.join(" | ").toStdString();
+    // The functions follow and the first one is current.
+    EXPECT_EQ(popup->topLevelItem(1)->text(0), "Uuidv4");
+    EXPECT_EQ(popup->currentItem(), popup->topLevelItem(1));
 }
 
 TEST_F(CompleterUi, KeypadArrowsMoveAndCtrlKeypadEnterPassesThrough) {
@@ -553,13 +568,72 @@ TEST_F(CompleterUi, MissingSecretIsGreyed) {
     ASSERT_TRUE(session->updateEnvironmentVariables(*slug, {var("token", "", true)}));
     ASSERT_TRUE(session->setActiveEnvironment(*slug));
     focusUrl();
-    QTest::keyClicks(urlEdit, "{{");
+    QTest::keyClicks(urlEdit, "{{to");
     QTreeWidget* popup = urlPopup();
     ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
     ASSERT_EQ(popup->topLevelItemCount(), 1);
     EXPECT_EQ(popup->topLevelItem(0)->text(0), "token");
     EXPECT_EQ(popup->topLevelItem(0)->text(2), "no value on this machine");
     EXPECT_FALSE(popup->topLevelItem(0)->flags().testFlag(Qt::ItemIsEnabled));
+    // Nothing to accept: Enter does nothing to the text, closes the popup and reaches the field
+    // (it sends).
+    QSignalSpy status(editor, &RequestEditor::statusMessage);
+    QTest::keyClick(urlEdit, Qt::Key_Return);
+    EXPECT_EQ(urlEdit->text(), "{{to");
+    EXPECT_FALSE(shown(popup));
+    QStringList messages;
+    for (const QList<QVariant>& args : status) {
+        messages << args.at(0).toString();
+    }
+    EXPECT_TRUE(messages.contains("Sending…")) << messages.join(" | ").toStdString();
+}
+
+TEST_F(CompleterUi, OffersFunctions) {
+    addVariables();
+    focusUrl();
+    QTest::keyClicks(urlEdit, "{{");
+    QTreeWidget* popup = urlPopup();
+    ASSERT_TRUE(waitFor([&] { return shown(popup); }, [&] { return rowsOf(popup); }));
+    ASSERT_EQ(popup->topLevelItemCount(), 6) << rowsOf(popup).toStdString();
+    // Variables first, then the functions, marked as such and with their descriptions.
+    EXPECT_EQ(popup->topLevelItem(0)->text(0), "base_path");
+    const std::vector<core::FunctionInfo>& functions = core::functionList();
+    for (int i = 0; i < 3; ++i) {
+        const QTreeWidgetItem* row = popup->topLevelItem(3 + i);
+        const core::FunctionInfo& f = functions.at(static_cast<std::size_t>(i));
+        EXPECT_EQ(row->text(0), QString::fromStdString(f.signature));
+        EXPECT_EQ(row->text(1), "Function");
+        EXPECT_EQ(row->text(2), QString::fromStdString(f.description));
+        EXPECT_TRUE(row->flags().testFlag(Qt::ItemIsEnabled));
+    }
+    // An upper-case start narrows to the functions.
+    QTest::keyClicks(urlEdit, "Ti");
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 1; },
+                        [&] { return rowsOf(popup); }));
+    EXPECT_EQ(popup->topLevelItem(0)->text(0), "Timestamp(\"format\")");
+    QTest::keyClick(urlEdit, Qt::Key_Return);
+    EXPECT_EQ(urlEdit->text(), "{{Timestamp(");
+    EXPECT_EQ(urlEdit->cursorPosition(), 12);
+    EXPECT_FALSE(shown(popup));
+    // Typing the argument does not reopen it.
+    QTest::keyClicks(urlEdit, "\"iso\")}}");
+    EXPECT_EQ(urlEdit->text(), "{{Timestamp(\"iso\")}}");
+    EXPECT_FALSE(shown(popup));
+
+    // A function without arguments is closed like a variable.
+    QTest::keyClicks(urlEdit, "/{{Uu");
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 1; },
+                        [&] { return rowsOf(popup); }));
+    QTest::keyClick(urlEdit, Qt::Key_Tab);
+    EXPECT_EQ(urlEdit->text(), "{{Timestamp(\"iso\")}}/{{Uuidv4}}");
+    EXPECT_EQ(urlEdit->cursorPosition(), urlEdit->text().size());
+
+    // Snake_case typing lists variables only, as before.
+    QTest::keyClicks(urlEdit, "/{{ba");
+    ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 2; },
+                        [&] { return rowsOf(popup); }));
+    EXPECT_EQ(popup->topLevelItem(0)->text(0), "base_path");
+    EXPECT_EQ(popup->topLevelItem(1)->text(0), "base_url");
 }
 
 TEST_F(CompleterUi, BodyPopupSitsUnderTheCaret) {
