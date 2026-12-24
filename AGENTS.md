@@ -84,6 +84,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [README.md](README.md): what it is, how to build.
 - [CONTRIBUTING.md](CONTRIBUTING.md): style, DCO, PR flow.
 - [docs/architecture.md](docs/architecture.md): layers, request flow, scripting, threading.
+- [docs/manual/](docs/manual/index.md): the user manual (chapters bundled into the app with the
+  reference pages; a new chapter is also listed in `src/ui/CMakeLists.txt`).
 - [docs/openapi.md](docs/openapi.md): OpenAPI import and export rules, warnings, limits.
 - [docs/oauth2.md](docs/oauth2.md): OAuth 2.0 auth: grants, the login listener, tokens, messages.
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.

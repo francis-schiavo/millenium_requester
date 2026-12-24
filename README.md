@@ -70,6 +70,12 @@ auth you set up.
   skins as folders with a `skin.json` ([docs/skins.md](docs/skins.md)). Font and size are set in
   Tools › Preferences, independently of the skin.
 
+## Manual
+
+The user manual is built into the app: **Help › User Manual** (or `F1`) opens it, with contents,
+search and the reference pages, and works offline. The same pages are in
+[docs/manual/](docs/manual/index.md).
+
 ## Planned
 
 Plan 8, in order:

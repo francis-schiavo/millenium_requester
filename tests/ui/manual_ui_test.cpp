@@ -222,8 +222,7 @@ TEST(ManualUi, UsableOverModalDialog) {
     FIND(results, QListWidget, *manual, "manualResults");
     FIND(page, QTextBrowser, *manual, "manualPage");
     search->setFocus();
-    // A phrase of the scripting reference: with a common word, 50 hits of up to 5 per page can
-    // all come from earlier pages once the chapters are long.
+    // A phrase of the scripting reference, so one of the hits is on that page.
     for (const char c : std::string("host function")) {
         QTest::keyClick(manual->windowHandle(), c);
     }

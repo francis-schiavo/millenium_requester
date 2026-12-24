@@ -163,7 +163,10 @@ TEST(Search, EveryPageGetsASay) {
     const auto& library = ManualLibrary::instance();
     const auto hits = library.search(QStringLiteral("the"));
     ASSERT_FALSE(hits.empty());
-    EXPECT_LE(hits.size(), 50U);
+    EXPECT_LE(hits.size(), mr::ui::detail::kMaxSearchHits);
+    // The default total leaves room for the per-page share of every page.
+    EXPECT_LE(library.pages().size() * mr::ui::detail::kMaxHitsPerPage,
+              mr::ui::detail::kMaxSearchHits);
     QStringList order;
     QHash<QString, int> perPage;
     for (const auto& hit : hits) {
@@ -186,6 +189,12 @@ TEST(Search, EveryPageGetsASay) {
         }
     }
     EXPECT_EQ(order, pageOrder);
+    // Every page that has the word shows.
+    for (const auto& page : library.pages()) {
+        if (page.markdown.contains(QStringLiteral(" the "), Qt::CaseInsensitive)) {
+            EXPECT_TRUE(order.contains(page.path)) << page.path.toStdString();
+        }
+    }
 }
 
 TEST(Search, SnippetIsCutAroundTheMatch) {

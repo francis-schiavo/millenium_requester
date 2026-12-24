@@ -54,6 +54,10 @@ struct ManualHit {
 /// The most search hits one page contributes (`ManualLibrary::search`).
 inline constexpr std::size_t kMaxHitsPerPage = 5;
 
+/// The most search hits in all by default (`ManualLibrary::search`): room for the per-page share
+/// of every page of the manual (19 pages × `kMaxHitsPerPage` = 95).
+inline constexpr std::size_t kMaxSearchHits = 100;
+
 /// The GitHub anchor of a heading, without the duplicate suffix: lowercase, characters that are not
 /// letters, marks, digits, spaces, `-` or `_` dropped, then spaces turned into `-`.
 QString headingAnchor(const QString& text);
@@ -85,8 +89,9 @@ class ManualLibrary {
 
     /// Case-insensitive plain-text search over the rendered text of every page, in page order:
     /// at most `kMaxHitsPerPage` hits per page (so one page cannot crowd out the rest) and
-    /// `maxHits` in all. A blank query gives no hits.
-    std::vector<ManualHit> search(const QString& query, std::size_t maxHits = 50) const;
+    /// `maxHits` in all (by default `kMaxSearchHits`, so every page can show). A blank query gives
+    /// no hits.
+    std::vector<ManualHit> search(const QString& query, std::size_t maxHits = kMaxSearchHits) const;
 
   private:
     /// One rendered text block of a page and the heading it belongs to.
