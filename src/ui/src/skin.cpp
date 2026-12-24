@@ -1,3 +1,5 @@
+#include "method_colors.h"
+
 #include <QApplication>
 #include <QColor>
 #include <QFile>
@@ -8,6 +10,7 @@
 #include <QMetaEnum>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QVariantHash>
 #include <algorithm>
 #include <memory>
 #include <mr/ui/app_paths.h>
@@ -22,6 +25,8 @@ constexpr qint64 kMaxManifestBytes = qint64{64} * 1024;
 constexpr size_t kMaxUserSkins = 64;
 constexpr size_t kBuiltInCount = 4;
 constexpr qint64 kMaxStyleSheetBytes = qint64{1024} * 1024;
+constexpr int kMaxMethods = 32;
+constexpr qsizetype kMaxShownKey = 40;
 
 void warn(QStringList* warnings, const QString& id, const QString& text) {
     if (warnings != nullptr) {
@@ -119,6 +124,56 @@ void readPalette(const QJsonObject& object, const QString& id, Skin& skin, QStri
     }
 }
 
+/// True for 1-32 characters of A-Z a-z 0-9 - _.
+bool isMethodName(const QString& key) {
+    if (key.isEmpty() || key.size() > 32) {
+        return false;
+    }
+    return std::ranges::all_of(key, [](QChar c) {
+        const char16_t u = c.unicode();
+        return (u >= u'A' && u <= u'Z') || (u >= u'a' && u <= u'z') || (u >= u'0' && u <= u'9') ||
+               u == u'-' || u == u'_';
+    });
+}
+
+/// Reads the manifest "methods" object into `skin.methodColors` (replacing the defaults).
+void readMethods(const QJsonValue& value, const QString& id, Skin& skin, QStringList* warnings) {
+    if (!value.isObject()) {
+        warn(warnings, id, R"("methods" must be an object)");
+        skin.methodColors = detail::defaultMethodColors(skin.palette);
+        return;
+    }
+    const QJsonObject object = value.toObject();
+    int seen = 0;
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        if (++seen > kMaxMethods) {
+            warn(warnings, id, "Only the first 32 methods are used");
+            break;
+        }
+        const QString key = it.key();
+        if (!isMethodName(key)) {
+            const QString shown =
+                key.size() > kMaxShownKey ? key.left(kMaxShownKey) + QStringLiteral("...") : key;
+            warn(warnings, id, QString("\"%1\" is not a method name").arg(shown));
+            continue;
+        }
+        const QString upper = key.toUpper();
+        const QString text = it.value().toString();
+        const QColor color = QColor::fromString(text);
+        if (!it.value().isString() || !color.isValid()) {
+            QString shown = text;
+            if (!it.value().isString()) {
+                shown = QString::fromUtf8(
+                    QJsonDocument(QJsonArray{it.value()}).toJson(QJsonDocument::Compact));
+                shown = shown.mid(1, shown.size() - 2); // the array brackets
+            }
+            warn(warnings, id, QString("\"%1\" is not a colour for method %2").arg(shown, upper));
+            continue;
+        }
+        skin.methodColors.insert(upper, color);
+    }
+}
+
 /// Loads the skin in `dir`. `fsDir` is the same folder as a filesystem path, or empty for
 /// built-ins (resources: no symlink checks). Returns false when the skin must be skipped.
 bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QString& id,
@@ -185,6 +240,11 @@ bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QStri
         readPalette(root.value("palette").toObject(), id, skin, warnings);
     }
     skin.editorTheme = root.value("editorTheme").toString();
+    if (root.contains("methods")) {
+        readMethods(root.value("methods"), id, skin, warnings);
+    } else {
+        skin.methodColors = detail::defaultMethodColors(skin.palette);
+    }
 
     if (root.value("font").isObject()) {
         const QJsonObject font = root.value("font").toObject();
@@ -322,6 +382,11 @@ void applySkin(QApplication& app, const Skin& skin) {
     }
     // Before the palette changes, so editors re-picking their theme on it see the new name.
     app.setProperty("mr.editorTheme", skin.editorTheme);
+    QVariantHash methods;
+    for (auto it = skin.methodColors.cbegin(); it != skin.methodColors.cend(); ++it) {
+        methods.insert(it.key(), it.value());
+    }
+    app.setProperty("mr.methodColors", methods);
     app.setProperty("mr.skinId", skin.id);
     QStyle* style = QStyleFactory::create(skin.baseStyle);
     if (style == nullptr) {

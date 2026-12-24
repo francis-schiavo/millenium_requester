@@ -2,6 +2,8 @@ set(CMAKE_AUTOMOC ON)
 
 add_library(mr_ui STATIC
     src/skin.cpp
+    src/method_colors.cpp
+    src/method_colors.h
     src/appearance.cpp
     src/code_editor.cpp
     src/request_controller.cpp

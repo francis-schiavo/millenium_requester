@@ -30,5 +30,14 @@
       "Highlight": "#4a5a6a"
     }
   },
+  "methods": {
+    "GET": "#6cd38a",
+    "POST": "#ffad5c",
+    "PUT": "#7cb8ff",
+    "PATCH": "#c99cff",
+    "DELETE": "#ff7b7b",
+    "HEAD": "#b0b8c0",
+    "OPTIONS": "#b0b8c0"
+  },
   "editorTheme": "Breeze Dark"
 }

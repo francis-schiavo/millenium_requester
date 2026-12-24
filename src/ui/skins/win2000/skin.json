@@ -39,5 +39,14 @@
     "pointSize": 9
   },
   "stylesheet": "skin.qss",
+  "methods": {
+    "GET": "#0f5c24",
+    "POST": "#7f3d00",
+    "PUT": "#0a4f9c",
+    "PATCH": "#6a2fa8",
+    "DELETE": "#9e0f16",
+    "HEAD": "#474e57",
+    "OPTIONS": "#474e57"
+  },
   "editorTheme": "Default"
 }
