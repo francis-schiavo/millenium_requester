@@ -152,7 +152,7 @@ TEST(ManualUi, F1OpensContextTopic) {
     ASSERT_NE(editor, nullptr);
     FIND(parts, QTabWidget, *editor, "requestPartTabs");
     FIND(tests, CodeEditor, *editor, "testScriptEditor");
-    parts->setCurrentWidget(tests);
+    parts->setCurrentWidget(tests->parentWidget()); // the tab page holding Insert example
     tests->setFocus();
     QTest::keyClick(tests, Qt::Key_F1);
     ASSERT_TRUE(waitFor(
@@ -207,7 +207,7 @@ TEST(ManualUi, UsableOverModalDialog) {
     FIND(pre, CodeEditor, dialog, "propertiesPreScript");
     auto* tabs = dialog.findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
-    tabs->setCurrentWidget(pre);
+    tabs->setCurrentWidget(pre->parentWidget());
     pre->setFocus();
     // Through the window system, as a real key press: a blocked window would drop it.
     QTest::keyClick(dialog.windowHandle(), Qt::Key_F1);

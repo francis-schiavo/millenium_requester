@@ -9,6 +9,7 @@
 #include "mr/ui/collection_session.h"
 #include "mr/ui/request_controller.h"
 #include "options_editor.h"
+#include "script_examples.h"
 #include "send_prepare.h"
 #include "token_broker.h"
 
@@ -71,8 +72,15 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     auto* tabs = new QTabWidget;
     tabs->addTab(auth_, "Auth");
     tabs->addTab(options_, "Options");
-    tabs->addTab(preScript_, "Pre-request Script");
-    tabs->addTab(testScript_, "Tests");
+    QWidget* prePage = detail::scriptEditorPage(preScript_, detail::ScriptKind::PreRequest);
+    prePage->setObjectName("propertiesPreScriptPage");
+    QWidget* testPage = detail::scriptEditorPage(testScript_, detail::ScriptKind::Test);
+    testPage->setObjectName("propertiesTestScriptPage");
+    // F1 on the Insert example button opens the scripting chapter too.
+    setHelpTopic(prePage, QStringLiteral("06-scripting-tutorial.md"));
+    setHelpTopic(testPage, QStringLiteral("06-scripting-tutorial.md"));
+    tabs->addTab(prePage, "Pre-request Script");
+    tabs->addTab(testPage, "Tests");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &PropertiesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
