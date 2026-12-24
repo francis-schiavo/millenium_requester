@@ -109,8 +109,18 @@ https://github.com/nlohmann/json - MIT licence (text below).
 
 
 ------------------------------------------------------------------------------
-MIT licence text (QuickJS-ng, yaml-cpp, nlohmann/json, KSyntaxHighlighting,
-nghttp2)
+cpp-httplib (all packages; compiled in, the in-app mock server)
+------------------------------------------------------------------------------
+
+Copyright (c) 2017 yhirose
+
+https://github.com/yhirose/cpp-httplib - MIT licence (text below). Built
+without TLS, zlib or Brotli support.
+
+
+------------------------------------------------------------------------------
+MIT licence text (QuickJS-ng, yaml-cpp, nlohmann/json, cpp-httplib,
+KSyntaxHighlighting, nghttp2)
 ------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
