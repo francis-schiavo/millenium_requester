@@ -7,6 +7,7 @@
 #include "mr/ui/request_controller.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
+#include "send_prepare.h"
 
 #include <iterator>
 #include <optional>
@@ -29,6 +30,7 @@ SendContext CollectionWiring::contextFor(CollectionSession* session, const core:
     context.options = core::effectiveOptions(session->collection(), path, own.options);
     fillScripts(context, session, path, ownItem, env);
     context.collectionDir = session->directory();
+    context.folderNames = detail::folderNamesOf(session->collection(), path);
     detail::fillScopes(context, &session->collection(), &session->localState(), env, globals_);
     detail::fillCookies(context, cookieJars_, keyOf(session),
                         QString::fromStdString(env.value_or("")));

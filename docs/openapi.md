@@ -191,6 +191,11 @@ flatten into their top-level folder; a warning says so). Each request becomes an
   value. User info in a URL (`user:pass@`) is stripped, with a warning.
 - **Paths:** `{{id}}` in a path becomes `{id}` with a path parameter. Paths that differ only in
   parameter names merge; the first spelling wins.
+- **Functions** (`{{Uuidv4}}`, `{{Timestamp}}`, ...) stay plain text: never a path parameter or a
+  server variable (in a path key their braces are percent-encoded, as any literal brace is:
+  `/items/%7B%7BUuidv4%7D%7D`). One warning lists those of the exported requests' URLs, enabled
+  headers and bodies, each once:
+  `Function placeholders are exported as plain text: {{Uuidv4}}, {{Timestamp}}`.
 - **Parameters:** enabled query and header values become examples. A `{{x}}` value, a secret, a
   line break, or a value of a credential-looking name is exported without an example. A name is
   credential-looking when its ASCII letters and digits (any case, everything else dropped) contain

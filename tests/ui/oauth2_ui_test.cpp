@@ -844,3 +844,22 @@ TEST_F(OAuth2Ui, CallbackPortZeroUsesTheRealPort) {
     EXPECT_EQ(formValue(endpoint.body(), "redirect_uri"), redirect.toStdString());
     EXPECT_EQ(browser.replies.load(), 1);
 }
+
+TEST_F(OAuth2Ui, FunctionsAreRefused) {
+    core::OAuth2Settings s = clientCredentials();
+    s.clientId = "{{Uuidv4}}";
+    open(core::noAuth(), oauth2(s));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    EXPECT_TRUE(statusBecomes("OAuth 2.0 fields cannot use functions: {{Uuidv4}}"));
+    EXPECT_EQ(endpoint.hits.load(), 0);
+}
+
+TEST_F(OAuth2Ui, FunctionInCallbackUrlIsRefused) {
+    // The callback URL counts for Get New Access Token.
+    core::OAuth2Settings code = authorizationCode();
+    code.callbackUrl = "http://127.0.0.1:0/{{ Timestamp(\"unix\") }}";
+    open(core::noAuth(), oauth2(code));
+    QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
+    EXPECT_TRUE(statusBecomes("OAuth 2.0 fields cannot use functions: {{Timestamp(\"unix\")}}"));
+    EXPECT_EQ(endpoint.hits.load(), 0);
+}

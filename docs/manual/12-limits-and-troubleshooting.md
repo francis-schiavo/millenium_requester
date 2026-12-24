@@ -64,6 +64,8 @@ Every route and its limits are in [Routes](13-samples-and-mock-server.md#routes)
 |---|---|
 | `Unresolved variable: base_url` | No scope has a value for the variable. Pick the right environment in the **Environment:** list, or give the variable a value; see [Which value wins](04-variables-and-environments.md#which-value-wins). |
 | `Secret variable "api_token" has no value on this machine; set its current value in Environment › Manage Environments` | Secrets are not shared through git: everyone types their own. Open **Environment › Manage Environments…** (`Ctrl+E`) and set its current value. |
+| `Function {{ParentDir(5)}}: ParentDir(5) is above the collection` | A function placeholder cannot give a value (an unknown function, wrong arguments, or `ParentDir` above the collection or in a tab outside a collection). Fix the call; ` (and 2 more)` means more calls failed. |
+| `OAuth 2.0 fields cannot use functions: {{Uuidv4}}` | OAuth 2.0 fields take variables only. Replace the function with a value or a variable. |
 | `Header "X-Trace" contains a line break; not sent` | Remove the line break from the header value, or from the variable it uses. |
 | `Manual proxy needs a proxy URL` | In the **Options** tab, fill in **Proxy URL:** or choose another **Proxy:**. |
 | `Pre-request script error (<script>, line N): <message>` | A pre-request script threw an error. Open the script named in the message and fix that line; the [Scripting tutorial](06-scripting-tutorial.md#find-out-what-is-going-on) shows how to look. |

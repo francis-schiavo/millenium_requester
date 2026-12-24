@@ -8,6 +8,7 @@
 #include <QThreadPool>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <utility>
 
@@ -38,6 +39,19 @@ void resolveField(std::string& text, const core::VariableScopes& scopes,
         }
     }
     text = std::move(r.text);
+}
+
+/// Notes in `found` the first function placeholder of `text`, unless one was found already.
+void findFunction(const std::string& text, std::optional<std::string>& found) {
+    if (found) {
+        return;
+    }
+    for (const core::Placeholder& placeholder : core::findPlaceholders(text)) {
+        if (core::isFunctionName(placeholder.name)) {
+            found = placeholder.name;
+            return;
+        }
+    }
 }
 
 /// The refusal for `unresolved` names (secrets among `secretNames`), or empty when there is none.
@@ -79,6 +93,25 @@ ResolvedOAuth2 resolveOAuth2(const core::OAuth2Settings& settings,
     }
     out.refusal = unresolvedRefusal(std::move(unresolved), secretNames);
     out.secretRefusal = unresolvedRefusal(std::move(secretUnresolved), secretNames);
+    // Functions are never evaluated here (a token must match the same settings on every send):
+    // a function placeholder in a field this resolves is refused, before anything else.
+    std::optional<std::string> function;
+    const bool code = settings.grant == core::OAuth2Grant::AuthorizationCode;
+    findFunction(settings.tokenUrl, function);
+    findFunction(settings.clientId, function);
+    findFunction(settings.scope, function);
+    if (code) {
+        findFunction(settings.authUrl, function);
+    }
+    findFunction(settings.clientSecret, function);
+    if (forLogin && code) {
+        findFunction(settings.callbackUrl, function);
+    }
+    if (function) {
+        out.refusal = QString::fromUtf8(kOAuth2FunctionsRefusal.data(),
+                                        static_cast<qsizetype>(kOAuth2FunctionsRefusal.size())) +
+                      "{{" + QString::fromStdString(core::shownFunctionText(*function)) + "}}";
+    }
     return out;
 }
 
@@ -157,6 +190,7 @@ PipelineInput pipelineInput(const core::Request& request, const SendContext& con
     input.auth = context.auth;
     input.options = context.options;
     input.collectionDir = context.collectionDir;
+    input.folderNames = context.folderNames;
     input.secretNames = context.secretNames;
     input.cookies = context.cookies;
     input.preScripts = context.preScripts;
@@ -178,6 +212,11 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
     core::Request request = std::move(input.request);
     core::ScopeValues scopes = std::move(input.scopeValues);
     scopes.local.clear();
+    // One context for the whole send: every Timestamp of the scripts and placeholders is the same
+    // instant.
+    core::FunctionContext functions;
+    functions.folderNames = std::move(input.folderNames);
+    functions.now = std::chrono::system_clock::now();
 
     if (!input.preScripts.empty()) {
         scripting::PreRequestInput pre;
@@ -185,6 +224,7 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
         pre.scopes = std::move(scopes);
         pre.stored = input.storedValues;
         pre.hasEnvironment = input.hasEnvironment;
+        pre.functions = functions;
         scripting::PreRequestOutput out =
             scripting::runPreRequest(input.preScripts, std::move(pre), input.limits, cancelled);
         append(result.console, std::move(out.run.console));
@@ -205,7 +245,7 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
 
     const core::VariableScopes resolveWith = core::toScopes(scopes);
     PreparedRequest prepared = prepareRequest(request, resolveWith, input.auth, input.options,
-                                              input.collectionDir, input.secretNames);
+                                              input.collectionDir, input.secretNames, &functions);
     if (QString refusal = refusalMessage(prepared); !refusal.isEmpty()) {
         result.error = std::move(refusal);
         return result;
@@ -252,6 +292,7 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
         tests.scopes = std::move(scopes);
         tests.stored = std::move(input.storedValues);
         tests.hasEnvironment = input.hasEnvironment;
+        tests.functions = std::move(functions);
         scripting::TestsOutput out =
             scripting::runTests(input.testScripts, std::move(tests), input.limits, cancelled);
         append(result.tests, std::move(out.results));
