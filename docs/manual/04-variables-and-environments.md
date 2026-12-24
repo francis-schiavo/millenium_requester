@@ -86,12 +86,14 @@ Every `Timestamp` of one send uses the same instant, so two headers always agree
 each request gets its own.
 
 A function that cannot work is red and underlined, and its tooltip says why, for example
-`Unknown function Foo`, `Not a valid function call`, `ParentDir(3) is above the collection` or
+`Unknown function Foo`, `Not a valid function call` or
 `Unknown Timestamp format "x"; use http_date, iso, iso_ms, iso_local, date, unix or unix_ms`.
 Send then stops with `Function {{<text>}}: <reason>`, plus ` (and <k> more)` when more than one
 fails, for example `Function {{Timestamp("x")}}: Unknown Timestamp format "x"; use http_date, iso,
-iso_ms, iso_local, date, unix or unix_ms`. `ParentDir` also fails in a tab that is not in a
-collection (`ParentDir needs a request in a collection`).
+iso_ms, iso_local, date, unix or unix_ms`. Whether a `ParentDir` goes too high depends on where
+the request is, so the editor does not mark it; Send stops with
+`Function {{ParentDir(3)}}: ParentDir(3) is above the collection`, or with the reason
+`ParentDir needs a request in a collection` in a tab that is not in a collection.
 
 - **Copy as curl** keeps functions as typed (`{{Uuidv4}}` stays in the command) and never refuses
   because of them; variables are still filled in.
