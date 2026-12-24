@@ -57,6 +57,8 @@ add_library(mr_ui STATIC
     src/collection_session_slugs.h
     src/collection_tree.cpp
     src/collection_tree_menu.cpp
+    src/move_to_folder_dialog.cpp
+    src/move_to_folder_dialog.h
     src/collection_wiring.cpp
     src/collection_wiring.h
     src/collection_wiring_scripts.cpp

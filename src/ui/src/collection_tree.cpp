@@ -4,10 +4,20 @@
 #include "method_delegate.h"
 #include "mr/ui/collection_session.h"
 
+#include <QCoreApplication>
+#include <QDataStream>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QHeaderView>
+#include <QMimeData>
+#include <QPainter>
 #include <QSet>
 #include <QStringList>
 #include <QStyle>
+#include <limits>
 #include <unordered_map>
 
 namespace mr::ui {
@@ -38,6 +48,42 @@ core::ItemPath toItemPath(const QStringList& list) {
 
 QString describe(const core::ItemPath& path) { return toStringList(path).join('/'); }
 
+/// The drag format: the process, the tree and the session (as numbers, never dereferenced) and
+/// the item path.
+constexpr auto kMimeType = "application/x-millenium-requester-tree-item";
+
+/// What a drag of this tree carries.
+struct DragPayload {
+    qint64 pid = 0;
+    quintptr tree = 0;
+    quintptr session = 0;
+    QStringList path;
+};
+
+QByteArray encode(const DragPayload& payload) {
+    QByteArray bytes;
+    QDataStream out(&bytes, QIODevice::WriteOnly);
+    out << payload.pid << quint64{payload.tree} << quint64{payload.session} << payload.path;
+    return bytes;
+}
+
+std::optional<DragPayload> decode(const QMimeData* mime) {
+    if (mime == nullptr || !mime->hasFormat(kMimeType)) {
+        return std::nullopt;
+    }
+    QDataStream in(mime->data(kMimeType));
+    DragPayload payload;
+    quint64 tree = 0;
+    quint64 session = 0;
+    in >> payload.pid >> tree >> session >> payload.path;
+    if (in.status() != QDataStream::Ok || payload.path.isEmpty()) {
+        return std::nullopt;
+    }
+    payload.tree = static_cast<quintptr>(tree);
+    payload.session = static_cast<quintptr>(session);
+    return payload;
+}
+
 /// Calls `visit` on `item` and every item below it.
 template <class Visit> void walk(QTreeWidgetItem* item, const Visit& visit) {
     visit(item);
@@ -55,6 +101,11 @@ CollectionTree::CollectionTree(QWidget* parent) : QTreeWidget(parent) {
     setUniformRowHeights(true);
     setItemDelegate(new detail::MethodDelegate(this));
     setContextMenuPolicy(Qt::CustomContextMenu);
+    setSelectionMode(QAbstractItemView::SingleSelection);
+    setDragEnabled(true);
+    setAcceptDrops(true);
+    setDragDropMode(QAbstractItemView::DragDrop);
+    setDropIndicatorShown(false); // drawn by paintEvent: Qt's own knows nothing of sessions
     connect(this, &QWidget::customContextMenuRequested, this, &CollectionTree::showMenu);
     createActions();
     connect(this, &QTreeWidget::currentItemChanged, this, [this] { updateActions(); });
@@ -141,6 +192,7 @@ void CollectionTree::addSession(CollectionSession* session) {
     root->setData(0, kSessionRole, QVariant::fromValue(static_cast<QObject*>(session)));
     root->setData(0, kPathRole, QStringList{});
     root->setData(0, kKindRole, static_cast<int>(Kind::Root));
+    root->setFlags(root->flags() & ~Qt::ItemIsDragEnabled);
     root->setIcon(0, style()->standardIcon(QStyle::SP_DirIcon));
     addTopLevelItem(root);
     rebuild(session);
@@ -316,6 +368,28 @@ std::optional<core::ItemPath> CollectionTree::duplicateItem(CollectionSession* s
     return copy;
 }
 
+std::optional<core::ItemPath> CollectionTree::moveItem(CollectionSession* session,
+                                                       const core::ItemPath& path,
+                                                       const core::ItemPath& newParent,
+                                                       std::size_t index) {
+    if (session == nullptr || path.empty()) {
+        return std::nullopt;
+    }
+    auto moved = session->moveItem(path, newParent, index);
+    if (!moved) {
+        emit statusMessage("Could not move " + describe(path));
+        return std::nullopt;
+    }
+    if (QTreeWidgetItem* item = itemFor(session, *moved)) {
+        for (QTreeWidgetItem* p = item->parent(); p != nullptr; p = p->parent()) {
+            p->setExpanded(true);
+        }
+        setCurrentItem(item);
+        scrollToItem(item);
+    }
+    return moved;
+}
+
 bool CollectionTree::deleteItem(CollectionSession* session, const core::ItemPath& path) {
     if (session == nullptr || path.empty()) {
         return false;
@@ -325,6 +399,167 @@ bool CollectionTree::deleteItem(CollectionSession* session, const core::ItemPath
         emit statusMessage("Could not delete " + describe(path) + ": it no longer exists");
     }
     return removed;
+}
+
+// ---- drag and drop ------------------------------------------------------------------------
+
+QStringList CollectionTree::mimeTypes() const { return {QString::fromLatin1(kMimeType)}; }
+
+QMimeData* CollectionTree::mimeData(const QList<QTreeWidgetItem*>& items) const {
+    if (items.size() != 1 || sessionOf(items.front()) == nullptr ||
+        kindOf(items.front()) == Kind::Root) {
+        return nullptr;
+    }
+    const QTreeWidgetItem* item = items.front();
+    auto* mime = new QMimeData;
+    mime->setData(kMimeType, encode(DragPayload{
+                                 .pid = QCoreApplication::applicationPid(),
+                                 .tree = reinterpret_cast<quintptr>(this),
+                                 .session = reinterpret_cast<quintptr>(sessionOf(item)),
+                                 .path = item->data(0, kPathRole).toStringList(),
+                             }));
+    return mime;
+}
+
+Qt::DropActions CollectionTree::supportedDropActions() const { return Qt::MoveAction; }
+
+void CollectionTree::startDrag(Qt::DropActions supportedActions) {
+    QTreeWidgetItem* item = currentItem();
+    if (item == nullptr || kindOf(item) == Kind::Root || !(supportedActions & Qt::MoveAction)) {
+        return;
+    }
+    QMimeData* mime = mimeData({item});
+    if (mime == nullptr) {
+        return;
+    }
+    auto* drag = new QDrag(this);
+    drag->setMimeData(mime);
+    const QRect rect = visualItemRect(item);
+    if (rect.isValid()) {
+        drag->setPixmap(viewport()->grab(rect));
+        drag->setHotSpot(viewport()->mapFromGlobal(QCursor::pos()) - rect.topLeft());
+    }
+    // The drop moves the item through the session and the tree is rebuilt from
+    // `structureChanged`: whatever exec returns, no row is removed here.
+    drag->exec(Qt::MoveAction, Qt::MoveAction);
+    setDropIndicator({});
+}
+
+std::optional<CollectionTree::DropTarget> CollectionTree::dropTargetAt(const QMimeData* mime,
+                                                                       const QPoint& pos) const {
+    const auto payload = decode(mime);
+    if (!payload || payload->pid != QCoreApplication::applicationPid() ||
+        payload->tree != reinterpret_cast<quintptr>(this)) {
+        return std::nullopt;
+    }
+    QTreeWidgetItem* item = itemAt(pos);
+    CollectionSession* session = sessionOf(item);
+    // Compared as numbers: the dragged session is only trusted once it is this row's.
+    if (session == nullptr || reinterpret_cast<quintptr>(session) != payload->session) {
+        return std::nullopt;
+    }
+    const QRect rect = visualItemRect(item);
+    const int margin = qBound(2, rect.height() / 4, 12);
+    enum class Place : std::uint8_t { Above, On, Below };
+    Place place = Place::On;
+    if (kindOf(item) != Kind::Root) {
+        if (pos.y() < rect.top() + margin) {
+            place = Place::Above;
+        } else if (pos.y() > rect.bottom() - margin || kindOf(item) == Kind::Request) {
+            place = Place::Below;
+        }
+    }
+    DropTarget target;
+    target.session = session;
+    target.path = toItemPath(payload->path);
+    const int right = viewport()->width() - 1;
+    if (place == Place::On) {
+        target.newParent = pathOf(item);
+        target.index = std::numeric_limits<std::size_t>::max(); // the end
+        target.indicator = rect;
+    } else {
+        QTreeWidgetItem* parent = item->parent();
+        target.newParent = pathOf(parent);
+        const int row = parent->indexOfChild(item) + (place == Place::Below ? 1 : 0);
+        const QStringList dragged = payload->path;
+        for (int i = 0; i < row; ++i) {
+            if (parent->child(i)->data(0, kPathRole).toStringList() != dragged) {
+                ++target.index;
+            }
+        }
+        const int y = place == Place::Above ? rect.top() : rect.bottom() + 1;
+        target.indicator = QRect(QPoint(rect.left(), y), QPoint(right, y));
+    }
+    if (!session->canMoveInto(target.path, target.newParent)) {
+        return std::nullopt;
+    }
+    return target;
+}
+
+void CollectionTree::setDropIndicator(const QRect& rect) {
+    if (rect != dropIndicator_) {
+        dropIndicator_ = rect;
+        viewport()->update();
+    }
+}
+
+void CollectionTree::dragEnterEvent(QDragEnterEvent* event) {
+    if (!event->mimeData()->hasFormat(kMimeType)) {
+        event->ignore();
+        return;
+    }
+    setState(DraggingState); // lets the base class scroll and expand while dragging
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+}
+
+void CollectionTree::dragMoveEvent(QDragMoveEvent* event) {
+    QTreeWidget::dragMoveEvent(event); // auto scroll and auto expand; acceptance is ours
+    const auto target = dropTargetAt(event->mimeData(), event->position().toPoint());
+    if (!target) {
+        setDropIndicator({});
+        event->ignore();
+        return;
+    }
+    setDropIndicator(target->indicator);
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+}
+
+void CollectionTree::dragLeaveEvent(QDragLeaveEvent* event) {
+    QTreeWidget::dragLeaveEvent(event);
+    setDropIndicator({});
+}
+
+void CollectionTree::dropEvent(QDropEvent* event) {
+    stopAutoScroll();
+    setState(NoState);
+    setDropIndicator({});
+    const auto target = dropTargetAt(event->mimeData(), event->position().toPoint());
+    if (!target) {
+        event->ignore();
+        return;
+    }
+    event->setDropAction(Qt::MoveAction);
+    event->accept();
+    moveItem(target->session, target->path, target->newParent, target->index);
+}
+
+void CollectionTree::paintEvent(QPaintEvent* event) {
+    QTreeWidget::paintEvent(event);
+    if (dropIndicator_.isNull()) {
+        return;
+    }
+    // The text colour contrasts with the rows' background under every skin; the highlight
+    // colour may not (a selected row).
+    QPainter painter(viewport());
+    painter.setPen(QPen(palette().color(QPalette::Text), 2));
+    if (dropIndicator_.height() <= 1) {
+        painter.drawLine(dropIndicator_.topLeft(), dropIndicator_.topRight());
+    } else {
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(dropIndicator_.adjusted(1, 1, -1, -1));
+    }
 }
 
 } // namespace mr::ui
