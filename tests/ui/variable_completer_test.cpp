@@ -408,7 +408,8 @@ TEST_F(CompleterUi, ClickAccepts) {
     ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 6; },
                         [&] { return rowsOf(popup); }));
     ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
-    const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
+    // The Name cell: a long Value can make the row wider than the popup.
+    const QRect rect = popup->visualRect(popup->model()->index(1, 0));
     QTest::mouseClick(popup->viewport(), Qt::LeftButton, {}, rect.center());
     EXPECT_EQ(urlEdit->text(), "{{base_url}}");
     EXPECT_FALSE(shown(popup));
@@ -427,7 +428,8 @@ TEST_F(CompleterUi, BodyClickAccepts) {
     ASSERT_TRUE(waitFor([&] { return shown(popup) && popup->topLevelItemCount() == 6; },
                         [&] { return rowsOf(popup); }));
     ASSERT_EQ(popup->topLevelItem(1)->text(0), "base_url");
-    const QRect rect = popup->visualItemRect(popup->topLevelItem(1));
+    // The Name cell: a long Value can make the row wider than the popup.
+    const QRect rect = popup->visualRect(popup->model()->index(1, 0));
     QTest::mouseClick(popup->viewport(), Qt::LeftButton, {}, rect.center());
     EXPECT_EQ(bodyEditor->toPlainText(), "{{base_url}}");
     EXPECT_FALSE(shown(popup));
