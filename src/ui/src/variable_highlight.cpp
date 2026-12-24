@@ -3,6 +3,7 @@
 #include "mr/core/functions.h"
 #include "mr/core/variables.h"
 #include "mr/ui/appearance.h"
+#include "send_pipeline.h"
 
 #include <QCoreApplication>
 #include <QHelpEvent>
@@ -60,9 +61,10 @@ QString describeFunction(const std::string& text) {
 }
 
 QString describe(const core::Placeholder& placeholder, const VariableLookup& lookup,
-                 bool maskValues) {
+                 bool maskValues, FunctionUse functions) {
     if (core::isFunctionName(placeholder.name)) {
-        return describeFunction(placeholder.name);
+        return functions == FunctionUse::Refused ? detail::oauth2FunctionsRefusal(placeholder.name)
+                                                 : describeFunction(placeholder.name);
     }
     const QString name = QString::fromStdString(placeholder.name);
     const std::optional<core::VariableSource> source = lookup(placeholder.name);
@@ -139,8 +141,8 @@ QTextCharFormat variableFormat(detail::PlaceholderKind kind) {
 }
 
 bool showVariableTooltip(const QString& text, int index, const VariableLookup& lookup,
-                         bool maskValues, const QPoint& globalPos) {
-    const QString tip = variableTooltip(text, index, lookup, maskValues);
+                         bool maskValues, FunctionUse functions, const QPoint& globalPos) {
+    const QString tip = variableTooltip(text, index, lookup, maskValues, functions);
     if (tip.isEmpty()) {
         QToolTip::hideText();
         return false;
@@ -174,6 +176,11 @@ int characterUnder(int x, const std::function<int(int)>& boundaryAt,
 }
 
 std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup) {
+    return variableSpans(utf8, lookup, FunctionUse::Allowed);
+}
+
+std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup,
+                                        FunctionUse functions) {
     std::vector<VariableSpan> spans;
     OffsetWalker walker(utf8);
     for (const core::Placeholder& p : core::findPlaceholders(
@@ -185,7 +192,7 @@ std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLo
         const int end = walker.at(p.end);
         detail::PlaceholderKind kind = detail::PlaceholderKind::Unresolved;
         if (core::isFunctionName(p.name)) {
-            if (core::checkFunctionCall(p.name).empty()) {
+            if (functions == FunctionUse::Allowed && core::checkFunctionCall(p.name).empty()) {
                 kind = detail::PlaceholderKind::Function;
             }
         } else if (const std::optional<core::VariableSource> source = lookup(p.name)) {
@@ -205,6 +212,11 @@ QString variableTooltip(const QString& text, int index, const VariableLookup& lo
 
 QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
                         bool maskValues) {
+    return variableTooltip(text, index, lookup, maskValues, FunctionUse::Allowed);
+}
+
+QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                        bool maskValues, FunctionUse functions) {
     const QByteArray utf8 = text.toUtf8();
     OffsetWalker walker(utf8);
     for (const core::Placeholder& p : core::findPlaceholders(
@@ -212,7 +224,7 @@ QString variableTooltip(const QString& text, int index, const VariableLookup& lo
         const int start = walker.at(p.begin);
         const int end = walker.at(p.end);
         if (index >= start && index < end) {
-            return describe(p, lookup, maskValues);
+            return describe(p, lookup, maskValues, functions);
         }
         if (start > index) {
             break;
@@ -233,7 +245,7 @@ void UrlVariableHighlighter::refresh() {
         return;
     }
     applying_ = true;
-    spans_ = variableSpans(edit_->text(), lookup_);
+    spans_ = variableSpans(edit_->text().toUtf8(), lookup_, functions_);
     // Attribute starts are relative to the cursor; the event carries no text to commit.
     const int cursor = edit_->cursorPosition();
     QList<QInputMethodEvent::Attribute> attributes;
@@ -250,6 +262,11 @@ void UrlVariableHighlighter::refresh() {
 
 void UrlVariableHighlighter::setMaskValues(std::function<bool()> masked) {
     masked_ = std::move(masked);
+}
+
+void UrlVariableHighlighter::setFunctionUse(FunctionUse functions) {
+    functions_ = functions;
+    refresh();
 }
 
 namespace {
@@ -274,7 +291,8 @@ bool UrlVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
         const int index = characterUnder(
             help->pos().x(), [&](int x) { return edit_->cursorPositionAt(QPoint(x, y)); },
             [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
-        return showVariableTooltip(text, index, lookup_, masked_ && masked_(), help->globalPos());
+        return showVariableTooltip(text, index, lookup_, masked_ && masked_(), functions_,
+                                   help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }
@@ -334,7 +352,8 @@ bool BodyVariableHighlighter::eventFilter(QObject* watched, QEvent* event) {
             help->pos().x(),
             [&](int x) { return editor_->cursorForPosition(QPoint(x, y)).position(); },
             [&](int c) { return metrics.horizontalAdvance(text.at(c)); });
-        return showVariableTooltip(text, index, lookup_, false, help->globalPos());
+        return showVariableTooltip(text, index, lookup_, false, FunctionUse::Allowed,
+                                   help->globalPos());
     }
     return QObject::eventFilter(watched, event);
 }

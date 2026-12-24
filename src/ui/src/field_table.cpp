@@ -96,7 +96,8 @@ class FieldTable::VariableDelegate : public QStyledItemDelegate {
             const QPointF origin = textOrigin(textRect, line, widget);
             const int character =
                 line.xToCursor(event->pos().x() - origin.x(), QTextLine::CursorOnCharacter);
-            if (showVariableTooltip(opt.text, character, lookup_, false, event->globalPos())) {
+            if (showVariableTooltip(opt.text, character, lookup_, false, FunctionUse::Allowed,
+                                    event->globalPos())) {
                 return true;
             }
         }

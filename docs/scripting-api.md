@@ -215,6 +215,7 @@ argument (or too many) fails with the function's own "takes ..." reason. A faili
 - `ParentDir(<n>) is above the collection`
 - `Timestamp takes one format, for example Timestamp("iso")`
 - `Unknown Timestamp format "<f>"; use http_date, iso, iso_ms, iso_local, date, unix or unix_ms`
+  (in `<f>` control characters become spaces, and it is cut at 60 characters with `…`)
 
 ```js
 req.headers.set('X-Request-Id', Uuidv4());

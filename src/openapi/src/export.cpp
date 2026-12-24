@@ -29,6 +29,8 @@ using detail::lowerAscii;
 constexpr std::array<const char*, 8> kMethods = {"get",     "put",  "post",  "delete",
                                                  "options", "head", "patch", "trace"};
 constexpr std::size_t kMaxExampleDepth = 100;
+/// The function warning lists this many calls, then ` and <N> more`.
+constexpr std::size_t kMaxListedFunctions = 10;
 
 Json newObject() { return Json::object(); }
 
@@ -374,8 +376,10 @@ class Exporter {
     /// OAuth2 scheme names by grant and exported URLs.
     std::map<std::string, std::string> oauth2Schemes_;
     std::set<std::string> warnedOAuth2_;
-    /// Function placeholders of the exported requests as shown in the warning, each once.
+    /// Function placeholders of the exported requests as shown in the warning, each once, in
+    /// order of appearance (`functionSet_` holds the same, for lookup).
     std::vector<std::string> functions_;
+    std::set<std::string> functionSet_;
     Json rootRequirement_;
 };
 
@@ -383,7 +387,7 @@ void Exporter::noteFunctions(const std::string& text) {
     for (const core::Placeholder& placeholder : core::findPlaceholders(text)) {
         if (core::isFunctionName(placeholder.name)) {
             std::string shown = "{{" + core::shownFunctionText(placeholder.name) + "}}";
-            if (std::ranges::find(functions_, shown) == functions_.end()) {
+            if (functionSet_.insert(shown).second) {
                 functions_.push_back(std::move(shown));
             }
         }
@@ -985,8 +989,12 @@ Json Exporter::build() {
     }
     if (!functions_.empty()) {
         std::string list;
-        for (const std::string& f : functions_) {
-            list += (list.empty() ? "" : ", ") + f;
+        const std::size_t listed = std::min(functions_.size(), kMaxListedFunctions);
+        for (std::size_t i = 0; i < listed; ++i) {
+            list += (list.empty() ? "" : ", ") + functions_[i];
+        }
+        if (functions_.size() > listed) {
+            list += " and " + std::to_string(functions_.size() - listed) + " more";
         }
         warn("", "Function placeholders are exported as plain text: " + list);
     }

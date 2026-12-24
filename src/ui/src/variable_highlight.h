@@ -39,6 +39,11 @@ inline bool isMissingSecret(const core::VariableSource& source) {
 /// current value no scope declares (`" (local only)"`), else the scope `describeVariable` names
 /// (`Globals`, `Collection`, `Environment: <name>`); a missing secret is `Unresolved`.
 detail::PlaceholderKind placeholderKind(const core::VariableSource& source);
+/// Whether a field takes functions. In a field that refuses them (the OAuth 2.0 fields) every
+/// function placeholder is `Unresolved` and its tooltip is the refusal Send gives
+/// (`detail::oauth2FunctionsRefusal`).
+enum class FunctionUse { Allowed, Refused };
+
 /// Placeholders beyond this many in one text are not coloured (bounds the work on huge bodies).
 inline constexpr int kMaxHighlightedPlaceholders = 5000;
 
@@ -62,6 +67,10 @@ std::vector<VariableSpan> variableSpans(const QString& text, const VariableLooku
 /// Like `variableSpans` for text already converted to UTF-8.
 std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup);
 
+/// Like `variableSpans`; with `FunctionUse::Refused` every function placeholder is `Unresolved`.
+std::vector<VariableSpan> variableSpans(const QByteArray& utf8, const VariableLookup& lookup,
+                                        FunctionUse functions);
+
 /// The index of the character under the point `x` of a text widget, given `boundaryAt` (the
 /// character boundary nearest to a horizontal pixel position, like `cursorPositionAt`) and the
 /// advance in pixels of character `c`. A pointer in the left half of a character gives that
@@ -82,10 +91,15 @@ QString variableTooltip(const QString& text, int index, const VariableLookup& lo
 QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
                         bool maskValues);
 
+/// Like `variableTooltip`; with `FunctionUse::Refused` a function placeholder gives
+/// `OAuth 2.0 fields cannot use functions: {{<text>}}` (`detail::oauth2FunctionsRefusal`).
+QString variableTooltip(const QString& text, int index, const VariableLookup& lookup,
+                        bool maskValues, FunctionUse functions);
+
 /// Shows the tooltip of the placeholder of `text` at character `index` at `globalPos` (see
 /// `variableTooltip`) and returns true; hides any tooltip and returns false when there is none.
 bool showVariableTooltip(const QString& text, int index, const VariableLookup& lookup,
-                         bool maskValues, const QPoint& globalPos);
+                         bool maskValues, FunctionUse functions, const QPoint& globalPos);
 
 /// The text format of a placeholder of `kind`: `detail::placeholderColor(kind)` (the active
 /// skin's colour), underlined for `Unresolved` (which includes function calls that can never
@@ -109,6 +123,9 @@ class UrlVariableHighlighter : public QObject {
     /// While `masked` returns true, the tooltips show every value as `••••••`.
     void setMaskValues(std::function<bool()> masked);
 
+    /// Sets whether the field takes functions (see `FunctionUse`) and recolours.
+    void setFunctionUse(FunctionUse functions);
+
   protected:
     /// Shows the tooltip of the placeholder under the pointer; recolours after a skin switch.
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -117,6 +134,7 @@ class UrlVariableHighlighter : public QObject {
     QLineEdit* edit_;
     VariableLookup lookup_;
     std::function<bool()> masked_;
+    FunctionUse functions_ = FunctionUse::Allowed;
     std::vector<VariableSpan> spans_;
     bool applying_ = false;
 };

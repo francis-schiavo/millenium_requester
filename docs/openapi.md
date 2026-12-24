@@ -195,7 +195,9 @@ flatten into their top-level folder; a warning says so). Each request becomes an
   server variable (in a path key their braces are percent-encoded, as any literal brace is:
   `/items/%7B%7BUuidv4%7D%7D`). One warning lists those of the exported requests' URLs, enabled
   headers and bodies, each once:
-  `Function placeholders are exported as plain text: {{Uuidv4}}, {{Timestamp}}`.
+  `Function placeholders are exported as plain text: {{Uuidv4}}, {{Timestamp}}`. It lists the
+  first 10 in the order they appear, then ` and <N> more` for the rest (`..., {{Uuidv4}} and 15
+  more`).
 - **Parameters:** enabled query and header values become examples. A `{{x}}` value, a secret, a
   line break, or a value of a credential-looking name is exported without an example. A name is
   credential-looking when its ASCII letters and digits (any case, everything else dropped) contain

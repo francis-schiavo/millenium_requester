@@ -116,6 +116,10 @@ struct OAuth2Step {
 inline constexpr std::string_view kOAuth2FunctionsRefusal =
     "OAuth 2.0 fields cannot use functions: ";
 
+/// The refusal for the function placeholder `text` (without braces) in an OAuth 2.0 field:
+/// `kOAuth2FunctionsRefusal` then `{{<text>}}`, `<text>` per `core::shownFunctionText`.
+QString oauth2FunctionsRefusal(std::string_view text);
+
 /// OAuth 2.0 settings with their variables resolved, and what did not resolve.
 struct ResolvedOAuth2 {
     /// The settings, every field that was resolved holding its value.

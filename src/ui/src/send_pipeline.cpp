@@ -70,6 +70,12 @@ QString unresolvedRefusal(std::vector<std::string> unresolved,
 
 } // namespace
 
+QString oauth2FunctionsRefusal(std::string_view text) {
+    return QString::fromUtf8(kOAuth2FunctionsRefusal.data(),
+                             static_cast<qsizetype>(kOAuth2FunctionsRefusal.size())) +
+           "{{" + QString::fromStdString(core::shownFunctionText(text)) + "}}";
+}
+
 ResolvedOAuth2 resolveOAuth2(const core::OAuth2Settings& settings,
                              const core::VariableScopes& scopes,
                              const std::vector<std::string>& secretNames, bool forLogin) {
@@ -108,9 +114,7 @@ ResolvedOAuth2 resolveOAuth2(const core::OAuth2Settings& settings,
         findFunction(settings.callbackUrl, function);
     }
     if (function) {
-        out.refusal = QString::fromUtf8(kOAuth2FunctionsRefusal.data(),
-                                        static_cast<qsizetype>(kOAuth2FunctionsRefusal.size())) +
-                      "{{" + QString::fromStdString(core::shownFunctionText(*function)) + "}}";
+        out.refusal = oauth2FunctionsRefusal(*function);
     }
     return out;
 }

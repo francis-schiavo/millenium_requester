@@ -4,6 +4,7 @@
 
 #include <QStringList>
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 

@@ -63,6 +63,9 @@ fields), for example `{{base_url}}/orders/{{Uuidv4}}`.
 - Arguments go in brackets: strings in double quotes (`"iso"`, with `\"` and `\\` as the only
   escapes), numbers plain (`2`). Spaces around arguments and commas are fine. `{{Uuidv4}}` and
   `{{Uuidv4()}}` are the same call.
+- A call is at most 1024 bytes between the braces and has at most 8 arguments; a string argument
+  is at most 256 bytes and a number at most 9 digits. Anything longer is
+  `Not a valid function call`.
 
 | Function | Gives | Example |
 |---|---|---|
@@ -97,8 +100,10 @@ the request is, so the editor does not mark it; Send stops with
 
 - **Copy as curl** keeps functions as typed (`{{Uuidv4}}` stays in the command) and never refuses
   because of them; variables are still filled in.
-- **OAuth 2.0 fields** do not take functions: Send and **Get New Access Token** stop with
-  `OAuth 2.0 fields cannot use functions: {{<text>}}`.
+- **OAuth 2.0 fields** do not take functions: there a function is red and underlined, and its
+  tooltip is the refusal. Send stops with `OAuth 2.0 fields cannot use functions: {{<text>}}` for
+  one in the fields it uses (Token URL, Client ID, Client Secret, Scope and, for Authorization
+  Code, Auth URL); **Get New Access Token** also for one in the Callback URL.
 - **Scripts** can call the same functions: `Uuidv4()`, `ParentDir(1)`, `Timestamp("iso")`; wrong
   use throws an `Error` with the same reason. See the [Scripting API](../scripting-api.md).
 - **History** keeps the request as you typed it, functions included.

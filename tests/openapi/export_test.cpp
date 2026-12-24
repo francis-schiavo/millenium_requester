@@ -736,6 +736,27 @@ TEST(Export, OAuth2UrlNeverUsesCredentialVariables) {
 
 } // namespace
 
+TEST(Export, FunctionWarningListsTenCalls) {
+    mr::core::Collection c;
+    c.name = "Fn";
+    mr::core::Request many = req("POST", "https://api.example.com/items");
+    for (int i = 0; i < 25; ++i) {
+        many.headers.push_back({.name = "X-" + std::to_string(i),
+                                .value = "{{Timestamp(\"" + std::to_string(i) + "\")}}",
+                                .enabled = true});
+    }
+    mr::core::addRequest(c, {}, "many", many);
+    const auto out = mr::openapi::exportSpec(c, {}, Format::Json);
+    std::string expected = "Function placeholders are exported as plain text: ";
+    for (int i = 0; i < 10; ++i) {
+        expected +=
+            (i == 0 ? "" : ", ") + std::string("{{Timestamp(\"") + std::to_string(i) + "\")}}";
+    }
+    expected += " and 15 more";
+    ASSERT_EQ(out.warnings.size(), 1U);
+    EXPECT_EQ(out.warnings[0].message, expected);
+}
+
 TEST(Export, FunctionsStayLiteral) {
     mr::core::Collection c;
     c.name = "Fn";
