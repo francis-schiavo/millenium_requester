@@ -158,7 +158,7 @@ A hostile or broken file gives an error or a warning, not a crash.
 | one file | 64 MB | "The file is larger than 64 MB" |
 | all files | 256 MB | "The spec and its referenced files are larger than 256 MB" |
 | values (aliases count each time) | 2,000,000 | "The document is too large or too deeply nested (more than 2,000,000 values)" |
-| nesting | 1,000 levels | same message |
+| nesting | 256 levels | same message |
 | expanded strings | 512 MB | "The document expands to more than 512 MB" |
 | files loaded | 256 | a warning; the rest are not loaded |
 | parameter example | 4 KB | see Warnings |

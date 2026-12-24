@@ -18,7 +18,7 @@ depend on `mr_storage`.
   value charged to `maxNodes` (2,000,000) as it appears; mapping keys are not charged as values.
   Aliases are expanded and charged, and an anchored value's kept copy is charged too. A hostile file
   stops at the first value past the limit with "The document is too large or too deeply nested";
-  so does nesting beyond 1,000 levels (or yaml-cpp's own 500).
+  so does nesting beyond 256 levels.
 - Bytes of every produced string scalar and key (alias expansions included) are charged to
   `maxExpandedBytes` (512 MB): "The document expands to more than 512 MB". Running out of memory is
   an error ("Not enough memory to load the spec"), never an exception. Both budgets are shared by

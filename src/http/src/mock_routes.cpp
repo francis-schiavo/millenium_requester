@@ -2,6 +2,7 @@
 
 #include "mr/core/digest.h"
 #include "mr/core/json_format.h"
+#include "mr/http/oauth2.h"
 
 #include <algorithm>
 #include <cctype>
@@ -14,6 +15,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace mr::http::detail {
@@ -42,6 +44,10 @@ const std::vector<std::string>& routeList() {
         "/cookies/delete?{name}",
         "/redirect/{n}",
         "/redirect-to?url={path}",
+        "/oauth/authorize",
+        "/oauth/token",
+        "/pets",
+        "/pets/{id}",
     };
     return routes;
 }
@@ -83,7 +89,8 @@ std::optional<std::string> findHeader(const MockRequest& request, std::string_vi
 }
 
 std::string dumped(const json& value) {
-    return value.dump(2, ' ', false, json::error_handler_t::replace);
+    // Compact: an indented echo of a 1 MB body of small values would be many times larger.
+    return value.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 MockResponse jsonResponse(int status, const json& value) {
@@ -512,12 +519,376 @@ MockResponse apiKey(const MockRequest& request) {
     return jsonResponse(200, json{{"authenticated", true}});
 }
 
+/// Percent-encodes everything but RFC 3986 unreserved characters.
+std::string percentEncoded(std::string_view text) {
+    constexpr std::string_view kHex = "0123456789ABCDEF";
+    std::string out;
+    for (const char c : text) {
+        const auto u = static_cast<unsigned char>(c);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '.' || c == '_' || c == '~') {
+            out += c;
+        } else {
+            out += '%';
+            out += kHex[u >> 4U];
+            out += kHex[u & 0x0FU];
+        }
+    }
+    return out;
+}
+
+/// How often a parameter occurs.
+enum class ParamCount : std::uint8_t { Missing, One, Repeated };
+
+/// How often @p name occurs in @p params; sets @p value to it when it occurs once.
+ParamCount single(const Params& params, std::string_view name, std::string& value) {
+    ParamCount count = ParamCount::Missing;
+    for (const auto& [n, v] : params) {
+        if (n == name) {
+            if (count == ParamCount::One) {
+                return ParamCount::Repeated;
+            }
+            count = ParamCount::One;
+            value = v;
+        }
+    }
+    return count;
+}
+
+/// A new opaque token: 32 random bytes as base64url.
+std::string randomToken() { return mr::http::oauthState() + mr::http::oauthState(); }
+
+/// An OAuth 2.0 error response (RFC 6749 §5.2).
+MockResponse oauthError(int status, std::string_view error, std::string description) {
+    auto res = jsonResponse(
+        status, json{{"error", std::string(error)}, {"error_description", std::move(description)}});
+    res.headers.emplace_back("Cache-Control", "no-store");
+    return res;
+}
+
+/// Whether @p uri is `http://127.0.0.1[:port]` or `http://localhost[:port]` followed by nothing,
+/// a path or a query: printable ASCII, no `\`, no fragment, no user info.
+bool isLoopbackRedirect(std::string_view uri) {
+    if (!std::ranges::all_of(uri, [](char c) {
+            const auto u = static_cast<unsigned char>(c);
+            return u > 0x20U && u < 0x7FU && c != '\\' && c != '#';
+        })) {
+        return false;
+    }
+    constexpr std::string_view kScheme = "http://";
+    if (!startsWithIgnoreCase(uri, kScheme)) {
+        return false;
+    }
+    auto rest = uri.substr(kScheme.size());
+    const auto end = rest.find_first_of("/?");
+    const auto authority = rest.substr(0, end);
+    const auto colon = authority.find(':');
+    const auto host = authority.substr(0, colon);
+    if (!equalsIgnoreCase(host, "127.0.0.1") && !equalsIgnoreCase(host, "localhost")) {
+        return false;
+    }
+    return colon == std::string_view::npos || number(authority.substr(colon + 1), 1, 65535);
+}
+
+/// `/oauth/authorize`: approves at once (there is no user to ask) with a `302` to the loopback
+/// `redirect_uri` carrying `code` and `state`. A wrong `response_type`, client or `redirect_uri`
+/// gives `400`, never a redirect; a missing or non-S256 PKCE challenge goes back to the
+/// `redirect_uri` as `error=invalid_request`.
+MockResponse authorize(const MockRequest& request, const Params& params, MockState& state) {
+    if (request.method != "GET" && request.method != "HEAD") {
+        auto res = oauthError(405, "invalid_request", "Open /oauth/authorize with GET");
+        res.headers.emplace_back("Allow", "GET");
+        return res;
+    }
+    std::string responseType;
+    std::string clientId;
+    std::string redirectUri;
+    if (single(params, "response_type", responseType) != ParamCount::One ||
+        responseType != "code") {
+        return oauthError(400, "invalid_request",
+                          "The mock server supports only response_type=code");
+    }
+    if (single(params, "client_id", clientId) != ParamCount::One || clientId != kMockClientId) {
+        return oauthError(400, "invalid_request", "The mock server's client_id is mock-client");
+    }
+    if (single(params, "redirect_uri", redirectUri) != ParamCount::One ||
+        !isLoopbackRedirect(redirectUri)) {
+        return oauthError(400, "invalid_request",
+                          "redirect_uri must be http://127.0.0.1:<port>/... or "
+                          "http://localhost:<port>/...");
+    }
+    std::string stateParam;
+    const bool hasState = single(params, "state", stateParam) == ParamCount::One;
+    std::string location = redirectUri;
+    location += redirectUri.find('?') == std::string::npos ? '?' : '&';
+
+    std::string challenge;
+    std::string method;
+    std::string scope;
+    const auto scopeCount = single(params, "scope", scope);
+    if (single(params, "code_challenge_method", method) != ParamCount::One || method != "S256" ||
+        single(params, "code_challenge", challenge) != ParamCount::One || challenge.size() != 43 ||
+        scopeCount == ParamCount::Repeated ||
+        single(params, "state", stateParam) == ParamCount::Repeated) {
+        location += "error=invalid_request&error_description=";
+        location += percentEncoded("The mock server needs PKCE with code_challenge_method=S256");
+    } else {
+        MockAuthCode code{.code = randomToken(),
+                          .clientId = clientId,
+                          .redirectUri = redirectUri,
+                          .challenge = challenge,
+                          .scope = scope,
+                          .issued = std::chrono::steady_clock::now()};
+        location += "code=" + code.code;
+        state.addCode(std::move(code));
+    }
+    if (hasState) {
+        location += "&state=" + percentEncoded(stateParam);
+    }
+    return redirect(std::move(location));
+}
+
+/// The client of a token request: Basic (`id:secret`, each form-url-encoded) or `client_id` and
+/// `client_secret` in the body. Returns an error response, or nullopt when it is the mock client.
+std::optional<MockResponse> clientError(const MockRequest& request, const Params& form) {
+    std::string id;
+    std::string secret;
+    const auto idCount = single(form, "client_id", id);
+    const auto secretCount = single(form, "client_secret", secret);
+    const auto header = findHeader(request, "Authorization");
+    const bool basic = header && startsWithIgnoreCase(*header, "Basic ");
+    if (idCount == ParamCount::Repeated || secretCount == ParamCount::Repeated ||
+        (basic && secretCount != ParamCount::Missing)) {
+        return oauthError(400, "invalid_request",
+                          "Use one client authentication: Basic or client_id and client_secret");
+    }
+    bool ok = false;
+    if (basic) {
+        const auto credentials =
+            mr::core::base64Decode(trimmed(std::string_view(*header).substr(6)));
+        const auto colon = credentials ? credentials->find(':') : std::string::npos;
+        if (colon != std::string::npos) {
+            const auto basicId = decoded(std::string_view(*credentials).substr(0, colon), true);
+            const auto basicSecret =
+                decoded(std::string_view(*credentials).substr(colon + 1), true);
+            ok = basicId && basicSecret && *basicId == kMockClientId &&
+                 *basicSecret == kMockClientSecret &&
+                 (idCount == ParamCount::Missing || id == kMockClientId);
+        }
+    } else {
+        ok = id == kMockClientId && secret == kMockClientSecret;
+    }
+    if (ok) {
+        return std::nullopt;
+    }
+    auto res = oauthError(401, "invalid_client",
+                          "The mock server's client is mock-client with the secret mock-secret");
+    res.headers.emplace_back("WWW-Authenticate", R"(Basic realm="mock")");
+    return res;
+}
+
+/// A token response: a new access token, a new refresh token when @p withRefresh.
+MockResponse issueTokens(MockState& state, const std::string& scope, bool withRefresh) {
+    json body{{"access_token", randomToken()},
+              {"token_type", "Bearer"},
+              {"expires_in", kMockTokenLifetimeSeconds}};
+    if (withRefresh) {
+        MockRefreshToken refresh{
+            .token = randomToken(), .clientId = std::string(kMockClientId), .scope = scope};
+        body["refresh_token"] = refresh.token;
+        state.addRefreshToken(std::move(refresh));
+    }
+    if (!scope.empty()) {
+        body["scope"] = scope;
+    }
+    auto res = jsonResponse(200, body);
+    res.headers.emplace_back("Cache-Control", "no-store");
+    return res;
+}
+
+/// `/oauth/token`: client credentials, authorization code with PKCE (S256) and refresh token.
+MockResponse token(const MockRequest& request, MockState& state) {
+    if (request.method != "POST") {
+        auto res = oauthError(405, "invalid_request", "Send token requests with POST");
+        res.headers.emplace_back("Allow", "POST");
+        return res;
+    }
+    if (mediaType(findHeader(request, "Content-Type").value_or("")) !=
+        "application/x-www-form-urlencoded") {
+        return oauthError(400, "invalid_request",
+                          "Send the token request as application/x-www-form-urlencoded");
+    }
+    const auto form = parsedParams(request.body);
+    if (!form) {
+        return oauthError(400, "invalid_request", "The form body is malformed");
+    }
+    if (auto error = clientError(request, *form)) {
+        return std::move(*error);
+    }
+    std::string grant;
+    const auto grantCount = single(*form, "grant_type", grant);
+    if (grantCount != ParamCount::One) {
+        return oauthError(400, "invalid_request", "Send exactly one grant_type");
+    }
+    std::string scope;
+    if (single(*form, "scope", scope) == ParamCount::Repeated) {
+        return oauthError(400, "invalid_request", "Send scope at most once");
+    }
+    if (grant == "client_credentials") {
+        return issueTokens(state, scope, false);
+    }
+    if (grant == "authorization_code") {
+        std::string code;
+        std::string redirectUri;
+        std::string verifier;
+        if (single(*form, "code", code) != ParamCount::One ||
+            single(*form, "redirect_uri", redirectUri) != ParamCount::One ||
+            single(*form, "code_verifier", verifier) != ParamCount::One) {
+            return oauthError(400, "invalid_request",
+                              "Send code, redirect_uri and code_verifier once each");
+        }
+        // A code is spent by any exchange, successful or not.
+        const auto issued = state.takeCode(code);
+        if (!issued || std::chrono::steady_clock::now() - issued->issued > kMockCodeLifetime ||
+            issued->clientId != kMockClientId || issued->redirectUri != redirectUri ||
+            mr::http::pkceChallenge(verifier) != issued->challenge) {
+            return oauthError(400, "invalid_grant",
+                              "The code is unknown, used, expired, or does not match the "
+                              "redirect_uri or code_verifier");
+        }
+        return issueTokens(state, issued->scope, true);
+    }
+    if (grant == "refresh_token") {
+        std::string refresh;
+        if (single(*form, "refresh_token", refresh) != ParamCount::One) {
+            return oauthError(400, "invalid_request", "Send refresh_token once");
+        }
+        const auto kept = state.takeRefreshToken(refresh);
+        if (!kept || kept->clientId != kMockClientId) {
+            return oauthError(400, "invalid_grant", "The refresh token is unknown or was used");
+        }
+        return issueTokens(state, kept->scope, true);
+    }
+    return oauthError(400, "unsupported_grant_type",
+                      "The mock server supports client_credentials, authorization_code and "
+                      "refresh_token");
+}
+
+/// Characters (code points) in valid UTF-8 @p text.
+std::size_t characters(std::string_view text) {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        text, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
+}
+
+json petJson(const MockPet& pet) {
+    json out{{"id", pet.id}, {"name", pet.name}};
+    if (pet.tag) {
+        out["tag"] = *pet.tag;
+    }
+    return out;
+}
+
+/// The pet in a POST or PUT body, or the `400` that refuses it.
+std::variant<MockPet, MockResponse> petFromBody(std::string_view body) {
+    auto parsed = parseJsonLimited(body);
+    if (parsed.result == MockJson::Result::TooDeep) {
+        return errorResponse(400, std::string(kMockJsonTooDeepMessage));
+    }
+    if (parsed.result != MockJson::Result::Ok || !parsed.value.is_object()) {
+        return errorResponse(400, "The body must be a JSON object with a name");
+    }
+    const auto& value = parsed.value;
+    const auto name = value.find("name");
+    if (name == value.end() || !name->is_string() || name->get_ref<const std::string&>().empty() ||
+        characters(name->get_ref<const std::string&>()) > kMockMaxPetText) {
+        return errorResponse(400, "name must be a string of 1 to 200 characters");
+    }
+    MockPet pet;
+    pet.name = name->get<std::string>();
+    if (const auto tag = value.find("tag"); tag != value.end()) {
+        if (!tag->is_string() || characters(tag->get_ref<const std::string&>()) > kMockMaxPetText) {
+            return errorResponse(400, "tag must be a string of at most 200 characters");
+        }
+        pet.tag = tag->get<std::string>();
+    }
+    return pet;
+}
+
+MockResponse methodNotAllowed(std::string allow) {
+    auto res = errorResponse(405, "Use " + allow);
+    res.headers.emplace_back("Allow", std::move(allow));
+    return res;
+}
+
+/// `/pets` (GET list, POST create) and `/pets/{id}` (GET, PUT replace, DELETE).
+MockResponse pets(const MockRequest& request, const std::vector<std::string>& segments,
+                  MockState& state) {
+    const auto& method = request.method;
+    if (segments.size() == 1) {
+        if (method == "GET" || method == "HEAD") {
+            json list = json::array();
+            for (const auto& pet : state.pets()) {
+                list.push_back(petJson(pet));
+            }
+            return jsonResponse(200, list);
+        }
+        if (method != "POST") {
+            return methodNotAllowed("GET, POST");
+        }
+        auto pet = petFromBody(request.body);
+        if (auto* refused = std::get_if<MockResponse>(&pet)) {
+            return std::move(*refused);
+        }
+        auto& wanted = std::get<MockPet>(pet);
+        const auto added = state.addPet(std::move(wanted.name), std::move(wanted.tag));
+        if (!added) {
+            return errorResponse(
+                409, "The mock server holds at most 1000 pets; delete some or restart it");
+        }
+        auto res = jsonResponse(201, petJson(*added));
+        res.headers.emplace_back("Location", "/pets/" + std::to_string(added->id));
+        return res;
+    }
+    const auto id = number(segments[1], 1, 9'999'999'999);
+    if (!id) {
+        return errorResponse(400, "The pet id must be a positive whole number");
+    }
+    const auto missing = [&] {
+        return errorResponse(404, "No pet with id " + std::to_string(*id));
+    };
+    if (method == "GET" || method == "HEAD") {
+        const auto pet = state.pet(*id);
+        return pet ? jsonResponse(200, petJson(*pet)) : missing();
+    }
+    if (method == "PUT") {
+        if (!state.pet(*id)) {
+            return missing();
+        }
+        auto pet = petFromBody(request.body);
+        if (auto* refused = std::get_if<MockResponse>(&pet)) {
+            return std::move(*refused);
+        }
+        auto& replacement = std::get<MockPet>(pet);
+        replacement.id = *id;
+        return state.replacePet(replacement) ? jsonResponse(200, petJson(replacement)) : missing();
+    }
+    if (method == "DELETE") {
+        if (!state.removePet(*id)) {
+            return missing();
+        }
+        MockResponse res;
+        res.status = 204;
+        return res;
+    }
+    return methodNotAllowed("GET, PUT, DELETE");
+}
+
 MockResponse notFound(const std::string& path) {
     return jsonResponse(404, json{{"error", "No route for " + path}, {"routes", routeList()}});
 }
 
 MockResponse dispatch(const MockRequest& request, const std::vector<std::string>& segments,
-                      const Params& params) {
+                      const Params& params, MockState& state) {
     const auto& first = segments.front();
     const std::size_t count = segments.size();
     const auto second = count > 1 ? std::string_view(segments[1]) : std::string_view{};
@@ -589,6 +960,15 @@ MockResponse dispatch(const MockRequest& request, const std::vector<std::string>
     if (count == 1 && first == "redirect-to") {
         return redirectTo(params);
     }
+    if (first == "oauth" && count == 2 && second == "authorize") {
+        return authorize(request, params, state);
+    }
+    if (first == "oauth" && count == 2 && second == "token") {
+        return token(request, state);
+    }
+    if (first == "pets" && count <= 2) {
+        return pets(request, segments, state);
+    }
     return notFound(request.path);
 }
 
@@ -609,9 +989,98 @@ MockJson parseJsonLimited(std::string_view body, int maxDepth) {
     return out;
 }
 
-void MockState::reset() { const std::lock_guard<std::mutex> lock(mutex_); }
+void MockState::reset() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    codes_.clear();
+    refreshTokens_.clear();
+    pets_.clear();
+    nextPetId_ = 1;
+}
 
-MockResponse route(const MockRequest& request, [[maybe_unused]] MockState& state) {
+void MockState::addCode(MockAuthCode code) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    codes_.push_back(std::move(code));
+    while (codes_.size() > kMockMaxCodes) {
+        codes_.pop_front();
+    }
+}
+
+std::optional<MockAuthCode> MockState::takeCode(std::string_view code) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = std::ranges::find_if(codes_, [&](const auto& c) { return c.code == code; });
+    if (it == codes_.end()) {
+        return std::nullopt;
+    }
+    auto found = std::move(*it);
+    codes_.erase(it);
+    return found;
+}
+
+void MockState::addRefreshToken(MockRefreshToken token) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    refreshTokens_.push_back(std::move(token));
+    while (refreshTokens_.size() > kMockMaxRefreshTokens) {
+        refreshTokens_.pop_front();
+    }
+}
+
+std::optional<MockRefreshToken> MockState::takeRefreshToken(std::string_view token) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it =
+        std::ranges::find_if(refreshTokens_, [&](const auto& t) { return t.token == token; });
+    if (it == refreshTokens_.end()) {
+        return std::nullopt;
+    }
+    auto found = std::move(*it);
+    refreshTokens_.erase(it);
+    return found;
+}
+
+std::vector<MockPet> MockState::pets() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<MockPet> out;
+    out.reserve(pets_.size());
+    for (const auto& entry : pets_) {
+        out.push_back(entry.second);
+    }
+    return out;
+}
+
+std::optional<MockPet> MockState::pet(std::int64_t id) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = pets_.find(id);
+    if (it == pets_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+std::optional<MockPet> MockState::addPet(std::string name, std::optional<std::string> tag) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (pets_.size() >= kMockMaxPets) {
+        return std::nullopt;
+    }
+    MockPet p{.id = nextPetId_++, .name = std::move(name), .tag = std::move(tag)};
+    pets_.emplace(p.id, p);
+    return p;
+}
+
+bool MockState::replacePet(const MockPet& pet) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = pets_.find(pet.id);
+    if (it == pets_.end()) {
+        return false;
+    }
+    it->second = pet;
+    return true;
+}
+
+bool MockState::removePet(std::int64_t id) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return pets_.erase(id) > 0;
+}
+
+MockResponse route(const MockRequest& request, MockState& state) {
     try {
         if (request.body.size() > kMockMaxBodyBytes) {
             return errorResponse(413, "The request body is larger than 1 MB");
@@ -624,7 +1093,7 @@ MockResponse route(const MockRequest& request, [[maybe_unused]] MockState& state
         if (!params) {
             return errorResponse(400, "Invalid query");
         }
-        return dispatch(request, *segments, *params);
+        return dispatch(request, *segments, *params, state);
     } catch (const std::exception&) {
         return errorResponse(400, "The mock server could not read this request");
     }

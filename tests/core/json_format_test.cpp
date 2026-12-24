@@ -51,6 +51,7 @@ TEST(JsonFormat, NestingWithinCountsOutsideStrings) {
 }
 
 TEST(JsonFormat, DeeplyNestedGivesNullopt) {
+    static_assert(kMaxJsonDepth == 256);
     EXPECT_FALSE(prettyPrintJson(nestedArrays(100000)).has_value());
     EXPECT_FALSE(prettyPrintJson(nestedObjects(100000)).has_value());
     EXPECT_FALSE(prettyPrintJson(nestedArrays(kMaxJsonDepth + 1)).has_value());

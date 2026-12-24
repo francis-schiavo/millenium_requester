@@ -13,7 +13,7 @@ inline constexpr std::size_t kMaxPrettyPrintBytes = std::size_t{2} * 1024 * 1024
 /// Deepest nesting of arrays and objects that `prettyPrintJson` (and every other parse of JSON
 /// from outside the app) accepts. nlohmann/json parses, copies and dumps recursively, so deeper
 /// input could overflow the stack; real data never comes near it.
-inline constexpr int kMaxJsonDepth = 512;
+inline constexpr int kMaxJsonDepth = 256;
 
 /// Whether the arrays and objects in @p text nest at most @p maxDepth levels (`[]` is one level).
 /// Brackets inside strings (escaped quotes included) do not count; nothing else is checked, so

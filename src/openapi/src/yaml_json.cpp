@@ -18,7 +18,7 @@
 namespace mr::openapi::detail {
 namespace {
 
-constexpr std::size_t kMaxDepth = 1000;
+constexpr std::size_t kMaxDepth = 256;
 constexpr const char* kTooLarge =
     "The document is too large or too deeply nested (more than 2,000,000 values)";
 

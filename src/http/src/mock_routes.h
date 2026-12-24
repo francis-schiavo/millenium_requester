@@ -6,8 +6,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -83,6 +86,66 @@ struct MockResponse {
     std::chrono::milliseconds delay{0};
 };
 
+/// The only OAuth 2.0 client the mock knows.
+inline constexpr std::string_view kMockClientId = "mock-client";
+
+/// The secret of `kMockClientId`.
+inline constexpr std::string_view kMockClientSecret = "mock-secret";
+
+/// `expires_in` of every access token the mock issues, in seconds.
+inline constexpr int kMockTokenLifetimeSeconds = 3600;
+
+/// How long an authorization code can be exchanged after it was issued.
+inline constexpr std::chrono::minutes kMockCodeLifetime{10};
+
+/// Most authorization codes kept at once; issuing another drops the oldest.
+inline constexpr std::size_t kMockMaxCodes = 1000;
+
+/// Most refresh tokens kept at once; issuing another drops the oldest.
+inline constexpr std::size_t kMockMaxRefreshTokens = 1000;
+
+/// Most pets in the `/pets` store.
+inline constexpr std::size_t kMockMaxPets = 1000;
+
+/// Longest pet `name` and `tag`, in characters (Unicode code points).
+inline constexpr std::size_t kMockMaxPetText = 200;
+
+/// An authorization code issued by `/oauth/authorize`, with what the exchange must match.
+struct MockAuthCode {
+    /// The code itself (opaque, random).
+    std::string code;
+    /// The client it was issued to.
+    std::string clientId;
+    /// The `redirect_uri` of the authorization request.
+    std::string redirectUri;
+    /// The S256 `code_challenge`.
+    std::string challenge;
+    /// The `scope` of the authorization request; empty when none.
+    std::string scope;
+    /// When it was issued.
+    std::chrono::steady_clock::time_point issued;
+};
+
+/// A refresh token issued by `/oauth/token`.
+struct MockRefreshToken {
+    /// The token itself (opaque, random).
+    std::string token;
+    /// The client it was issued to.
+    std::string clientId;
+    /// The scope granted; empty when none.
+    std::string scope;
+};
+
+/// A pet in the `/pets` store.
+struct MockPet {
+    /// Its id, from 1, never reused until the server restarts.
+    std::int64_t id = 0;
+    /// Its name (1 to 200 characters).
+    std::string name;
+    /// Its tag (at most 200 characters), when it has one.
+    std::optional<std::string> tag;
+};
+
 /// In-memory state of one mock server run (pets, issued codes and tokens). Thread-safe: every
 /// method locks the private mutex (routes run on several server threads at once).
 class MockState {
@@ -90,8 +153,39 @@ class MockState {
     /// Empties the state; the server calls it on every start.
     void reset();
 
+    /// Keeps @p code, dropping the oldest when more than `kMockMaxCodes` are kept.
+    void addCode(MockAuthCode code);
+
+    /// Removes and returns the code @p code (single use); nullopt when it is not kept.
+    std::optional<MockAuthCode> takeCode(std::string_view code);
+
+    /// Keeps @p token, dropping the oldest when more than `kMockMaxRefreshTokens` are kept.
+    void addRefreshToken(MockRefreshToken token);
+
+    /// Removes and returns the refresh token @p token (tokens rotate); nullopt when not kept.
+    std::optional<MockRefreshToken> takeRefreshToken(std::string_view token);
+
+    /// Every pet, in id order.
+    std::vector<MockPet> pets() const;
+
+    /// The pet with id @p id, if any.
+    std::optional<MockPet> pet(std::int64_t id) const;
+
+    /// Stores a new pet with the next id; nullopt when `kMockMaxPets` pets are stored.
+    std::optional<MockPet> addPet(std::string name, std::optional<std::string> tag);
+
+    /// Replaces the pet with @p pet's id; false when there is none.
+    bool replacePet(const MockPet& pet);
+
+    /// Removes the pet with id @p id; false when there is none.
+    bool removePet(std::int64_t id);
+
   private:
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
+    std::deque<MockAuthCode> codes_;
+    std::deque<MockRefreshToken> refreshTokens_;
+    std::map<std::int64_t, MockPet> pets_;
+    std::int64_t nextPetId_ = 1;
 };
 
 /// Answers @p request. Never throws for any input; bad input gives a 4xx with a JSON body

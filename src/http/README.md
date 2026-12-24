@@ -77,13 +77,38 @@ CONNECT reaches the routes and gets `400 Invalid path`). Methods outside httplib
 | `/bytes/{n}` | `n` bytes (0–1048576), `application/octet-stream`, the same bytes on every call. |
 | `/json`, `/xml`, `/html` | A fixed document of that type. |
 | `/basic-auth/{user}/{pass}` | `200` with `authenticated` and `user` when Basic credentials match, else `401` with `WWW-Authenticate: Basic realm="mock"`. |
-| `/bearer` | `200` with the token for any `Authorization: Bearer <token>`, else `401` with `WWW-Authenticate: Bearer`. |
+| `/bearer` | `200` with the token for any `Authorization: Bearer <token>`, else `401` with `WWW-Authenticate: Bearer`. It does not check that the token was issued by `/oauth/token`. |
 | `/api-key` | `200` for `X-API-Key: mock-key`, `403` for another key, `401` without the header. |
 | `/cookies` | The `Cookie` header as `{"cookies": {...}}`. |
 | `/cookies/set?name=value` | `302` to `/cookies` with `Set-Cookie: name=value; Path=/` per pair. |
 | `/cookies/delete?name` | `302` to `/cookies` with an expired `Set-Cookie` per name. |
 | `/redirect/{n}` | `302` to `/redirect/{n-1}`; `/redirect/1` goes to `/anything` (1–10). |
 | `/redirect-to?url=<path>` | `302` to the path; only a path on the mock (starts with one `/`, printable ASCII, no `\`). |
+| `/oauth/authorize` | `GET` (or `HEAD`; another method gets `405`). Approves at once (no login page): `302` to `redirect_uri` with `code` and `state` (added after `&` when `redirect_uri` has a query). Needs `response_type=code`, `client_id=mock-client` and a loopback `redirect_uri` (`http://127.0.0.1[:port]` or `http://localhost[:port]`, then nothing, a path or a query; printable ASCII, no `\`, `#` or user info), each once; otherwise `400` (`invalid_request`), never a redirect. A missing or `plain` PKCE challenge (only `code_challenge_method=S256` with a 43-character `code_challenge`) goes back to `redirect_uri` as `error=invalid_request`. |
+| `/oauth/token` | `POST`, `application/x-www-form-urlencoded`, every parameter at most once. Client `mock-client` / `mock-secret` by Basic (`base64(urlencode(id):urlencode(secret))`) or by `client_id` and `client_secret` in the body, not both. Grants `client_credentials`, `authorization_code` (with `code`, `redirect_uri`, `code_verifier`) and `refresh_token`. Success: `{"access_token":"...","token_type":"Bearer","expires_in":3600,"refresh_token":"...","scope":"..."}` (no `refresh_token` for client credentials; `scope` only when one was asked for), `Cache-Control: no-store`. |
+| `/pets` | `GET` (or `HEAD`): every pet in id order, `[{"id":1,"name":"Rex","tag":"dog"}]`. `POST` a JSON object with `name` (string, 1–200 characters) and optional `tag` (string, at most 200 characters; other members are ignored): `201`, the pet and `Location: /pets/<id>`. Ids start at 1 and are never reused until the server restarts. |
+| `/pets/{id}` | `GET` the pet, `PUT` (same body as `POST`) replaces it (a `tag` left out is removed), `DELETE` gives `204`. An unknown id gives `404` (`No pet with id <id>`). |
+
+**OAuth 2.0:** tokens and codes are opaque random strings (`oauthState()` twice). Errors follow
+RFC 6749: `{"error":"<code>","error_description":"..."}` with `Cache-Control: no-store`:
+`invalid_client` (`401`, `WWW-Authenticate: Basic realm="mock"`; `The mock server's client is
+mock-client with the secret mock-secret`; a public client without a secret is refused too),
+`invalid_grant` (`400`; a code that is unknown, used, older than 10 minutes, or issued for another
+`redirect_uri` or `code_challenge`; a refresh token that is unknown or was used),
+`unsupported_grant_type` (`400`) and `invalid_request` (`400`; a missing or repeated parameter,
+another content type, two client authentications; `405` with `Allow: POST` for another method).
+A code is spent by its first exchange, even a failed one; refresh tokens rotate (each refresh
+returns a new one and spends the old). At most 1,000 codes and 1,000 refresh tokens are kept (the
+oldest is dropped), so a loop cannot grow memory. Access tokens are not stored.
+
+**Pets:** at most 1,000 pets (`409`, `The mock server holds at most 1000 pets; delete some or
+restart it`). A body that is not a JSON object gives `400` `The body must be a JSON object with a
+name`; a bad `name` `name must be a string of 1 to 200 characters`; a bad `tag` `tag must be a
+string of at most 200 characters`; an id that is not a whole number from 1 `The pet id must be a
+positive whole number`. Other methods give `405` with `Allow`. Everything (pets, codes, refresh
+tokens, the next id) is emptied on every start.
+
+JSON bodies are compact (no indentation), so an echo is never much larger than the request.
 
 Bad input (a number out of range or not a plain number, a malformed `%`, an empty, `.` or `..` path
 segment, a control character, a cookie name or value that is not allowed, a `redirect-to` URL that

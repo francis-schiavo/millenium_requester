@@ -1,4 +1,5 @@
 #include "mock_routes.h"
+#include "mock_test_helpers.h"
 #include "mr/http/client.h"
 #include "mr/http/mock_server.h"
 
@@ -20,6 +21,13 @@
 namespace {
 
 using namespace std::chrono_literals;
+using mock_test::bodyJson;
+using mock_test::call;
+using mock_test::header;
+using mock_test::headers;
+using mock_test::req;
+using mock_test::Running;
+using mock_test::sendTo;
 using mr::http::CancelToken;
 using mr::http::ErrorKind;
 using mr::http::MockServer;
@@ -28,80 +36,6 @@ using mr::http::detail::MockRequest;
 using mr::http::detail::MockResponse;
 using mr::http::detail::MockState;
 using nlohmann::json;
-
-MockRequest req(std::string method, std::string target, std::string body = {},
-                std::vector<std::pair<std::string, std::string>> headers = {}) {
-    MockRequest r;
-    r.method = std::move(method);
-    if (const auto q = target.find('?'); q != std::string::npos) {
-        r.query = target.substr(q + 1);
-        target.resize(q);
-    }
-    r.path = std::move(target);
-    r.headers = std::move(headers);
-    r.headers.emplace_back("Host", "127.0.0.1:8086");
-    r.body = std::move(body);
-    return r;
-}
-
-MockResponse call(const MockRequest& r) {
-    MockState state;
-    return mr::http::detail::route(r, state);
-}
-
-std::optional<std::string> header(const MockResponse& res, std::string_view name) {
-    for (const auto& [n, v] : res.headers) {
-        if (n.size() == name.size() &&
-            std::equal(n.begin(), n.end(), name.begin(), [](char a, char b) {
-                return std::tolower(static_cast<unsigned char>(a)) ==
-                       std::tolower(static_cast<unsigned char>(b));
-            })) {
-            return v;
-        }
-    }
-    return std::nullopt;
-}
-
-std::vector<std::string> headers(const MockResponse& res, std::string_view name) {
-    std::vector<std::string> out;
-    for (const auto& [n, v] : res.headers) {
-        if (n == name) {
-            out.push_back(v);
-        }
-    }
-    return out;
-}
-
-json bodyJson(const MockResponse& res) { return json::parse(res.body); }
-
-/// A started mock server on a free port.
-struct Running {
-    MockServer server;
-    Running() {
-        const auto started = server.start(0);
-        EXPECT_TRUE(started.ok) << started.error;
-    }
-    std::string url(std::string_view path) const {
-        return "http://127.0.0.1:" + std::to_string(server.port()) + std::string(path);
-    }
-};
-
-mr::http::SendResult sendTo(const std::string& url, std::string method = "GET",
-                            std::string body = {}, std::string contentType = {}) {
-    mr::core::Request r;
-    r.method = std::move(method);
-    r.url = url;
-    if (!body.empty()) {
-        r.body.kind = mr::core::BodyKind::Raw;
-        r.body.text = std::move(body);
-        r.body.contentType = contentType.empty() ? "text/plain" : std::move(contentType);
-    }
-    SendOptions options;
-    options.followRedirects = false;
-    options.proxy = SendOptions::Proxy::None;
-    options.timeout = 15s;
-    return mr::http::send(r, options, CancelToken{});
-}
 
 } // namespace
 
