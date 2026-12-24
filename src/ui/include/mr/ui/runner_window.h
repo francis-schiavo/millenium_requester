@@ -69,6 +69,8 @@ class RunnerWindow : public QWidget {
   private:
     enum class RowState : std::uint8_t { Waiting, Running, Done, Cancelled, NotRun };
 
+    /// Follows a move or rename: remaps the folder and every plan entry under `from` to `to`.
+    void onItemMoved(const core::ItemPath& from, const core::ItemPath& to);
     void step();
     void finishRow(const QString& status, const QString& time, const QString& message);
     int addTests(QTreeWidgetItem* row);
