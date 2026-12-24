@@ -191,3 +191,67 @@ TEST(Collection, RemoveNestedItem) {
     EXPECT_TRUE(removeItem(c, {"outer", "inner"}));
     EXPECT_TRUE(findFolder(c, {"outer"})->order.empty());
 }
+
+TEST(Collection, MoveWithinFolder) {
+    Collection c;
+    c.root.requests = {req("a", "A"), req("b", "B"), req("c", "C")};
+    const auto path = moveItem(c, {"c"}, {}, 0);
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (ItemPath{"c"}));
+    EXPECT_EQ(displayOrder(c.root), (Slugs{"c", "a", "b"}));
+    EXPECT_EQ(c.root.order, (Slugs{"c", "a", "b"}));
+}
+
+TEST(Collection, MoveToSamePlaceChangesNothing) {
+    Collection c;
+    c.root.requests = {req("a", "A"), req("b", "B"), req("c", "C")};
+    const Collection copy = c;
+    ASSERT_TRUE(moveItem(c, {"b"}, {}, 1).has_value());
+    EXPECT_EQ(copy, c);
+}
+
+TEST(Collection, MoveIntoOtherFolder) {
+    Collection c;
+    c.root.folders = {folder("f", "F")};
+    c.root.requests = {req("x", "X"), req("y", "Y")};
+    c.root.order = {"x", "y", "f"};
+    c.root.folders[0].requests = {req("p", "P")};
+    const auto path = moveItem(c, {"x"}, {"f"}, 0);
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (ItemPath{"f", "x"}));
+    EXPECT_EQ(c.root.order, (Slugs{"y", "f"}));
+    EXPECT_EQ(c.root.folders[0].order, (Slugs{"x", "p"}));
+    ASSERT_NE(findRequest(c, {"f", "x"}), nullptr);
+    EXPECT_EQ(findRequest(c, {"x"}), nullptr);
+}
+
+TEST(Collection, MoveKeepsNameOnSlugClash) {
+    Collection c;
+    c.root.folders = {folder("f", "F")};
+    c.root.folders[0].requests = {req("X", "Other")};
+    c.root.requests = {req("x", "Mine")};
+    const auto path = moveItem(c, {"x"}, {"f"}, 1);
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (ItemPath{"f", "x-2"}));
+    EXPECT_EQ(findRequest(c, *path)->name, "Mine");
+    EXPECT_EQ(c.root.folders[0].order, (Slugs{"X", "x-2"}));
+}
+
+TEST(Collection, FolderCannotMoveIntoItself) {
+    Collection c;
+    c.root.folders = {folder("f", "F")};
+    c.root.folders[0].folders = {folder("g", "G")};
+    EXPECT_FALSE(canMoveInto(c, {"f"}, {"f", "g"}));
+    EXPECT_FALSE(canMoveInto(c, {"f"}, {"f"}));
+    EXPECT_FALSE(moveItem(c, {"f"}, {"f", "g"}, 0).has_value());
+    EXPECT_TRUE(canMoveInto(c, {"f"}, {}));
+    EXPECT_FALSE(canMoveInto(c, {"nope"}, {}));
+    EXPECT_FALSE(canMoveInto(c, {"f"}, {"nope"}));
+}
+
+TEST(Collection, MoveClampsIndex) {
+    Collection c;
+    c.root.requests = {req("a", "A"), req("b", "B"), req("c", "C")};
+    ASSERT_TRUE(moveItem(c, {"a"}, {}, 99).has_value());
+    EXPECT_EQ(displayOrder(c.root), (Slugs{"b", "c", "a"}));
+}
