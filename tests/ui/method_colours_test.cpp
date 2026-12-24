@@ -13,16 +13,21 @@
 #include <QApplication>
 #include <QImage>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QSettings>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTreeWidget>
+#include <algorithm>
 #include <climits>
 #include <cstdlib>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <memory>
 #include <qt_wait.h>
+#include <string>
+#include <tuple>
 #include <utility>
 
 namespace {
@@ -193,6 +198,9 @@ TEST(MethodSpan, FindsTheMethodWord) {
     EXPECT_EQ(methodSpan("12:00:01  DELETE  204  http://x", "DELETE"), Span(10, 6));
     EXPECT_EQ(methodSpan("DEL item", "DELETE"), Span(0, 3));
     EXPECT_EQ(methodSpan("OPT item", "OPTIONS"), Span(0, 3));
+    EXPECT_EQ(methodSpan("DEL Delete pet", "DELETE"), Span(0, 3));
+    EXPECT_EQ(methodSpan("OPT Options list", "OPTIONS"), Span(0, 3));
+    EXPECT_EQ(methodSpan("12:00:01  DELETE  204  http://x/del", "DELETE"), Span(10, 6));
     EXPECT_EQ(methodSpan("GETTER", "GET"), Span(-1, 0));
     EXPECT_EQ(methodSpan("get x", "GET"), Span(0, 3));
     EXPECT_EQ(methodSpan("GETTER GET", "GET"), Span(7, 3));
@@ -330,4 +338,68 @@ TEST_F(MethodColours, TabTitlesStayIntact) {
         EXPECT_TRUE(waitFor([&] { return tabs->count() == before - 2; },
                             [&] { return QString::number(tabs->count()); }));
     }
+}
+
+TEST_F(MethodColours, TabBarFollowsASwitchToAStyleSheet) {
+    applySkin("modern-light");
+    tabs->openItem(session->directory(), listPets,
+                   *core::findRequest(session->collection(), listPets));
+    QApplication::processEvents();
+    applySkin("win2000"); // Windows style with a style sheet
+    QTabBar* bar = tabs->tabBar();
+    EXPECT_FALSE(bar->testAttribute(Qt::WA_SetStyle));
+    EXPECT_EQ(bar->style(), QApplication::style());
+    EXPECT_TRUE(bar->style()->inherits("QStyleSheetStyle"));
+    const auto [image, title] = tabText(tabs->currentIndex());
+    EXPECT_GE(inkOf(image, title, kWinGet).count, kMinPixels);
+    // Drawn like a plain tab bar: same size for the same text.
+    QTabBar plain;
+    plain.setTabsClosable(true);
+    plain.addTab(tabs->tabText(tabs->currentIndex()));
+    EXPECT_LE(std::abs(hintWidth(bar, tabs->currentIndex()) - hintWidth(&plain, 0)), 4);
+}
+
+TEST_F(MethodColours, TitlesWithAnAmpersandAreColoured) {
+    core::RequestItem item;
+    item.name = "Tom & Jerry";
+    item.request.method = "GET";
+    RequestEditor* editor = tabs->openScratch();
+    editor->setItem(item);
+    tabs->setModified(editor, false);
+    const int index = tabs->indexOf(editor);
+    ASSERT_EQ(tabs->tabText(index), "GET Tom & Jerry");
+    const auto [image, title] = tabText(index);
+    EXPECT_GE(inkOf(image, title, kWinGet).count, kMinPixels);
+}
+
+TEST_F(MethodColours, DraggedTabsAreColouredAgainAfterwards) {
+    tabs->openItem(session->directory(), listPets,
+                   *core::findRequest(session->collection(), listPets));
+    QApplication::processEvents();
+    QTabBar* bar = tabs->tabBar();
+    const QPoint start = bar->tabRect(tabs->currentIndex()).center();
+    const QPoint end = start - QPoint(QApplication::startDragDistance() + 10, 0);
+    QMouseEvent press(QEvent::MouseButtonPress, start, bar->mapToGlobal(start), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &press);
+    QMouseEvent move(QEvent::MouseMove, end, bar->mapToGlobal(end), Qt::NoButton, Qt::LeftButton,
+                     Qt::NoModifier);
+    QApplication::sendEvent(bar, &move);
+    QMouseEvent release(QEvent::MouseButtonRelease, end, bar->mapToGlobal(end), Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &release);
+    EXPECT_TRUE(waitFor(
+        [&] {
+            const int index = tabs->indexOf(tabs->currentEditor());
+            const auto [image, title] = tabText(index);
+            return inkOf(image, title, kWinGet).count >= kMinPixels;
+        },
+        [] { return QString("no method colour after the drag"); }));
+}
+
+TEST_F(MethodColours, ItemColourRuleDoesNotDrawTheTextTwice) {
+    qApp->setStyleSheet(qApp->styleSheet() + "\nQTreeView::item { color: #ff00ff; }");
+    const auto [image, row] = treeRow();
+    EXPECT_GE(inkOf(image, row, kWinGet).count, kMinPixels);
+    EXPECT_EQ(inkOf(image, row, QColor("#ff00ff")).count, 0);
 }

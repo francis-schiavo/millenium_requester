@@ -12,8 +12,8 @@ class QRect;
 
 namespace mr::ui::detail {
 
-/// Start and length of the first whole-word, case-insensitive occurrence of `method` in `text`
-/// (or of `DEL`/`OPT` when `method` is DELETE/OPTIONS and the full word is absent); `{-1, 0}` if
+/// Start and length of the first whole-word, case-insensitive occurrence of `method` in `text`;
+/// for DELETE/OPTIONS, of whichever of the full word and `DEL`/`OPT` comes first. `{-1, 0}` if
 /// none. A word is bounded by the text's ends or by characters that are not letters, digits, `-`
 /// or `_`.
 std::pair<qsizetype, qsizetype> methodSpan(const QString& text, const QString& method);

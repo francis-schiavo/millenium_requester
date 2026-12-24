@@ -4,16 +4,20 @@
 #include "method_delegate.h"
 
 #include <QApplication>
-#include <QEvent>
+#include <QMouseEvent>
 #include <QPainter>
-#include <QProxyStyle>
-#include <QStyleFactory>
+#include <QRegion>
+#include <QStyle>
+#include <QStyleOptionTab>
+#include <QTimer>
+#include <QToolButton>
 
 namespace mr::ui::detail {
 
 namespace {
 
 const QString kModifiedMarker = QStringLiteral("\u2022 ");
+constexpr int kSettleMarginMs = 50;
 
 /// The span of the method word in a tab title: the first word after an optional `• `.
 std::pair<qsizetype, qsizetype> titleMethodSpan(const QString& title) {
@@ -23,63 +27,102 @@ std::pair<qsizetype, qsizetype> titleMethodSpan(const QString& title) {
     return {start, end - start};
 }
 
-/// The application's style with tab titles drawn by `drawMethodText`.
-class TabTitleStyle : public QProxyStyle {
-  public:
-    explicit TabTitleStyle(QStyle* base) : QProxyStyle(base) {}
+bool horizontal(QTabBar::Shape shape) {
+    return shape == QTabBar::RoundedNorth || shape == QTabBar::RoundedSouth ||
+           shape == QTabBar::TriangularNorth || shape == QTabBar::TriangularSouth;
+}
 
-    void drawItemText(QPainter* painter, const QRect& rect, int flags, const QPalette& pal,
-                      bool enabled, const QString& text,
-                      QPalette::ColorRole textRole) const override {
-        const auto span = titleMethodSpan(text);
-        const QColor colour =
-            span.second > 0 ? methodColor(text.mid(span.first, span.second)) : QColor();
-        // Mnemonics (`&`), disabled and right-to-left text keep the style's drawing.
-        if (!colour.isValid() || !enabled || textRole == QPalette::NoRole ||
-            text.contains(QLatin1Char('&')) || painter->layoutDirection() == Qt::RightToLeft) {
-            QProxyStyle::drawItemText(painter, rect, flags, pal, enabled, text, textRole);
-            return;
-        }
-        drawMethodText(painter, rect, flags, text, span, pal.color(textRole), colour);
+/// The colour of the method in a tab drawn with `option`; invalid when the title is not coloured
+/// (no colour, disabled tab, right-to-left).
+QColor titleColour(const QStyleOptionTab& option) {
+    if ((option.state & QStyle::State_Enabled) == 0 || option.direction == Qt::RightToLeft) {
+        return {};
     }
-};
-
-/// The name of the application's style; a style sheet hides it, so the skin's name comes first.
-QString appStyleName() {
-    QString name = qApp->property("mr.styleName").toString();
-    if (name.isEmpty()) {
-        name = QApplication::style()->name();
-    }
-    return name.isEmpty() ? QStringLiteral("Fusion") : name;
+    const auto span = titleMethodSpan(option.text);
+    return span.second > 0 ? methodColor(option.text.mid(span.first, span.second)) : QColor();
 }
 
 } // namespace
 
-RequestTabBar::RequestTabBar(QWidget* parent) : QTabBar(parent) { followAppStyle(); }
+RequestTabBar::RequestTabBar(QWidget* parent) : QTabBar(parent) {}
 
-void RequestTabBar::changeEvent(QEvent* event) {
-    QTabBar::changeEvent(event);
-    if (event->type() == QEvent::StyleChange) {
-        followAppStyle();
+bool RequestTabBar::colouring() const {
+    return !dragging_ && horizontal(shape()) &&
+           (!settling_.isValid() || settling_.elapsed() >= settleMs_);
+}
+
+void RequestTabBar::initStyleOption(QStyleOptionTab* option, int tabIndex) const {
+    QTabBar::initStyleOption(option, tabIndex);
+    if (painting_ && titleColour(*option).isValid()) {
+        option->text.clear();
     }
 }
 
-void RequestTabBar::followAppStyle() {
-    const QString name = appStyleName();
-    if (style_ != nullptr && name.compare(baseName_, Qt::CaseInsensitive) == 0) {
+void RequestTabBar::paintEvent(QPaintEvent* event) {
+    const bool colour = colouring();
+    painting_ = colour;
+    QTabBar::paintEvent(event);
+    painting_ = false;
+    if (!colour) {
         return;
     }
-    QStyle* base = QStyleFactory::create(name);
-    if (base == nullptr) {
+    QPainter painter(this);
+    painter.setFont(font());
+    // Titles never run under the scroll buttons, as with `QTabBar`.
+    QRegion clip(rect());
+    for (const QToolButton* button : findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
+        if (button->isVisible()) {
+            clip -= button->geometry();
+        }
+    }
+    painter.setClipRegion(clip);
+    for (int i = 0; i < count(); ++i) {
+        if (!isTabVisible(i)) {
+            continue;
+        }
+        QStyleOptionTab option;
+        initStyleOption(&option, i);
+        const QColor method = titleColour(option);
+        if (!method.isValid()) {
+            continue;
+        }
+        const QRect textRect = style()->subElementRect(QStyle::SE_TabBarTabText, &option, this);
+        drawMethodText(&painter, textRect, Qt::AlignCenter, option.text,
+                       titleMethodSpan(option.text), option.palette.color(QPalette::WindowText),
+                       method);
+    }
+}
+
+void RequestTabBar::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        pressed_ = true;
+        pressPos_ = event->position().toPoint();
+    }
+    QTabBar::mousePressEvent(event);
+}
+
+void RequestTabBar::mouseMoveEvent(QMouseEvent* event) {
+    if (pressed_ && !dragging_ && isMovable() &&
+        (event->position().toPoint() - pressPos_).manhattanLength() >=
+            QApplication::startDragDistance()) {
+        dragging_ = true;
+        update();
+    }
+    QTabBar::mouseMoveEvent(event);
+}
+
+void RequestTabBar::mouseReleaseEvent(QMouseEvent* event) {
+    QTabBar::mouseReleaseEvent(event);
+    if (event->button() != Qt::LeftButton) {
         return;
     }
-    QProxyStyle* old = style_;
-    baseName_ = name;
-    style_ = new TabTitleStyle(base);
-    style_->setParent(this);
-    setStyle(style_);
-    if (old != nullptr) {
-        old->deleteLater();
+    pressed_ = false;
+    if (dragging_) {
+        dragging_ = false;
+        settleMs_ = style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, this) +
+                    kSettleMarginMs;
+        settling_.start();
+        QTimer::singleShot(settleMs_, this, qOverload<>(&QWidget::update));
     }
 }
 

@@ -35,18 +35,19 @@ std::pair<qsizetype, qsizetype> wordSpan(const QString& text, const QString& wor
 } // namespace
 
 std::pair<qsizetype, qsizetype> methodSpan(const QString& text, const QString& method) {
-    const auto span = wordSpan(text, method);
-    if (span.first >= 0) {
-        return span;
-    }
+    const auto full = wordSpan(text, method);
     const QString upper = method.toUpper();
+    QString shortWord;
     if (upper == QLatin1String("DELETE")) {
-        return wordSpan(text, QStringLiteral("DEL"));
+        shortWord = QStringLiteral("DEL");
+    } else if (upper == QLatin1String("OPTIONS")) {
+        shortWord = QStringLiteral("OPT");
     }
-    if (upper == QLatin1String("OPTIONS")) {
-        return wordSpan(text, QStringLiteral("OPT"));
+    const auto abbreviated = wordSpan(text, shortWord);
+    if (full.first < 0) {
+        return abbreviated;
     }
-    return {-1, 0};
+    return abbreviated.first >= 0 && abbreviated.first < full.first ? abbreviated : full;
 }
 
 void drawMethodText(QPainter* painter, const QRect& rect, int flags, const QString& text,
@@ -100,12 +101,11 @@ void MethodDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option
     const QWidget* widget = opt.widget;
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
 
-    // The style draws everything (background, icon, focus) with the text invisible; the text is
-    // drawn over it in pieces.
+    // The style draws everything (background, icon, focus) without the text (so a style sheet
+    // colour cannot draw it a second time); the text is drawn over it in pieces.
     const QString text = opt.text;
     QStyleOptionViewItem hidden = opt;
-    hidden.palette.setBrush(QPalette::Text, Qt::transparent);
-    hidden.palette.setBrush(QPalette::HighlightedText, Qt::transparent);
+    hidden.text.clear();
     style->drawControl(QStyle::CE_ItemViewItem, &hidden, painter, widget);
 
     const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, widget) + 1;
