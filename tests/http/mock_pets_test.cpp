@@ -82,11 +82,16 @@ TEST(MockPets, Crud) {
     const auto created = sendTo(mock.url("/pets"), "POST", R"({"name":"Rex"})", "application/json");
     ASSERT_TRUE(created.response.has_value()) << created.message;
     EXPECT_EQ(created.response->status, 201);
-    EXPECT_EQ(json::parse(sendTo(mock.url("/pets")).response->body).size(), 1U);
+    const auto listed = sendTo(mock.url("/pets"));
+    ASSERT_TRUE(listed.response.has_value()) << listed.message;
+    EXPECT_EQ(json::parse(listed.response->body).size(), 1U);
     mock.server.stop();
     ASSERT_TRUE(mock.server.start(0).ok);
-    EXPECT_EQ(json::parse(sendTo(mock.url("/pets")).response->body), json::array());
+    const auto emptied = sendTo(mock.url("/pets"));
+    ASSERT_TRUE(emptied.response.has_value()) << emptied.message;
+    EXPECT_EQ(json::parse(emptied.response->body), json::array());
     const auto again = sendTo(mock.url("/pets"), "POST", R"({"name":"Rex"})", "application/json");
+    ASSERT_TRUE(again.response.has_value()) << again.message;
     EXPECT_EQ(json::parse(again.response->body)["id"], 1);
 }
 

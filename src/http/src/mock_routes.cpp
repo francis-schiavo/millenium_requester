@@ -591,23 +591,21 @@ bool isLoopbackRedirect(std::string_view uri) {
 }
 
 /// `/oauth/authorize`: approves at once (there is no user to ask) with a `302` to the loopback
-/// `redirect_uri` carrying `code` and `state`. A wrong `response_type`, client or `redirect_uri`
-/// gives `400`, never a redirect; a missing or non-S256 PKCE challenge goes back to the
-/// `redirect_uri` as `error=invalid_request`.
+/// `redirect_uri` carrying `code` and `state`. A wrong client or `redirect_uri` gives `400`, never
+/// a redirect (RFC 6749 §4.1.2.1); once both are valid, other errors go back to the
+/// `redirect_uri`: `unsupported_response_type` for a `response_type` other than `code`,
+/// `invalid_request` for a missing or repeated parameter or a missing or non-S256 PKCE challenge.
+/// `HEAD` checks the request the same way but issues no code: `200` without a body when it is
+/// valid.
 MockResponse authorize(const MockRequest& request, const Params& params, MockState& state) {
-    if (request.method != "GET" && request.method != "HEAD") {
+    const bool head = request.method == "HEAD";
+    if (request.method != "GET" && !head) {
         auto res = oauthError(405, "invalid_request", "Open /oauth/authorize with GET");
         res.headers.emplace_back("Allow", "GET");
         return res;
     }
-    std::string responseType;
     std::string clientId;
     std::string redirectUri;
-    if (single(params, "response_type", responseType) != ParamCount::One ||
-        responseType != "code") {
-        return oauthError(400, "invalid_request",
-                          "The mock server supports only response_type=code");
-    }
     if (single(params, "client_id", clientId) != ParamCount::One || clientId != kMockClientId) {
         return oauthError(400, "invalid_request", "The mock server's client_id is mock-client");
     }
@@ -618,31 +616,52 @@ MockResponse authorize(const MockRequest& request, const Params& params, MockSta
                           "http://localhost:<port>/...");
     }
     std::string stateParam;
-    const bool hasState = single(params, "state", stateParam) == ParamCount::One;
+    const auto stateCount = single(params, "state", stateParam);
     std::string location = redirectUri;
     location += redirectUri.find('?') == std::string::npos ? '?' : '&';
+    const auto back = [&](std::string_view error, std::string_view description) {
+        location += "error=";
+        location += error;
+        location += "&error_description=";
+        location += percentEncoded(description);
+        if (stateCount == ParamCount::One) {
+            location += "&state=" + percentEncoded(stateParam);
+        }
+        return redirect(std::move(location));
+    };
 
+    std::string responseType;
+    std::string scope;
     std::string challenge;
     std::string method;
-    std::string scope;
-    const auto scopeCount = single(params, "scope", scope);
-    if (single(params, "code_challenge_method", method) != ParamCount::One || method != "S256" ||
-        single(params, "code_challenge", challenge) != ParamCount::One || challenge.size() != 43 ||
-        scopeCount == ParamCount::Repeated ||
-        single(params, "state", stateParam) == ParamCount::Repeated) {
-        location += "error=invalid_request&error_description=";
-        location += percentEncoded("The mock server needs PKCE with code_challenge_method=S256");
-    } else {
-        MockAuthCode code{.code = randomToken(),
-                          .clientId = clientId,
-                          .redirectUri = redirectUri,
-                          .challenge = challenge,
-                          .scope = scope,
-                          .issued = std::chrono::steady_clock::now()};
-        location += "code=" + code.code;
-        state.addCode(std::move(code));
+    const auto responseTypeCount = single(params, "response_type", responseType);
+    if (responseTypeCount != ParamCount::One || stateCount == ParamCount::Repeated ||
+        single(params, "scope", scope) == ParamCount::Repeated) {
+        return back("invalid_request", "Send response_type once, and scope and state at most once");
     }
-    if (hasState) {
+    if (responseType != "code") {
+        return back("unsupported_response_type",
+                    "The mock server supports only response_type=code");
+    }
+    if (single(params, "code_challenge_method", method) != ParamCount::One || method != "S256" ||
+        single(params, "code_challenge", challenge) != ParamCount::One || challenge.size() != 43) {
+        return back("invalid_request",
+                    "The mock server needs PKCE with code_challenge_method=S256");
+    }
+    if (head) {
+        MockResponse res;
+        res.status = 200;
+        return res;
+    }
+    MockAuthCode code{.code = randomToken(),
+                      .clientId = clientId,
+                      .redirectUri = redirectUri,
+                      .challenge = challenge,
+                      .scope = scope,
+                      .issued = std::chrono::steady_clock::now()};
+    location += "code=" + code.code;
+    state.addCode(std::move(code));
+    if (stateCount == ParamCount::One) {
         location += "&state=" + percentEncoded(stateParam);
     }
     return redirect(std::move(location));
@@ -750,7 +769,7 @@ MockResponse token(const MockRequest& request, MockState& state) {
         // A code is spent by any exchange, successful or not.
         const auto issued = state.takeCode(code);
         if (!issued || std::chrono::steady_clock::now() - issued->issued > kMockCodeLifetime ||
-            issued->clientId != kMockClientId || issued->redirectUri != redirectUri ||
+            issued->redirectUri != redirectUri ||
             mr::http::pkceChallenge(verifier) != issued->challenge) {
             return oauthError(400, "invalid_grant",
                               "The code is unknown, used, expired, or does not match the "
@@ -764,7 +783,7 @@ MockResponse token(const MockRequest& request, MockState& state) {
             return oauthError(400, "invalid_request", "Send refresh_token once");
         }
         const auto kept = state.takeRefreshToken(refresh);
-        if (!kept || kept->clientId != kMockClientId) {
+        if (!kept) {
             return oauthError(400, "invalid_grant", "The refresh token is unknown or was used");
         }
         return issueTokens(state, kept->scope, true);

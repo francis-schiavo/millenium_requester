@@ -52,13 +52,13 @@ httplib's default `SO_REUSEPORT`; Windows with `SO_EXCLUSIVEADDRUSE`), any other
 start the mock server: <reason>`. Port 0 picks a free port (tests only; the app never offers it).
 `stop()` (also the destructor) wakes every `/delay` wait (answered `503`) and returns within about a
 second (socket read and write timeouts are 0.5 s). Request bodies above 1 MB get `413`
-(`{"error": "The request body is larger than 1 MB"}`); an error status without a body (for example
-`/status/418`, or httplib's own `400`) gets `{"error": "<reason phrase>"}` (`Status <code>` for a
+(`{"error":"The request body is larger than 1 MB"}`); an error status without a body (for example
+`/status/418`, or httplib's own `400`) gets `{"error":"<reason phrase>"}` (`Status <code>` for a
 code without a known phrase); a `1xx` from `/status/{code}` is sent and the connection closed at
 once, since it cannot be a final response. A request line over 8192 bytes gets `414`
-(`{"error": "URI Too Long"}`). Routing never runs a regular expression over the path (a long path
+(`{"error":"URI Too Long"}`). Routing never runs a regular expression over the path (a long path
 cannot exhaust a thread's stack). A JSON body is parsed only through `detail::parseJsonLimited`:
-nested deeper than 64 levels it gets `400` (`{"error": "JSON nested deeper than 64 levels"}`).
+nested deeper than 64 levels it gets `400` (`{"error":"JSON nested deeper than 64 levels"}`).
 On macOS (BSD `SO_REUSEADDR`) and on Windows, binding `127.0.0.1:<port>` succeeds while another app
 listens on `0.0.0.0:<port>`, so no "in use" message is shown and the mock takes that app's loopback
 traffic on the port (same as the callback listener). Requests are served by httplib's worker pool
@@ -67,7 +67,7 @@ traffic on the port (same as the callback listener). Requests are served by http
 The routes are the pure function `detail::route` (`src/mock_routes.h`), which the tests call
 directly. Every route answers every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE;
 CONNECT reaches the routes and gets `400 Invalid path`). Methods outside httplib's list, such as
-`PROPFIND`, get `400` (`{"error": "Bad Request"}`) before routing:
+`PROPFIND`, get `400` (`{"error":"Bad Request"}`) before routing:
 
 | Route | Answer |
 |---|---|
@@ -84,7 +84,7 @@ CONNECT reaches the routes and gets `400 Invalid path`). Methods outside httplib
 | `/cookies/delete?name` | `302` to `/cookies` with an expired `Set-Cookie` per name. |
 | `/redirect/{n}` | `302` to `/redirect/{n-1}`; `/redirect/1` goes to `/anything` (1–10). |
 | `/redirect-to?url=<path>` | `302` to the path; only a path on the mock (starts with one `/`, printable ASCII, no `\`). |
-| `/oauth/authorize` | `GET` (or `HEAD`; another method gets `405`). Approves at once (no login page): `302` to `redirect_uri` with `code` and `state` (added after `&` when `redirect_uri` has a query). Needs `response_type=code`, `client_id=mock-client` and a loopback `redirect_uri` (`http://127.0.0.1[:port]` or `http://localhost[:port]`, then nothing, a path or a query; printable ASCII, no `\`, `#` or user info), each once; otherwise `400` (`invalid_request`), never a redirect. A missing or `plain` PKCE challenge (only `code_challenge_method=S256` with a 43-character `code_challenge`) goes back to `redirect_uri` as `error=invalid_request`. |
+| `/oauth/authorize` | `GET`; another method gets `405`. Approves at once (no login page): `302` to `redirect_uri` with `code` and `state` (added after `&` when `redirect_uri` has a query). Needs `client_id=mock-client` and a loopback `redirect_uri` (`http://127.0.0.1[:port]` or `http://localhost[:port]`, scheme and host in any case, then nothing, a path or a query; printable ASCII, no `\`, `#` or user info), each once; otherwise `400` (`invalid_request`), never a redirect (RFC 6749 §4.1.2.1). Once both are valid, other errors go back to `redirect_uri` with `error`, `error_description` and `state`: `unsupported_response_type` for a `response_type` other than `code`; `invalid_request` for a missing or repeated `response_type`, a repeated `scope` or `state` (`state` is then not sent back), or a missing or `plain` PKCE challenge (only `code_challenge_method=S256` with a 43-character `code_challenge`). `HEAD` checks the request the same way but issues no code: `200` without a body when it is valid. |
 | `/oauth/token` | `POST`, `application/x-www-form-urlencoded`, every parameter at most once. Client `mock-client` / `mock-secret` by Basic (`base64(urlencode(id):urlencode(secret))`) or by `client_id` and `client_secret` in the body, not both. Grants `client_credentials`, `authorization_code` (with `code`, `redirect_uri`, `code_verifier`) and `refresh_token`. Success: `{"access_token":"...","token_type":"Bearer","expires_in":3600,"refresh_token":"...","scope":"..."}` (no `refresh_token` for client credentials; `scope` only when one was asked for), `Cache-Control: no-store`. |
 | `/pets` | `GET` (or `HEAD`): every pet in id order, `[{"id":1,"name":"Rex","tag":"dog"}]`. `POST` a JSON object with `name` (string, 1–200 characters) and optional `tag` (string, at most 200 characters; other members are ignored): `201`, the pet and `Location: /pets/<id>`. Ids start at 1 and are never reused until the server restarts. |
 | `/pets/{id}` | `GET` the pet, `PUT` (same body as `POST`) replaces it (a `tag` left out is removed), `DELETE` gives `204`. An unknown id gives `404` (`No pet with id <id>`). |
@@ -112,7 +112,7 @@ JSON bodies are compact (no indentation), so an echo is never much larger than t
 
 Bad input (a number out of range or not a plain number, a malformed `%`, an empty, `.` or `..` path
 segment, a control character, a cookie name or value that is not allowed, a `redirect-to` URL that
-leaves the mock) gives a `4xx` with `{"error": "..."}`. Any other path gives `404` with `error` and
+leaves the mock) gives a `4xx` with `{"error":"..."}`. Any other path gives `404` with `error` and
 `routes`, the list of routes.
 
 **Test:** `build/dev/tests/mr_http_tests` (sources in `tests/http`). Tests talk to the in-process

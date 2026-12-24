@@ -132,7 +132,7 @@ void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out
             response = detail::MockResponse{};
             response.status = 503;
             response.headers = {{"Content-Type", "application/json"}};
-            response.body = R"({"error": "The mock server stopped"})";
+            response.body = R"({"error":"The mock server stopped"})";
         }
     }
 
@@ -209,7 +209,7 @@ void MockServer::Impl::configure(httplib::Server& s) {
     s.set_exception_handler(
         [](const httplib::Request&, httplib::Response& res, const std::exception_ptr&) {
             res.status = 500;
-            res.set_content(R"({"error": "The mock server failed on this request"})",
+            res.set_content(R"({"error":"The mock server failed on this request"})",
                             "application/json");
         });
 }

@@ -81,6 +81,7 @@ inline nlohmann::json bodyJson(const mr::http::detail::MockResponse& res) {
 struct Running {
     /// The server.
     mr::http::MockServer server;
+    /// Starts `server` on a free port (a failure is reported, not thrown).
     Running() {
         const auto started = server.start(0);
         EXPECT_TRUE(started.ok) << started.error;

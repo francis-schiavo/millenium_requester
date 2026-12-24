@@ -223,12 +223,17 @@ TEST(MockOAuth, AuthorizationCodeWithPkce) {
     // localhost and any port are loopback too.
     const auto local = codeOf("http://localhost:9/cb");
     EXPECT_TRUE(exchange(local, verifier, "http://localhost:9/cb").token.has_value());
+    // Scheme and host in any case.
+    const auto upper = codeOf("HTTP://LOCALHOST:5/cb");
+    EXPECT_TRUE(exchange(upper, verifier, "HTTP://LOCALHOST:5/cb").token.has_value());
 
     // Not a loopback redirect_uri: a 400 page, never a redirect.
     for (const std::string_view bad :
          {"http://example.com/cb", "https://127.0.0.1:53682/cb", "http://127.0.0.1.evil.com:1/cb",
           "http://user@127.0.0.1:1/cb", "http://127.0.0.1:99999/cb", "http://127.0.0.1:1/cb#f",
-          "http://127.0.0.1:1\\@evil.com/", "//127.0.0.1:1/cb", "", "javascript:alert(1)"}) {
+          "http://127.0.0.1:1\\@evil.com/", "//127.0.0.1:1/cb", "", "javascript:alert(1)",
+          "http://[::1]:1/cb", "http://localhost.evil.com:1/cb", "http://127.0.0.1.nip.io/cb",
+          "http://127.0.0.1@evil/cb"}) {
         const auto sent = login(bad);
         ASSERT_TRUE(sent.response.has_value()) << sent.message;
         EXPECT_EQ(sent.response->status, 400) << bad;
@@ -237,7 +242,7 @@ TEST(MockOAuth, AuthorizationCodeWithPkce) {
         }
     }
 
-    // Wrong client or response type: 400, no redirect.
+    // Wrong client or redirect_uri: 400, no redirect.
     MockState direct;
     const auto authorize = [&](const std::string& query) {
         return mr::http::detail::route(req("GET", "/oauth/authorize?" + query), direct);
@@ -251,8 +256,7 @@ TEST(MockOAuth, AuthorizationCodeWithPkce) {
     EXPECT_TRUE(location.starts_with("http://127.0.0.1:1/cb?code=")) << location;
     EXPECT_TRUE(location.ends_with("&state=a%20b")) << location;
     for (const auto& query :
-         {"response_type=token&" + good, good,
-          std::string("response_type=code&client_id=other&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%"
+         {std::string("response_type=code&client_id=other&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%"
                       "2Fcb"),
           std::string("response_type=code&client_id=mock-client"),
           std::string("response_type=code&client_id=mock-client&client_id=mock-client&redirect_"
@@ -262,6 +266,41 @@ TEST(MockOAuth, AuthorizationCodeWithPkce) {
         EXPECT_FALSE(header(res, "Location").has_value()) << query;
         EXPECT_EQ(bodyJson(res)["error"], "invalid_request") << query;
     }
+    // With a valid client and redirect_uri, other errors go back to the redirect_uri.
+    const auto backWith = [&](const std::string& query, std::string_view error,
+                              std::string_view stateSuffix) {
+        const auto res = authorize(query);
+        ASSERT_EQ(res.status, 302) << query;
+        const auto to = header(res, "Location").value_or("");
+        EXPECT_TRUE(to.starts_with("http://127.0.0.1:1/cb?error=" + std::string(error) + "&"))
+            << to;
+        EXPECT_TRUE(to.ends_with(stateSuffix)) << to;
+        EXPECT_EQ(to.find("code="), std::string::npos) << to;
+    };
+    backWith("response_type=token&" + good + "&code_challenge_method=S256",
+             "unsupported_response_type", "&state=a%20b");
+    backWith(good + "&code_challenge_method=S256", "invalid_request", "&state=a%20b");
+    backWith("response_type=code&state=x&" + good + "&code_challenge_method=S256",
+             "invalid_request",
+             "error_description=Send%20response_type%20once%2C%20and%20scope%20and%20state%20at%"
+             "20most%20once");
+    backWith("response_type=code&scope=a&scope=b&" + good + "&code_challenge_method=S256",
+             "invalid_request", "&state=a%20b");
+
+    // HEAD checks the request but issues no code: a thousand HEADs drop no code issued by GET.
+    const auto kept = codeFor(direct, challenge);
+    for (std::size_t i = 0; i < mr::http::detail::kMockMaxCodes; ++i) {
+        const auto head =
+            mr::http::detail::route(req("HEAD", "/oauth/authorize?response_type=code&" + good +
+                                                    "&code_challenge_method=S256"),
+                                    direct);
+        ASSERT_EQ(head.status, 200);
+        ASSERT_FALSE(header(head, "Location").has_value());
+        ASSERT_TRUE(head.body.empty());
+    }
+    EXPECT_EQ(mr::http::detail::route(req("HEAD", "/oauth/authorize?" + good), direct).status, 302);
+    EXPECT_EQ(tokenCall(direct, exchangeForm(kept, verifier)).status, 200);
+
     // A redirect_uri with a query keeps it.
     const auto withQuery = authorize(
         "response_type=code&client_id=mock-client&redirect_uri=http%3A%2F%2Flocalhost%3A5%2Fcb%"
