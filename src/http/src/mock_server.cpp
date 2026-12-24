@@ -191,7 +191,7 @@ int lastSocketError() {
 
 bool isAddressInUse(int error) {
 #ifdef _WIN32
-    // SO_EXCLUSIVEADDRUSE makes a second bind fail with WSAEACCES.
+    // WSAEACCES: another program holds the port with SO_EXCLUSIVEADDRUSE.
     return error == WSAEADDRINUSE || error == WSAEACCES;
 #else
     return error == EADDRINUSE;
@@ -200,27 +200,16 @@ bool isAddressInUse(int error) {
 
 /// Our socket options: never SO_REUSEPORT (httplib's default on POSIX, which would let a second
 /// server share the port), so a busy port is reported. POSIX gets SO_REUSEADDR (it only allows
-/// ports in TIME_WAIT), Windows SO_EXCLUSIVEADDRUSE (no other socket may bind the port), unless
-/// @p exclusive is false: then Windows gets no option, and its default still refuses a port another
-/// socket listens on.
-void setSocketOptions(socket_t sock, bool exclusive) {
+/// ports in TIME_WAIT). Windows gets none: its default bind refuses a port a live socket listens
+/// on at the same address and is not blocked by TIME_WAIT, whereas SO_EXCLUSIVEADDRUSE would
+/// refuse the port while connections the old server accepted are still closing (a false "in use"
+/// right after a stop), and SO_REUSEADDR would let a second listener share the port.
+void setSocketOptions([[maybe_unused]] socket_t sock) {
+#ifndef _WIN32
     int on = 1;
-#ifdef _WIN32
-    if (exclusive) {
-        ::setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on),
-                     sizeof(on));
-    }
-#else
-    (void)exclusive;
     ::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
 #endif
 }
-
-/// The port the last mock server of this process stopped on (0: none yet).
-std::atomic<std::uint16_t> gLastStoppedPort{0};
-
-/// How long `start` keeps trying the port a mock server has just stopped on.
-constexpr auto kRestartBindTime = std::chrono::milliseconds(500);
 
 } // namespace
 
@@ -235,7 +224,7 @@ struct MockServer::Impl {
     std::atomic<std::uint16_t> port{0};
 
     void handle(const httplib::Request& in, httplib::Response& out);
-    void configure(httplib::Server& s, bool exclusive);
+    void configure(httplib::Server& s);
 };
 
 void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out) {
@@ -287,8 +276,8 @@ void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out
     }
 }
 
-void MockServer::Impl::configure(httplib::Server& s, bool exclusive) {
-    s.set_socket_options([exclusive](socket_t sock) { setSocketOptions(sock, exclusive); });
+void MockServer::Impl::configure(httplib::Server& s) {
+    s.set_socket_options(setSocketOptions);
     s.set_payload_max_length(detail::kMockMaxBodyBytes);
     // Short socket timeouts so stop() never waits long for a slow or silent client.
     s.set_read_timeout(std::chrono::milliseconds(500));
@@ -382,37 +371,20 @@ MockStart MockServer::start(std::uint16_t port) {
     }
     // httplib's Server constructor ignores SIGPIPE process-wide (POSIX), so a client that closes
     // early cannot kill the app through a write; nothing else in the app relies on SIGPIPE.
-    std::unique_ptr<MockHttpServer> server;
-    int bound = 0;
-    int error = 0;
-    const auto tryBind = [&](bool exclusive) {
-        server = std::make_unique<MockHttpServer>();
-        impl_->configure(*server, exclusive);
-        errno = 0;
+    auto server = std::make_unique<MockHttpServer>();
+    impl_->configure(*server);
+
+    errno = 0;
 #ifdef _WIN32
-        ::WSASetLastError(0);
+    ::WSASetLastError(0);
 #endif
-        if (port == 0) {
-            bound = server->bind_to_any_port(std::string(kLoopback));
-        } else {
-            bound = server->bind_to_port(std::string(kLoopback), port) ? port : -1;
-        }
-        error = bound > 0 ? 0 : lastSocketError();
-    };
-    tryBind(true);
-    // Restarting on the port a mock server has just stopped on: on Windows, SO_EXCLUSIVEADDRUSE
-    // keeps a port from being bound again while a connection the old socket accepted is still
-    // closing (TIME_WAIT). Retry for a short while without that option (Windows' default still
-    // refuses a port another socket listens on, so a port that is truly taken is still reported).
-    if (bound <= 0 && port != 0 && port == gLastStoppedPort &&
-        (error == 0 || isAddressInUse(error))) {
-        const auto deadline = std::chrono::steady_clock::now() + kRestartBindTime;
-        while (bound <= 0 && (error == 0 || isAddressInUse(error)) &&
-               std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            tryBind(false);
-        }
+    int bound = 0;
+    if (port == 0) {
+        bound = server->bind_to_any_port(std::string(kLoopback));
+    } else {
+        bound = server->bind_to_port(std::string(kLoopback), port) ? port : -1;
     }
+    const int error = bound > 0 ? 0 : lastSocketError();
     if (bound <= 0) {
         if (port != 0 && (error == 0 || isAddressInUse(error))) {
             return {.ok = false,
@@ -474,7 +446,6 @@ void MockServer::stop() {
     }
     impl_->server.reset();
     impl_->running = false;
-    gLastStoppedPort = impl_->port.load();
     impl_->port = 0;
 }
 

@@ -46,13 +46,13 @@ minutes`). `parseCallbackUrl` says whether a callback URL can use the listener (
 **Mock server:** `MockServer` serves the sample requests on `127.0.0.1` only, built on
 cpp-httplib (plain HTTP; no TLS, zlib or Brotli; linked privately, its headers stay in
 `mock_server.cpp`). It starts only when asked, runs on its own threads, runs no scripts, reads and
-writes no files and makes no outgoing connections. `start(port)` returns once it listens; a busy port
-gives `Port <port> is in use; change it in Preferences` (POSIX binds with `SO_REUSEADDR`, never
-httplib's default `SO_REUSEPORT`; Windows with `SO_EXCLUSIVEADDRUSE`), any other failure `Cannot
-start the mock server: <reason>`. Starting again on the port a mock server just stopped on retries
-for up to 0.5 s, without `SO_EXCLUSIVEADDRUSE` on Windows (which would refuse the port while a
-connection the old server accepted is still closing; Windows' default still refuses a port another
-socket listens on). Port 0 picks a free port (tests only; the app never offers it).
+writes no files and makes no outgoing connections. `start(port)` returns once it listens; a busy
+port gives `Port <port> is in use; change it in Preferences`, any other failure `Cannot start the
+mock server: <reason>`. POSIX binds with `SO_REUSEADDR` (never httplib's default `SO_REUSEPORT`,
+which would let a second server share the port). Windows binds with no option: its default refuses
+a port another socket listens on and is not blocked by `TIME_WAIT`, whereas `SO_EXCLUSIVEADDRUSE`
+would refuse the port while connections the old server accepted are still closing (a false "in
+use" right after a stop) and `SO_REUSEADDR` would let a second listener share it. Port 0 picks a free port (tests only; the app never offers it).
 `stop()` (also the destructor) wakes every `/delay` wait (answered `503`) and returns within about a
 second (socket read and write timeouts are 0.5 s). Request bodies above 1 MB get `413`
 (`{"error":"The request body is larger than 1 MB"}`). A request with a `Transfer-Encoding` other
@@ -114,7 +114,8 @@ another content type, two client authentications; `405` with `Allow: POST` for a
 A code is spent by its first exchange, even a failed one (a request refused before the code is
 looked up, such as a wrong client or a missing or repeated parameter, leaves it unspent); refresh
 tokens rotate (each refresh returns a new one and spends the old). At most 1,000 codes and 1,000
-refresh tokens are kept (the oldest is dropped), so a loop cannot grow memory. Access tokens are not stored.
+refresh tokens are kept (the oldest is dropped), so a loop cannot grow memory. Access tokens are
+not stored.
 
 **Pets:** at most 1,000 pets (`409`, `The mock server holds at most 1000 pets; delete some or
 restart it`). A body that is not a JSON object gives `400` `The body must be a JSON object with a
