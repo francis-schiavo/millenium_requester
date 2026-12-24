@@ -88,9 +88,14 @@ search and the reference pages, and works offline. The same pages are in
 
 ## Planned
 
-Plan 8, still to do:
+Still to do:
 
-1. GitHub Pages or a wiki documenting the features.
+1. GitHub Pages or a wiki documenting the features (Plan 8, deferred).
+2. Functions wherever `{{variables}}` work, written `{{function.name}}`:
+   - `uuidv4`: a random UUID (version 4).
+   - `parentDir(n)`: the name of a folder above the request in the collection tree; `0` is the
+     request's own folder, `1` the one above it, and so on.
+   - `timestamp(format)`: the current time in a chosen format (`http_date`, ISO 8601 forms, UTC).
 
 Known bugs and smaller items are in [docs/backlog.md](docs/backlog.md).
 
