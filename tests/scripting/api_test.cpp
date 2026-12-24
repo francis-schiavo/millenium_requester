@@ -459,3 +459,73 @@ TEST(Api, HostExceptionsNeverCrossTheEngine) {
     EXPECT_EQ(r.error->message, "InternalError: host function failed");
     EXPECT_TRUE(r.console.empty());
 }
+
+namespace {
+
+core::FunctionContext fixedFunctions() {
+    core::FunctionContext c;
+    c.folderNames = {"Pets", "Shop"};
+    c.now = std::chrono::system_clock::from_time_t(1798124645); // 2026-12-24T15:04:05Z
+    return c;
+}
+
+} // namespace
+
+TEST(Api, FunctionsInPreRequest) {
+    PreRequestInput in = preInput();
+    in.functions = fixedFunctions();
+    const auto out = runPreRequest(
+        {src(
+            R"(req.url = Timestamp("date") + '|' + ParentDir(0) + '|' + ParentDir(1) + '|' + Timestamp();
+                 vars.set('a', Uuidv4()); vars.set('b', Uuidv4());)")},
+        in, {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.request.url, "2026-12-24|Pets|Shop|1798124645");
+    const auto a = out.scopes.local.find("a");
+    const auto b = out.scopes.local.find("b");
+    ASSERT_TRUE(a != out.scopes.local.end() && b != out.scopes.local.end());
+    EXPECT_NE(a->second, b->second);
+    EXPECT_EQ(a->second.size(), 36U);
+}
+
+TEST(Api, FunctionsInTests) {
+    TestsInput in = testsInput();
+    in.functions = fixedFunctions();
+    const auto out = runTests({src(R"(test('f', () => {
+        expect(Timestamp('iso')).toBe('2026-12-24T15:04:05Z');
+        expect(ParentDir(1)).toBe('Shop');
+        expect(Uuidv4()).not.toBe(Uuidv4());
+      });)",
+                                   "Request tests")},
+                              in, {}, {});
+    ASSERT_EQ(out.results.size(), 1U);
+    EXPECT_TRUE(out.results[0].passed) << out.results[0].message;
+}
+
+TEST(Api, FunctionErrorsThrow) {
+    PreRequestInput in = preInput();
+    in.functions = fixedFunctions();
+    const auto out = runPreRequest(
+        {src(R"(const t = (f) => { try { f(); return 'ok'; } catch (e) { return e.message; } };
+                 req.url = [t(() => ParentDir(9)), t(() => Timestamp(5)), t(() => Uuidv4(1)),
+                            t(() => ParentDir(1.5)), t(() => ParentDir(-1)), t(() => ParentDir({})),
+                            t(() => Timestamp('x'))].join('\n');)")},
+        in, {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    const std::string takes = "ParentDir takes one number, for example ParentDir(0)";
+    EXPECT_EQ(out.request.url,
+              "ParentDir(9) is above the collection\n"
+              "Timestamp takes one format, for example Timestamp(\"iso\")\n"
+              "Uuidv4 takes no arguments\n" +
+                  takes + "\n" + takes + "\n" + takes + "\n" +
+                  "Unknown Timestamp format \"x\"; use http_date, iso, iso_ms, iso_local, date, "
+                  "unix or unix_ms");
+}
+
+TEST(Api, DefaultFunctionContextHasNoFoldersAndTheCurrentTime) {
+    const auto out = runPreRequest({src(R"(let m; try { ParentDir(0) } catch (e) { m = e.message }
+                 req.url = m + '|' + (Number(Timestamp()) > 1700000000);)")},
+                                   preInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.request.url, "ParentDir needs a request in a collection|true");
+}

@@ -157,6 +157,9 @@ apply to this send only; your saved request stays as it is.
 req.headers.set('X-Request-Id', crypto.randomUUID());
 ```
 
+The functions `Uuidv4()`, `ParentDir(n)` and `Timestamp(format)` are also available, for example
+`req.headers.set('Date', Timestamp('http_date'))`; see [Functions](../scripting-api.md#functions).
+
 ### Set a variable
 
 <!-- pre-request -->

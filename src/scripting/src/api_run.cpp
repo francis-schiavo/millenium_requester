@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -88,9 +89,11 @@ bool install(JSContext* ctx, bool inTests) {
     addVarsHost(ctx, host);
     addTestHost(ctx, host);
     addCryptoHost(ctx, host);
+    addFunctionsHost(ctx, host);
     const bool ok =
         runGlue(ctx, kReqResGlue, host, inTests) && runGlue(ctx, kVarsGlue, host, inTests) &&
-        runGlue(ctx, kPreludeGlue, host, inTests) && runGlue(ctx, kCryptoGlue, host, inTests);
+        runGlue(ctx, kPreludeGlue, host, inTests) && runGlue(ctx, kCryptoGlue, host, inTests) &&
+        runGlue(ctx, kFunctionsGlue, host, inTests);
     JS_FreeValue(ctx, host);
     return ok;
 }
@@ -127,6 +130,14 @@ void prepareScopes(ApiState& state, core::ScopeValues scopes, const core::ScopeV
     } else if (!hasEnvironment) {
         state.scopes.environment.reset();
     }
+}
+
+/// @p context with an unset `now` (the epoch) replaced by the current time.
+core::FunctionContext resolveFunctionContext(core::FunctionContext context) {
+    if (context.now == std::chrono::system_clock::time_point{}) {
+        context.now = std::chrono::system_clock::now();
+    }
+    return context;
 }
 
 } // namespace
@@ -221,6 +232,7 @@ PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequ
     detail::ApiState state;
     state.request = std::move(input.request);
     state.memoryBytes = limits.memoryBytes;
+    state.functions = detail::resolveFunctionContext(std::move(input.functions));
     detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
     PreRequestOutput out;
     for (const auto& script : scripts) {
@@ -245,6 +257,7 @@ TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
     state.request = std::move(input.sentRequest);
     state.response = &input.response;
     state.memoryBytes = limits.memoryBytes;
+    state.functions = detail::resolveFunctionContext(std::move(input.functions));
     detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
     TestsOutput out;
     for (const auto& script : scripts) {

@@ -193,6 +193,40 @@ req.headers.set('Authorization', 'Basic ' + base64.encode('user:pass'));
 `Date`, `Math`, `JSON`, `RegExp`, `Map`, `Set`, `Promise` and the other standard built-ins are
 those of QuickJS. There is no `setTimeout`, so a script cannot wait.
 
+## Functions
+
+The same functions as `{{Uuidv4}}`, `{{ParentDir(n)}}` and `{{Timestamp("format")}}` in placeholders
+are globals, available in pre-request scripts and tests:
+
+| Call | Result |
+|---|---|
+| `Uuidv4()` | A new random version 4 UUID at every call. Takes no arguments. |
+| `ParentDir(n)` | The tree name of the folder `n` above the request (`0` = the folder holding it; the collection itself is the top folder). `n` is a whole number from 0 to 999999999. |
+| `Timestamp(format)` | The instant of this send in `format`: `"http_date"`, `"iso"`, `"iso_ms"`, `"iso_local"`, `"date"`, `"unix"` or `"unix_ms"`. No argument means `"unix"`. |
+
+Every `Timestamp` of one send gives the same instant. JavaScript numbers are accepted as numbers
+only when they are whole and from 0 to 999999999; strings are accepted as strings; any other
+argument (or too many) fails with the function's own "takes ..." reason. A failing call throws an
+`Error` whose message is the reason:
+
+- `Uuidv4 takes no arguments`
+- `ParentDir takes one number, for example ParentDir(0)`
+- `ParentDir needs a request in a collection`
+- `ParentDir(<n>) is above the collection`
+- `Timestamp takes one format, for example Timestamp("iso")`
+- `Unknown Timestamp format "<f>"; use http_date, iso, iso_ms, iso_local, date, unix or unix_ms`
+
+```js
+req.headers.set('X-Request-Id', Uuidv4());
+req.headers.set('X-Folder', ParentDir(0));
+req.headers.set('Date', Timestamp('http_date'));
+```
+
+The functions only read the folder names and the clock of the send; they give scripts no host
+access. When the host gives no context (`PreRequestInput::functions` and `TestsInput::functions`
+default-constructed), `ParentDir` throws `ParentDir needs a request in a collection` and
+`Timestamp` uses the time the run starts.
+
 ## Limits
 
 Every script run (one script, not a whole send) is limited to **5 seconds** of wall time and

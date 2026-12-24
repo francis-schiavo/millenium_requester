@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mr/core/environment.h"
+#include "mr/core/functions.h"
 #include "mr/core/model.h"
 #include "mr/scripting/script.h"
 
@@ -21,6 +22,10 @@ struct PreRequestInput {
     core::ScopeValues stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
+    /// What `Uuidv4()`, `ParentDir(n)` and `Timestamp(format)` use: the folder names of the request
+    /// and the instant of the send. A default context has no folders (`ParentDir` throws "needs a
+    /// request in a collection"); an unset `now` (the epoch) means the time the run starts.
+    core::FunctionContext functions;
 };
 
 /// The result of one `test(name, fn)`.
@@ -70,6 +75,10 @@ struct TestsInput {
     core::ScopeValues stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
+    /// What `Uuidv4()`, `ParentDir(n)` and `Timestamp(format)` use: the folder names of the request
+    /// and the instant of the send. A default context has no folders (`ParentDir` throws "needs a
+    /// request in a collection"); an unset `now` (the epoch) means the time the run starts.
+    core::FunctionContext functions;
 };
 
 /// What test scripts produced.
