@@ -28,6 +28,10 @@ A broken skin never stops the app: it is skipped, or the bad part ignored, and t
 says why at start, for example `Skin "solarized": skin.json is not valid JSON`. If the skin you
 chose is gone, the app starts with Windows 2000.
 
+A skin can colour the method words (GET, POST, ...) with a `"methods"` object, for example
+`"methods": {"GET": "#17702f", "PURGE": "teal"}`. Without it the skin gets a light or dark set to
+match its `Base` colour; `{}` turns the colours off, as in High Contrast.
+
 Treat a skin from someone else like any file you download: its stylesheet can load images from
 your disk. Every field, the folder on each system, the limits and every message are in the
 [Skins reference](../skins.md).

@@ -30,5 +30,14 @@
       "Highlight": "#a8bdd6"
     }
   },
+  "methods": {
+    "GET": "#17702f",
+    "POST": "#9a4a00",
+    "PUT": "#0a4f9c",
+    "PATCH": "#6a2fa8",
+    "DELETE": "#b0151d",
+    "HEAD": "#4f5761",
+    "OPTIONS": "#4f5761"
+  },
   "editorTheme": "Default"
 }

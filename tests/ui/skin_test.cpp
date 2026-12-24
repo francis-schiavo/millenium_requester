@@ -1,3 +1,5 @@
+#include "method_colors.h"
+
 #include <QApplication>
 #include <QColor>
 #include <QDir>
@@ -9,7 +11,10 @@
 #include <QPalette>
 #include <QStyle>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -351,4 +356,161 @@ TEST(Skin, NothingCarriesOverFromThePreviousSkin) {
                   skins[3].palette.color(QPalette::Disabled, role))
             << role;
     }
+}
+
+namespace {
+
+double luminance(const QColor& c) {
+    const auto lin = [](double v) {
+        return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+}
+
+double contrast(const QColor& a, const QColor& b) {
+    const double la = luminance(a);
+    const double lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+QHash<QString, QColor> table(const char* get, const char* post, const char* put, const char* patch,
+                             const char* del, const char* other) {
+    return {{"GET", QColor(get)},      {"POST", QColor(post)},  {"PUT", QColor(put)},
+            {"PATCH", QColor(patch)},  {"DELETE", QColor(del)}, {"HEAD", QColor(other)},
+            {"OPTIONS", QColor(other)}};
+}
+
+} // namespace
+
+TEST(Skin, BuiltInMethodColours) {
+    const auto skins = mr::ui::builtInSkins();
+    EXPECT_EQ(findSkin(skins, "win2000")->methodColors,
+              table("#0f5c24", "#7f3d00", "#0a4f9c", "#6a2fa8", "#9e0f16", "#474e57"));
+    EXPECT_EQ(findSkin(skins, "modern-light")->methodColors,
+              table("#17702f", "#9a4a00", "#0a4f9c", "#6a2fa8", "#b0151d", "#4f5761"));
+    EXPECT_EQ(findSkin(skins, "modern-dark")->methodColors,
+              table("#6cd38a", "#ffad5c", "#7cb8ff", "#c99cff", "#ff7b7b", "#b0b8c0"));
+    EXPECT_TRUE(findSkin(skins, "high-contrast")->methodColors.isEmpty());
+}
+
+TEST(Skin, MethodColoursAreReadable) {
+    for (const Skin& skin : mr::ui::builtInSkins()) {
+        for (auto it = skin.methodColors.cbegin(); it != skin.methodColors.cend(); ++it) {
+            EXPECT_GE(contrast(it.value(), skin.palette.color(QPalette::Base)), 4.5)
+                << skin.id.toStdString() << " " << it.key().toStdString() << " on Base";
+            EXPECT_GE(contrast(it.value(), skin.palette.color(QPalette::Window)), 4.5)
+                << skin.id.toStdString() << " " << it.key().toStdString() << " on Window";
+        }
+    }
+}
+
+TEST(Skin, UserSkinWithoutMethodsGetsDefaults) {
+    SkinsFixture fx;
+    fx.manifest("darkish", R"({"name":"D","style":"Fusion","palette":{"Base":"#101010"}})");
+    fx.manifest("lightish", R"({"name":"L","style":"Fusion","palette":{"Base":"#fafafa"}})");
+    std::vector<Skin> skins;
+    EXPECT_TRUE(fx.warnings(&skins).isEmpty());
+    EXPECT_EQ(findSkin(skins, "darkish")->methodColors["GET"], QColor("#6cd38a"));
+    EXPECT_EQ(findSkin(skins, "lightish")->methodColors["GET"], QColor("#17702f"));
+}
+
+TEST(Skin, UserSkinMethods) {
+    SkinsFixture fx;
+    fx.manifest("m", R"({"name":"M","style":"Fusion","methods":{"get":"#123456","PURGE":"teal"}})");
+    std::vector<Skin> skins;
+    EXPECT_TRUE(fx.warnings(&skins).isEmpty());
+    const Skin* skin = findSkin(skins, "m");
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(skin->methodColors.size(), 2);
+    EXPECT_EQ(skin->methodColors["GET"], QColor("#123456"));
+    EXPECT_EQ(skin->methodColors["PURGE"], QColor("teal"));
+}
+
+TEST(Skin, BadMethodsAreWarnedAndSkipped) {
+    {
+        SkinsFixture fx;
+        fx.manifest("a", R"({"name":"A","style":"Fusion","methods":[1]})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_TRUE(w.contains(R"(Skin "a": "methods" must be an object)"))
+            << w.join("|").toStdString();
+        EXPECT_FALSE(findSkin(skins, "a")->methodColors.isEmpty());
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("b", R"({"name":"B","style":"Fusion","methods":{"G ET":"#000","GET":5}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_TRUE(w.contains(R"(Skin "b": "G ET" is not a method name)"));
+        EXPECT_TRUE(w.contains(R"(Skin "b": "5" is not a colour for method GET)"));
+        EXPECT_TRUE(findSkin(skins, "b")->methodColors.isEmpty());
+    }
+    {
+        SkinsFixture fx;
+        std::string json = R"({"name":"C","style":"Fusion","methods":{)";
+        for (int i = 0; i < 40; ++i) {
+            json += (i != 0 ? "," : "") + std::string("\"M") + std::to_string(i) + "\":\"#000000\"";
+        }
+        fx.manifest("c", json + "}}");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_TRUE(w.contains(R"(Skin "c": Only the first 32 methods are used)"));
+        EXPECT_EQ(findSkin(skins, "c")->methodColors.size(), 32);
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("d", R"({"name":"D","style":"Fusion","methods":{")" + std::string(60000, 'k') +
+                             R"(":"#000"}})");
+        std::vector<Skin> skins;
+        const auto start = std::chrono::steady_clock::now();
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+        ASSERT_NE(findSkin(skins, "d"), nullptr);
+        ASSERT_EQ(w.size(), 1);
+        EXPECT_TRUE(w[0].contains("is not a method name"));
+        EXPECT_LT(w[0].size(), 120);
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("e", R"({"name":"E","style":"Fusion","methods":{"GET":")" +
+                             std::string(60000, 'v') + R"("}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        ASSERT_EQ(w.size(), 1);
+        EXPECT_LT(w[0].size(), 120);
+        EXPECT_TRUE(w[0].contains("is not a colour for method GET"));
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("f",
+                    R"({"name":"F","style":"Fusion","methods":{"A\nB":"#000","GET":"x\ny\tz"}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        ASSERT_EQ(w.size(), 2);
+        for (const QString& line : w) {
+            EXPECT_FALSE(line.contains('\n') || line.contains('\t')) << line.toStdString();
+        }
+    }
+    {
+        SkinsFixture fx;
+        fx.manifest("g",
+                    R"({"name":"G","style":"Fusion","methods":{"GET":"#111111","get":"#222222"}})");
+        std::vector<Skin> skins;
+        const QStringList w = fx.warnings(&skins);
+        EXPECT_EQ(w, QStringList{R"(Skin "g": "get" repeats method GET; using the first)"});
+        EXPECT_EQ(findSkin(skins, "g")->methodColors["GET"], QColor("#111111"));
+    }
+}
+
+TEST(Skin, ApplySkinPublishesMethodColours) {
+    const SkinReset reset;
+    const auto skins = mr::ui::builtInSkins();
+    const Skin& light = *findSkin(skins, "modern-light");
+    applySkin(*qApp, light);
+    EXPECT_EQ(mr::ui::detail::methodColor("get"), light.methodColors["GET"]);
+    EXPECT_EQ(mr::ui::detail::methodColor("DEL"), light.methodColors["DELETE"]);
+    EXPECT_EQ(mr::ui::detail::methodColor("OPT"), light.methodColors["OPTIONS"]);
+    EXPECT_FALSE(mr::ui::detail::methodColor("PURGE").isValid());
+    applySkin(*qApp, *findSkin(skins, "high-contrast"));
+    EXPECT_FALSE(mr::ui::detail::methodColor("GET").isValid());
 }

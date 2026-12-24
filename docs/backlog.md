@@ -427,6 +427,33 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
   bad names.
 - **Done when:** a warning from a built-in manifest fails `ctest`. `good first issue`
 
+### Stylesheet colours do not reach the text around a coloured method
+
+- **What happens:** in the collection tree, the History list and the request tabs, a row or tab
+  whose method has a colour draws its own text, the rest of it in the palette's `Text` or
+  `WindowText`. A stylesheet `color` rule on `QTabBar::tab`, `QTreeView::item` or
+  `QListView::item` is ignored there, so a qss-only dark skin can show dark names on a dark tab.
+  `docs/skins.md` documents it (set the palette roles, or `"methods": {}`).
+- **Where:** `src/ui/src/method_delegate.cpp` (`MethodDelegate::paint`),
+  `src/ui/src/request_tab_bar.cpp` (`RequestTabBar::paintEvent`).
+- **Fix:** let the style draw the whole text with a clip that leaves out the method word's
+  rectangle, then draw only the method word in its colour.
+- **Done when:** a test skin with `QTabBar::tab { color: #eeeeee }` and
+  `QTreeView::item { color: #eeeeee }` shows the names in `#eeeeee` and the method in its colour.
+
+### Method colours: small tab-title gaps
+
+- **What happens:**
+  - While a tab is dragged, and until the tabs have settled, every title is drawn uncoloured
+    (the slide offsets are private to `QTabBar`).
+  - A title with `&` is drawn with the `&`, but `QTabBar` sizes the tab as if it were a mnemonic,
+    so such a tab is about one character tight.
+- **Where:** `src/ui/src/request_tab_bar.cpp`.
+- **Fix:** escape `&` as `&&` in `RequestTabs::refreshTitle` and draw one `&` (keeping
+  `tabText()` callers in mind); for the drag, track the slide offsets or draw the coloured
+  titles in the moving-tab image.
+- **Done when:** a test shows a `&` title as wide as its text, and the colours stay during a drag.
+
 ## UI: collections, sessions and shutdown (`mr_ui`)
 
 ### Logout does not save state

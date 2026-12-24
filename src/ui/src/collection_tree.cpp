@@ -1,5 +1,7 @@
 #include "mr/ui/collection_tree.h"
 
+#include "method_colors.h"
+#include "method_delegate.h"
 #include "mr/ui/collection_session.h"
 
 #include <QHeaderView>
@@ -51,6 +53,7 @@ CollectionTree::CollectionTree(QWidget* parent) : QTreeWidget(parent) {
     setHeaderHidden(true);
     setColumnCount(1);
     setUniformRowHeights(true);
+    setItemDelegate(new detail::MethodDelegate(this));
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QWidget::customContextMenuRequested, this, &CollectionTree::showMenu);
     createActions();
@@ -185,6 +188,8 @@ void CollectionTree::fill(QTreeWidgetItem* parent, CollectionSession* session,
             fill(item, session, *f->second, path);
         } else if (const auto r = requests.find(slug); r != requests.end()) {
             item->setText(0, requestLabel(*r->second));
+            item->setData(0, detail::kMethodRole,
+                          QString::fromStdString(r->second->request.method));
             item->setData(0, kKindRole, static_cast<int>(Kind::Request));
         }
         children << item;
@@ -230,6 +235,7 @@ void CollectionTree::refreshRequest(CollectionSession* session, const core::Item
     const core::RequestItem* request = core::findRequest(session->collection(), path);
     if (item != nullptr && request != nullptr && kindOf(item) == Kind::Request) {
         item->setText(0, requestLabel(*request));
+        item->setData(0, detail::kMethodRole, QString::fromStdString(request->request.method));
     }
 }
 
@@ -243,6 +249,8 @@ void CollectionTree::refreshLabels(CollectionSession* session) {
             const auto* request = core::findRequest(session->collection(), pathOf(item));
             if (request != nullptr) {
                 item->setText(0, requestLabel(*request));
+                item->setData(0, detail::kMethodRole,
+                              QString::fromStdString(request->request.method));
             }
         }
     });

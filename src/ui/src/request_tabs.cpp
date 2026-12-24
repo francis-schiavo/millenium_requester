@@ -1,9 +1,15 @@
 #include "mr/ui/request_tabs.h"
 
 #include "mr/ui/request_editor.h"
+#include "request_tab_bar.h"
 
+#include <QAction>
 #include <QEvent>
+#include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
+#include <QPointer>
+#include <QPushButton>
 #include <QShortcut>
 #include <QTabBar>
 #include <string>
@@ -12,9 +18,10 @@ namespace mr::ui {
 
 RequestTabs::RequestTabs(QWidget* parent) : QTabWidget(parent) {
     setObjectName("requestTabs");
+    setTabBar(new detail::RequestTabBar(this));
     setTabsClosable(true);
     setMovable(true);
-    tabBar()->installEventFilter(this);
+    installTabBar();
     connect(this, &QTabWidget::tabCloseRequested, this, &RequestTabs::closeTabAt);
     connect(this, &QTabWidget::currentChanged, this, [this] {
         if (RequestEditor* editor = currentEditor()) {
@@ -31,6 +38,23 @@ RequestTabs::RequestTabs(QWidget* parent) : QTabWidget(parent) {
     connect(previous, &QShortcut::activated, this, [this] { cycle(-1); });
 
     openScratch();
+}
+
+// Wires the current tab bar (middle-click, context menu). A later `setTabBar(...)` must come
+// before this call in the constructor.
+void RequestTabs::installTabBar() {
+    QTabBar* bar = tabBar();
+    bar->installEventFilter(this);
+    bar->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(bar, &QWidget::customContextMenuRequested, this, [this, bar](const QPoint& pos) {
+        const int index = bar->tabAt(pos);
+        if (index < 0) {
+            return;
+        }
+        QMenu* menu = tabMenu(index);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->popup(bar->mapToGlobal(pos));
+    });
 }
 
 RequestTabs::~RequestTabs() {
@@ -77,6 +101,10 @@ RequestEditor* RequestTabs::addEditor(const core::RequestItem& item, const TabIn
     refreshTitle(editor);
     connect(editor, &QObject::destroyed, this, [this, editor] { infos_.remove(editor); });
     connect(editor, &RequestEditor::edited, this, [this, editor] {
+        const auto it = infos_.find(editor);
+        if (it != infos_.end()) {
+            it->typed = true;
+        }
         refreshTitle(editor);
         emit edited(editor);
     });
@@ -105,6 +133,7 @@ RequestEditor* RequestTabs::openFromHistory(const core::HistoryEntry& entry) {
     item.name = label + " (history)";
     RequestEditor* editor = openScratch();
     editor->showHistoryEntry(item, entry.response, entry.error, entry.bodyTruncated);
+    infos_[editor].typed = false; // loading a history entry is not typing
     refreshTitle(editor);
     return editor;
 }
@@ -201,6 +230,89 @@ void RequestTabs::closeTabAt(int index) {
     infos_.remove(editor);
     editor->disconnect(this);
     editor->deleteLater();
+}
+
+bool RequestTabs::isTypedScratch(RequestEditor* editor) const {
+    const auto it = infos_.constFind(editor);
+    return it != infos_.cend() && it->collectionDir.isEmpty() && it->path.empty() && it->typed;
+}
+
+void RequestTabs::setCloseConfirmForTesting(std::function<bool(int)> confirm) {
+    closeConfirm_ = std::move(confirm);
+}
+
+void RequestTabs::closeTabs(CloseScope scope, int index) {
+    const int n = count();
+    if (index < 0 || index >= n) {
+        return;
+    }
+    QList<QPointer<RequestEditor>> doomed;
+    for (int i = 0; i < n; ++i) {
+        const bool pick = (scope == CloseScope::This && i == index) ||
+                          (scope == CloseScope::Others && i != index) ||
+                          (scope == CloseScope::Left && i < index) ||
+                          (scope == CloseScope::Right && i > index) || scope == CloseScope::All;
+        if (auto* editor = qobject_cast<RequestEditor*>(widget(i)); pick && editor != nullptr) {
+            doomed << editor;
+        }
+    }
+    if (scope != CloseScope::This) {
+        int typed = 0;
+        for (const QPointer<RequestEditor>& editor : std::as_const(doomed)) {
+            typed += isTypedScratch(editor) ? 1 : 0;
+        }
+        if (typed > 0) {
+            bool go = false;
+            if (closeConfirm_) {
+                go = closeConfirm_(typed);
+            } else {
+                QMessageBox box(
+                    QMessageBox::Question, tr("Close tabs"),
+                    typed == 1
+                        ? tr("Close 1 Untitled tab you typed in? It is not saved.")
+                        : tr("Close %1 Untitled tabs you typed in? They are not saved.").arg(typed),
+                    QMessageBox::NoButton, this);
+                box.setObjectName("closeTabsQuestion");
+                QPushButton* anyway = box.addButton(tr("Close anyway"), QMessageBox::AcceptRole);
+                box.addButton(tr("Cancel"), QMessageBox::RejectRole);
+                box.exec();
+                go = box.clickedButton() == anyway;
+            }
+            if (!go) {
+                return;
+            }
+        }
+    }
+    for (const QPointer<RequestEditor>& editor : std::as_const(doomed)) {
+        if (!editor.isNull()) {
+            closeEditor(editor);
+        }
+    }
+}
+
+QMenu* RequestTabs::tabMenu(int index) {
+    auto* menu = new QMenu(this);
+    const int n = count();
+    // The menu stays open while events run (a file-watcher close can shift the tabs): an entry
+    // acts on the tab it was opened on, wherever that tab is then, or on nothing if it is gone.
+    const QPointer<RequestEditor> target = qobject_cast<RequestEditor*>(widget(index));
+    const auto add = [&](const char* name, const QString& text, bool enabled, CloseScope scope) {
+        QAction* action = menu->addAction(text);
+        action->setObjectName(name);
+        action->setEnabled(enabled);
+        connect(action, &QAction::triggered, this, [this, scope, target] {
+            const int at = target.isNull() ? -1 : indexOf(target.data());
+            if (at >= 0) {
+                closeTabs(scope, at);
+            }
+        });
+    };
+    add("closeTab", tr("Close"), true, CloseScope::This);
+    add("closeOthers", tr("Close Others"), n > 1, CloseScope::Others);
+    add("closeLeft", tr("Close to the Left"), index > 0, CloseScope::Left);
+    add("closeRight", tr("Close to the Right"), index < n - 1, CloseScope::Right);
+    add("closeAll", tr("Close All"), true, CloseScope::All);
+    return menu;
 }
 
 void RequestTabs::tabRemoved(int index) {

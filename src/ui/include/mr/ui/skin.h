@@ -3,6 +3,8 @@
 /// built in; users add more as folders in the skins directory of their config directory.
 #pragma once
 
+#include <QColor>
+#include <QHash>
 #include <QPalette>
 #include <QString>
 #include <QStringList>
@@ -33,6 +35,8 @@ struct Skin {
     QStringList fontFamilies;
     /// Point size the skin asks for; 0 = the system size.
     int fontPointSize = 0;
+    /// Colours of the HTTP method words, upper-case method name to colour; empty = no colours.
+    QHash<QString, QColor> methodColors;
     /// True for the skins shipped inside the application.
     bool builtIn = false;
 };
@@ -49,7 +53,8 @@ std::vector<Skin> loadSkins(const std::filesystem::path& userSkinsDir, QStringLi
 const Skin* findSkin(const std::vector<Skin>& skins, const QString& id);
 
 /// Applies `skin` to `app`: style (Fusion if unavailable), palette, font, stylesheet (empty
-/// clears it) and stores the editor theme name in the application property `mr.editorTheme`.
+/// clears it) and stores the editor theme name in the application property `mr.editorTheme` and the
+/// method colours in `mr.methodColors`.
 void applySkin(QApplication& app, const Skin& skin);
 
 /// Where user skins live: `paths.configDir / "skins"`.

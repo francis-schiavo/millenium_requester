@@ -8,7 +8,8 @@ server sends back. This chapter walks through each part of a request tab.
 The method list at the left of the address field has `GET`, `POST`, `PUT`, `PATCH`, `DELETE`,
 `HEAD` and `OPTIONS`; you can also type another method. `GET` reads something, `POST` creates
 something, `PUT` and `PATCH` change it and `DELETE` removes it, but what each one does is up to the
-server.
+server. The method word is coloured in the collection tree, the request tabs and the History list,
+with colours set by the skin (see [Skins](../skins.md)).
 
 Type the full URL, including `http://` or `https://`. The URL may contain variables such as
 `{{base_url}}/pets`; see [Variables and environments](04-variables-and-environments.md).
@@ -31,6 +32,20 @@ The two script tabs are explained in the [Scripting tutorial](06-scripting-tutor
 
 The **Proxy:** option **System (environment variables)** means the `http_proxy` family of
 environment variables (as curl reads them), not your operating system's proxy settings.
+
+## Closing tabs
+
+Each open request has its own tab at the top. Close one with its **x** button or a middle-click on
+it. Right-click a tab for **Close**, **Close Others**, **Close to the Left**, **Close to the
+Right** and **Close All**; an entry that would close nothing is greyed out. A request that is
+still sending when its tab closes is cancelled. Closing every tab leaves one empty `Untitled` tab.
+
+Only a bulk close (everything but **Close**) can ask a question: when it would drop `Untitled` tabs
+you typed in (they are not saved anywhere), it asks `Close 1 Untitled tab you typed in? It is not
+saved.` (or `Close <n> Untitled tabs you typed in? They are not saved.`). **Close anyway** goes
+on; **Cancel** closes nothing. Tabs of saved requests and tabs you have not typed in close without
+asking. A tab opened from the History list is an unsaved tab too: it closes without asking until
+you type in it, and then it is counted in the question like an `Untitled` tab.
 
 ## Sending
 

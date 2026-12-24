@@ -5,14 +5,18 @@
 
 #include <QAction>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTabBar>
 #include <QTest>
+#include <QTimer>
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <memory>
 #include <mutex>
 #include <qt_wait.h>
 #include <test_server.h>
@@ -32,6 +36,29 @@ mr::core::RequestItem makeItem(const std::string& name, const std::string& metho
     item.request.method = method;
     item.request.url = url;
     return item;
+}
+
+QStringList titlesOf(const RequestTabs& tabs) {
+    QStringList titles;
+    for (int i = 0; i < tabs.count(); ++i) {
+        titles << tabs.tabText(i);
+    }
+    return titles;
+}
+
+/// A tabs widget holding exactly the collection tabs "GET a" .. for the given names.
+void openNames(RequestTabs& tabs, const QStringList& names) {
+    for (const QString& name : names) {
+        const std::string n = name.toStdString();
+        tabs.openItem("/c", {n}, makeItem(n));
+    }
+    tabs.closeTabs(RequestTabs::CloseScope::This, 0); // the initial scratch tab
+}
+
+void type(RequestEditor* editor) {
+    auto* url = editor->findChild<QLineEdit*>("urlEdit");
+    ASSERT_NE(url, nullptr);
+    QTest::keyClicks(url, "x");
 }
 
 QAction* findSendAction(MainWindow& window) {
@@ -302,4 +329,199 @@ TEST(RequestTabs, ItemRoundTripsThroughEditor) {
     RequestEditor editor;
     editor.setItem(item);
     EXPECT_EQ(editor.item(), item);
+}
+
+TEST(RequestTabs, MenuEntriesAndEnabledState) {
+    RequestTabs tabs;
+    tabs.show();
+    openNames(tabs, {"A", "B", "C"});
+    const auto check = [&](int index) {
+        QMenu* menu = tabs.tabMenu(index);
+        QStringList texts;
+        for (QAction* action : menu->actions()) {
+            texts << action->text();
+        }
+        EXPECT_EQ(texts, (QStringList{"Close", "Close Others", "Close to the Left",
+                                      "Close to the Right", "Close All"}));
+        return menu;
+    };
+    QMenu* first = check(0);
+    EXPECT_FALSE(first->findChild<QAction*>("closeLeft")->isEnabled());
+    EXPECT_TRUE(first->findChild<QAction*>("closeRight")->isEnabled());
+    EXPECT_TRUE(first->findChild<QAction*>("closeOthers")->isEnabled());
+    QMenu* last = check(2);
+    EXPECT_FALSE(last->findChild<QAction*>("closeRight")->isEnabled());
+    EXPECT_TRUE(last->findChild<QAction*>("closeLeft")->isEnabled());
+
+    tabs.closeTabs(RequestTabs::CloseScope::Others, 0);
+    ASSERT_EQ(tabs.count(), 1);
+    QMenu* only = check(0);
+    for (const char* name : {"closeOthers", "closeLeft", "closeRight"}) {
+        EXPECT_FALSE(only->findChild<QAction*>(name)->isEnabled()) << name;
+    }
+    EXPECT_TRUE(only->findChild<QAction*>("closeTab")->isEnabled());
+    EXPECT_TRUE(only->findChild<QAction*>("closeAll")->isEnabled());
+}
+
+TEST(RequestTabs, MenuActsOnItsTabAfterOthersClosed) {
+    RequestTabs tabs;
+    tabs.show();
+    openNames(tabs, {"A", "B", "C"});
+    std::unique_ptr<QMenu> menu(tabs.tabMenu(1));     // opened on "B"
+    tabs.closeTabs(RequestTabs::CloseScope::This, 0); // "A" goes while the menu is open
+    ASSERT_EQ(titlesOf(tabs), (QStringList{"GET B", "GET C"}));
+    menu->findChild<QAction*>("closeOthers")->trigger();
+    EXPECT_EQ(titlesOf(tabs), (QStringList{"GET B"}));
+
+    // The menu's tab itself went away: its entries do nothing.
+    tabs.openItem("/c", {"D"}, makeItem("D"));
+    ASSERT_EQ(titlesOf(tabs), (QStringList{"GET B", "GET D"}));
+    std::unique_ptr<QMenu> gone(tabs.tabMenu(1)); // on "D"
+    tabs.closeTabs(RequestTabs::CloseScope::This, 1);
+    gone->findChild<QAction*>("closeAll")->trigger();
+    EXPECT_EQ(titlesOf(tabs), (QStringList{"GET B"}));
+}
+
+TEST(RequestTabs, CloseScopes) {
+    using Scope = RequestTabs::CloseScope;
+    const QStringList all{"GET A", "GET B", "GET C", "GET D", "GET E"};
+    const auto fresh = [&](RequestTabs& tabs) { openNames(tabs, {"A", "B", "C", "D", "E"}); };
+    {
+        RequestTabs tabs;
+        fresh(tabs);
+        ASSERT_EQ(titlesOf(tabs), all);
+        tabs.closeTabs(Scope::Others, 2);
+        EXPECT_EQ(titlesOf(tabs), (QStringList{"GET C"}));
+    }
+    {
+        RequestTabs tabs;
+        fresh(tabs);
+        tabs.closeTabs(Scope::Left, 2);
+        EXPECT_EQ(titlesOf(tabs), (QStringList{"GET C", "GET D", "GET E"}));
+    }
+    {
+        RequestTabs tabs;
+        fresh(tabs);
+        tabs.closeTabs(Scope::Right, 2);
+        EXPECT_EQ(titlesOf(tabs), (QStringList{"GET A", "GET B", "GET C"}));
+    }
+    {
+        RequestTabs tabs;
+        fresh(tabs);
+        tabs.closeTabs(Scope::All, 0);
+        EXPECT_EQ(titlesOf(tabs), (QStringList{"GET Untitled"}));
+    }
+    {
+        RequestTabs tabs;
+        fresh(tabs);
+        tabs.closeTabs(Scope::This, 1);
+        EXPECT_EQ(titlesOf(tabs), (QStringList{"GET A", "GET C", "GET D", "GET E"}));
+    }
+}
+
+TEST(RequestTabs, BulkCloseAsksOnlyForTypedScratch) {
+    using Scope = RequestTabs::CloseScope;
+    RequestTabs tabs;
+    tabs.show();
+    int asked = -1;
+    int calls = 0;
+    bool answer = false;
+    tabs.setCloseConfirmForTesting([&](int n) {
+        asked = n;
+        ++calls;
+        return answer;
+    });
+    RequestEditor* scratch = qobject_cast<RequestEditor*>(tabs.widget(0));
+    type(scratch);
+    tabs.openItem("/c", {"a"}, makeItem("a"));
+    EXPECT_TRUE(tabs.isTypedScratch(scratch));
+
+    tabs.closeTabs(Scope::All, 0);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(tabs.count(), 2) << "Cancel closes nothing";
+
+    answer = true;
+    tabs.closeTabs(Scope::All, 0);
+    EXPECT_EQ(calls, 2);
+    EXPECT_EQ(tabs.count(), 1);
+    EXPECT_EQ(tabs.tabText(0), "GET Untitled");
+
+    // An untouched scratch tab and a History tab are never asked about.
+    calls = 0;
+    core::HistoryEntry entry;
+    entry.request.method = "GET";
+    entry.request.url = "http://x/";
+    RequestEditor* history = tabs.openFromHistory(entry);
+    EXPECT_FALSE(tabs.isTypedScratch(history));
+    tabs.closeTabs(Scope::All, 0);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(tabs.count(), 1);
+
+    // Closing just the typed tab is never asked about.
+    type(tabs.currentEditor());
+    EXPECT_TRUE(tabs.isTypedScratch(tabs.currentEditor()));
+    tabs.closeTabs(Scope::This, 0);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(tabs.count(), 1);
+}
+
+TEST(RequestTabs, QuestionText) {
+    RequestTabs tabs;
+    tabs.show();
+    type(qobject_cast<RequestEditor*>(tabs.widget(0)));
+    tabs.openScratch();
+    type(tabs.currentEditor());
+    QString title;
+    QString text;
+    QStringList buttons;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr) {
+            return;
+        }
+        poll.stop();
+        title = box->windowTitle();
+        text = box->text();
+        for (QAbstractButton* button : box->buttons()) {
+            buttons << button->text();
+        }
+        box->reject();
+    });
+    poll.start(10);
+    tabs.closeTabs(RequestTabs::CloseScope::All, 0);
+#ifndef Q_OS_MACOS
+    EXPECT_EQ(title, "Close tabs"); // macOS message boxes have no title; Qt drops it there
+#endif
+    EXPECT_EQ(text, "Close 2 Untitled tabs you typed in? They are not saved.");
+    EXPECT_TRUE(buttons.contains("Close anyway"));
+    EXPECT_TRUE(buttons.contains("Cancel"));
+    EXPECT_EQ(tabs.count(), 2);
+}
+
+TEST(RequestTabs, BulkCloseCancelsRunningSend) {
+    TestServer server;
+    std::atomic<bool> received{false};
+    server.server().Get("/slow", [&](const httplib::Request&, httplib::Response& res) {
+        received = true;
+        server.sleepInterruptibly(std::chrono::seconds(5));
+        res.set_content("late", "text/plain");
+    });
+    RequestTabs tabs;
+    tabs.show();
+    tabs.openScratch();
+    QPointer<RequestEditor> editor = tabs.currentEditor();
+    FIND(url, QLineEdit, *editor, "urlEdit");
+    FIND(send, QPushButton, *editor, "sendButton");
+    url->setText(QString::fromStdString(server.url("/slow")));
+    QTest::mouseClick(send, Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return editor->isBusy() && received.load(); },
+                        [] { return QString("not busy"); }));
+    tabs.setCloseConfirmForTesting([](int) { return true; });
+    tabs.closeTabs(RequestTabs::CloseScope::All, 0);
+    ASSERT_TRUE(waitFor([&] { return editor.isNull(); }, [] { return QString("editor alive"); }));
+    ASSERT_EQ(tabs.count(), 1);
+    EXPECT_EQ(tabs.tabText(0), "GET Untitled");
+    EXPECT_FALSE(tabs.currentEditor()->isBusy());
 }
