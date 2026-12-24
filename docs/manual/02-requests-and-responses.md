@@ -43,8 +43,9 @@ still sending when its tab closes is cancelled. Closing every tab leaves one emp
 Only a bulk close (everything but **Close**) can ask a question: when it would drop `Untitled` tabs
 you typed in (they are not saved anywhere), it asks `Close 1 Untitled tab you typed in? It is not
 saved.` (or `Close <n> Untitled tabs you typed in? They are not saved.`). **Close anyway** goes
-on; **Cancel** closes nothing. Tabs from the History list and tabs you have not typed in close
-without asking.
+on; **Cancel** closes nothing. Tabs of saved requests and tabs you have not typed in close without
+asking. A tab opened from the History list is an unsaved tab too: it closes without asking until
+you type in it, and then it is counted in the question like an `Untitled` tab.
 
 ## Sending
 

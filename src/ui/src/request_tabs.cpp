@@ -293,12 +293,19 @@ void RequestTabs::closeTabs(CloseScope scope, int index) {
 QMenu* RequestTabs::tabMenu(int index) {
     auto* menu = new QMenu(this);
     const int n = count();
+    // The menu stays open while events run (a file-watcher close can shift the tabs): an entry
+    // acts on the tab it was opened on, wherever that tab is then, or on nothing if it is gone.
+    const QPointer<RequestEditor> target = qobject_cast<RequestEditor*>(widget(index));
     const auto add = [&](const char* name, const QString& text, bool enabled, CloseScope scope) {
         QAction* action = menu->addAction(text);
         action->setObjectName(name);
         action->setEnabled(enabled);
-        connect(action, &QAction::triggered, this,
-                [this, scope, index] { closeTabs(scope, index); });
+        connect(action, &QAction::triggered, this, [this, scope, target] {
+            const int at = target.isNull() ? -1 : indexOf(target.data());
+            if (at >= 0) {
+                closeTabs(scope, at);
+            }
+        });
     };
     add("closeTab", tr("Close"), true, CloseScope::This);
     add("closeOthers", tr("Close Others"), n > 1, CloseScope::Others);

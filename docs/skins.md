@@ -139,5 +139,11 @@ Things to know before you use a stylesheet from someone else:
 - `url(...)` in a stylesheet can load any image file the app can read, by absolute path. Qt only
   decodes it as an image, but treat a skin like any other file you run: only install skins you
   trust.
+- In the collection tree, the History list and the request tabs, a row or tab whose method has a
+  colour draws its own text: the method word in the method colour, the rest in the palette's `Text`
+  (tree and History rows) or `WindowText` (tabs); a selected row is drawn by the style in
+  `HighlightedText`, without method colour. A stylesheet `color` rule on `QTabBar::tab`,
+  `QTreeView::item` or `QListView::item` does not reach that text. A skin that colours its text
+  with such rules should set those palette roles too, or set `"methods": {}` to keep its old look.
 - Qt does not limit how expensive selectors are; a stylesheet with very many rules can make the
   app slow. The 1 MB cap is the only limit.

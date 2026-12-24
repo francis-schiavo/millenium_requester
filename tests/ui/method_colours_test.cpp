@@ -50,7 +50,7 @@ std::filesystem::path pathOf(const QString& text) {
     return std::filesystem::path(text.toStdU16String());
 }
 
-bool near(QColor a, QColor b) {
+bool closeTo(QColor a, QColor b) {
     return std::abs(a.red() - b.red()) <= kTolerance &&
            std::abs(a.green() - b.green()) <= kTolerance &&
            std::abs(a.blue() - b.blue()) <= kTolerance;
@@ -68,7 +68,7 @@ Ink inkOf(const QImage& image, const QRect& area, const QColor& colour) {
     const QRect clipped = area.intersected(image.rect());
     for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
         for (int x = clipped.left(); x <= clipped.right(); ++x) {
-            if (near(image.pixelColor(x, y), colour)) {
+            if (closeTo(image.pixelColor(x, y), colour)) {
                 ++ink.count;
                 ink.minX = std::min(ink.minX, x);
                 ink.maxX = std::max(ink.maxX, x);

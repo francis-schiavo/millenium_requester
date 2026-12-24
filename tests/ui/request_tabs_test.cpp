@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <memory>
 #include <mutex>
 #include <qt_wait.h>
 #include <test_server.h>
@@ -360,6 +361,25 @@ TEST(RequestTabs, MenuEntriesAndEnabledState) {
     }
     EXPECT_TRUE(only->findChild<QAction*>("closeTab")->isEnabled());
     EXPECT_TRUE(only->findChild<QAction*>("closeAll")->isEnabled());
+}
+
+TEST(RequestTabs, MenuActsOnItsTabAfterOthersClosed) {
+    RequestTabs tabs;
+    tabs.show();
+    openNames(tabs, {"A", "B", "C"});
+    std::unique_ptr<QMenu> menu(tabs.tabMenu(1));     // opened on "B"
+    tabs.closeTabs(RequestTabs::CloseScope::This, 0); // "A" goes while the menu is open
+    ASSERT_EQ(titlesOf(tabs), (QStringList{"GET B", "GET C"}));
+    menu->findChild<QAction*>("closeOthers")->trigger();
+    EXPECT_EQ(titlesOf(tabs), (QStringList{"GET B"}));
+
+    // The menu's tab itself went away: its entries do nothing.
+    tabs.openItem("/c", {"D"}, makeItem("D"));
+    ASSERT_EQ(titlesOf(tabs), (QStringList{"GET B", "GET D"}));
+    std::unique_ptr<QMenu> gone(tabs.tabMenu(1)); // on "D"
+    tabs.closeTabs(RequestTabs::CloseScope::This, 1);
+    gone->findChild<QAction*>("closeAll")->trigger();
+    EXPECT_EQ(titlesOf(tabs), (QStringList{"GET B"}));
 }
 
 TEST(RequestTabs, CloseScopes) {

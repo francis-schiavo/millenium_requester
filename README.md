@@ -75,7 +75,8 @@ start, both on 127.0.0.1.
   runs no scripts, touches no files and makes no outgoing connections. See
   [the manual](docs/manual/13-samples-and-mock-server.md).
 - **Skins:** View › Skin switches between Windows 2000 (the default), Modern Light, Modern Dark and
-  High Contrast without a restart; the code editors' colours follow the skin. You can add your own
+  High Contrast without a restart; the code editors' colours follow the skin, and so do the
+  colours of the method words in the collection tree, the request tabs and History. You can add your own
   skins as folders with a `skin.json` ([docs/skins.md](docs/skins.md)). Font and size are set in
   Tools › Preferences, independently of the skin.
 

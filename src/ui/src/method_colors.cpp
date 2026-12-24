@@ -5,6 +5,8 @@
 
 namespace mr::ui::detail {
 
+// The light and dark sets copy the "methods" of the modern-light and modern-dark skin.json files
+// (src/ui/skins/); change both together.
 QHash<QString, QColor> defaultMethodColors(const QPalette& palette) {
     const bool light = palette.color(QPalette::Base).lightnessF() >= 0.5;
     const auto make = [](const char* get, const char* post, const char* put, const char* patch,

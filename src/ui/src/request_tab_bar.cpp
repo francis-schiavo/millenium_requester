@@ -87,6 +87,8 @@ void RequestTabBar::paintEvent(QPaintEvent* event) {
             continue;
         }
         const QRect textRect = style()->subElementRect(QStyle::SE_TabBarTabText, &option, this);
+        // `option.text` is already elided by `QTabBar` (when an elide mode is set);
+        // `drawMethodText` does not elide again.
         drawMethodText(&painter, textRect, Qt::AlignCenter, option.text,
                        titleMethodSpan(option.text), option.palette.color(QPalette::WindowText),
                        method);
@@ -96,12 +98,20 @@ void RequestTabBar::paintEvent(QPaintEvent* event) {
 void RequestTabBar::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
         pressed_ = true;
+        dragging_ = false; // a release that never arrived must not keep the titles uncoloured
         pressPos_ = event->position().toPoint();
     }
     QTabBar::mousePressEvent(event);
 }
 
 void RequestTabBar::mouseMoveEvent(QMouseEvent* event) {
+    if ((event->buttons() & Qt::LeftButton) == 0 && (pressed_ || dragging_)) {
+        pressed_ = false; // the release was lost (for example to a popup)
+        if (dragging_) {
+            dragging_ = false;
+            update();
+        }
+    }
     if (pressed_ && !dragging_ && isMovable() &&
         (event->position().toPoint() - pressPos_).manhattanLength() >=
             QApplication::startDragDistance()) {
