@@ -287,12 +287,16 @@ std::vector<ManualHit> ManualLibrary::search(const QString& query, std::size_t m
     }
     for (std::size_t p = 0; p < pages_.size(); ++p) {
         const ManualPage& manualPage = pages_[p];
+        std::size_t onPage = 0;
         for (const Block& block : blocks_[p]) {
+            if (onPage >= kMaxHitsPerPage) {
+                break; // the next pages get their say
+            }
             if (block.text.size() < needle.size()) {
                 continue;
             }
             qsizetype pos = block.text.indexOf(needle, 0, Qt::CaseInsensitive);
-            while (pos >= 0) {
+            while (pos >= 0 && onPage < kMaxHitsPerPage) {
                 ManualHit hit;
                 hit.page = manualPage.path;
                 if (block.heading >= 0) {
@@ -305,6 +309,7 @@ std::vector<ManualHit> ManualLibrary::search(const QString& query, std::size_t m
                 }
                 hit.snippet = snippetAround(block.text, pos, needle.size());
                 hits.push_back(std::move(hit));
+                ++onPage;
                 if (hits.size() >= maxHits) {
                     return hits;
                 }

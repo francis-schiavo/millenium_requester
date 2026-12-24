@@ -62,7 +62,8 @@ printing until you press **Highlight anyway**. A body above 200 MB is cut, and t
 
 **Request › Copy as curl** (`Ctrl+Shift+C`) copies the current request as a `curl` command, with
 its variables filled in as Send would, ready to paste into a terminal (bash or zsh). Scripts do not
-run for Copy as curl.
+run for Copy as curl. The command holds your secret values and OAuth 2.0 token in plain text, so
+think twice before pasting it into a chat or a ticket.
 
 ## History
 

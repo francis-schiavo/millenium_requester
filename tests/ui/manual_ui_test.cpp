@@ -222,14 +222,21 @@ TEST(ManualUi, UsableOverModalDialog) {
     FIND(results, QListWidget, *manual, "manualResults");
     FIND(page, QTextBrowser, *manual, "manualPage");
     search->setFocus();
-    // A word of the scripting reference that the chapters do not repeat often: with a common
-    // word ("script") the chapters' hits fill the result list before the reference's.
-    for (const char c : std::string("quickjs")) {
+    // A phrase of the scripting reference: with a common word, 50 hits of up to 5 per page can
+    // all come from earlier pages once the chapters are long.
+    for (const char c : std::string("host function")) {
         QTest::keyClick(manual->windowHandle(), c);
     }
-    EXPECT_EQ(search->text(), QStringLiteral("quickjs"));
-    ASSERT_TRUE(waitFor([&] { return results->count() > 1; },
-                        [&] { return QString::number(results->count()); }));
+    EXPECT_EQ(search->text(), QStringLiteral("host function"));
+    const auto hasReferenceRow = [&] {
+        for (int i = 0; i < results->count(); ++i) {
+            if (results->item(i)->data(Qt::UserRole).toString() == "reference/scripting-api.md") {
+                return true;
+            }
+        }
+        return false;
+    };
+    ASSERT_TRUE(waitFor(hasReferenceRow, [&] { return QString::number(results->count()); }));
     // Open a hit on the long scripting reference with the mouse, then scroll it with the keyboard.
     int row = -1;
     for (int i = 0; i < results->count(); ++i) {

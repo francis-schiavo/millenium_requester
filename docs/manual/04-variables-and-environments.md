@@ -72,12 +72,13 @@ When the same name is defined in several places, the first of these that has it 
 4. the globals.
 
 Within one variable, the current value beats the stored value, even when the current value is
-empty (`""`). A secret with no value on this machine is skipped, so a lower place that has a value
-is used.
+empty (`""`). A secret with no value on this machine is skipped, so a lower place that has a
+usable value is used (the exact rule is in
+[Variables and environments](../file-format.md#variables-and-environments)).
 
 ## Keep secrets out of git
 
-Stored values are written to `collection.yaml` and `environments/<name>.yaml`, which you commit.
+Stored values are written to `collection.yaml` and `environments/<slug>.yaml` (for example `environments/dev.yaml`), which you commit.
 Current values and secret values are written only to files ending in `.local.yaml`
 (`collection.local.yaml`, `environments/dev.local.yaml`), which the collection's `.gitignore` keeps
 out of git. Typing a current value, sending and switching environments never change a tracked
@@ -87,7 +88,7 @@ So put passwords and tokens in **secret** variables and use them as `{{api_token
 tab. Someone who clones the collection types their own value once. Until they do, Send stops with
 `Secret variable "api_token" has no value on this machine; set its current value in Environment › Manage Environments`.
 
-A value that a script sets but no environment declares is shown in the dialog as an italic row
-with **Declare**, which turns it into a real variable.
+A value that a script sets but no environment declares is shown in the dialog as an italic row;
+right-click it and choose **Declare** to turn it into a real variable.
 
 The file layout is in [Variables and environments](../file-format.md#variables-and-environments).

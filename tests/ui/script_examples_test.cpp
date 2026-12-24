@@ -53,8 +53,6 @@ std::filesystem::path pathOf(const QString& text) {
 using mr_test::cannedRequest;
 using mr_test::cannedResponse;
 using mr_test::cannedScopes;
-const std::string& kBody = mr_test::kCannedBody;
-const std::string& kSigningKey = mr_test::kCannedSigningKey;
 
 ScriptExample exampleNamed(const QString& title) {
     for (const ScriptExample& example : scriptExamples()) {
@@ -163,8 +161,8 @@ TEST(ScriptExamples, EverySnippetRuns) {
                 }
             }
             if (example.title == "Sign with HMAC") {
-                const std::string expected =
-                    core::toHex(core::hmac(core::Algorithm::Sha256, kSigningKey, kBody));
+                const std::string expected = core::toHex(core::hmac(
+                    core::Algorithm::Sha256, mr_test::kCannedSigningKey, mr_test::kCannedBody));
                 bool found = false;
                 for (const core::Header& header : out.request.headers) {
                     found = found || (header.enabled && header.value == expected);

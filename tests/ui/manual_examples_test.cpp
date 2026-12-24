@@ -38,6 +38,14 @@ std::vector<CodeBlock> jsBlocks(const QString& markdown) {
         if (line.startsWith(QStringLiteral("#"))) {
             heading = line.startsWith(QStringLiteral("### ")) ? line.mid(4).trimmed() : QString();
         }
+        // Other fences (```text, ```yaml): skipped whole, so a `#` line in them is no heading.
+        if (line.trimmed().startsWith(QStringLiteral("```")) &&
+            line.trimmed() != QStringLiteral("```js")) {
+            for (++i; i < lines.size() && lines[i].trimmed() != QStringLiteral("```"); ++i) {
+            }
+            previous = QStringLiteral("```");
+            continue;
+        }
         if (line.trimmed() == QStringLiteral("```js")) {
             CodeBlock block{.code = {},
                             .preRequest = previous == QStringLiteral("<!-- pre-request -->"),

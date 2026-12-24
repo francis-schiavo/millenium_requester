@@ -51,6 +51,9 @@ struct ManualHit {
     QString snippet; ///< At most 80 characters around the match, `…` where cut.
 };
 
+/// The most search hits one page contributes (`ManualLibrary::search`).
+inline constexpr std::size_t kMaxHitsPerPage = 5;
+
 /// The GitHub anchor of a heading, without the duplicate suffix: lowercase, characters that are not
 /// letters, marks, digits, spaces, `-` or `_` dropped, then spaces turned into `-`.
 QString headingAnchor(const QString& text);
@@ -80,8 +83,9 @@ class ManualLibrary {
     /// an empty string when it is not a bundled image.
     QString imagePath(const QString& fromPage, const QString& source) const;
 
-    /// Case-insensitive plain-text search over the rendered text of every page, in page order. A
-    /// blank query gives no hits.
+    /// Case-insensitive plain-text search over the rendered text of every page, in page order:
+    /// at most `kMaxHitsPerPage` hits per page (so one page cannot crowd out the rest) and
+    /// `maxHits` in all. A blank query gives no hits.
     std::vector<ManualHit> search(const QString& query, std::size_t maxHits = 50) const;
 
   private:

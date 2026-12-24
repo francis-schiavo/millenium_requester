@@ -108,8 +108,9 @@ env.set('user_id', res.json().id);
 fails with `Error: no environment is active`. Use `collection.set` to save into the collection
 variables instead, or `globals.set` for the globals.
 
-The value is saved as the variable's *current value*, in the collection's `*.local.yaml` files
-and never in a tracked file. Variable names must be snake_case (`user_id`, not `userId`).
+Values set with `env` and `collection` are saved as the variable's *current value*, in the
+collection's `*.local.yaml` files and never in a tracked file (`globals.set` saves into the app's
+own globals file). Variable names must be snake_case (`user_id`, not `userId`).
 
 ## Use it in the next request
 
@@ -134,7 +135,8 @@ test('response has a token', () => {
 });
 ```
 
-Put this in the Tests tab of your login request. In the requests that need the token, set the
+Put this in the Tests tab of your login request. Declare `auth_token` as a **Secret** variable in
+the environment, so the Environments dialog masks it. In the requests that need the token, set the
 Auth tab to **Bearer token** with **Token:** `{{auth_token}}`, or better, set it once on their
 folder (see [Auth](05-auth.md)).
 

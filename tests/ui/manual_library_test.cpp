@@ -3,6 +3,7 @@
 
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHash>
 #include <QSet>
 #include <QStringList>
 #include <algorithm>
@@ -154,6 +155,37 @@ TEST(Search, FindsAcrossPages) {
     }
     EXPECT_EQ(library.search(QStringLiteral("snippet"), 2).size(), 2U);
     EXPECT_TRUE(library.search(QStringLiteral("zzz-not-there")).empty());
+}
+
+TEST(Search, EveryPageGetsASay) {
+    // A common word: without a per-page cap the first chapters fill the result list and later
+    // pages never show.
+    const auto& library = ManualLibrary::instance();
+    const auto hits = library.search(QStringLiteral("the"));
+    ASSERT_FALSE(hits.empty());
+    EXPECT_LE(hits.size(), 50U);
+    QStringList order;
+    QHash<QString, int> perPage;
+    for (const auto& hit : hits) {
+        if (order.isEmpty() || order.back() != hit.page) {
+            EXPECT_FALSE(order.contains(hit.page)) << "hits of one page are together";
+            order << hit.page;
+        }
+        ++perPage[hit.page];
+    }
+    EXPECT_GT(order.size(), 10);
+    for (auto it = perPage.cbegin(); it != perPage.cend(); ++it) {
+        EXPECT_LE(static_cast<std::size_t>(it.value()), mr::ui::detail::kMaxHitsPerPage)
+            << it.key().toStdString();
+    }
+    // Page order is kept.
+    QStringList pageOrder;
+    for (const auto& page : library.pages()) {
+        if (order.contains(page.path)) {
+            pageOrder << page.path;
+        }
+    }
+    EXPECT_EQ(order, pageOrder);
 }
 
 TEST(Search, SnippetIsCutAroundTheMatch) {
