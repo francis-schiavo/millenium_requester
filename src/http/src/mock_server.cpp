@@ -49,6 +49,44 @@ constexpr const char* kRoutedPath = "/";
 /// expects. A client's own header of this name is dropped, so it cannot pose as a `Content-Type`.
 constexpr const char* kHiddenContentType = "X-Mock-Content-Type";
 
+/// The `error` of the `411` for a request with a transfer coding (`Transfer-Encoding: chunked`).
+constexpr std::string_view kChunkedMessage =
+    "Send a Content-Length; chunked bodies are not accepted";
+
+/// Whether @p request has a `Transfer-Encoding` other than `identity`. httplib reads a chunked body
+/// (and a body without `Content-Length`) with no size limit, so the mock refuses one unread.
+bool hasTransferCoding(const httplib::Request& request) {
+    const auto [first, last] = request.headers.equal_range("Transfer-Encoding");
+    for (auto it = first; it != last; ++it) {
+        std::string value;
+        for (const char c : it->second) {
+            if (c != ' ' && c != '\t') {
+                value += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+        }
+        if (value != "identity") {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Answers `411` with `kChunkedMessage` and closes the connection: the unread body must never be
+/// taken for the next request. The content provider writes the body, then fails, which makes
+/// httplib close the connection after the response.
+void refuseTransferCoding(httplib::Response& out) {
+    out.status = 411;
+    out.set_header("Connection", "close");
+    std::string body = nlohmann::json{{"error", kChunkedMessage}}.dump();
+    const auto size = body.size();
+    out.set_content_provider(
+        size, "application/json",
+        [body = std::move(body)](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+            sink.write(body.data() + offset, length);
+            return false;
+        });
+}
+
 /// Headers httplib adds to every request; they are not part of what the client sent.
 bool isAddedByHttplib(std::string_view name) {
     for (const std::string_view added :
@@ -188,11 +226,22 @@ void MockServer::Impl::configure(httplib::Server& s) {
         auto& request = const_cast<httplib::Request&>(in);
         // Header names compare without case in httplib, so this drops every spelling.
         request.headers.erase(kHiddenContentType);
+        if (hasTransferCoding(request)) {
+            refuseTransferCoding(out);
+            return httplib::Server::HandlerResponse::Handled;
+        }
         if (in.method == "TRACE" || in.method == "CONNECT") {
             handle(in, out);
             return httplib::Server::HandlerResponse::Handled;
         }
         request.path = kRoutedPath;
+        // Without `Content-Length` httplib would read a POST, PUT or PATCH body until the client
+        // closes, with no size limit (a DELETE it reads as empty). Such a request has no body
+        // (RFC 9112 §6.3): say so.
+        if ((in.method == "POST" || in.method == "PUT" || in.method == "PATCH") &&
+            !request.has_header("Content-Length")) {
+            request.set_header("Content-Length", "0");
+        }
         std::vector<std::string> contentTypes;
         const auto [first, last] = request.headers.equal_range("Content-Type");
         for (auto it = first; it != last; ++it) {
@@ -213,7 +262,8 @@ void MockServer::Impl::configure(httplib::Server& s) {
     // Errors httplib answers itself (413 for a body above 1 MB, 400 for a malformed request, ...)
     // and route answers without a body (`/status/{code}`) get a JSON error too.
     s.set_error_handler([](const httplib::Request&, httplib::Response& res) {
-        if (!res.body.empty()) {
+        // 411 comes only from `refuseTransferCoding`, which streams its own body.
+        if (!res.body.empty() || res.status == 411) {
             return httplib::Server::HandlerResponse::Unhandled;
         }
         // httplib says "Internal Server Error" for any code it has no phrase for.

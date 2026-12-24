@@ -52,7 +52,12 @@ httplib's default `SO_REUSEPORT`; Windows with `SO_EXCLUSIVEADDRUSE`), any other
 start the mock server: <reason>`. Port 0 picks a free port (tests only; the app never offers it).
 `stop()` (also the destructor) wakes every `/delay` wait (answered `503`) and returns within about a
 second (socket read and write timeouts are 0.5 s). Request bodies above 1 MB get `413`
-(`{"error":"The request body is larger than 1 MB"}`); an error status without a body (for example
+(`{"error":"The request body is larger than 1 MB"}`). A request with a `Transfer-Encoding` other
+than `identity` (such as `chunked`) gets `411`
+(`{"error":"Send a Content-Length; chunked bodies are not accepted"}`) before any of its body is
+read, and the connection is closed (httplib would read a chunked body without the 1 MB limit). A
+POST, PUT or PATCH without `Content-Length` has no body (RFC 9112) and is routed with
+`Content-Length: 0`, which the echo shows. An error status without a body (for example
 `/status/418`, or httplib's own `400`) gets `{"error":"<reason phrase>"}` (`Status <code>` for a
 code without a known phrase); a `1xx` from `/status/{code}` is sent and the connection closed at
 once, since it cannot be a final response. A request line over 8192 bytes gets `414`

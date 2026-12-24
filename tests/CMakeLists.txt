@@ -27,7 +27,7 @@ target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp http/cookies_test.cpp http/oauth2_test.cpp http/callback_listener_test.cpp
-    http/mock_server_test.cpp http/mock_oauth_test.cpp http/mock_pets_test.cpp)
+    http/mock_server_test.cpp http/mock_oauth_test.cpp http/mock_pets_test.cpp http/mock_raw_test.cpp)
 target_link_libraries(mr_http_tests PRIVATE mr_http mr_test_support GTest::gtest_main)
 if(WIN32)
     # The callback listener tests open raw Winsock sockets.
