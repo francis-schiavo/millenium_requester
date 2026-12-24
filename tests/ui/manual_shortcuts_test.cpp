@@ -1,14 +1,29 @@
 // The keyboard shortcuts chapter lists exactly the shortcuts the app defines.
+//
+// What this test sees: every QAction (all its keys) and QShortcut under a default MainWindow (with
+// its request editor, tree and menus) and a ManualWindow, and the keys actions only show after a
+// tab in their text. What it cannot see: windows and dialogs made on demand (runner, environment
+// editor, Preferences, import/export, cookies), actions built only when a context menu opens, and
+// keys handled in keyPressEvent or event filters. The handled keys the chapter lists are in
+// `kHandledKeys`; the test presses each one and checks it works, so removing one from the app
+// fails here. A new handled key must be added there by hand.
 #include "manual_library.h"
 #include "manual_window.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/main_window.h"
+#include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "test_results_view.h"
 
 #include <QAction>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QKeySequence>
+#include <QLineEdit>
 #include <QSet>
 #include <QShortcut>
 #include <QStringList>
+#include <QTreeWidget>
 #include <QWidget>
 #include <array>
 #include <gtest/gtest.h>
@@ -32,33 +47,38 @@ constexpr std::array kStandardKeys = {
     StandardKeyText{.key = QKeySequence::Forward, .text = "Alt+Right"},
 };
 
-/// Keys the app handles in a key event filter rather than with an action or a shortcut, so they
-/// cannot be collected from the widgets.
-constexpr std::array<const char*, 1> kHandledKeys = {
+/// Keys the app handles in a key event handler rather than with an action or a shortcut, so they
+/// cannot be collected from the widgets; the test presses each one.
+constexpr std::array<const char*, 2> kHandledKeys = {
     "Ctrl+Space", // variable_completer.cpp, isCtrlSpace: completes {{variable}} names
+    "Ctrl+C",     // test_results_view.cpp, ConsoleView::keyPressEvent (QKeySequence::Copy)
 };
 
 QString portable(const QKeySequence& sequence) {
     return sequence.toString(QKeySequence::PortableText);
 }
 
-/// The chapter's text for a shortcut with `keys`: the standard key's text when `keys` are the
-/// bindings of a standard key, else the keys in portable text.
-QString textOf(const QList<QKeySequence>& keys) {
+/// The chapter's texts for a shortcut with `keys`: the standard key's text when `keys` are the
+/// bindings of a standard key, else every key in portable text.
+QStringList textsOf(const QList<QKeySequence>& keys) {
     for (const auto& standard : kStandardKeys) {
         if (keys == QKeySequence::keyBindings(standard.key)) {
-            return QString::fromLatin1(standard.text);
+            return {QString::fromLatin1(standard.text)};
         }
     }
-    return portable(keys.value(0));
+    QStringList texts;
+    for (const QKeySequence& key : keys) {
+        texts << portable(key);
+    }
+    return texts;
 }
 
 /// Every shortcut of the actions and shortcut objects under `root`: `QAction::shortcuts()`, the
 /// keys an action only shows after a tab in its text (`Rename...\tF2`) and `QShortcut::keys()`.
 void collect(const QObject& root, QSet<QString>& out) {
     for (const QAction* action : root.findChildren<QAction*>()) {
-        if (!action->shortcuts().isEmpty()) {
-            out << textOf(action->shortcuts());
+        for (const QString& text : textsOf(action->shortcuts())) {
+            out << text;
         }
         const qsizetype tab = action->text().indexOf(QLatin1Char('\t'));
         if (tab >= 0) {
@@ -67,7 +87,9 @@ void collect(const QObject& root, QSet<QString>& out) {
         }
     }
     for (const QShortcut* shortcut : root.findChildren<QShortcut*>()) {
-        out << textOf(shortcut->keys());
+        for (const QString& text : textsOf(shortcut->keys())) {
+            out << text;
+        }
     }
 }
 
@@ -90,6 +112,27 @@ TEST(ManualShortcuts, TableMatchesApp) {
     collect(window, app);
     ManualWindow manual(ManualLibrary::instance());
     collect(manual, app);
+    // The handled keys work: Ctrl+Space inside an unfinished {{ opens the completion list, and
+    // Ctrl+C in the console copies its lines.
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    FIND(url, QLineEdit, *tabs->currentEditor(), "urlEdit");
+    url->setFocus();
+    url->setText(QStringLiteral("{{"));
+    url->setCursorPosition(2);
+    QTest::keyClick(url, Qt::Key_Space, Qt::ControlModifier);
+    EXPECT_TRUE(waitFor(
+        [&] {
+            const auto* popup = url->findChild<QTreeWidget*>("variableCompletions");
+            return popup != nullptr && popup->isVisible();
+        },
+        [] { return QStringLiteral("no completion list after Ctrl+Space"); }));
+    FIND(console, mr::ui::ConsoleView, *tabs->currentEditor(), "consoleView");
+    console->setLines({mr::scripting::ConsoleLine{
+        .level = mr::scripting::LogLevel::Log, .text = "console line", .origin = ""}});
+    QGuiApplication::clipboard()->setText(QStringLiteral("before"));
+    QTest::keyClick(console, Qt::Key_C, Qt::ControlModifier);
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), QStringLiteral("console line"));
     for (const char* key : kHandledKeys) {
         app << QString::fromLatin1(key);
     }

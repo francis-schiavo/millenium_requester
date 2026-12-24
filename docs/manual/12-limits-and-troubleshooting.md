@@ -93,7 +93,8 @@ Every message is in [Token request errors](../oauth2.md#token-request-errors) an
 |---|---|
 | `.gitignore does not exclude *.local.yaml; current and secret values may be committed` | Add the line `*.local.yaml` to the collection's `.gitignore`; see [Share it with git](03-collections-and-files.md#share-it-with-git). |
 | `Variable names must be snake_case (lowercase letters, digits and _, starting with a letter): …` | A file names a variable like `baseUrl`. Rename it to `base_url` in the file (and where it is used). |
-| `<request> could not be read on disk; your edits were kept` | Another program (an editor, `git pull`) wrote a request file the app cannot read. The app keeps your edits and does not overwrite that file; fix it; `git diff` shows what changed. |
+| `<request> could not be read on disk; your edits were kept` | Another program (an editor, `git pull`) wrote a request file the app cannot read while you had unsaved edits in it. The app keeps your edits and does not overwrite that file; fix it (`git diff` shows what changed). Once it can be read again, your edits win: the next save writes them over the fixed file. |
+| `Not saved: <file> could not be read on disk` | Every save says this until the file can be read again; the rest of the collection is saved. Fix the file, or restore it with git. |
 | `Skin "<id>": <message>` | A user skin is broken and was skipped; see [Limits and warnings](../skins.md#limits-and-warnings). |
 
 A file the app cannot read is never deleted or overwritten: fix it, and the app picks it up. How

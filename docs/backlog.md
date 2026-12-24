@@ -738,6 +738,18 @@ design, listed so they can be picked up when someone asks.
 - **Fix:** also match across the boundary of adjacent blocks of one section, joined by a space.
 - **Done when:** a phrase made of the end of one list item and the start of the next is found.
 
+### macOS: request-tab cycling shortcut is taken by the system app switcher
+
+- **What happens:** the request tabs cycle with `Qt::CTRL | Qt::Key_Tab` and
+  `Qt::CTRL | Qt::SHIFT | Qt::Key_Tab`. On macOS `Qt::CTRL` is Cmd, so the keys are Cmd+Tab and
+  Cmd+Shift+Tab, which the system app switcher takes: the app never sees them and tabs cannot be
+  switched by keyboard.
+- **Where:** `src/ui/src/request_tabs.cpp:26-31`; `docs/manual/11-keyboard-shortcuts.md`.
+- **Fix:** on macOS bind `Qt::META | Qt::Key_Tab` (the physical Control key) and its Shift form,
+  or the macOS convention Cmd+Shift+] / Cmd+Shift+[; update the chapter's macOS note and keep
+  `ManualShortcuts.TableMatchesApp` passing on the macOS runner.
+- **Done when:** on macOS the keys in the chapter switch request tabs. `good first issue`
+
 ### F1 topics only for script editors and Auth
 
 - **What happens:** F1 opens a matching chapter only from a script editor (the scripting

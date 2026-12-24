@@ -27,7 +27,8 @@ The history keeps the last 500 requests. A response body is cut at 1 MB, and the
 Requests are stored as you typed them: `{{variables}}` stay as placeholders, so their current and
 secret values are not written. The password, token, API key and client secret you typed in an Auth
 tab, and the values of the `Authorization`, `Proxy-Authorization` and `Cookie` headers, are stored
-empty, so a reopened entry shows those fields empty.
+empty (unless the value is only `{{variables}}`, such as `Bearer {{token}}`, which is kept as
+typed), so a reopened entry shows those fields empty.
 
 What is still stored as sent: response bodies (a server that echoes a token puts it in the
 history), and credentials typed into the URL, other headers or the body. Use variables for those.
