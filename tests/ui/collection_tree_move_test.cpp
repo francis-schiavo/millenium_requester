@@ -121,7 +121,11 @@ class CollectionTreeMove : public ::testing::Test {
     /// Calls the tree's `dragMoveEvent` with `mime` at `pos` (viewport coordinates; QApplication
     /// does not deliver drag events without a real drag); true when the tree accepts it.
     bool dragMove(const QMimeData* mime, const QPoint& pos) {
+        // Qt 6.12 adds a QPointF constructor and deprecates this one; older Qt has only this one.
+        QT_WARNING_PUSH
+        QT_WARNING_DISABLE_DEPRECATED
         QDragMoveEvent move(pos, Qt::MoveAction, mime, Qt::LeftButton, {});
+        QT_WARNING_POP
         move.ignore();
         (tree->*(&EventAccess::dragMoveEvent))(&move);
         return move.isAccepted();
