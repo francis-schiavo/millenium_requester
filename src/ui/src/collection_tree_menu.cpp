@@ -214,16 +214,15 @@ void CollectionTree::createActions() {
 }
 
 void CollectionTree::updateActions() {
-    const QTreeWidgetItem* item = currentItem();
+    QTreeWidgetItem* item = currentItem();
     const bool any = sessionOf(item) != nullptr;
     const Kind kind = kindOf(item);
     newRequestAction_->setEnabled(any);
     newFolderAction_->setEnabled(any);
     renameAction_->setEnabled(any && kind != Kind::Root);
     duplicateAction_->setEnabled(any && kind == Kind::Request);
-    QTreeWidgetItem* current = currentItem();
-    const QTreeWidgetItem* parent = current == nullptr ? nullptr : current->parent();
-    const int row = parent == nullptr ? -1 : parent->indexOfChild(current);
+    const QTreeWidgetItem* parent = item == nullptr ? nullptr : item->parent();
+    const int row = parent == nullptr ? -1 : parent->indexOfChild(item);
     moveUpAction_->setEnabled(any && kind != Kind::Root && row > 0);
     moveDownAction_->setEnabled(any && kind != Kind::Root && row >= 0 &&
                                 row + 1 < parent->childCount());

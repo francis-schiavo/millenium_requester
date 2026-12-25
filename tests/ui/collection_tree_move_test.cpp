@@ -424,9 +424,35 @@ TEST_F(CollectionTreeMove, DropIndicatorShowsUnderEverySkin) {
         EXPECT_EQ(line.rgb(), text.rgb()) << skin.id.toStdString();
         EXPECT_NE(text.rgb(), base.rgb()) << skin.id.toStdString();
         // Off any row: no indicator.
-        EXPECT_FALSE(dragMove(mime.get(), {4, tree->viewport()->height() - 2}));
+        const QRect last = tree->visualItemRect(item({"top"})); // the last row
+        ASSERT_LT(last.bottom() + 2, tree->viewport()->height()) << "no room below the rows";
+        EXPECT_FALSE(dragMove(mime.get(), {4, last.bottom() + 2}));
         const QImage cleared = tree->viewport()->grab().toImage();
         EXPECT_NE(cleared.pixelColor(tree->viewport()->width() - 4, rect.top()).rgb(), text.rgb())
             << skin.id.toStdString();
     }
+}
+
+TEST_F(CollectionTreeMove, DropBelowOpenFolderGoesInside) {
+    // "b" is open and has children: below its row is above "c", so first inside "b".
+    ASSERT_TRUE(item({"b"})->isExpanded());
+    auto mime = dragOf(session, {"top"});
+    ASSERT_NE(mime, nullptr);
+    EXPECT_TRUE(dragMove(mime.get(), pointOn(item({"b"}), 2)));
+    EXPECT_TRUE(drop(mime.get(), pointOn(item({"b"}), 2)));
+    EXPECT_EQ(childTexts(item({"b"})), (QStringList{"GET top", "c", "GET x"}));
+    EXPECT_TRUE(QFile::exists(dir + "/b/top.request.yaml"));
+
+    // A closed folder: below its row is after it.
+    item({"a"})->setExpanded(false);
+    mime = dragOf(session, {"b", "top"});
+    EXPECT_TRUE(drop(mime.get(), pointOn(item({"a"}), 2)));
+    EXPECT_EQ(childTexts(tree->topLevelItem(0)), (QStringList{"a", "GET top", "b"}));
+
+    // An open folder below itself is refused (it cannot go inside itself).
+    const auto before = snapshot(dir);
+    mime = dragOf(session, {"b"});
+    EXPECT_FALSE(dragMove(mime.get(), pointOn(item({"b"}), 2)));
+    EXPECT_FALSE(drop(mime.get(), pointOn(item({"b"}), 2)));
+    EXPECT_EQ(snapshot(dir), before);
 }

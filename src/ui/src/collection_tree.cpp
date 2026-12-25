@@ -106,6 +106,7 @@ CollectionTree::CollectionTree(QWidget* parent) : QTreeWidget(parent) {
     setAcceptDrops(true);
     setDragDropMode(QAbstractItemView::DragDrop);
     setDropIndicatorShown(false); // drawn by paintEvent: Qt's own knows nothing of sessions
+    setAutoExpandDelay(700);      // a closed folder opens while a drag rests on it
     connect(this, &QWidget::customContextMenuRequested, this, &CollectionTree::showMenu);
     createActions();
     connect(this, &QTreeWidget::currentItemChanged, this, [this] { updateActions(); });
@@ -477,6 +478,12 @@ std::optional<CollectionTree::DropTarget> CollectionTree::dropTargetAt(const QMi
         target.newParent = pathOf(item);
         target.index = std::numeric_limits<std::size_t>::max(); // the end
         target.indicator = rect;
+    } else if (place == Place::Below && kindOf(item) == Kind::Folder && item->isExpanded() &&
+               item->childCount() > 0) {
+        // The line below an open folder is the line above its first child: inside, first.
+        target.newParent = pathOf(item);
+        const QRect first = visualItemRect(item->child(0));
+        target.indicator = QRect(QPoint(first.left(), first.top()), QPoint(right, first.top()));
     } else {
         QTreeWidgetItem* parent = item->parent();
         target.newParent = pathOf(parent);

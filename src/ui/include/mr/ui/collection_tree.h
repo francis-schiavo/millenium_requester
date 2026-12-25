@@ -32,10 +32,11 @@ class PropertiesDialog;
 /// with a dialog first.
 ///
 /// Folders and requests can be dragged (collection rows cannot) and dropped within their own
-/// collection: above or below a row puts the item at that place of the row's folder, on a folder
-/// or collection row at its end, on a request below it. A drop that `canMoveInto` refuses, or onto
-/// another collection's rows, shows no indicator and changes nothing. Qt never moves rows itself:
-/// the drop calls `moveItem` and the tree is rebuilt from `structureChanged`.
+/// collection: above or below a row puts the item at that place of the row's folder (below an
+/// open folder that has children: first inside it), on a folder or collection row at its end, on
+/// a request below it. A closed folder opens while a drag rests on it. A drop that `canMoveInto`
+/// refuses, or onto another collection's rows, shows no indicator and changes nothing. Qt never
+/// moves rows itself: the drop calls `moveItem` and the tree is rebuilt from `structureChanged`.
 class CollectionTree : public QTreeWidget {
     Q_OBJECT
   public:
