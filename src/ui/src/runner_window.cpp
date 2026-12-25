@@ -12,7 +12,9 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -87,6 +89,9 @@ RunnerWindow::RunnerWindow(CollectionSession* session, core::ItemPath folder,
                 }
             });
     connect(&controller_, &RequestController::finished, this, &RunnerWindow::onFinished);
+    if (session_ != nullptr) {
+        connect(session_, &CollectionSession::itemMoved, this, &RunnerWindow::onItemMoved);
+    }
     connect(&controller_, &RequestController::failed, this, &RunnerWindow::onFailed);
     start();
 }
@@ -156,6 +161,35 @@ void RunnerWindow::start() {
     againButton_->setEnabled(false);
     updateSummary();
     QTimer::singleShot(0, this, &RunnerWindow::step);
+}
+
+void RunnerWindow::onItemMoved(const core::ItemPath& from, const core::ItemPath& to) {
+    const auto remap = [&](core::ItemPath& path) {
+        if (path.size() < from.size() || !std::equal(from.begin(), from.end(), path.begin())) {
+            return false;
+        }
+        path.erase(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(from.size()));
+        path.insert(path.begin(), to.begin(), to.end());
+        return true;
+    };
+    if (remap(folder_) && session_ != nullptr) {
+        const core::Folder* folder = core::findFolder(session_->collection(), folder_);
+        if (folder != nullptr) {
+            setWindowTitle(QString::fromUtf8("Run: %1 \xE2\x80\x94 %2")
+                               .arg(QString::fromStdString(folder->name), environmentName()));
+        }
+    }
+    for (std::size_t i = 0; i < plan_.size(); ++i) {
+        if (!remap(plan_[i]) || session_ == nullptr || i < index_ || i >= rows_.size()) {
+            continue;
+        }
+        // Rows still waiting show the item's current name.
+        const core::RequestItem* item = core::findRequest(session_->collection(), plan_[i]);
+        if (item != nullptr) {
+            rows_[i]->setText(ColRequest,
+                              QString::fromStdString(item->request.method + "  " + item->name));
+        }
+    }
 }
 
 void RunnerWindow::step() {

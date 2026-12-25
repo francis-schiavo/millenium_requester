@@ -19,6 +19,10 @@ Requests are sent in the order the tree shows them, from top to bottom: when a f
 sub-folder, the sub-folder's requests come where the sub-folder is listed. Only one request is in
 flight at a time; the next one starts when the previous one has finished.
 
+Moving or renaming a folder or request while a run is going does not stop it. The run keeps its
+order, and a request that has not been sent yet is sent from its new place, with its new folder's
+auth, options and scripts.
+
 Each request is sent as Send would send it: with its folder and collection auth, options and
 scripts (collection first, then the folders, then the request), including edits that are not
 saved yet.

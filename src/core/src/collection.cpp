@@ -241,6 +241,82 @@ std::optional<ItemPath> duplicateRequest(Collection& c, const ItemPath& path) {
     return result;
 }
 
+bool canMoveInto(const Collection& c, const ItemPath& path, const ItemPath& newParent) {
+    if (path.empty()) {
+        return false;
+    }
+    const auto [parentPath, slug] = splitPath(path);
+    const Folder* parent = findFolder(c, parentPath);
+    if (parent == nullptr) {
+        return false;
+    }
+    const bool isFolder =
+        std::ranges::find(parent->folders, slug, &Folder::slug) != parent->folders.end();
+    const bool isRequest =
+        std::ranges::find(parent->requests, slug, &RequestItem::slug) != parent->requests.end();
+    if (!isFolder && !isRequest) {
+        return false;
+    }
+    if (findFolder(c, newParent) == nullptr) {
+        return false;
+    }
+    return !(isFolder && newParent.size() >= path.size() &&
+             std::equal(path.begin(), path.end(), newParent.begin()));
+}
+
+std::optional<ItemPath> moveItem(Collection& c, const ItemPath& path, const ItemPath& newParent,
+                                 std::size_t index) {
+    if (!canMoveInto(c, path, newParent)) {
+        return std::nullopt;
+    }
+    const auto [oldPath, slug] = splitPath(path);
+    Folder* oldParent = findFolder(c, oldPath);
+    Folder* target = findFolder(c, newParent);
+
+    std::vector<std::string> order = displayOrder(*target);
+    std::erase(order, slug);
+    const auto place = [&](const std::string& itemSlug) {
+        order.insert(order.begin() + static_cast<std::ptrdiff_t>(std::min(index, order.size())),
+                     itemSlug);
+    };
+
+    if (oldParent == target) {
+        place(slug);
+        if (order != displayOrder(*target)) {
+            target->order = std::move(order);
+        }
+        return path;
+    }
+
+    std::string newSlug = slug;
+    if (slugTaken(*target, slug, nullptr)) {
+        newSlug = uniqueSlug(*target, slug);
+    }
+    place(newSlug);
+
+    if (const auto it = std::ranges::find(oldParent->folders, slug, &Folder::slug);
+        it != oldParent->folders.end()) {
+        Folder item = std::move(*it);
+        oldParent->folders.erase(it);
+        item.slug = newSlug;
+        eraseFromOrder(*oldParent, slug);
+        target = findFolder(c, newParent);
+        target->folders.push_back(std::move(item));
+    } else {
+        const auto rit = std::ranges::find(oldParent->requests, slug, &RequestItem::slug);
+        RequestItem item = std::move(*rit);
+        oldParent->requests.erase(rit);
+        item.slug = newSlug;
+        eraseFromOrder(*oldParent, slug);
+        target = findFolder(c, newParent);
+        target->requests.push_back(std::move(item));
+    }
+    target->order = std::move(order);
+    ItemPath result = newParent;
+    result.push_back(newSlug);
+    return result;
+}
+
 bool removeItem(Collection& c, const ItemPath& path) {
     if (path.empty()) {
         return false;

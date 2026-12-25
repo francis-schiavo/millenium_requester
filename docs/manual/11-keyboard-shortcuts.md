@@ -31,6 +31,8 @@ These work while the tree has the focus.
 |---|---|
 | `F2` | Rename the selected folder or request. |
 | `Del` | Delete the selected folder or request, after asking. |
+| `Alt+Up` | Move the selected folder or request one place up. |
+| `Alt+Down` | Move the selected folder or request one place down. |
 
 Enter on a request opens it in a tab.
 

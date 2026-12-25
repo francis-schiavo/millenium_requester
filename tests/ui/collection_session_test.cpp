@@ -1,14 +1,23 @@
 #include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
+#include "mr/ui/main_window.h"
+#include "mr/ui/request_editor.h"
+#include "mr/ui/request_tabs.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
+#include <mr/storage/store.h>
 #include <qt_wait.h>
 #include <thread>
 #ifndef Q_OS_WIN
@@ -920,3 +929,243 @@ TEST_F(CollectionSession, ImportFolderRollsBackOnFailure) {
     EXPECT_FALSE(session->hasPendingSave());
 }
 #endif
+
+// ---- moving items ------------------------------------------------------------------------------
+
+namespace {
+
+/// Bytes and modification time of every file below `root`, keyed by relative path.
+std::map<QString, std::pair<QByteArray, QDateTime>> snapshotFiles(const QString& root) {
+    std::map<QString, std::pair<QByteArray, QDateTime>> files;
+    QDirIterator it(root, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        QFile f(path);
+        EXPECT_TRUE(f.open(QIODevice::ReadOnly)) << path.toStdString();
+        files[QDir(root).relativeFilePath(path)] = {f.readAll(), QFileInfo(path).lastModified()};
+    }
+    return files;
+}
+
+/// The collection in `dir` as loaded from disk now.
+core::Collection loadFromDisk(const QString& dir) {
+    auto loaded = mr::storage::loadCollection(dir.toStdString());
+    EXPECT_TRUE(loaded.collection.has_value()) << loaded.error;
+    return loaded.collection ? *loaded.collection : core::Collection{};
+}
+
+} // namespace
+
+TEST_F(CollectionSession, MoveWithinFolderSavesOrder) {
+    const auto folder = session->addFolder({}, "F");
+    ASSERT_TRUE(folder.has_value());
+    for (const char* name : {"A", "B", "C"}) {
+        ASSERT_TRUE(session->addRequest(*folder, name).has_value());
+    }
+    ASSERT_TRUE(session->flush());
+    auto before = snapshotFiles(dir);
+    QTest::qWait(20);
+    const auto moved = session->moveItem({"f", "c"}, {"f"}, 0);
+    ASSERT_TRUE(moved.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*moved, (core::ItemPath{"f", "c"}));
+    const auto after = snapshotFiles(dir);
+    ASSERT_EQ(after.size(), before.size());
+    for (const auto& [name, data] : after) {
+        if (name == "f/folder.yaml") {
+            EXPECT_NE(data.first, before[name].first);
+        } else {
+            EXPECT_EQ(data, before[name]) << name.toStdString();
+        }
+    }
+    const core::Collection disk = loadFromDisk(dir);
+    EXPECT_EQ(core::findFolder(disk, {"f"})->order, (std::vector<std::string>{"c", "a", "b"}));
+    EXPECT_EQ(core::displayOrder(*core::findFolder(session->collection(), {"f"})),
+              (std::vector<std::string>{"c", "a", "b"}));
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+TEST_F(CollectionSession, MoveToSamePlaceWritesNothing) {
+    ASSERT_TRUE(session->addFolder({}, "F").has_value());
+    ASSERT_TRUE(session->addRequest({"f"}, "Inner").has_value());
+    ASSERT_TRUE(session->flush());
+    int moves = 0;
+    QObject::connect(session.get(), &Session::itemMoved, [&] { ++moves; });
+    const auto before = snapshotFiles(dir);
+    const core::Collection model = session->collection();
+    saves = 0;
+    structureChanges = 0;
+    QTest::qWait(20);
+    const auto order = core::displayOrder(session->collection().root);
+    const auto place =
+        static_cast<std::size_t>(std::ranges::find(order, listPets.back()) - order.begin());
+    EXPECT_EQ(session->moveItem(listPets, {}, place), listPets);
+    EXPECT_EQ(session->moveItem({"f", "inner"}, {"f"}, 0), (core::ItemPath{"f", "inner"}));
+    EXPECT_EQ(session->moveItem({"f", "inner"}, {"f"}, 7), (core::ItemPath{"f", "inner"}));
+    EXPECT_FALSE(session->moveItem({"f"}, {"f"}, 0).has_value());
+    EXPECT_FALSE(session->moveItem({"nope"}, {}, 0).has_value());
+    EXPECT_EQ(snapshotFiles(dir), before);
+    EXPECT_EQ(session->collection(), model);
+    EXPECT_EQ(moves, 0);
+    EXPECT_EQ(saves, 0);
+    EXPECT_EQ(structureChanges, 0);
+    EXPECT_FALSE(session->canMoveInto({"f"}, {"f"}));
+    EXPECT_TRUE(session->canMoveInto(listPets, {"f"}));
+}
+
+TEST_F(CollectionSession, MoveRequestToFolder) {
+    ASSERT_TRUE(session->addFolder({}, "F").has_value());
+    ASSERT_TRUE(session->addRequest({"f"}, "Inner").has_value());
+    core::RequestItem item = *core::findRequest(session->collection(), listPets);
+    item.preRequestScript = "pre();\n";
+    item.testScript = "test();\n";
+    session->updateRequest(listPets, item);
+    ASSERT_TRUE(session->flush());
+    core::ItemPath from;
+    core::ItemPath to;
+    QObject::connect(session.get(), &Session::itemMoved,
+                     [&](const core::ItemPath& f, const core::ItemPath& t) {
+                         from = f;
+                         to = t;
+                     });
+    const auto moved = session->moveItem(listPets, {"f"}, 0);
+    ASSERT_TRUE(moved.has_value()) << problems.join('\n').toStdString();
+    const core::ItemPath expected{"f", "list-pets"};
+    EXPECT_EQ(*moved, expected);
+    EXPECT_EQ(from, listPets);
+    EXPECT_EQ(to, expected);
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.request.yaml")));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.pre.js")));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.test.js")));
+    EXPECT_TRUE(readText(file("f/list-pets.request.yaml")).contains("/old"));
+    EXPECT_EQ(readText(file("f/list-pets.pre.js")), "pre();\n");
+    EXPECT_EQ(readText(file("f/list-pets.test.js")), "test();\n");
+    const core::Collection disk = loadFromDisk(dir);
+    EXPECT_EQ(disk.root.order, (std::vector<std::string>{"f"}));
+    EXPECT_EQ(core::findFolder(disk, {"f"})->order,
+              (std::vector<std::string>{"list-pets", "inner"}));
+    ASSERT_NE(core::findRequest(disk, expected), nullptr);
+    EXPECT_EQ(core::findRequest(disk, expected)->name, "List pets");
+    EXPECT_EQ(core::findRequest(disk, expected)->testScript, "test();\n");
+    EXPECT_EQ(disk, session->collection());
+    EXPECT_FALSE(session->hasPendingSave());
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+TEST_F(CollectionSession, MoveFolderMovesItsRequests) {
+    ASSERT_TRUE(session->addFolder({}, "A").has_value());
+    ASSERT_TRUE(session->addFolder({}, "B").has_value());
+    const auto inner = session->addRequest({"a"}, "Inner");
+    ASSERT_TRUE(inner.has_value());
+    writeText(file("a/notes.md"), "mine\n");
+    editUrl(*inner, "http://127.0.0.1/pending");
+    const auto moved = session->moveItem({"a"}, {"b"}, 0);
+    ASSERT_TRUE(moved.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*moved, (core::ItemPath{"b", "a"}));
+    EXPECT_FALSE(QFileInfo::exists(file("a")));
+    EXPECT_EQ(readText(file("b/a/notes.md")), "mine\n");
+    EXPECT_TRUE(readText(file("b/a/inner.request.yaml")).contains("/pending"));
+    EXPECT_FALSE(session->hasPendingSave());
+    const core::Collection disk = loadFromDisk(dir);
+    const auto* request = core::findRequest(disk, {"b", "a", "inner"});
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(request->request.url, "http://127.0.0.1/pending");
+    EXPECT_EQ(core::findFolder(disk, {"a"}), nullptr);
+    EXPECT_EQ(core::findFolder(disk, {"b"})->order, (std::vector<std::string>{"a"}));
+}
+
+TEST_F(CollectionSession, MoveAvoidsStrayNames) {
+    ASSERT_TRUE(session->addFolder({}, "F").has_value());
+    writeText(file("f/list-pets.request.yaml"), "name: [oops\n");
+    const auto moved = session->moveItem(listPets, {"f"}, 0);
+    ASSERT_TRUE(moved.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*moved, (core::ItemPath{"f", "list-pets-2"}));
+    EXPECT_EQ(readText(file("f/list-pets.request.yaml")), "name: [oops\n");
+    EXPECT_TRUE(readText(file("f/list-pets-2.request.yaml")).contains("/old"));
+    EXPECT_FALSE(QFileInfo::exists(file("list-pets.request.yaml")));
+    EXPECT_EQ(core::findRequest(session->collection(), *moved)->name, "List pets");
+    EXPECT_EQ(core::findFolder(loadFromDisk(dir), {"f"})->order,
+              (std::vector<std::string>{"list-pets-2"}));
+}
+
+#ifndef Q_OS_WIN
+TEST_F(CollectionSession, MoveUnsavedRequest) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    ASSERT_TRUE(session->addFolder({}, "F").has_value());
+    const QFileDevice::Permissions normal = QFileInfo(file("f")).permissions();
+    ASSERT_TRUE(QFile::setPermissions(file("f"), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const auto added = session->addRequest({"f"}, "New");
+    ASSERT_TRUE(QFile::setPermissions(file("f"), normal));
+    ASSERT_TRUE(added.has_value());
+    ASSERT_TRUE(session->hasPendingSave());
+    ASSERT_FALSE(QFileInfo::exists(file("f/new.request.yaml")));
+    problems.clear();
+    // No event is processed in between: the autosave retry has not run.
+    const auto moved = session->moveItem(*added, {}, 0);
+    ASSERT_TRUE(moved.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*moved, core::ItemPath{"new"});
+    EXPECT_TRUE(readText(file("new.request.yaml")).contains("name: New"));
+    EXPECT_FALSE(QFileInfo::exists(file("f/new.request.yaml")));
+    EXPECT_FALSE(session->hasPendingSave());
+    const core::Collection disk = loadFromDisk(dir);
+    EXPECT_EQ(disk.root.order.front(), "new");
+    EXPECT_TRUE(core::findFolder(disk, {"f"})->requests.empty());
+}
+
+TEST_F(CollectionSession, MoveFailureKeepsItem) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    ASSERT_TRUE(session->addFolder({}, "F").has_value());
+    int moves = 0;
+    QObject::connect(session.get(), &Session::itemMoved, [&] { ++moves; });
+    const core::Collection before = session->collection();
+    const auto files = snapshotFiles(dir);
+    const QFileDevice::Permissions normal = QFileInfo(file("f")).permissions();
+    ASSERT_TRUE(QFile::setPermissions(file("f"), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const auto moved = session->moveItem(listPets, {"f"}, 0);
+    ASSERT_TRUE(QFile::setPermissions(file("f"), normal));
+    EXPECT_FALSE(moved.has_value());
+    EXPECT_FALSE(problems.isEmpty());
+    EXPECT_EQ(session->collection(), before);
+    EXPECT_EQ(snapshotFiles(dir), files);
+    EXPECT_EQ(moves, 0);
+    EXPECT_FALSE(session->hasPendingSave());
+}
+#endif
+
+TEST_F(CollectionSession, MovedTabKeepsEdits) {
+    mr::ui::MainWindow window;
+    window.show();
+    const QString where = tmp.path() + "/tabs";
+    Session* s = window.createCollection(where, "Tabs");
+    ASSERT_NE(s, nullptr);
+    ASSERT_TRUE(s->addFolder({}, "Pets").has_value());
+    ASSERT_TRUE(s->addFolder({}, "Archive").has_value());
+    const auto list = s->addRequest({"pets"}, "List");
+    ASSERT_TRUE(list.has_value());
+    ASSERT_TRUE(s->flush());
+    auto* tree = window.findChild<mr::ui::CollectionTree*>("collectionTree");
+    auto* tabs = window.findChild<mr::ui::RequestTabs*>("requestTabs");
+    ASSERT_NE(tree, nullptr);
+    ASSERT_NE(tabs, nullptr);
+    emit tree->requestActivated(s, *list);
+    mr::ui::RequestEditor* editor = tabs->currentEditor();
+    ASSERT_NE(editor, nullptr);
+    auto* url = editor->findChild<QLineEdit*>("urlEdit");
+    ASSERT_NE(url, nullptr);
+    QTest::keyClicks(url, "http://127.0.0.1/edited");
+    ASSERT_TRUE(s->hasPendingSave());
+    const auto moved = s->moveItem({"pets"}, {"archive"}, 0);
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(*moved, (core::ItemPath{"archive", "pets"}));
+    EXPECT_EQ(tabs->pathOf(editor), (core::ItemPath{"archive", "pets", "list"}));
+    EXPECT_EQ(url->text(), "http://127.0.0.1/edited");
+    EXPECT_TRUE(readText(where + "/archive/pets/list.request.yaml").contains("/edited"));
+    EXPECT_FALSE(QFileInfo::exists(where + "/pets"));
+    QTest::keyClicks(url, "/again");
+    EXPECT_TRUE(waitForContains([&] { return readText(where + "/archive/pets/list.request.yaml"); },
+                                "/edited/again"));
+    EXPECT_FALSE(QFileInfo::exists(where + "/pets"));
+}

@@ -1,5 +1,6 @@
 /// @file
 /// The tree's dialogs: context menu, F2 / Delete / Enter keys and the questions they ask.
+#include "move_to_folder_dialog.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/properties_dialog.h"
@@ -10,6 +11,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <limits>
 #include <optional>
 
 namespace mr::ui {
@@ -100,6 +102,39 @@ void CollectionTree::askDelete(CollectionSession* session, const core::ItemPath&
     deleteItem(session, path);
 }
 
+void CollectionTree::askMoveToFolder(CollectionSession* session, const core::ItemPath& path) {
+    const auto subject = subjectAt(*session, path);
+    if (!subject) {
+        emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
+        return;
+    }
+    QPointer<CollectionSession> guard(session);
+    detail::MoveToFolderDialog dialog(*session, path, this);
+    if (dialog.exec() != QDialog::Accepted || guard.isNull() || rootFor(session) == nullptr) {
+        return;
+    }
+    const core::ItemPath target = dialog.chosen();
+    if (subjectAt(*session, path) != subject || !session->canMoveInto(path, target)) {
+        emit statusMessage(kChangedMeanwhile);
+        return;
+    }
+    moveItem(session, path, target, std::numeric_limits<std::size_t>::max());
+}
+
+void CollectionTree::moveBy(CollectionSession* session, const core::ItemPath& path, int delta) {
+    QTreeWidgetItem* item = itemFor(session, path);
+    const QTreeWidgetItem* parent = item == nullptr ? nullptr : item->parent();
+    if (parent == nullptr) {
+        return;
+    }
+    // The place among the siblings with the item left out: one up is row - 1, one down row + 1.
+    const int index = parent->indexOfChild(item) + delta;
+    if (index < 0 || index >= parent->childCount()) {
+        return;
+    }
+    moveItem(session, path, pathOf(parent), static_cast<std::size_t>(index));
+}
+
 void CollectionTree::askProperties(CollectionSession* session, const core::ItemPath& path) {
     if (!path.empty() && core::findFolder(session->collection(), path) == nullptr) {
         emit statusMessage("Nothing selected"); // it vanished, e.g. deleted on disk
@@ -117,6 +152,13 @@ void CollectionTree::createActions() {
     // focus, so a registered shortcut would trigger a second time or act from other widgets.
     renameAction_ = new QAction("Re&name...\tF2", this);
     duplicateAction_ = new QAction("D&uplicate", this);
+    // Alt+Up / Alt+Down are handled by keyPressEvent too (shown after the tab, see F2).
+    moveUpAction_ = new QAction("&Move Up\tAlt+Up", this);
+    moveUpAction_->setObjectName("moveUpAction");
+    moveDownAction_ = new QAction("Move Do&wn\tAlt+Down", this);
+    moveDownAction_->setObjectName("moveDownAction");
+    moveToFolderAction_ = new QAction("Move to Fo&lder...", this);
+    moveToFolderAction_->setObjectName("moveToFolderAction");
     deleteAction_ = new QAction("&Delete...\tDel", this);
     propertiesAction_ = new QAction("&Properties...", this);
     runFolderAction_ = new QAction("Run Fol&der...", this);
@@ -152,6 +194,12 @@ void CollectionTree::createActions() {
     onCurrent(renameAction_, [this](CollectionSession* s, Path path, Path) { askRename(s, path); });
     onCurrent(duplicateAction_,
               [this](CollectionSession* s, Path path, Path) { duplicateItem(s, path); });
+    onCurrent(moveUpAction_,
+              [this](CollectionSession* s, Path path, Path) { moveBy(s, path, -1); });
+    onCurrent(moveDownAction_,
+              [this](CollectionSession* s, Path path, Path) { moveBy(s, path, 1); });
+    onCurrent(moveToFolderAction_,
+              [this](CollectionSession* s, Path path, Path) { askMoveToFolder(s, path); });
     onCurrent(deleteAction_, [this](CollectionSession* s, Path path, Path) { askDelete(s, path); });
     onCurrent(propertiesAction_,
               [this](CollectionSession* s, Path path, Path) { askProperties(s, path); });
@@ -166,13 +214,19 @@ void CollectionTree::createActions() {
 }
 
 void CollectionTree::updateActions() {
-    const QTreeWidgetItem* item = currentItem();
+    QTreeWidgetItem* item = currentItem();
     const bool any = sessionOf(item) != nullptr;
     const Kind kind = kindOf(item);
     newRequestAction_->setEnabled(any);
     newFolderAction_->setEnabled(any);
     renameAction_->setEnabled(any && kind != Kind::Root);
     duplicateAction_->setEnabled(any && kind == Kind::Request);
+    const QTreeWidgetItem* parent = item == nullptr ? nullptr : item->parent();
+    const int row = parent == nullptr ? -1 : parent->indexOfChild(item);
+    moveUpAction_->setEnabled(any && kind != Kind::Root && row > 0);
+    moveDownAction_->setEnabled(any && kind != Kind::Root && row >= 0 &&
+                                row + 1 < parent->childCount());
+    moveToFolderAction_->setEnabled(any && kind != Kind::Root);
     deleteAction_->setEnabled(any && kind != Kind::Root);
     propertiesAction_->setEnabled(any && kind != Kind::Request);
     runFolderAction_->setEnabled(any && kind == Kind::Folder);
@@ -187,6 +241,9 @@ void CollectionTree::addCollectionActions(QMenu* menu) const {
     menu->addSeparator();
     menu->addAction(renameAction_);
     menu->addAction(duplicateAction_);
+    menu->addAction(moveUpAction_);
+    menu->addAction(moveDownAction_);
+    menu->addAction(moveToFolderAction_);
     menu->addAction(deleteAction_);
     menu->addSeparator();
     menu->addAction(propertiesAction_);
@@ -209,6 +266,9 @@ void CollectionTree::showMenu(const QPoint& pos) {
     menu.addSeparator();
     menu.addAction(renameAction_);
     menu.addAction(duplicateAction_);
+    menu.addAction(moveUpAction_);
+    menu.addAction(moveDownAction_);
+    menu.addAction(moveToFolderAction_);
     menu.addAction(deleteAction_);
     if (kindOf(item) != Kind::Request) {
         menu.addSeparator();
@@ -235,6 +295,12 @@ void CollectionTree::keyPressEvent(QKeyEvent* event) {
         CollectionSession* session = sessionOf(item);
         const core::ItemPath path = pathOf(item);
         const Kind kind = kindOf(item);
+        const bool alt = (event->modifiers() & ~Qt::KeypadModifier) == Qt::AltModifier;
+        if (alt && kind != Kind::Root &&
+            (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
+            moveBy(session, path, event->key() == Qt::Key_Up ? -1 : 1);
+            return;
+        }
         switch (event->key()) {
         case Qt::Key_Return:
         case Qt::Key_Enter:

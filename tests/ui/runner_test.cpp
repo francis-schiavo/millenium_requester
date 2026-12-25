@@ -85,6 +85,8 @@ std::vector<RunnerWindow*> runners() {
 struct Seen {
     std::atomic<int> ok{0};
     std::atomic<int> slow{0};
+    std::atomic<int> held{0};
+    std::atomic<bool> release{false};
     std::mutex mutex;
     std::string token;
 
@@ -97,6 +99,14 @@ struct Seen {
             ++ok;
             res.set_content(R"({"token":"abc"})", "application/json");
         });
+        server.server().Get("/hold",
+                            [this, &server](const httplib::Request&, httplib::Response& res) {
+                                ++held;
+                                while (!release) {
+                                    server.sleepInterruptibly(std::chrono::milliseconds(10));
+                                }
+                                res.set_content("held", "text/plain");
+                            });
         server.server().Get("/slow",
                             [this, &server](const httplib::Request&, httplib::Response& res) {
                                 ++slow;
@@ -277,6 +287,71 @@ TEST_F(Runner, ErrorsDoNotStopTheRun) {
     EXPECT_EQ(seen.ok.load(), 2);
     FIND(summary, QLabel, *runner, "runSummary");
     EXPECT_EQ(summary->text(), "3 requests, 0/0 tests passed, 1 error");
+}
+
+TEST_F(Runner, RenameDuringRunStillSends) {
+    TestServer server;
+    Seen seen;
+    seen.attach(server);
+    open({{.name = "a", .url = server.url("/hold")},
+          {.name = "b", .url = server.url("/ok")},
+          {.name = "c", .url = server.url("/ok")}});
+    RunnerWindow* runner = run(pets);
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitFor([&] { return seen.held.load() == 1; },
+                        [] { return QString("held request not reached"); }));
+    core::ItemPath third = pets;
+    third.push_back("c");
+    const auto renamed = session->renameItem(third, "gamma");
+    seen.release = true;
+    ASSERT_TRUE(renamed.has_value());
+    ASSERT_TRUE(waitDone(runner));
+    FIND(results, QTreeWidget, *runner, "runResults");
+    ASSERT_EQ(results->topLevelItemCount(), 3);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(results->topLevelItem(i)->text(1).startsWith("200"))
+            << i << ": " << results->topLevelItem(i)->text(4).toStdString();
+    }
+    EXPECT_TRUE(results->topLevelItem(2)->text(0).endsWith("gamma"))
+        << results->topLevelItem(2)->text(0).toStdString();
+    FIND(summary, QLabel, *runner, "runSummary");
+    EXPECT_EQ(summary->text(), "3 requests, 0/0 tests passed, 0 errors");
+}
+
+TEST_F(Runner, FolderRenameDuringRunStillSends) {
+    TestServer server;
+    Seen seen;
+    seen.attach(server);
+    open({{.name = "a", .url = server.url("/hold")},
+          {.name = "b", .url = server.url("/ok")},
+          {.name = "c", .url = server.url("/ok")}});
+    RunnerWindow* runner = run(pets);
+    ASSERT_NE(runner, nullptr);
+    ASSERT_TRUE(waitFor([&] { return seen.held.load() == 1; },
+                        [] { return QString("held request not reached"); }));
+    const auto renamed = session->renameItem(pets, "Cats");
+    seen.release = true;
+    ASSERT_TRUE(renamed.has_value());
+    ASSERT_TRUE(waitDone(runner));
+    FIND(results, QTreeWidget, *runner, "runResults");
+    ASSERT_EQ(results->topLevelItemCount(), 3);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(results->topLevelItem(i)->text(1).startsWith("200"))
+            << i << ": " << results->topLevelItem(i)->text(4).toStdString();
+    }
+    EXPECT_TRUE(runner->windowTitle().contains("Cats")) << runner->windowTitle().toStdString();
+    FIND(summary, QLabel, *runner, "runSummary");
+    EXPECT_EQ(summary->text(), "3 requests, 0/0 tests passed, 0 errors");
+
+    // Run Again finds the renamed folder.
+    FIND(again, QPushButton, *runner, "runAgainButton");
+    QTest::mouseClick(again, Qt::LeftButton);
+    ASSERT_TRUE(waitDone(runner));
+    ASSERT_EQ(results->topLevelItemCount(), 3);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(results->topLevelItem(i)->text(1).startsWith("200")) << i;
+    }
+    EXPECT_EQ(summary->text(), "3 requests, 0/0 tests passed, 0 errors");
 }
 
 TEST_F(Runner, StopMarksRestNotRun) {

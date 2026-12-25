@@ -14,7 +14,7 @@ and yaml-cpp (static, fetched by `cmake/Dependencies.cmake`).
 deterministic; parse errors come back as a one-line message, never an exception.
 
 **Directories** (`include/mr/storage/store.h`): `loadCollection`, `saveCollection`, `createCollection`,
-`removeItemFiles`, `renameItemOnDisk`, `namesInUse`, `environmentNamesInUse`, `saveLocal` (the
+`removeItemFiles`, `renameItemOnDisk`, `moveItemOnDisk`, `namesInUse`, `environmentNamesInUse`, `saveLocal` (the
 `*.local.yaml` files; `saveCollection` never writes them), `writeFileAtomically`. Nothing deletes or
 overwrites a file the app did not write: files that fail to parse or read are skipped on load and
 never overwritten or deleted (reported in `SaveResult::skipped`); files the model does not know

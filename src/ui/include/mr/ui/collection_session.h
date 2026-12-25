@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -143,6 +144,21 @@ class CollectionSession : public QObject {
     /// new path; nullopt if there is no such item or the directory cannot be renamed (after
     /// `problem`).
     std::optional<core::ItemPath> renameItem(const core::ItemPath& path, const QString& newName);
+    /// Moves a folder or request into the folder `newParent` (`{}`: the root) of this collection
+    /// at place `index` of its display order (see `core::moveItem`), after taking in changes on
+    /// disk. Into another folder the slug is kept when it is free there, also among the names in
+    /// use on disk (`storage::namesInUse`), else `-2`, `-3`, ... is added; the files of an item
+    /// that is on disk are renamed into the target directory (`storage::moveItemOnDisk`), and
+    /// pending edits follow it. Then both parents' order is saved (within one parent only its
+    /// order) and `itemMoved(path, newPath)` (when the path changed) and `structureChanged` are
+    /// emitted. A move to the place the item already has writes nothing and emits nothing.
+    /// Returns the new path; nullopt if `canMoveInto` is false, the collection folder is gone,
+    /// or the files could not be moved (after `problem`; the item then stays where it was).
+    std::optional<core::ItemPath> moveItem(const core::ItemPath& path,
+                                           const core::ItemPath& newParent, std::size_t index);
+    /// True when the item at `path` can move into the folder `newParent` (`core::canMoveInto`).
+    [[nodiscard]] bool canMoveInto(const core::ItemPath& path,
+                                   const core::ItemPath& newParent) const;
     /// Copies a request (name + " copy") right after the original and saves; returns its path.
     std::optional<core::ItemPath> duplicateRequest(const core::ItemPath& path);
     /// Puts back a request that vanished on disk while open (for example in a tab): takes in
@@ -211,7 +227,7 @@ class CollectionSession : public QObject {
   signals:
     /// The tree changed: our own structural change or a reload from disk.
     void structureChanged();
-    /// A folder or request now lives at `to` (rename).
+    /// A folder or request now lives at `to` (rename, move).
     void itemMoved(mr::core::ItemPath from, mr::core::ItemPath to);
     /// The folder or request at `path` was removed by `removeItem`.
     void itemRemoved(mr::core::ItemPath path);
@@ -245,6 +261,8 @@ class CollectionSession : public QObject {
 
     bool save(Sync sync = Sync::First);
     void syncWithDisk();
+    /// Re-keys the pending edits at or below `from` to `to`.
+    void remapPending(const core::ItemPath& from, const core::ItemPath& to);
     void unwatch(const core::ItemPath& path, bool isFolder);
     [[nodiscard]] bool isUnreadable(const core::ItemPath& requestPath) const;
     [[nodiscard]] std::filesystem::path dirOf(const core::ItemPath& folder) const;

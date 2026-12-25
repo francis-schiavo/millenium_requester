@@ -4,13 +4,16 @@
 
 #include "mr/core/collection.h"
 
+#include <QRect>
 #include <QString>
 #include <QTreeWidget>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
 class QAction;
 class QMenu;
+class QMimeData;
 
 namespace mr::ui {
 
@@ -24,8 +27,16 @@ class PropertiesDialog;
 /// `structureChanged`, keeping expanded folders and the selection by path, so no item pointer is
 /// ever kept across a session call.
 ///
-/// Edits (`newRequest`, `newFolder`, `renameItem`, `duplicateItem`, `deleteItem`) take an already
-/// chosen name or confirmation; the context menu and the F2 / Delete keys ask with a dialog first.
+/// Edits (`newRequest`, `newFolder`, `renameItem`, `duplicateItem`, `deleteItem`, `moveItem`) take
+/// an already chosen name, place or confirmation; the context menu and the F2 / Delete keys ask
+/// with a dialog first.
+///
+/// Folders and requests can be dragged (collection rows cannot) and dropped within their own
+/// collection: above or below a row puts the item at that place of the row's folder (below an
+/// open folder that has children: first inside it), on a folder or collection row at its end, on
+/// a request below it. A closed folder opens while a drag rests on it. A drop that `canMoveInto`
+/// refuses, or onto another collection's rows, shows no indicator and changes nothing. Qt never
+/// moves rows itself: the drop calls `moveItem` and the tree is rebuilt from `structureChanged`.
 class CollectionTree : public QTreeWidget {
     Q_OBJECT
   public:
@@ -68,11 +79,19 @@ class CollectionTree : public QTreeWidget {
                                                 const core::ItemPath& path);
     /// Deletes the folder or request at `path` and its files; reports failure on the status bar.
     bool deleteItem(CollectionSession* session, const core::ItemPath& path);
+    /// Moves the folder or request at `path` into the folder `newParent` at place `index` of its
+    /// display order with the item left out (`CollectionSession::moveItem`), then makes the moved
+    /// item current (its folders expanded); reports failure on the status bar.
+    std::optional<core::ItemPath> moveItem(CollectionSession* session, const core::ItemPath& path,
+                                           const core::ItemPath& newParent, std::size_t index);
 
-    /// Adds New Request…, New Folder…, Rename…, Duplicate, Delete…, Properties…, Run Folder…, Run
-    /// Collection… and Close Collection to `menu`. They act on the current item and are enabled
-    /// only where they apply (all disabled without a current item); the context menu uses the same
-    /// actions.
+    /// Adds New Request…, New Folder…, Rename…, Duplicate, Move Up (`Alt+Up`), Move Down
+    /// (`Alt+Down`), Move to Folder…, Delete…, Properties…, Run Folder…, Run Collection… and Close
+    /// Collection to `menu`. Move Up / Move Down / Move to Folder… (object names `moveUpAction`,
+    /// `moveDownAction`, `moveToFolderAction`) are disabled on collection rows, Move Up on the
+    /// first row of a folder and Move Down on the last. They act on the current item and are
+    /// enabled only where they apply (all disabled without a current item); the context menu uses
+    /// the same actions.
     void addCollectionActions(QMenu* menu) const;
 
     /// Updates the text of the request item at `path` from the session's model.
@@ -97,11 +116,39 @@ class CollectionTree : public QTreeWidget {
                                  mr::ui::CollectionSession* session);
 
   protected:
-    /// Enter activates a request, F2 renames, Delete deletes (both after a dialog).
+    /// Enter activates a request, F2 renames, Delete deletes (both after a dialog), Alt+Up and
+    /// Alt+Down move the current folder or request up and down.
     void keyPressEvent(QKeyEvent* event) override;
+    /// The drag format `application/x-millenium-requester-tree-item`.
+    [[nodiscard]] QStringList mimeTypes() const override;
+    /// One folder or request: this tree, its session and its path; nullptr for anything else.
+    [[nodiscard]] QMimeData* mimeData(const QList<QTreeWidgetItem*>& items) const override;
+    /// Only moves.
+    [[nodiscard]] Qt::DropActions supportedDropActions() const override;
+    /// Drags the current folder or request; never removes rows afterwards.
+    void startDrag(Qt::DropActions supportedActions) override;
+    /// Accepts a drag of this tree's own format.
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    /// Accepts and shows the indicator only where the drop would move the item.
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    /// Hides the indicator.
+    void dragLeaveEvent(QDragLeaveEvent* event) override;
+    /// Moves the dragged item with `moveItem` where `dragMoveEvent` would accept it.
+    void dropEvent(QDropEvent* event) override;
+    /// Draws the rows, then the drop indicator in the palette's text colour.
+    void paintEvent(QPaintEvent* event) override;
 
   private:
     enum class Kind : std::uint8_t { Root, Folder, Request };
+
+    /// Where a drop at a point would move the dragged item.
+    struct DropTarget {
+        CollectionSession* session = nullptr;
+        core::ItemPath path;      ///< the dragged item
+        core::ItemPath newParent; ///< the folder it moves into
+        std::size_t index = 0;    ///< its place there, with the item left out
+        QRect indicator;          ///< a row (on it) or a zero-height line (between rows)
+    };
 
     QTreeWidgetItem* rootFor(CollectionSession* session) const;
     void rebuild(CollectionSession* session);
@@ -115,6 +162,11 @@ class CollectionTree : public QTreeWidget {
     void askDelete(CollectionSession* session, const core::ItemPath& path);
     void askProperties(CollectionSession* session, const core::ItemPath& path);
     void askNew(CollectionSession* session, const core::ItemPath& folder, bool isFolder);
+    void askMoveToFolder(CollectionSession* session, const core::ItemPath& path);
+    void moveBy(CollectionSession* session, const core::ItemPath& path, int delta);
+    [[nodiscard]] std::optional<DropTarget> dropTargetAt(const QMimeData* mime,
+                                                         const QPoint& pos) const;
+    void setDropIndicator(const QRect& rect);
     static CollectionSession* sessionOf(const QTreeWidgetItem* item);
     static core::ItemPath pathOf(const QTreeWidgetItem* item);
     static Kind kindOf(const QTreeWidgetItem* item);
@@ -123,12 +175,16 @@ class CollectionTree : public QTreeWidget {
     QAction* newFolderAction_ = nullptr;
     QAction* renameAction_ = nullptr;
     QAction* duplicateAction_ = nullptr;
+    QAction* moveUpAction_ = nullptr;
+    QAction* moveDownAction_ = nullptr;
+    QAction* moveToFolderAction_ = nullptr;
     QAction* deleteAction_ = nullptr;
     QAction* propertiesAction_ = nullptr;
     QAction* runFolderAction_ = nullptr;
     QAction* runCollectionAction_ = nullptr;
     QAction* closeAction_ = nullptr;
     QAction* exportAction_ = nullptr;
+    QRect dropIndicator_;
 };
 
 } // namespace mr::ui

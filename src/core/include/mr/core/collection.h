@@ -100,6 +100,20 @@ std::optional<ItemPath> renameItem(Collection& c, const ItemPath& path, std::str
 /// Copies a request (name + " copy") right after the original; returns the copy's path.
 std::optional<ItemPath> duplicateRequest(Collection& c, const ItemPath& path);
 
+/// True when `path` names an existing folder or request, `newParent` names an existing folder
+/// (or is `{}`, the root), and `newParent` is neither `path` nor inside it.
+bool canMoveInto(const Collection& c, const ItemPath& path, const ItemPath& newParent);
+
+/// Moves the item at `path` into the folder `newParent` (`{}` is the root) at place `index`
+/// among that folder's display order with the item left out (clamped to its size). Returns the
+/// new path, or nullopt when `canMoveInto` is false. Within one parent only `order` changes;
+/// into another folder the slug is kept unless a child of the target has it (ASCII
+/// case-insensitively), then `uniqueSlug` picks one; the item leaves the old parent's `order`.
+/// The target's `order` becomes its full display order with the item at `index`. Moving to the
+/// place the item already has leaves `c` unchanged. The display name never changes.
+std::optional<ItemPath> moveItem(Collection& c, const ItemPath& path, const ItemPath& newParent,
+                                 std::size_t index);
+
 /// Removes a folder or request (and its `order` entry); false if the path does not exist.
 bool removeItem(Collection& c, const ItemPath& path);
 

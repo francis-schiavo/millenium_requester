@@ -70,7 +70,9 @@ start, both on 127.0.0.1.
   or the open one; Export… writes a collection or folder as OpenAPI 3.1. Credentials are never
   stored or exported. See [docs/openapi.md](docs/openapi.md).
 - **Collections:** see above. File › Recent Collections lists the last 10 opened ones (folders that
-  are gone are greyed out and can be forgotten).
+  are gone are greyed out and can be forgotten). Reorder folders and requests, or move them to
+  another folder of the same collection, by drag and drop, Move Up / Move Down (`Alt+Up` /
+  `Alt+Down`) or Move to Folder... in the tree's menu.
 - **Samples and mock server:** File › Open Sample Collection... copies 25 sample requests (basics,
   params and headers, bodies, auth including OAuth 2.0, variables and scripts, cookies and
   redirects), each with tests, into an empty folder and opens them. Tools › Mock Server starts a

@@ -259,18 +259,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
         }
     }
     if (moved) {
-        std::set<core::ItemPath> remapped;
-        for (const auto& p : pending_) {
-            if (startsWith(p, path)) {
-                core::ItemPath movedPath = *newPath;
-                movedPath.insert(movedPath.end(),
-                                 p.begin() + static_cast<std::ptrdiff_t>(path.size()), p.end());
-                remapped.insert(std::move(movedPath));
-            } else {
-                remapped.insert(p);
-            }
-        }
-        pending_ = std::move(remapped);
+        remapPending(path, *newPath);
     }
     dirty_ = true;
     // The new files first; the old ones only once the new ones are safely on disk.
@@ -280,6 +269,88 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         rearmWatcher();
     }
+    if (moved) {
+        emit itemMoved(path, *newPath);
+    }
+    emit structureChanged();
+    return newPath;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): `from` and `to` like `itemMoved`
+void CollectionSession::remapPending(const core::ItemPath& from, const core::ItemPath& to) {
+    std::set<core::ItemPath> remapped;
+    for (const auto& p : pending_) {
+        if (startsWith(p, from)) {
+            core::ItemPath movedPath = to;
+            movedPath.insert(movedPath.end(), p.begin() + static_cast<std::ptrdiff_t>(from.size()),
+                             p.end());
+            remapped.insert(std::move(movedPath));
+        } else {
+            remapped.insert(p);
+        }
+    }
+    pending_ = std::move(remapped);
+}
+
+bool CollectionSession::canMoveInto(const core::ItemPath& path,
+                                    const core::ItemPath& newParent) const {
+    return core::canMoveInto(model_, path, newParent);
+}
+
+std::optional<core::ItemPath> CollectionSession::moveItem(const core::ItemPath& path,
+                                                          const core::ItemPath& newParent,
+                                                          std::size_t index) {
+    if (path.empty()) {
+        return std::nullopt;
+    }
+    syncWithDisk();
+    if (gone_ && !tryResume()) {
+        reportGone();
+        return std::nullopt;
+    }
+    if (!core::canMoveInto(model_, path, newParent)) {
+        return std::nullopt;
+    }
+    const bool isFolder = core::findFolder(model_, path) != nullptr;
+    const core::ItemPath oldParent(path.begin(), path.end() - 1);
+    const core::Collection before = model_;
+    std::optional<core::ItemPath> newPath;
+    if (oldParent == newParent) {
+        newPath = core::moveItem(model_, path, newParent, index); // only `order` changes
+    } else {
+        // The placeholders that reserve the names in use on disk must not end up in the order
+        // nor shift `index`: the target's order is its display order as shown, plus the item.
+        std::vector<std::string> order = core::displayOrder(*core::findFolder(model_, newParent));
+        newPath = withReservedSlugs(newParent, {},
+                                    [&] { return core::moveItem(model_, path, newParent, index); });
+        if (newPath) {
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(std::min(index, order.size())),
+                         newPath->back());
+            core::findFolder(model_, newParent)->order = std::move(order);
+        }
+    }
+    if (!newPath || model_ == before) {
+        return newPath; // the place it already has: nothing to write
+    }
+    const bool moved = *newPath != path;
+    if (moved && fs::exists(isFolder ? dirOf(path) : dirOf(path).concat(kRequestSuffix))) {
+        // Folders move as a whole directory, so unknown files move along; requests with their
+        // scripts. A request never saved yet has no files: the save below writes it.
+        unwatch(path, isFolder);
+        const auto result =
+            storage::moveItemOnDisk(root_, path, newParent, newPath->back(), isFolder);
+        if (!result.ok) {
+            model_ = before;
+            rearmWatcher();
+            emit problem(QString::fromStdString(result.error));
+            return std::nullopt;
+        }
+    }
+    if (moved) {
+        remapPending(path, *newPath);
+    }
+    dirty_ = true;
+    save(Sync::AlreadyDone);
     if (moved) {
         emit itemMoved(path, *newPath);
     }
