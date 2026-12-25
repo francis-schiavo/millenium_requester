@@ -54,6 +54,8 @@ void addFolders(QTreeWidgetItem* parent, const CollectionSession& session,
 MoveToFolderDialog::MoveToFolderDialog(const CollectionSession& session, const core::ItemPath& path,
                                        QWidget* parent)
     : QDialog(parent) {
+    parentPath_ =
+        path.empty() ? QStringList{} : toStringList(core::ItemPath(path.begin(), path.end() - 1));
     setObjectName("moveToFolderDialog");
     setWindowTitle("Move to Folder");
     setModal(true);
@@ -63,7 +65,6 @@ MoveToFolderDialog::MoveToFolderDialog(const CollectionSession& session, const c
     tree_->setHeaderHidden(true);
     tree_->setColumnCount(1);
     const QIcon icon = style()->standardIcon(QStyle::SP_DirIcon);
-    QTreeWidgetItem* current = nullptr;
     if (session.canMoveInto(path, {})) {
         auto* root =
             new QTreeWidgetItem(tree_, {QString::fromStdString(session.collection().name)});
@@ -71,14 +72,6 @@ MoveToFolderDialog::MoveToFolderDialog(const CollectionSession& session, const c
         root->setData(0, kPathRole, QStringList{});
         addFolders(root, session, session.collection().root, {}, icon, path);
         tree_->expandAll();
-        const QStringList parentPath =
-            path.empty() ? QStringList{}
-                         : toStringList(core::ItemPath(path.begin(), path.end() - 1));
-        for (QTreeWidgetItemIterator it(tree_); *it != nullptr; ++it) {
-            if ((*it)->data(0, kPathRole).toStringList() == parentPath) {
-                current = *it;
-            }
-        }
     }
 
     auto* buttons = new QDialogButtonBox(this);
@@ -89,16 +82,25 @@ MoveToFolderDialog::MoveToFolderDialog(const CollectionSession& session, const c
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(tree_, &QTreeWidget::currentItemChanged, this,
-            [this](const QTreeWidgetItem* item) { moveButton_->setEnabled(item != nullptr); });
+            [this](const QTreeWidgetItem* item) { moveButton_->setEnabled(canChoose(item)); });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, &QDialog::accept);
-    tree_->setCurrentItem(current);
-    moveButton_->setEnabled(current != nullptr);
+    moveButton_->setEnabled(false);
 
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(new QLabel("Move to:", this));
     layout->addWidget(tree_);
     layout->addWidget(buttons);
     resize(320, 360);
+}
+
+bool MoveToFolderDialog::canChoose(const QTreeWidgetItem* item) const {
+    return item != nullptr && item->data(0, kPathRole).toStringList() != parentPath_;
+}
+
+void MoveToFolderDialog::accept() {
+    if (canChoose(tree_->currentItem())) {
+        QDialog::accept();
+    }
 }
 
 core::ItemPath MoveToFolderDialog::chosen() const {

@@ -350,8 +350,16 @@ TEST_F(CollectionTreeMove, MoveToFolderDialogListsOnlyValidTargets) {
     withMoveDialog([&](MoveToFolderDialog* dialog) {
         if (auto* list = dialog->findChild<QTreeWidget*>("moveToFolderTree")) {
             rows = rowsOf(list);
-            EXPECT_EQ(list->currentItem() != nullptr ? list->currentItem()->text(0) : QString(),
-                      "a"); // its current folder
+            // The current parent is not pre-selected, and choosing it disables Move and Enter.
+            if (list->currentItem() != nullptr) {
+                EXPECT_NE(list->currentItem()->text(0), "a");
+            }
+            list->setCurrentItem(list->findItems("a", Qt::MatchExactly | Qt::MatchRecursive)[0]);
+            if (auto* ok = dialog->findChild<QPushButton*>("moveToFolderMoveButton")) {
+                EXPECT_FALSE(ok->isEnabled()); // its current parent
+            }
+            dialog->accept();
+            EXPECT_TRUE(dialog->isVisible()); // Enter on the current parent does nothing
         }
     });
     EXPECT_EQ(rows, (QStringList{"Shop", "a", "b", "c"}));

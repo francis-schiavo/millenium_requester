@@ -39,9 +39,10 @@ gets its tab back.
 
 Drag a folder or request between two rows to put it there (just below an open folder puts it
 first inside that folder), or onto a folder (or the collection) to put it at the end of that
-folder; a closed folder opens when you hold the drag over it. A line or a frame shows where it goes; where it cannot go
-(into itself or a folder inside it) nothing is shown. Items move within the same collection only.
-Open tabs follow the item. A moved item inherits from its new folder: auth set to **Inherit**, options on **Use default**, and the folder's scripts. If its
+folder; a closed folder opens when you hold the drag over it. A line or a frame shows where it
+goes; where it cannot go (into itself or a folder inside it) nothing is shown. Items move within
+the same collection only. Open tabs follow the item. A moved item inherits from its new folder:
+auth set to **Inherit**, options on **Use default**, and the folder's scripts. If its
 new folder already has a file of that name, the item gets a new file name; the name shown in the
 tree stays.
 

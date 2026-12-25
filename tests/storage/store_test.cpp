@@ -785,6 +785,19 @@ TEST_F(Store, MoveFolderTakesUnknownFiles) {
     EXPECT_FALSE(storage::moveItemOnDisk(dir, {"other"}, {"other", "pets"}, "other", true).ok);
 }
 
+TEST_F(Store, MoveReservedSlugRequestLeavesFolderScripts) {
+    auto model = sampleCollection();
+    model.root.folders[0].requests.push_back(makeRequest("_folder", "Odd"));
+    ASSERT_TRUE(save(model).ok);
+    spit(dir / "pets" / "_folder.pre.js", "keep();\n");
+    const auto r = storage::moveItemOnDisk(dir, {"pets", "_folder"}, {}, "odd", false);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_TRUE(fs::exists(dir / "odd.request.yaml"));
+    EXPECT_FALSE(fs::exists(dir / "pets" / "_folder.request.yaml"));
+    EXPECT_EQ(slurp(dir / "pets" / "_folder.pre.js"), "keep();\n");
+    EXPECT_FALSE(fs::exists(dir / "odd.pre.js"));
+}
+
 TEST_F(Store, MoveRefusesNameInUse) {
     ASSERT_TRUE(save(sampleCollection()).ok);
     spit(dir / "pets" / "X" / "a.txt", "a");

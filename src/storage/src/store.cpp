@@ -722,7 +722,9 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
     }
     // Scripts first, the request file last, so a request is never half-visible at the target.
     std::vector<std::pair<fs::path, fs::path>> moved;
-    for (const auto suffix : {kPreSuffix, kTestSuffix, kRequestSuffix}) {
+    auto suffixes = requestFileSuffixes(oldSlug); // the request file is first: move it last
+    std::ranges::rotate(suffixes, suffixes.begin() + 1);
+    for (const auto suffix : suffixes) {
         const auto from = withSuffix(parent, oldSlug, suffix);
         if (!pathExists(from)) {
             continue;
