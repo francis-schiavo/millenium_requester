@@ -316,6 +316,9 @@ class Builder : public YAML::EventHandler {
             return;
         }
         top.expectKey = true;
+        if (frames_.size() == 1 && top.key == "openapi" && value.is_number() && text) {
+            value = Json(*text); // keep `3.10` as written: as a double it would read as 3.1
+        }
         auto& object = top.value.get_ref<Json::object_t&>();
         const auto [it, inserted] = top.index.try_emplace(top.key, object.size());
         if (inserted) {
@@ -334,6 +337,11 @@ class Builder : public YAML::EventHandler {
 
 } // namespace
 
+std::string expandLimitMessage(std::uintmax_t bytesMax) {
+    return "The document expands to more than " + std::to_string(bytesMax / (1024ULL * 1024ULL)) +
+           " MB";
+}
+
 bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::string& error) {
     std::istringstream in(text);
     YAML::Parser parser(in);
@@ -347,7 +355,7 @@ bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::st
         error = "Cancelled";
         return false;
     } catch (const BytesLimitReached&) {
-        error = "The document expands to more than 512 MB";
+        error = expandLimitMessage(budget.bytesMax);
         return false;
     } catch (const std::bad_alloc&) {
         error = "Not enough memory to load the spec";

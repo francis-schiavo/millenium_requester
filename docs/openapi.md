@@ -147,7 +147,11 @@ The import goes on and lists what it skipped. Messages, with the part of the spe
 never followed to a URL (`https:…`, `//host`), to an absolute path, outside the folder (`..`), or
 through a symlink; those become warnings and the node is left out. A split spec resolves each
 `$ref` relative to the file that holds it. A chain of up to 64 `$ref`s is followed; a cycle is
-reported. Example generation stops at depth 8 or 10,000 values; deeper values are `null`.
+reported. On Windows, `$ref` paths that differ only in letter case name the same file and load it
+once. Example generation stops at depth 8 or 10,000 values; deeper values are `null`. A required
+parameter with no example gets one generated from its type, on purpose (so every placeholder
+resolves); an optional one does not. An example cut short by running out of memory gives the
+warning `Example cut short: not enough memory`, located at the file of the example.
 
 ## Limits
 
@@ -166,7 +170,9 @@ A hostile or broken file gives an error or a warning, not a crash.
 | text produced by one import | 128 MB | "Import examples cut at 128 MB" |
 
 Out of memory is "Not enough memory to load the spec". A YAML alias bomb hits the value or string
-limit.
+limit. The "512 MB" in the message is the limit itself. An unquoted `openapi: 3.10` is read as the
+text `3.10` (not the number 3.1) and refused. A mapping key that is an alias or a collection has no
+name of its own: it is stored as `<complex key 1>`, `<complex key 2>`, … in that mapping.
 
 ## Credentials
 
