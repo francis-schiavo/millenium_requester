@@ -312,7 +312,7 @@ class Generator {
   public:
     /// `<file>#<JSON pointer>` of the schema being generated (the last one entered), or just the
     /// file when it cannot be located. Walks the file's tree, so call it only on a failure path.
-    std::string where() const {
+    [[nodiscard]] std::string where() const {
         if (detail::throwBadAllocInWhere.load(std::memory_order_relaxed)) {
             throw std::bad_alloc();
         }
@@ -327,7 +327,7 @@ class Generator {
     }
 
     /// File of the schema being generated (the fallback `where`).
-    const std::string& file() const { return currentFile_; }
+    [[nodiscard]] const std::string& file() const { return currentFile_; }
 
   private:
     static bool pointerOf(const Json& node, const Json* target, std::string& pointer) {
@@ -411,8 +411,8 @@ Json guarded(std::vector<Problem>& warnings, const Generator& generator, Fn&& fn
         }
         try {
             warnings.push_back({std::move(where), "Example cut short: not enough memory"});
-        } catch (...) {
-            // No memory for the warning itself: the example is still dropped.
+        } catch (...) { // NOLINT(bugprone-empty-catch): no memory for the warning itself; the
+                        // example is dropped anyway
         }
     }
     dedupe(warnings, from);

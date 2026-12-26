@@ -392,6 +392,7 @@ std::string hex8(std::uint32_t value) {
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the text, then the marker.
 void emitString(YAML::Emitter& out, const std::string& raw, const std::string& marker) {
     std::string s = validUtf8(raw);
     bool escaped = false;
