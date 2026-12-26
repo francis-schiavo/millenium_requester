@@ -240,6 +240,15 @@ flatten into their top-level folder; a warning says so). Each request becomes an
 
 Export writes only the file you chose (the save dialog confirms an overwrite).
 
+**Redaction.** A name that holds `token`, `secret`, `session` or one of the other strong words
+above is always treated as credential-looking, even when it is harmless (`tokenizer`,
+`sessionCount`). This is by design: the export never under-redacts, and a false positive only
+costs an example value.
+
+YAML export writes characters that YAML readers may drop or replace (U+FDD0–U+FDEF and the last
+two code points of each plane, such as U+FFFE) as `\u` escapes in a double-quoted string, so they
+survive an export and a re-import byte for byte, as in JSON.
+
 ## Round trip
 
 Folder (one level), request names and methods, paths, parameters, headers, bodies' kinds and

@@ -1,5 +1,7 @@
 #include "yaml_json.h"
 
+#include "import_internal.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -335,7 +337,120 @@ class Builder : public YAML::EventHandler {
     Json root_;
 };
 
+/// A string that YAML reads back as itself when written plain.
+bool plainSafe(const std::string& s) {
+    if (s.empty() || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))) {
+        return false;
+    }
+    const bool chars = std::ranges::all_of(s, [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+               ch == '_' || ch == '-' || ch == '.' || ch == ' ';
+    });
+    if (!chars || s.back() == ' ') {
+        return false;
+    }
+    const std::string l = lowerAscii(s);
+    return l != "true" && l != "false" && l != "null" && l != "yes" && l != "no" && l != "on" &&
+           l != "off" && l != "y" && l != "n" && !l.starts_with("inf") && l != "nan";
+}
+
+/// @p s with invalid UTF-8 replaced (the emitters need valid text).
+std::string validUtf8(const std::string& s) {
+    if (std::ranges::none_of(s, [](char ch) { return static_cast<unsigned char>(ch) >= 0x80; })) {
+        return s;
+    }
+    return Json::parse(Json(s).dump(-1, ' ', false, Json::error_handler_t::replace))
+        .get<std::string>();
+}
+
+/// True for U+FDD0–U+FDEF and the last two code points of every plane.
+bool isNonCharacter(std::uint32_t cp) {
+    return (cp >= 0xFDD0 && cp <= 0xFDEF) || (cp & 0xFFFEU) == 0xFFFEU;
+}
+
+/// Code point starting at @p s[i] (valid UTF-8 assumed) and its byte length.
+std::pair<std::uint32_t, std::size_t> codePointAt(const std::string& s, std::size_t i) {
+    const auto b = static_cast<unsigned char>(s[i]);
+    const std::size_t n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+    std::uint32_t cp = n == 1 ? b : n == 2 ? (b & 0x1FU) : n == 3 ? (b & 0x0FU) : (b & 0x07U);
+    for (std::size_t k = 1; k < n && i + k < s.size(); ++k) {
+        cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3FU);
+    }
+    return {cp, n};
+}
+
+/// Hex digits of @p value, 8 of them, upper case.
+std::string hex8(std::uint32_t value) {
+    static const char* const digits = "0123456789ABCDEF";
+    std::string out(8, '0');
+    for (int k = 7; k >= 0; --k) {
+        out[static_cast<std::size_t>(k)] = digits[value & 0xFU];
+        value >>= 4U;
+    }
+    return out;
+}
+
 } // namespace
+
+void emitString(YAML::Emitter& out, const std::string& raw, const std::string& marker) {
+    std::string s = validUtf8(raw);
+    bool escaped = false;
+    if (std::ranges::any_of(s, [](char ch) { return static_cast<unsigned char>(ch) >= 0x80; })) {
+        std::string marked;
+        for (std::size_t i = 0; i < s.size();) {
+            const auto [cp, n] = codePointAt(s, i);
+            if (isNonCharacter(cp)) {
+                marked += marker + hex8(cp);
+                escaped = true;
+            } else {
+                marked.append(s, i, n);
+            }
+            i += n;
+        }
+        if (escaped) {
+            s = std::move(marked);
+        }
+    }
+    if (!escaped && plainSafe(s)) {
+        out << s;
+    } else {
+        out << YAML::DoubleQuoted << s;
+    }
+}
+
+void emitYaml(YAML::Emitter& out, const Json& v, const std::string& marker) {
+    switch (v.type()) {
+    case Json::value_t::object:
+        out << YAML::BeginMap;
+        for (const auto& [key, value] : v.items()) {
+            out << YAML::Key;
+            emitString(out, key, marker);
+            out << YAML::Value;
+            emitYaml(out, value, marker);
+        }
+        out << YAML::EndMap;
+        break;
+    case Json::value_t::array:
+        out << YAML::BeginSeq;
+        for (const auto& value : v) {
+            emitYaml(out, value, marker);
+        }
+        out << YAML::EndSeq;
+        break;
+    case Json::value_t::string:
+        emitString(out, v.get_ref<const std::string&>(), marker);
+        break;
+    case Json::value_t::boolean:
+        out << YAML::TrueFalseBool << v.get<bool>();
+        break;
+    case Json::value_t::null:
+        out << YAML::Null;
+        break;
+    default:
+        out << v.dump();
+        break;
+    }
+}
 
 std::string expandLimitMessage(std::uintmax_t bytesMax) {
     return "The document expands to more than " + std::to_string(bytesMax / (1024ULL * 1024ULL)) +
@@ -369,6 +484,30 @@ bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::st
     }
     out = builder.take();
     return true;
+}
+
+std::string toYaml(const Json& doc, std::string& error) {
+    // A marker found in no string of the document, so the rewrite below cannot touch real text.
+    const std::string everything = doc.dump(-1, ' ', false, Json::error_handler_t::replace);
+    std::string marker = "mrnonchar";
+    while (everything.find(marker) != std::string::npos) {
+        marker += 'x';
+    }
+    YAML::Emitter out;
+    out.SetIndent(2);
+    emitYaml(out, doc, marker);
+    if (!out.good()) {
+        error = out.GetLastError();
+    }
+    std::string text = out.c_str();
+    for (std::size_t at = 0; (at = text.find(marker, at)) != std::string::npos;) {
+        const std::size_t digits = at + marker.size();
+        const auto cp = static_cast<std::uint32_t>(std::stoul(text.substr(digits, 8), nullptr, 16));
+        const std::string escape = cp > 0xFFFF ? "\\U" + hex8(cp) : "\\u" + hex8(cp).substr(4);
+        text.replace(at, marker.size() + 8, escape);
+        at += escape.size();
+    }
+    return text;
 }
 
 } // namespace mr::openapi::detail

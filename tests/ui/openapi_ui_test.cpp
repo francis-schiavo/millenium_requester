@@ -717,3 +717,31 @@ TEST_F(OpenApiUi, ToolbarAndMenusHaveActions) {
     EXPECT_EQ(subject->text(), "F");
     dialog->reject();
 }
+
+TEST_F(OpenApiUi, ExportDialogSavesTheFile) {
+    const QString dir = tmp.path() + "/c";
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), "C").ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    window->findChild<QAction*>("exportAction")->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(combo, QComboBox, *dialog, "exportFormat");
+    FIND(button, QPushButton, *dialog, "exportButton");
+    combo->setCurrentText("JSON");
+    button->click();
+    auto* files = dialog->findChild<QFileDialog*>("exportFileDialog");
+    ASSERT_NE(files, nullptr);
+    ASSERT_TRUE(QDir().mkpath(tmp.path() + "/out"));
+    files->setDirectory(tmp.path() + "/out");
+    files->selectFile("saved"); // typed without a suffix: the dialog adds `.json`
+    QMetaObject::invokeMethod(files, "accept"); // a protected override of a slot
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                        [] { return QString("dialog still open"); }));
+    const QString file = tmp.path() + "/out/saved.json";
+    ASSERT_TRUE(QFile::exists(file));
+    EXPECT_FALSE(QFile::exists(tmp.path() + "/out/saved"));
+    const auto loaded = mr::openapi::loadSpec(pathOf(file));
+    ASSERT_TRUE(loaded.spec.has_value()) << loaded.error;
+}

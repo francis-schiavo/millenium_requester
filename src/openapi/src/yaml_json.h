@@ -6,6 +6,10 @@
 #include <mr/openapi/spec.h>
 #include <string>
 
+namespace YAML {
+class Emitter;
+}
+
 namespace mr::openapi::detail {
 
 /// Counts the JSON values produced so far against a limit.
@@ -36,5 +40,20 @@ std::string expandLimitMessage(std::uintmax_t bytesMax);
 /// reported as an error too; so is `budget.cancel` being set ("Cancelled"). Returns false with @p
 /// error set (the user-facing text) on failure.
 bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::string& error);
+
+/// Writes the string @p raw (invalid UTF-8 replaced) as a YAML scalar: plain when it reads back as
+/// itself, else double-quoted. Non-characters (U+FDD0–U+FDEF and U+xFFFE, U+xFFFF), which yaml-cpp
+/// would turn into U+FFFD, are written as `\u`/`\U` escapes: @p marker is a text that occurs in no
+/// string of the document; each non-character is first written as @p marker plus 8 hex digits,
+/// which `toYaml` rewrites to the escape.
+void emitString(YAML::Emitter& out, const std::string& raw, const std::string& marker);
+
+/// Writes @p v to @p out as block YAML (see `emitString` for @p marker).
+void emitYaml(YAML::Emitter& out, const Json& v, const std::string& marker);
+
+/// @p doc as YAML text without a final newline. Sets @p error to the emitter's message when it
+/// failed (the text is then partial); leaves it empty otherwise. Every string survives a re-read
+/// byte for byte, non-characters included.
+std::string toYaml(const Json& doc, std::string& error);
 
 } // namespace mr::openapi::detail
