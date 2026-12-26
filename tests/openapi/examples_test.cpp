@@ -252,6 +252,22 @@ TEST(Examples, OutOfMemoryWarningNamesTheSchema) {
     EXPECT_EQ(warnings[0].where, "main.json#/components/schemas/a~1b/properties/a");
 }
 
+TEST(Examples, OutOfMemoryWhileLocatingTheSchemaFallsBackToTheFile) {
+    const Spec spec = specWith(Json{{"type", "object"}});
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 1;
+    mr::openapi::detail::throwBadAllocInWhere = true;
+    std::vector<Problem> warnings;
+    Json out;
+    EXPECT_NO_THROW(out = mr::openapi::exampleForSchema(spec, spec.files.at("main.json"),
+                                                        "main.json", warnings, {}));
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 0;
+    mr::openapi::detail::throwBadAllocInWhere = false;
+    EXPECT_TRUE(out.is_null());
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings[0].message, "Example cut short: not enough memory");
+    EXPECT_EQ(warnings[0].where, "main.json");
+}
+
 TEST(Examples, TypeOfNullAndEmpty) {
     EXPECT_EQ(mr::openapi::detail::typeOf(Json{{"type", Json::array({"null"})}}), "null");
     EXPECT_EQ(mr::openapi::detail::typeOf(Json{{"type", Json::array()}}), "");
