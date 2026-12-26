@@ -590,9 +590,13 @@ SaveResult writeThroughTemporaryFolder(const fs::path& dir, const core::Collecti
     std::vector<fs::path> createdDirs;
     SaveResult saved = writeCollectionFiles(temp, c, createdDirs);
     if (saved.ok) {
-        fs::rename(temp, dir, ec);
-        if (ec) {
-            fail(saved, "Cannot create " + utf8(dir) + ": " + ec.message());
+        // renamePath retries the transient errors of Windows (a virus scanner or the indexer
+        // holding a file just written), so a complete write is not thrown away for them.
+        if (std::string error; !renamePath(temp, dir, error)) {
+            const std::string prefix =
+                "Cannot rename " + utf8(temp.filename()) + " to " + utf8(dir.filename()) + ": ";
+            fail(saved, "Cannot create " + utf8(dir) + ": " +
+                            (error.starts_with(prefix) ? error.substr(prefix.size()) : error));
         }
     }
     if (!saved.ok) {
