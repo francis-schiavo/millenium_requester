@@ -1401,3 +1401,70 @@ TEST_F(Store, SaveCacheClearReadsAgain) {
     // Every file the save compares (all of them but .gitignore), each read once.
     EXPECT_EQ(cache.filesReadLastSave(), filesBelow(dir));
 }
+
+namespace {
+/// A collection whose write fails half way, after files and directories were written: in folder
+/// `a`, request `z` writes `z.request.yaml`, then the folder `z.request.yaml` cannot be created
+/// (a file has that name).
+core::Collection failsHalfWay() {
+    core::Collection c;
+    c.name = "Half";
+    core::Folder a;
+    a.slug = "a";
+    a.name = "A";
+    a.requests.push_back(makeRequest("z", "Z"));
+    core::Folder clash;
+    clash.slug = "z.request.yaml";
+    clash.name = "Clash";
+    a.folders.push_back(clash);
+    c.root.folders.push_back(a);
+    c.root.requests.push_back(makeRequest("first", "First"));
+    return c;
+}
+
+/// The names in `d` (hidden ones included).
+std::vector<std::string> entriesOf(const fs::path& d) {
+    std::vector<std::string> names;
+    for (const auto& e : fs::directory_iterator(d)) {
+        names.push_back(e.path().filename().string());
+    }
+    std::ranges::sort(names);
+    return names;
+}
+} // namespace
+
+TEST_F(Store, NewCollectionFailureLeavesNoFolder) {
+    const auto target = dir / "new";
+    const auto r = storage::writeNewCollection(target, failsHalfWay());
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("z.request.yaml"), std::string::npos) << r.error;
+    // The error names the folder chosen, not the temporary one.
+    EXPECT_EQ(r.error.find(".mr-new-"), std::string::npos) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    EXPECT_FALSE(fs::exists(target));
+    EXPECT_TRUE(entriesOf(dir).empty());
+}
+
+TEST_F(Store, NewCollectionFailureInEmptyFolderRemovesOnlyItsFiles) {
+    const auto target = dir / "empty";
+    fs::create_directories(target);
+    const auto r = storage::writeNewCollection(target, failsHalfWay());
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("z.request.yaml"), std::string::npos) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    ASSERT_TRUE(fs::is_directory(target));
+    EXPECT_TRUE(entriesOf(target).empty());
+    EXPECT_EQ(entriesOf(dir), std::vector<std::string>{"empty"});
+}
+
+TEST_F(Store, NewCollectionIntoMissingFolderStillWorks) {
+    const auto target = dir / "deeper" / "new";
+    const auto model = sampleCollection();
+    const auto r = storage::writeNewCollection(target, model);
+    ASSERT_TRUE(r.ok) << r.error;
+    const auto loaded = storage::loadCollection(target);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.folders.size(), model.root.folders.size());
+    EXPECT_EQ(entriesOf(dir / "deeper"), std::vector<std::string>{"new"});
+    EXPECT_NE(std::ranges::find(r.written, fs::path("collection.yaml")), r.written.end());
+}

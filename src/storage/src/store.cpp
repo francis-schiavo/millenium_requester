@@ -185,10 +185,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
             continue;
         }
         const bool childExisted = pathExists(yamlPath);
-        std::error_code ec;
-        fs::create_directories(childDir, ec);
-        if (ec) {
-            fail(ctx.result, "Cannot create " + relPath(ctx.root, childDir) + ": " + ec.message());
+        if (!createDirectoryFor(ctx, childDir)) {
             continue;
         }
         writeIfChanged(ctx, yamlPath, writeFolderYaml(child),
@@ -435,7 +432,11 @@ LoadResult loadCollection(const fs::path& dir) {
     return r;
 }
 
-SaveResult saveCollection(const fs::path& dir, const core::Collection& c, SaveCache* cache) {
+namespace {
+
+/// `saveCollection`, recording the directories it creates in `createdDirs` (when set).
+SaveResult saveCollectionImpl(const fs::path& dir, const core::Collection& c, SaveCache* cache,
+                              std::vector<fs::path>* createdDirs) {
     SaveResult r;
     if (cache != nullptr) {
         SaveCacheAccess::startSave(*cache);
@@ -445,7 +446,7 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c, SaveCa
         fail(r, "Collection folder " + utf8(dir) + " is no longer available");
         return r;
     }
-    SaveCtx ctx{.result = r, .root = dir, .cache = cache};
+    SaveCtx ctx{.result = r, .root = dir, .cache = cache, .createdDirs = createdDirs};
     if (existingIsUnreadable(ctx, yamlPath, [](const std::string& t) {
             const auto parsed = parseCollectionYaml(t);
             return parsed.value && allSnakeCase(parsed.value->variables);
@@ -482,6 +483,12 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c, SaveCa
     return r;
 }
 
+} // namespace
+
+SaveResult saveCollection(const fs::path& dir, const core::Collection& c, SaveCache* cache) {
+    return saveCollectionImpl(dir, c, cache, nullptr);
+}
+
 SaveResult createCollection(const fs::path& dir, const std::string& name) {
     SaveResult r;
     std::error_code ec;
@@ -508,16 +515,128 @@ SaveResult createCollection(const fs::path& dir, const std::string& name) {
     return r;
 }
 
-SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
-    std::error_code ec;
-    if (pathExists(dir) && !(isDirectory(dir) && fs::is_empty(dir, ec) && !ec)) {
-        SaveResult r;
-        fail(r, "Choose an empty folder for the new collection");
-        return r;
+namespace {
+
+/// `text` with every occurrence of `from` replaced by `to`.
+std::string replaceAll(std::string text, const std::string& from, const std::string& to) {
+    if (from.empty()) {
+        return text;
     }
+    for (auto pos = text.find(from); pos != std::string::npos;
+         pos = text.find(from, pos + to.size())) {
+        text.replace(pos, from.size(), to);
+    }
+    return text;
+}
+
+/// Removes each of `dirs` that is empty, last first (they were created parents first).
+void removeEmptyDirs(const std::vector<fs::path>& dirs) {
+    for (const auto& d : std::views::reverse(dirs)) {
+        std::error_code ec;
+        if (fs::is_empty(d, ec) && !ec) {
+            fs::remove(d, ec);
+        }
+    }
+}
+
+/// A name for a temporary folder: `.mr-new-<12 hex digits>`.
+std::string temporaryFolderName() {
+    static constexpr std::string_view kHex = "0123456789abcdef";
+    std::random_device rd;
+    std::string name = ".mr-new-";
+    for (int i = 0; i < 12; ++i) {
+        name += kHex[rd() % 16];
+    }
+    return name;
+}
+
+/// createCollection + saveCollection of `c` into `dir` (missing or empty), recording the
+/// directories created below `dir` in `createdDirs`. `written` lists both steps' files.
+SaveResult writeCollectionFiles(const fs::path& dir, const core::Collection& c,
+                                std::vector<fs::path>& createdDirs) {
     SaveResult created = createCollection(dir, c.name);
     if (!created.ok) {
         return created;
+    }
+    SaveResult saved = saveCollectionImpl(dir, c, nullptr, &createdDirs);
+    saved.written.insert(saved.written.begin(), created.written.begin(), created.written.end());
+    return saved;
+}
+
+/// `dir` does not exist: writes everything into a temporary folder next to it and renames that
+/// to `dir` at the end, so a failure leaves nothing (the temporary folder is all ours).
+SaveResult writeThroughTemporaryFolder(const fs::path& dir, const core::Collection& c) {
+    SaveResult r;
+    fs::path parent = dir.parent_path();
+    if (parent.empty()) {
+        parent = ".";
+    }
+    // Missing parents are created; on failure those still empty are removed again.
+    std::vector<fs::path> createdParents;
+    for (fs::path up = parent; !up.empty() && !pathExists(up); up = up.parent_path()) {
+        createdParents.insert(createdParents.begin(), up);
+        if (up == up.parent_path()) {
+            break;
+        }
+    }
+    std::error_code ec;
+    fs::create_directories(parent, ec);
+    if (ec) {
+        removeEmptyDirs(createdParents);
+        fail(r, "Cannot create " + utf8(parent) + ": " + ec.message());
+        return r;
+    }
+    const fs::path temp = parent / pathFromUtf8(temporaryFolderName());
+    std::vector<fs::path> createdDirs;
+    SaveResult saved = writeCollectionFiles(temp, c, createdDirs);
+    if (saved.ok) {
+        fs::rename(temp, dir, ec);
+        if (ec) {
+            fail(saved, "Cannot create " + utf8(dir) + ": " + ec.message());
+        }
+    }
+    if (!saved.ok) {
+        fs::remove_all(temp, ec);
+        removeEmptyDirs(createdParents);
+        saved.error = replaceAll(saved.error, utf8(temp), utf8(dir));
+        saved.written.clear();
+        saved.skipped.clear();
+    }
+    return saved;
+}
+
+/// `dir` is an existing empty folder: writes into it; on failure removes the files written and
+/// the directories created (each only if empty), deepest first, never `dir` itself. A file that
+/// cannot be removed stays listed in `written` and is named in the error.
+SaveResult writeIntoEmptyFolder(const fs::path& dir, const core::Collection& c) {
+    std::vector<fs::path> createdDirs;
+    SaveResult saved = writeCollectionFiles(dir, c, createdDirs);
+    if (saved.ok) {
+        return saved;
+    }
+    std::vector<fs::path> left;
+    for (const auto& rel : saved.written) {
+        std::error_code ec;
+        fs::remove(dir / rel, ec);
+        if (ec) {
+            saved.error += "; could not remove " + utf8(rel) + ": " + ec.message();
+            left.push_back(rel);
+        }
+    }
+    saved.written = std::move(left);
+    removeEmptyDirs(createdDirs);
+    return saved;
+}
+
+} // namespace
+
+SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
+    std::error_code ec;
+    const bool exists = pathExists(dir);
+    if (exists && !(isDirectory(dir) && fs::is_empty(dir, ec) && !ec)) {
+        SaveResult r;
+        fail(r, std::string(kChooseEmptyFolder));
+        return r;
     }
     core::Collection toWrite = c;
     for (auto& v : toWrite.variables) {
@@ -532,9 +651,7 @@ SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
             }
         }
     }
-    SaveResult saved = saveCollection(dir, toWrite);
-    saved.written.insert(saved.written.begin(), created.written.begin(), created.written.end());
-    return saved;
+    return exists ? writeIntoEmptyFolder(dir, toWrite) : writeThroughTemporaryFolder(dir, toWrite);
 }
 
 SaveResult removeItemFiles(const fs::path& dir, const core::ItemPath& path, bool isFolder) {

@@ -488,11 +488,14 @@ void ImportWizard::finishWriting() {
     writing_->clear();
     setBusy(false);
     if (!saved.ok) {
-        QString text = QString::fromStdString(saved.error);
-        if (!saved.written.empty()) {
-            text += "\n\nThe folder may now hold partial files of the collection; they were not "
-                    "deleted. Choose another folder, or empty this one, to try again.";
+        // A failed write removes what it wrote (storage::writeNewCollection); only a file that
+        // could not be removed stays, and the error names it.
+        if (saved.error == storage::kChooseEmptyFolder) {
+            showError(QString::fromStdString(saved.error)); // refused: nothing was written
+            return;
         }
+        QString text = "Could not write the collection: " + QString::fromStdString(saved.error);
+        text += saved.written.empty() ? QString(". Nothing was left in the folder.") : QString(".");
         showError(text);
         return;
     }

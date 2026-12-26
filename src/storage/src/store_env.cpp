@@ -122,13 +122,7 @@ bool prepareEnvironmentsDir(SaveCtx& ctx, fs::path& dir) {
         markSkipped(ctx, dir);
         return false;
     }
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) {
-        fail(ctx.result, "Cannot create " + relPath(ctx.root, dir) + ": " + ec.message());
-        return false;
-    }
-    return true;
+    return createDirectoryFor(ctx, dir);
 }
 
 /// True when @p line (trimmed) is a pattern that matches the local file @p rel (`/` separators).

@@ -73,7 +73,13 @@ struct SaveCtx {
     SaveResult& result;
     const fs::path& root;
     SaveCache* cache = nullptr;
+    /// When set, every directory the save creates is appended (parents before children).
+    std::vector<fs::path>* createdDirs = nullptr;
 };
+
+/// `fs::create_directories(dir)`, recording `dir` in `ctx.createdDirs` when it did not exist.
+/// Fails the result ("Cannot create <dir>: <reason>") and returns false on error.
+bool createDirectoryFor(SaveCtx& ctx, const fs::path& dir);
 
 /// Gives the save code access to the entries of a `SaveCache`.
 struct SaveCacheAccess {

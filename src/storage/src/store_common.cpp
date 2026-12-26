@@ -190,6 +190,20 @@ void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& cont
                                         .canonical = contents});
 }
 
+bool createDirectoryFor(SaveCtx& ctx, const fs::path& dir) {
+    const bool existed = isDirectory(dir);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        fail(ctx.result, "Cannot create " + relPath(ctx.root, dir) + ": " + ec.message());
+        return false;
+    }
+    if (!existed && ctx.createdDirs != nullptr) {
+        ctx.createdDirs->push_back(dir);
+    }
+    return true;
+}
+
 void fail(SaveResult& r, std::string message) {
     if (r.ok) {
         r.ok = false;

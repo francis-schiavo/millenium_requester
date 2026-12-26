@@ -166,11 +166,22 @@ SaveResult renameEnvironmentOnDisk(const std::filesystem::path& dir, const std::
 /// `collection.yaml` and a `.gitignore` containing `*.local.yaml`.
 SaveResult createCollection(const std::filesystem::path& dir, const std::string& name);
 
+/// The error of `writeNewCollection` when `dir` exists and is not an empty folder (nothing is
+/// written then).
+inline constexpr std::string_view kChooseEmptyFolder =
+    "Choose an empty folder for the new collection";
+
 /// Writes a brand-new collection `c` into `dir`: `createCollection(dir, c.name)` (so `dir` must
-/// not exist or be empty, else "Choose an empty folder for the new collection"), then
+/// not exist or be empty, else `kChooseEmptyFolder`), then
 /// `saveCollection(dir, c)` with its variables, environments, folders and requests. Secret
 /// variables have no stored value on disk and no `*.local.yaml` is written. Touches no session,
-/// so it is safe off the UI thread.
+/// so it is safe off the UI thread. A failed write leaves nothing behind: when `dir` does not
+/// exist, everything is written into a temporary `.mr-new-<random>` folder next to it (missing
+/// parents are created) that is renamed to `dir` at the end and removed on failure (the error
+/// names `dir`, not the temporary folder); when `dir` is an existing empty folder, the files
+/// written and the directories created are removed (each directory only if empty), never `dir`
+/// itself. After a failure `written` is empty, unless a file could not be removed: it then
+/// stays listed and the error adds `; could not remove <path>: <reason>`.
 SaveResult writeNewCollection(const std::filesystem::path& dir, const core::Collection& c);
 
 /// Deletes what `loadCollection` takes in for a request or a folder, nothing else. A request:

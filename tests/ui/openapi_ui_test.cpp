@@ -717,3 +717,32 @@ TEST_F(OpenApiUi, ToolbarAndMenusHaveActions) {
     EXPECT_EQ(subject->text(), "F");
     dialog->reject();
 }
+
+TEST_F(OpenApiUi, FailedWriteSaysNothingWasLeft) {
+    // The folder chosen cannot be created: its parent is a file.
+    writeText(tmp.path() + "/blocker", "mine");
+    const QString dir = tmp.path() + "/blocker/new";
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, fixture("petstore-30.yaml")));
+    wizard->next();
+    FIND(folder, QLineEdit, *wizard, "importDestination");
+    folder->setText(dir);
+    wizard->accept();
+    QMessageBox* box = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            box = wizard->findChild<QMessageBox*>("importErrorBox");
+            return box != nullptr && box->isVisible();
+        },
+        [] { return QString("no message box"); }, 15000));
+    EXPECT_TRUE(box->text().startsWith("Could not write the collection: "))
+        << box->text().toStdString();
+    EXPECT_TRUE(box->text().endsWith(". Nothing was left in the folder."))
+        << box->text().toStdString();
+    EXPECT_FALSE(box->text().contains("partial")) << box->text().toStdString();
+    box->accept();
+    EXPECT_TRUE(wizard->isVisible());
+    EXPECT_EQ(readBytes(tmp.path() + "/blocker"), "mine");
+    EXPECT_EQ(tree->topLevelItemCount(), 0);
+}
