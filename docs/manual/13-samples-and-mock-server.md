@@ -68,7 +68,7 @@ Every route answers every method (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE
 |---|---|---|---|
 | `/anything`, `/anything/{path}` | all | A JSON echo of the request: `method`, `url`, `args` (the query), `headers`, `body`, `json` (the body parsed, for a JSON content type), `form` (form and multipart text fields) and `files` (multipart file parts). | |
 | `/status/{code}` | all | That status; an error status has `{"error":"<reason>"}` as its body. | 100 to 599 |
-| `/delay/{s}` | all | The `/anything` echo after `s` seconds. | 0 to 10 |
+| `/delay/{s}` | all | The `/anything` echo after `s` seconds. At most 4 wait at once: another one gets `503` with `{"error":"Too many delayed requests at once (at most 4); try again later"}` at once. | 0 to 10 |
 | `/bytes/{n}` | all | `n` bytes of `application/octet-stream`, the same bytes every time. | 0 to 1048576 (1 MB) |
 | `/json`, `/xml`, `/html` | all | A fixed document of that type. | |
 | `/basic-auth/{user}/{pass}` | all | `200` when the Basic auth user name and password match the path, else `401`. | |

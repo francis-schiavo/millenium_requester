@@ -42,7 +42,7 @@ See [The listener](../oauth2.md#the-listener).
 |---|---|
 | Request body | 1 MB (`413`, `The request body is larger than 1 MB`); a chunked body gets `411` |
 | JSON in a request body | nested at most 64 levels (`400`, `JSON nested deeper than 64 levels`) |
-| `/delay/{s}` | 10 seconds |
+| `/delay/{s}` | 10 seconds; at most 4 waiting at once (`503`, `Too many delayed requests at once (at most 4); try again later`) |
 | `/bytes/{n}` | 1048576 bytes (1 MB) |
 | `/redirect/{n}` | 10 redirects |
 | Pets | 1000 (`409`); emptied on every start of the server |

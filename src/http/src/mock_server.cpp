@@ -223,6 +223,7 @@ struct MockServer::Impl {
     bool stopping = false; // guarded by wakeMutex
     std::atomic<bool> running{false};
     std::atomic<std::uint16_t> port{0};
+    std::atomic<int> waitingDelays{0}; // changed under wakeMutex
 
     void handle(const httplib::Request& in, httplib::Response& out);
     void configure(httplib::Server& s);
@@ -248,11 +249,22 @@ void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out
     auto response = detail::route(request, state);
     if (response.delay.count() > 0) {
         std::unique_lock<std::mutex> lock(wakeMutex);
-        if (wake.wait_for(lock, response.delay, [this] { return stopping; })) {
+        if (waitingDelays >= detail::kMockMaxConcurrentDelays) {
+            // Each wait holds a worker thread: past the cap, answer at once.
             response = detail::MockResponse{};
             response.status = 503;
             response.headers = {{"Content-Type", "application/json"}};
-            response.body = R"({"error":"The mock server stopped"})";
+            response.body = nlohmann::json{{"error", detail::kMockTooManyDelaysMessage}}.dump();
+        } else {
+            ++waitingDelays;
+            const bool stopped = wake.wait_for(lock, response.delay, [this] { return stopping; });
+            --waitingDelays;
+            if (stopped) {
+                response = detail::MockResponse{};
+                response.status = 503;
+                response.headers = {{"Content-Type", "application/json"}};
+                response.body = R"({"error":"The mock server stopped"})";
+            }
         }
     }
 
@@ -473,5 +485,7 @@ void MockServer::stop() {
 bool MockServer::isRunning() const { return impl_->running; }
 
 std::uint16_t MockServer::port() const { return impl_->port; }
+
+int MockServer::waitingDelays() const { return impl_->waitingDelays; }
 
 } // namespace mr::http

@@ -55,6 +55,10 @@ class MockServer {
     /// The bound port while running (the chosen one for port 0); 0 when stopped.
     [[nodiscard]] std::uint16_t port() const;
 
+    /// For tests: how many `/delay` requests are waiting right now (at most
+    /// `detail::kMockMaxConcurrentDelays`). May be read from any thread.
+    [[nodiscard]] int waitingDelays() const;
+
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

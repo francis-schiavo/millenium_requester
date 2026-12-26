@@ -82,7 +82,9 @@ the body empty, and refuse a URL-encoded body above 8 KB) and puts it back befor
 client header named `X-Mock-Content-Type`, the name used for this, is dropped. A JSON body is parsed only through `detail::parseJsonLimited`:
 nested deeper than 64 levels it gets `400` (`{"error":"JSON nested deeper than 64 levels"}`).
 Requests are served by httplib's worker pool
-(at least 8 threads); eight `/delay/10` at once hold other requests back for up to 10 s.
+(at least 8 threads). At most 4 `/delay` requests wait at once (`detail::kMockMaxConcurrentDelays`),
+so delays never hold every worker; a fifth gets `503` at once
+(`{"error":"Too many delayed requests at once (at most 4); try again later"}`).
 
 The routes are the pure function `detail::route` (`src/mock_routes.h`), which the tests call
 directly. Every route answers every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE;
