@@ -2,6 +2,7 @@
 #include "mock_test_helpers.h"
 #include "mr/http/client.h"
 #include "mr/http/mock_server.h"
+#include "socket_test_helpers.h"
 
 #include <algorithm>
 #include <cctype>
@@ -555,4 +556,36 @@ TEST(MockServer, DestructorStops) {
     }
     EXPECT_NE(sendTo("http://127.0.0.1:" + std::to_string(port) + "/json").error, ErrorKind::None);
     EXPECT_EQ(mr::http::kMockDefaultPort, 8086);
+}
+
+TEST(MockServer, PortHeldOnWildcardIsInUse) {
+    [[maybe_unused]] const socket_test::Network network;
+    const socket_test::WildcardHolder holder;
+    ASSERT_GT(holder.port(), 0);
+    MockServer server;
+    const auto clash = server.start(static_cast<std::uint16_t>(holder.port()));
+    EXPECT_FALSE(clash.ok);
+    EXPECT_EQ(clash.error,
+              "Port " + std::to_string(holder.port()) + " is in use; change it in Preferences");
+    EXPECT_FALSE(server.isRunning());
+}
+
+TEST(MockServer, RestartOnSamePortAfterUseWorks) {
+    [[maybe_unused]] const socket_test::Network network;
+    MockServer server;
+    ASSERT_TRUE(server.start(0).ok);
+    const std::uint16_t port = server.port();
+    for (int i = 0; i < 3; ++i) {
+        // A keep-alive connection the client closes last: the server's side ends first (in
+        // TIME_WAIT where the system keeps one).
+        socket_test::Socket client;
+        ASSERT_TRUE(client.connectToLoopback(port));
+        ASSERT_TRUE(client.sendAll("GET /json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+        EXPECT_NE(client.readResponse().find("200 OK"), std::string::npos);
+        server.stop();
+        client.close();
+        const auto again = server.start(port);
+        ASSERT_TRUE(again.ok) << again.error;
+        EXPECT_EQ(server.port(), port);
+    }
 }

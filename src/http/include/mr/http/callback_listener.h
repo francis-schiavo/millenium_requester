@@ -66,7 +66,9 @@ inline constexpr std::string_view kLoginCompleteText =
 /// (`text/html; charset=utf-8`, no external resources, no script) and returns the code; with an
 /// `error` it answers a page saying the login failed and returns the error. Another path gives
 /// `404`, another method `405`, a wrong or missing `state` (or no `code`) `400`; these keep
-/// waiting. A port in use gives `Port <port> is in use; change the Callback URL`; the overall
+/// waiting. A port in use (also on `0.0.0.0`) gives `Port <port> is in use; change the Callback
+/// URL`, one this process may not bind `Port <port> needs administrator rights; change the
+/// Callback URL`; the overall
 /// `timeout` gives `kLoginTimedOutMessage`; @p cancel (checked at least every 100 ms) gives
 /// `kCancelledMessage`. Connections it drops while the client keeps them open are closed
 /// abortively (no TIME_WAIT on the port). Waiting that keeps failing after the bind gives

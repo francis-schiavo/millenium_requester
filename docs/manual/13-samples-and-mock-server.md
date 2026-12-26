@@ -133,6 +133,7 @@ invalid_client: The mock server's client is mock-client with the secret mock-sec
 | Message | What to do |
 |---|---|
 | `Port 8086 is in use; change it in Preferences` | Another program, or a second copy of the app, uses the port. The message appears in a box and on the status bar, and **Tools › Mock Server** stays unticked. Pick another **Mock server port:** and change `base_url` to match; see [Change the port](#change-the-port). |
+| `Port 80 needs administrator rights; change it in Preferences` | Ports below 1024 need administrator rights. Pick a **Mock server port:** above 1024 and change `base_url` to match. |
 | `Cannot start the mock server: <reason>` | The server could not start for another reason, named in the message. |
 | `Choose an empty folder for the samples` | **Open Sample Collection...** needs a folder with nothing in it. Pick or create an empty one. |
 | `Choose an empty folder for the samples (it holds .samples-<random> from an earlier attempt; delete it first)` | An earlier copy into this folder was interrupted and left its working folder (`.samples-<random>`) behind (the message names it). Delete that folder, or pick another empty one. |

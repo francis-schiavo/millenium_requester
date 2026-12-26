@@ -2,6 +2,7 @@
 
 #include "mr/core/url.h"
 #include "mr/http/oauth2.h"
+#include "port_probe.h"
 #include "text.h"
 
 #include <algorithm>
@@ -232,15 +233,28 @@ class Socket {
     NativeSocket s_ = kInvalidSocket;
 };
 
-/// A non-blocking socket listening on 127.0.0.1:@p port, and the port it got; nullopt when
-/// the port cannot be bound.
-std::optional<std::pair<Socket, int>> listenOnLoopback(int port) {
+/// A listening socket and the port it got, or the error of the call that failed.
+struct Listened {
+    /// The non-blocking listening socket; invalid when `error` is set.
+    Socket socket;
+    /// The bound port.
+    int port = 0;
+    /// The socket error of the failed call (0 when it failed without one, or did not fail).
+    int error = 0;
+    /// Whether the socket listens.
+    [[nodiscard]] bool ok() const { return socket.valid(); }
+};
+
+/// A non-blocking socket listening on 127.0.0.1:@p port, or the error that stopped it.
+Listened listenOnLoopback(int port) {
+    Listened result;
     if (port < 0 || port > 65535) {
-        return std::nullopt;
+        return result;
     }
     Socket s(newTcpSocket());
     if (!s.valid()) {
-        return std::nullopt;
+        result.error = lastSocketError();
+        return result;
     }
     prepareListener(s.get());
     sockaddr_in addr{};
@@ -248,16 +262,22 @@ std::optional<std::pair<Socket, int>> listenOnLoopback(int port) {
     addr.sin_port = htons(static_cast<std::uint16_t>(port));
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::bind(s.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        ::listen(s.get(), 16) != 0 || !makeNonBlocking(s.get())) {
-        return std::nullopt;
+        ::listen(s.get(), 16) != 0) {
+        result.error = lastSocketError();
+        return result;
+    }
+    if (!makeNonBlocking(s.get())) {
+        return result;
     }
     sockaddr_in bound{};
     socklen_t length = sizeof(bound);
     if (::getsockname(s.get(), reinterpret_cast<sockaddr*>(&bound), &length) != 0) {
-        return std::nullopt;
+        result.error = lastSocketError();
+        return result;
     }
-    const int actual = ntohs(bound.sin_port);
-    return std::make_pair(std::move(s), actual);
+    result.port = ntohs(bound.sin_port);
+    result.socket = std::move(s);
+    return result;
 }
 
 // ---- HTTP ---------------------------------------------------------------------------------
@@ -455,8 +475,12 @@ std::string cannotListenMessage(int error) {
 /// Consecutive failed waits after which the listener gives up instead of spinning.
 constexpr int kMaxPollFailures = 10;
 
-/// The message for a port that cannot be bound.
-std::string portInUseMessage(int port) {
+/// The message for a port that cannot be bound, for @p problem.
+std::string portProblemMessage(int port, detail::PortProblem problem) {
+    if (problem == detail::PortProblem::NeedsPrivilege) {
+        return "Port " + std::to_string(port) +
+               " needs administrator rights; change the Callback URL";
+    }
     return "Port " + std::to_string(port) + " is in use; change the Callback URL";
 }
 
@@ -465,15 +489,22 @@ std::string portInUseMessage(int port) {
 CallbackResult listenForCallback(const CallbackOptions& options, const CancelToken& cancel,
                                  const std::function<void(int port)>& onListening) {
     [[maybe_unused]] const NetworkInit network;
-    auto bound = listenOnLoopback(options.port);
-    if (!bound) {
+    // A program on 0.0.0.0 would get the browser's connection on some systems: in use too.
+    if (const auto problem = detail::probeWildcardPort(options.port);
+        problem != detail::PortProblem::Free) {
         CallbackResult failed;
-        failed.message = portInUseMessage(options.port);
+        failed.message = portProblemMessage(options.port, problem);
         return failed;
     }
-    Socket listener = std::move(bound->first);
+    Listened bound = listenOnLoopback(options.port);
+    if (!bound.ok()) {
+        CallbackResult failed;
+        failed.message = portProblemMessage(options.port, detail::bindErrorProblem(bound.error));
+        return failed;
+    }
+    Socket listener = std::move(bound.socket);
     if (onListening) {
-        onListening(bound->second);
+        onListening(bound.port);
     }
 
     const auto readTimeout = std::max(options.readTimeout, std::chrono::milliseconds{1});

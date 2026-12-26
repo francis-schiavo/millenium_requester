@@ -1,6 +1,7 @@
 #include "mr/http/mock_server.h"
 
 #include "mock_routes.h"
+#include "port_probe.h"
 
 #include <algorithm>
 #include <atomic>
@@ -374,6 +375,24 @@ MockStart MockServer::start(std::uint16_t port) {
     auto server = std::make_unique<MockHttpServer>();
     impl_->configure(*server);
 
+    const auto inUse = [port] {
+        return MockStart{.ok = false,
+                         .error = "Port " + std::to_string(port) +
+                                  " is in use; change it in Preferences"};
+    };
+    const auto needsPrivilege = [port] {
+        return MockStart{.ok = false,
+                         .error = "Port " + std::to_string(port) +
+                                  " needs administrator rights; change it in Preferences"};
+    };
+    // A program on 0.0.0.0 would get the client's connection on some systems: in use too.
+    if (const auto problem = detail::probeWildcardPort(port);
+        problem == detail::PortProblem::InUse) {
+        return inUse();
+    } else if (problem == detail::PortProblem::NeedsPrivilege) {
+        return needsPrivilege();
+    }
+
     errno = 0;
 #ifdef _WIN32
     ::WSASetLastError(0);
@@ -386,10 +405,12 @@ MockStart MockServer::start(std::uint16_t port) {
     }
     const int error = bound > 0 ? 0 : lastSocketError();
     if (bound <= 0) {
+        if (port != 0 && error != 0 &&
+            detail::bindErrorProblem(error) == detail::PortProblem::NeedsPrivilege) {
+            return needsPrivilege();
+        }
         if (port != 0 && (error == 0 || isAddressInUse(error))) {
-            return {.ok = false,
-                    .error =
-                        "Port " + std::to_string(port) + " is in use; change it in Preferences"};
+            return inUse();
         }
         const std::string reason =
             error != 0 ? std::system_category().message(error) : "cannot bind 127.0.0.1";
