@@ -139,6 +139,50 @@ TEST(Format, JsonBodyIsWrittenAsLiteralBlock) {
     EXPECT_EQ(parsed.value->request.body.text, item.request.body.text);
 }
 
+namespace {
+/// True when `s` is well-formed UTF-8 (no overlongs, surrogates or code points above U+10FFFF).
+bool isValidUtf8(const std::string& s) {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        std::size_t len = 0;
+        char32_t cp = 0;
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        if ((c & 0xE0) == 0xC0) {
+            len = 2;
+            cp = c & 0x1F;
+        } else if ((c & 0xF0) == 0xE0) {
+            len = 3;
+            cp = c & 0x0F;
+        } else if ((c & 0xF8) == 0xF0) {
+            len = 4;
+            cp = c & 0x07;
+        } else {
+            return false;
+        }
+        if (i + len > s.size()) {
+            return false;
+        }
+        for (std::size_t k = 1; k < len; ++k) {
+            const auto cc = static_cast<unsigned char>(s[i + k]);
+            if ((cc & 0xC0) != 0x80) {
+                return false;
+            }
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        const char32_t minimum = len == 2 ? 0x80 : (len == 3 ? 0x800 : 0x10000);
+        if (cp < minimum || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            return false;
+        }
+        i += len;
+    }
+    return true;
+}
+} // namespace
+
 TEST(Format, KeywordLikeValuesRoundTrip) {
     for (std::string v : {"true",
                           "null",
@@ -184,6 +228,70 @@ TEST(Format, KeywordLikeValuesRoundTrip) {
     ASSERT_TRUE(pf.value) << pf.error;
     EXPECT_EQ(pf.value->name, f.name);
     EXPECT_EQ(pf.value->order, f.order);
+    // NUL, NEL, U+2028, U+2029 and invalid UTF-8: the text written is valid UTF-8 with no raw
+    // line-break-like characters; an invalid byte reads back as U+FFFD.
+    {
+        const std::string nel = "\xC2\x85";
+        const std::string ls = "\xE2\x80\xA8";
+        const std::string ps = "\xE2\x80\xA9";
+        const std::string replacement = "\xEF\xBF\xBD";
+        // {written value, value read back}
+        const std::vector<std::pair<std::string, std::string>> cases = {
+            {std::string("a\0b", 3), std::string("a\0b", 3)},
+            {"a" + nel + "b", "a" + nel + "b"},
+            {"a" + ls + "b", "a" + ls + "b"},
+            {"a" + ps + "b", "a" + ps + "b"},
+            {"a\xFF"
+             "b",
+             "a" + replacement + "b"},
+            {"x\n" + nel + "y\n", "x\n" + nel + "y\n"},
+            {"x\n\xFF\n", "x\n" + replacement + "\n"},
+        };
+        for (const auto& [v, back] : cases) {
+            auto item = sample();
+            item.name = v;
+            item.request.url = v;
+            item.request.headers[0].name = v;
+            item.request.headers[0].value = v;
+            item.request.body = {BodyKind::Raw, v, v, {}, {}};
+            const auto yaml = storage::writeRequestYaml(item);
+            EXPECT_TRUE(isValidUtf8(yaml)) << yaml;
+            for (const auto& raw : {nel, ls, ps}) {
+                EXPECT_EQ(yaml.find(raw), std::string::npos) << yaml;
+            }
+            const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+            ASSERT_TRUE(parsed.value) << parsed.error << "\n" << yaml;
+            auto expected = item;
+            expected.name = back;
+            expected.request.url = back;
+            expected.request.headers[0].name = back;
+            expected.request.headers[0].value = back;
+            expected.request.body = {BodyKind::Raw, back, back, {}, {}};
+            EXPECT_EQ(*parsed.value, expected) << yaml;
+        }
+        core::Folder f2;
+        f2.name = "f" + nel;
+        f2.order = {"a" + ls, "b\xFF"};
+        const auto text = storage::writeFolderYaml(f2);
+        EXPECT_TRUE(isValidUtf8(text)) << text;
+        const auto pf2 = storage::parseFolderYaml(text, "");
+        ASSERT_TRUE(pf2.value) << pf2.error;
+        EXPECT_EQ(pf2.value->name, f2.name);
+        EXPECT_EQ(pf2.value->order, (std::vector<std::string>{"a" + ls, "b" + replacement}));
+    }
+}
+
+TEST(Format, ProxyUrlKeptInEveryMode) {
+    for (const auto mode :
+         {core::ProxyMode::None, core::ProxyMode::System, core::ProxyMode::Manual}) {
+        auto item = sample();
+        item.request.options.proxy = mode;
+        item.request.options.proxyUrl = "http://proxy.local:3128";
+        const auto parsed = storage::parseRequestYaml(storage::writeRequestYaml(item), item.slug);
+        ASSERT_TRUE(parsed.value) << parsed.error;
+        EXPECT_EQ(parsed.value->request.options.proxyUrl, item.request.options.proxyUrl);
+        EXPECT_EQ(parsed.value->request.options.proxy, mode);
+    }
 }
 
 TEST(Format, NestedErrorNamesParentKeyAndLine) {

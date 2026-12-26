@@ -94,6 +94,27 @@ json requestToJson(const core::Request& r) {
         options["proxy"] = nameOf(kProxyModes, static_cast<std::uint8_t>(*r.options.proxy));
     }
     put("proxyUrl", r.options.proxyUrl);
+    json auth = {{"kind", nameOf(kAuthKinds, static_cast<std::uint8_t>(r.auth.kind))},
+                 {"username", r.auth.username},
+                 {"password", r.auth.password},
+                 {"token", r.auth.token},
+                 {"keyName", r.auth.keyName},
+                 {"keyValue", r.auth.keyValue},
+                 {"in", nameOf(kApiKeyIn, static_cast<std::uint8_t>(r.auth.in))}};
+    if (r.auth.kind == core::AuthKind::OAuth2) {
+        // Only an OAuth 2.0 request carries its settings; reading a line without them gives the
+        // defaults.
+        auth["oauth2"] = {
+            {"grant", nameOf(kOAuth2Grants, static_cast<std::uint8_t>(r.auth.oauth2.grant))},
+            {"authUrl", r.auth.oauth2.authUrl},
+            {"tokenUrl", r.auth.oauth2.tokenUrl},
+            {"clientId", r.auth.oauth2.clientId},
+            {"clientSecret", r.auth.oauth2.clientSecret},
+            {"scope", r.auth.oauth2.scope},
+            {"callbackUrl", r.auth.oauth2.callbackUrl},
+            {"clientAuth",
+             nameOf(kOAuth2ClientAuths, static_cast<std::uint8_t>(r.auth.oauth2.clientAuth))}};
+    }
     return {{"method", r.method},
             {"url", r.url},
             {"headers", headersToJson(r.headers)},
@@ -103,24 +124,7 @@ json requestToJson(const core::Request& r) {
               {"contentType", r.body.contentType},
               {"fields", fields},
               {"filePath", r.body.filePath}}},
-            {"auth",
-             {{"kind", nameOf(kAuthKinds, static_cast<std::uint8_t>(r.auth.kind))},
-              {"username", r.auth.username},
-              {"password", r.auth.password},
-              {"token", r.auth.token},
-              {"keyName", r.auth.keyName},
-              {"keyValue", r.auth.keyValue},
-              {"in", nameOf(kApiKeyIn, static_cast<std::uint8_t>(r.auth.in))},
-              {"oauth2",
-               {{"grant", nameOf(kOAuth2Grants, static_cast<std::uint8_t>(r.auth.oauth2.grant))},
-                {"authUrl", r.auth.oauth2.authUrl},
-                {"tokenUrl", r.auth.oauth2.tokenUrl},
-                {"clientId", r.auth.oauth2.clientId},
-                {"clientSecret", r.auth.oauth2.clientSecret},
-                {"scope", r.auth.oauth2.scope},
-                {"callbackUrl", r.auth.oauth2.callbackUrl},
-                {"clientAuth", nameOf(kOAuth2ClientAuths,
-                                      static_cast<std::uint8_t>(r.auth.oauth2.clientAuth))}}}}},
+            {"auth", auth},
             {"options", options}};
 }
 

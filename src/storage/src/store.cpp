@@ -81,10 +81,11 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
                                                      std::pair{kTestSuffix, &item.testScript}}) {
                     const auto script = withSuffix(dir, slug, suffix);
                     if (!readScript(script, *target)) {
+                        const auto rel = relPath(ctx.root, script);
                         skip(ctx, path,
-                             (isSymlink(script) ? "symbolic link not followed: "
-                                                : "could not read ") +
-                                 relPath(ctx.root, script));
+                             (isSymlink(script) ? rel + " is a symbolic link (not followed)"
+                                                : "could not read " + rel) +
+                                 "; the request is not loaded and its files are kept");
                         scriptsOk = false;
                         break;
                     }

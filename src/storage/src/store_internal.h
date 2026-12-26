@@ -65,10 +65,14 @@ bool existsButUnreadable(const fs::path& file);
 
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
 /// existing text and write it back in our form; nullopt when it does not parse), a file whose
-/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
+/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout,
+/// and an existing file that differs and does not parse is listed in `skipped` and left alone.
 void writeIfChanged(
     SaveCtx& ctx, const fs::path& file, const std::string& contents,
     const std::function<std::optional<std::string>(const std::string&)>& canonical = {});
+
+/// Test only: called by writeIfChanged with the file just before it reads it.
+void setBeforeCompareHookForTesting(std::function<void(const fs::path&)> hook);
 
 /// True when `file` exists but `parse` rejects its content (so it must not be touched).
 template <class Parse> bool existingIsUnreadable(const fs::path& file, Parse parse) {

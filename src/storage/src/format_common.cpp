@@ -10,12 +10,92 @@ namespace {
 
 bool isControl(unsigned char c) { return c < 0x20 || c == 0x7f; }
 
-/// Double-quoted scalar with escapes; always represents `text` exactly.
+/// Length of the well-formed UTF-8 sequence starting at `text[i]` (1 to 4) with its code point
+/// in `cp`, or 0 when the bytes there are not valid UTF-8 (overlong forms, surrogates and code
+/// points above U+10FFFF included).
+std::size_t utf8Sequence(std::string_view text, std::size_t i, char32_t& cp) {
+    const auto c = static_cast<unsigned char>(text[i]);
+    std::size_t len = 0;
+    if (c < 0x80) {
+        cp = c;
+        return 1;
+    }
+    if ((c & 0xE0) == 0xC0) {
+        len = 2;
+        cp = c & 0x1FU;
+    } else if ((c & 0xF0) == 0xE0) {
+        len = 3;
+        cp = c & 0x0FU;
+    } else if ((c & 0xF8) == 0xF0) {
+        len = 4;
+        cp = c & 0x07U;
+    } else {
+        return 0;
+    }
+    if (i + len > text.size()) {
+        return 0;
+    }
+    for (std::size_t k = 1; k < len; ++k) {
+        const auto cc = static_cast<unsigned char>(text[i + k]);
+        if ((cc & 0xC0) != 0x80) {
+            return 0;
+        }
+        cp = (cp << 6U) | (cc & 0x3FU);
+    }
+    const char32_t minimum = len == 2 ? 0x80 : (len == 3 ? 0x800 : 0x10000);
+    if (cp < minimum || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        return 0;
+    }
+    return len;
+}
+
+/// Code points written as `\uXXXX` in a double-quoted scalar: NEL, LINE SEPARATOR and PARAGRAPH
+/// SEPARATOR (YAML 1.1 tools read them as line breaks) and the byte-order mark.
+bool isEscapedCodePoint(char32_t cp) {
+    return cp == 0x85 || cp == 0x2028 || cp == 0x2029 || cp == 0xFEFF;
+}
+
+/// True when `text` is valid UTF-8 and holds none of the code points of `isEscapedCodePoint`:
+/// only then may it be written as a plain or block scalar. No save warning is given for the
+/// other case, because text that comes from the UI is always valid UTF-8; invalid bytes only
+/// come from hand-edited or generated files and are written as U+FFFD.
+bool isCleanUtf8(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        char32_t cp = 0;
+        const std::size_t len = utf8Sequence(text, i, cp);
+        if (len == 0 || isEscapedCodePoint(cp)) {
+            return false;
+        }
+        i += len;
+    }
+    return true;
+}
+
+/// Double-quoted scalar with escapes. Represents valid UTF-8 `text` exactly; each byte that is
+/// not part of a valid UTF-8 sequence is written as U+FFFD, so the output is always valid UTF-8.
 std::string doubleQuoted(const std::string& text) {
     std::string out = "\"";
     static constexpr std::string_view kHex = "0123456789ABCDEF";
-    for (std::size_t i = 0; i < text.size(); ++i) {
+    for (std::size_t i = 0; i < text.size();) {
         const auto c = static_cast<unsigned char>(text[i]);
+        if (c >= 0x80) {
+            char32_t cp = 0;
+            const std::size_t len = utf8Sequence(text, i, cp);
+            if (len == 0) {
+                out += "\xEF\xBF\xBD"; // U+FFFD REPLACEMENT CHARACTER
+                ++i;
+            } else if (isEscapedCodePoint(cp)) {
+                out += "\\u";
+                for (int shift = 12; shift >= 0; shift -= 4) {
+                    out += kHex[(cp >> static_cast<unsigned>(shift)) & 0xFU];
+                }
+                i += len;
+            } else {
+                out.append(text, i, len);
+                i += len;
+            }
+            continue;
+        }
         if (c == '"' || c == '\\') {
             out += '\\';
             out += static_cast<char>(c);
@@ -29,12 +109,10 @@ std::string doubleQuoted(const std::string& text) {
             out += "\\x";
             out += kHex[c >> 4];
             out += kHex[c & 0xF];
-        } else if (c == 0xEF && text.compare(i, 3, "\xEF\xBB\xBF") == 0) {
-            out += "\\uFEFF";
-            i += 2;
         } else {
             out += static_cast<char>(c);
         }
+        ++i;
     }
     out += '"';
     return out;
@@ -58,13 +136,14 @@ bool isPlainSafe(const std::string& s) {
         return false;
     }
     if (std::ranges::any_of(s, [](char c) { return isControl(static_cast<unsigned char>(c)); }) ||
-        s.find(": ") != std::string::npos || s.find(" #") != std::string::npos ||
-        s.find("\xEF\xBB\xBF") != std::string::npos) {
+        s.find(": ") != std::string::npos || s.find(" #") != std::string::npos || !isCleanUtf8(s)) {
         return false;
     }
     std::string lower = s;
     std::ranges::transform(lower, lower.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // `y`, `n`, `on`, `off`, `yes` and `no` stay quoted even though yaml-cpp (YAML 1.2) reads
+    // them as text: YAML 1.1 tools read them as booleans (decision 1 of the bug sweep design).
     for (const char* word : {"true", "false", "null", "~", "yes", "no", "on", "off", "y", "n"}) {
         if (lower == word) {
             return false;
@@ -131,8 +210,7 @@ bool blockRoundTrips(const std::string& text) {
 std::string scalarValue(const std::string& text, int indent) {
     const bool multiline = text.find('\n') != std::string::npos;
     const bool blockable =
-        multiline && text.find("\xEF\xBB\xBF") == std::string::npos &&
-        std::ranges::none_of(text, [](char c) {
+        multiline && isCleanUtf8(text) && std::ranges::none_of(text, [](char c) {
             return c != '\n' && c != '\t' && isControl(static_cast<unsigned char>(c));
         });
     // Appending to " " (not `" " + std::string&&`) avoids a GCC 12 -O3 -Wrestrict false positive.

@@ -339,7 +339,8 @@ TEST_F(Store, UnreadableScriptIsNeverDeleted) {
     EXPECT_EQ(core::findRequest(*loaded.collection, {"pets", "create-pet"}), nullptr);
     ASSERT_EQ(loaded.warnings.size(), 1u);
     EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: could not read "
-                                  "pets/create-pet.pre.js");
+                                  "pets/create-pet.pre.js; the request is not loaded and its "
+                                  "files are kept");
     ASSERT_EQ(loaded.unreadable.size(), 1u);
     EXPECT_EQ(loaded.unreadable[0], fs::path("pets/create-pet.request.yaml"));
 
@@ -405,7 +406,29 @@ TEST_F(Store, ScriptPathThatIsADirectorySkipsRequest) {
     EXPECT_EQ(core::findRequest(*loaded.collection, {"pets", "list-pets"}), nullptr);
     ASSERT_EQ(loaded.warnings.size(), 1u);
     EXPECT_EQ(loaded.warnings[0], "Skipped pets/list-pets.request.yaml: could not read "
-                                  "pets/list-pets.pre.js");
+                                  "pets/list-pets.pre.js; the request is not loaded and its "
+                                  "files are kept");
+}
+
+TEST_F(Store, UnreadableRequestScriptMessage) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    fs::create_directory(dir / "pets" / "create-pet.test.js");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    ASSERT_EQ(loaded.warnings.size(), 1u);
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: could not read "
+                                  "pets/create-pet.test.js; the request is not loaded and its "
+                                  "files are kept");
+}
+
+TEST_F(Store, UnreadableFolderScriptMessage) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    fs::create_directory(dir / "pets" / "_folder.pre.js");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    ASSERT_EQ(loaded.warnings.size(), 1u);
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/_folder.pre.js: could not read it; the folder "
+                                  "loads without it and the file is kept");
 }
 
 TEST_F(Store, NonAsciiNamesAreHandled) {
@@ -504,7 +527,9 @@ TEST_F(Store, SymlinkedScriptFileIsRefused) {
     ASSERT_TRUE(loaded.collection);
     EXPECT_EQ(loaded.unreadable.size(), 1u);
     ASSERT_FALSE(loaded.warnings.empty());
-    EXPECT_NE(loaded.warnings[0].find("symbolic link"), std::string::npos) << loaded.warnings[0];
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: pets/create-pet.pre.js "
+                                  "is a symbolic link (not followed); the request is not loaded "
+                                  "and its files are kept");
     // The link and its target are never written through.
     auto model = sampleCollection();
     model.root.folders[0].requests[0].preRequestScript = "changed();";

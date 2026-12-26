@@ -7,6 +7,7 @@
 #include <iterator>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 namespace mr::storage::detail {
 
@@ -127,12 +128,28 @@ bool existsButUnreadable(const fs::path& file) {
     return isSymlink(file) || !isRegularFile(file) || !readFile(file, ignored);
 }
 
+namespace {
+/// The hook set by `setBeforeCompareHookForTesting` (empty: none).
+std::function<void(const fs::path&)>& beforeCompareHook() {
+    static std::function<void(const fs::path&)> hook;
+    return hook;
+}
+} // namespace
+
+void setBeforeCompareHookForTesting(std::function<void(const fs::path&)> hook) {
+    beforeCompareHook() = std::move(hook);
+}
+
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
 /// existing text and write it back in our form; nullopt when it does not parse), a file whose
-/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
+/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout,
+/// and an existing file that differs and does not parse is listed in `skipped` and left alone.
 void writeIfChanged(
     SaveCtx& ctx, const fs::path& file, const std::string& contents,
     const std::function<std::optional<std::string>(const std::string&)>& canonical) {
+    if (const auto& hook = beforeCompareHook()) {
+        hook(file);
+    }
     std::string existing;
     if (pathExists(file)) {
         if (!isRegularFile(file) || !readFile(file, existing)) {
@@ -142,8 +159,17 @@ void writeIfChanged(
         if (existing == contents) {
             return;
         }
-        if (canonical && canonical(existing) == contents) {
-            return;
+        if (canonical) {
+            const auto ours = canonical(existing);
+            if (!ours) {
+                // It parsed when the caller read it but not now (a hand edit in between): the
+                // user's file is never overwritten.
+                markSkipped(ctx, file);
+                return;
+            }
+            if (*ours == contents) {
+                return;
+            }
         }
     }
     if (isSymlink(file)) {
