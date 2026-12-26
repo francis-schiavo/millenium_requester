@@ -102,6 +102,94 @@ std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
     return result;
 }
 
+SaveCacheEntry* SaveCacheAccess::find(SaveCache& cache, const fs::path& file) {
+    const auto it = cache.files_.find(file.native());
+    return it == cache.files_.end() ? nullptr : &it->second;
+}
+
+SaveCacheEntry& SaveCacheAccess::put(SaveCache& cache, const fs::path& file, SaveCacheEntry entry) {
+    return cache.files_.insert_or_assign(file.native(), std::move(entry)).first->second;
+}
+
+void SaveCacheAccess::forget(SaveCache& cache, const fs::path& file) {
+    cache.files_.erase(file.native());
+}
+
+void SaveCacheAccess::startSave(SaveCache& cache) { cache.readsLastSave_ = 0; }
+
+void SaveCacheAccess::countRead(SaveCache& cache) { ++cache.readsLastSave_; }
+
+namespace {
+/// Size and modification time of the regular file `file`; false when either cannot be read.
+bool fileStamp(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime) {
+    std::error_code ec;
+    size = fs::file_size(file, ec);
+    if (ec) {
+        return false;
+    }
+    mtime = fs::last_write_time(file, ec);
+    return !ec;
+}
+} // namespace
+
+bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCacheEntry** entry) {
+    if (entry != nullptr) {
+        *entry = nullptr;
+    }
+    if (ctx.cache == nullptr) {
+        return readFile(file, out);
+    }
+    std::uintmax_t size = 0;
+    fs::file_time_type mtime;
+    // The stamp is taken before reading: if the file changes in between, the next save sees a
+    // stamp that differs and reads it again.
+    const bool stamped = fileStamp(file, size, mtime);
+    if (stamped) {
+        if (auto* hit = SaveCacheAccess::find(*ctx.cache, file);
+            hit != nullptr && hit->size == size && hit->mtime == mtime) {
+            out = hit->contents;
+            if (entry != nullptr) {
+                *entry = hit;
+            }
+            return true;
+        }
+    }
+    SaveCacheAccess::countRead(*ctx.cache);
+    if (!stamped || !readFile(file, out)) {
+        SaveCacheAccess::forget(*ctx.cache, file);
+        return stamped ? false : readFile(file, out);
+    }
+    auto& stored = SaveCacheAccess::put(
+        *ctx.cache, file, SaveCacheEntry{.size = size, .mtime = mtime, .contents = out});
+    if (entry != nullptr) {
+        *entry = &stored;
+    }
+    return true;
+}
+
+SaveCacheEntry* cachedEntry(SaveCtx& ctx, const fs::path& file) {
+    return ctx.cache == nullptr ? nullptr : SaveCacheAccess::find(*ctx.cache, file);
+}
+
+void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents) {
+    if (ctx.cache == nullptr) {
+        return;
+    }
+    std::uintmax_t size = 0;
+    fs::file_time_type mtime;
+    if (!fileStamp(file, size, mtime)) {
+        SaveCacheAccess::forget(*ctx.cache, file);
+        return;
+    }
+    // What this app writes parses and is already in canonical form.
+    SaveCacheAccess::put(*ctx.cache, file,
+                         SaveCacheEntry{.size = size,
+                                        .mtime = mtime,
+                                        .contents = contents,
+                                        .parses = true,
+                                        .canonical = contents});
+}
+
 void fail(SaveResult& r, std::string message) {
     if (r.ok) {
         r.ok = false;
@@ -128,6 +216,16 @@ bool existsButUnreadable(const fs::path& file) {
     return isSymlink(file) || !isRegularFile(file) || !readFile(file, ignored);
 }
 
+bool existsButUnreadable(SaveCtx& ctx, const fs::path& file) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(file, ec);
+    if (!fs::exists(status)) {
+        return false;
+    }
+    std::string ignored;
+    return !fs::is_regular_file(status) || !readForSave(ctx, file, ignored);
+}
+
 namespace {
 /// The hook set by `setBeforeCompareHookForTesting` (empty: none).
 std::function<void(const fs::path&)>& beforeCompareHook() {
@@ -152,7 +250,8 @@ void writeIfChanged(
     }
     std::string existing;
     if (pathExists(file)) {
-        if (!isRegularFile(file) || !readFile(file, existing)) {
+        SaveCacheEntry* entry = nullptr;
+        if (!isRegularFile(file) || !readForSave(ctx, file, existing, &entry)) {
             markSkipped(ctx, file);
             return;
         }
@@ -160,12 +259,16 @@ void writeIfChanged(
             return;
         }
         if (canonical) {
-            const auto ours = canonical(existing);
+            auto ours =
+                entry != nullptr && entry->canonical ? entry->canonical : canonical(existing);
             if (!ours) {
                 // It parsed when the caller read it but not now (a hand edit in between): the
                 // user's file is never overwritten.
                 markSkipped(ctx, file);
                 return;
+            }
+            if (entry != nullptr) {
+                entry->canonical = ours;
             }
             if (*ours == contents) {
                 return;
@@ -183,6 +286,7 @@ void writeIfChanged(
         fail(ctx.result, error);
         return;
     }
+    rememberWritten(ctx, file, contents);
     ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
 }
 
@@ -294,3 +398,14 @@ std::string findClash(const std::vector<std::string>& names) {
 }
 
 } // namespace mr::storage::detail
+
+namespace mr::storage {
+
+void SaveCache::clear() {
+    files_.clear();
+    readsLastSave_ = 0;
+}
+
+std::size_t SaveCache::filesReadLastSave() const { return readsLastSave_; }
+
+} // namespace mr::storage

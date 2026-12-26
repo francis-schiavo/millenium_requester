@@ -128,18 +128,25 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
         const auto pre = withSuffix(dir, item.slug, kPreSuffix);
         const auto test = withSuffix(dir, item.slug, kTestSuffix);
         const bool ownScripts = !isReservedScriptStem(item.slug);
-        if (ownScripts && (existsButUnreadable(pre) || existsButUnreadable(test))) {
-            markSkipped(ctx, existsButUnreadable(pre) ? pre : test);
+        if (ownScripts && (existsButUnreadable(ctx, pre) || existsButUnreadable(ctx, test))) {
+            markSkipped(ctx, existsButUnreadable(ctx, pre) ? pre : test);
             continue;
         }
-        if (existingIsUnreadable(file, [&](const std::string& t) {
+        if (existingIsUnreadable(ctx, file, [&](const std::string& t) {
                 return parseRequestYaml(t, item.slug).value.has_value();
             })) {
             markSkipped(ctx, file);
             continue;
         }
         const bool existed = pathExists(file);
-        writeIfChanged(ctx, file, writeRequestYaml(item),
+        // The YAML of a request is remembered with the request it came from, so an unchanged
+        // request is not written out again just to be compared.
+        const SaveCacheEntry* known = cachedEntry(ctx, file);
+        const std::string contents =
+            known != nullptr && known->request && known->canonical && *known->request == item
+                ? *known->canonical
+                : writeRequestYaml(item);
+        writeIfChanged(ctx, file, contents,
                        [&](const std::string& t) -> std::optional<std::string> {
                            auto parsed = parseRequestYaml(t, item.slug);
                            if (!parsed.value) {
@@ -147,6 +154,9 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
                            }
                            return writeRequestYaml(*parsed.value);
                        });
+        if (auto* seen = cachedEntry(ctx, file); seen != nullptr && seen->canonical == contents) {
+            seen->request = item;
+        }
         if (ownScripts) {
             syncScript(ctx, pre, item.preRequestScript, existed);
             syncScript(ctx, test, item.testScript, existed);
@@ -159,7 +169,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
         }
         const auto childDir = dir / pathFromUtf8(child.slug);
         const auto yamlPath = childDir / "folder.yaml";
-        if (isSymlink(childDir) || existingIsUnreadable(yamlPath, [&](const std::string& t) {
+        if (isSymlink(childDir) || existingIsUnreadable(ctx, yamlPath, [&](const std::string& t) {
                 return parseFolderYaml(t, child.slug).value.has_value();
             })) {
             markSkipped(ctx, isSymlink(childDir) ? childDir : yamlPath);
@@ -425,14 +435,18 @@ LoadResult loadCollection(const fs::path& dir) {
     return r;
 }
 
-SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
+SaveResult saveCollection(const fs::path& dir, const core::Collection& c, SaveCache* cache) {
     SaveResult r;
+    if (cache != nullptr) {
+        SaveCacheAccess::startSave(*cache);
+    }
     const auto yamlPath = dir / "collection.yaml";
     if (!isDirectory(dir) || !isRegularFile(yamlPath)) {
         fail(r, "Collection folder " + utf8(dir) + " is no longer available");
         return r;
     }
-    if (existingIsUnreadable(yamlPath, [](const std::string& t) {
+    SaveCtx ctx{.result = r, .root = dir, .cache = cache};
+    if (existingIsUnreadable(ctx, yamlPath, [](const std::string& t) {
             const auto parsed = parseCollectionYaml(t);
             return parsed.value && allSnakeCase(parsed.value->variables);
         })) {
@@ -452,7 +466,6 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
         }
         return r;
     }
-    SaveCtx ctx{.result = r, .root = dir};
     writeIfChanged(ctx, yamlPath, writeCollectionYaml(c),
                    [](const std::string& t) -> std::optional<std::string> {
                        auto parsed = parseCollectionYaml(t);

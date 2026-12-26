@@ -14,6 +14,9 @@ namespace mr::ui {
 using namespace detail;
 
 void CollectionSession::scheduleReload() {
+    // Something changed on disk (maybe our own write): a change that kept a file's size and
+    // time must not be hidden by the save cache.
+    saveCache_.clear();
     if (saving_) {
         return;
     }

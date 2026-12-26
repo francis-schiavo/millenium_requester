@@ -1307,3 +1307,97 @@ TEST_F(Store, TransientRenameErrors) {
         storage::detail::isTransientRenameError(std::error_code(206, std::system_category())));
 #endif
 }
+
+namespace {
+/// A collection of `folders` folders with `perFolder` requests each (JSON bodies, a test script
+/// on every tenth request).
+core::Collection bigCollection(int folders, int perFolder) {
+    core::Collection c;
+    c.name = "Big";
+    for (int f = 0; f < folders; ++f) {
+        core::Folder folder;
+        folder.slug = "folder-" + std::to_string(f);
+        folder.name = "Folder " + std::to_string(f);
+        for (int i = 0; i < perFolder; ++i) {
+            auto item = makeRequest("request-" + std::to_string(i), "Request " + std::to_string(i));
+            item.request.method = "POST";
+            item.request.headers = {{"Accept", "application/json", true}};
+            item.request.body = {core::BodyKind::Json,
+                                 "{\n  \"n\": " + std::to_string(i) + "\n}",
+                                 "application/json",
+                                 {},
+                                 {}};
+            if (i % 10 == 0) {
+                item.testScript = "test('ok', () => expect(res.status).toBe(200));\n";
+            }
+            folder.requests.push_back(std::move(item));
+            folder.order.push_back("request-" + std::to_string(i));
+        }
+        c.root.order.push_back(folder.slug);
+        c.root.folders.push_back(std::move(folder));
+    }
+    return c;
+}
+
+/// Every regular file below `root` except `.gitignore`.
+std::size_t filesBelow(const fs::path& root) {
+    std::size_t n = 0;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        if (e.is_regular_file() && e.path().filename() != ".gitignore") {
+            ++n;
+        }
+    }
+    return n;
+}
+} // namespace
+
+TEST_F(Store, SecondSaveOfUnchangedCollectionReadsNothing) {
+    const auto model = bigCollection(10, 100);
+    ASSERT_TRUE(storage::createCollection(dir, "Big").ok);
+    storage::SaveCache cache;
+    const auto first = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(first.ok) << first.error;
+    const auto start = std::chrono::steady_clock::now();
+    const auto second = storage::saveCollection(dir, model, &cache);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    ASSERT_TRUE(second.ok) << second.error;
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+    EXPECT_TRUE(second.written.empty());
+    // Measured, not asserted (the target is under 20 ms).
+    std::cout << "cached save of 1,000 unchanged requests: "
+              << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() / 1000.0
+              << " ms\n";
+}
+
+TEST_F(Store, SaveCacheSeesAnOutsideEdit) {
+    auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    const auto file = dir / "pets" / "list-pets.request.yaml";
+    const std::string broken = "name: [an outside edit that no longer parses";
+    ASSERT_NE(broken.size(), fs::file_size(file));
+    spit(file, broken);
+    model.root.folders[0].requests[1].request.url = "http://changed";
+    const auto r = storage::saveCollection(dir, model, &cache);
+    EXPECT_FALSE(r.ok);
+    EXPECT_GE(cache.filesReadLastSave(), 1U);
+    EXPECT_EQ(slurp(file), broken);
+    EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/list-pets.request.yaml")),
+              r.skipped.end());
+}
+
+TEST_F(Store, SaveCacheClearReadsAgain) {
+    const auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+    cache.clear();
+    const auto r = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    // Every file the save compares (all of them but .gitignore), each read once.
+    EXPECT_EQ(cache.filesReadLastSave(), filesBelow(dir));
+}

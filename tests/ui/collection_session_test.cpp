@@ -14,6 +14,7 @@
 #include <QTest>
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
@@ -1168,4 +1169,28 @@ TEST_F(CollectionSession, MovedTabKeepsEdits) {
     EXPECT_TRUE(waitForContains([&] { return readText(where + "/archive/pets/list.request.yaml"); },
                                 "/edited/again"));
     EXPECT_FALSE(QFileInfo::exists(where + "/pets"));
+}
+
+TEST_F(CollectionSession, WatcherEventClearsSaveCache) {
+    // A second request, so a save has something to write while list-pets stays unchanged.
+    const auto other = session->addRequest({}, "Other");
+    ASSERT_TRUE(other.has_value()) << problems.join('\n').toStdString();
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    // An outside edit of the same size whose time is put back: only the watcher can tell.
+    const QString path = file("list-pets.request.yaml");
+    const QString before = readText(path);
+    ASSERT_TRUE(before.contains("/old"));
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    QString after = before;
+    after.replace("/old", "/new");
+    ASSERT_EQ(after.size(), before.size());
+    writeText(path, after);
+    std::filesystem::last_write_time(path.toStdU16String(), stamp);
+    ASSERT_TRUE(waitFor([this] { return !changedOnDisk.empty(); },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/new");
+    editUrl(*other, "http://127.0.0.1/other");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    EXPECT_GE(session->lastSaveFilesRead(), 1U);
+    EXPECT_TRUE(readText(path).contains("/new"));
 }

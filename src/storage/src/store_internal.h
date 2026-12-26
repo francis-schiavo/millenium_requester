@@ -67,16 +67,46 @@ struct LoadCtx {
 /// Lists `file` as unreadable and adds a "Skipped <path>: <why>" warning.
 void skip(LoadCtx& ctx, const fs::path& file, const std::string& why);
 
-/// Where a save is happening: the result being built and the collection directory.
+/// Where a save is happening: the result being built, the collection directory and, when the
+/// caller keeps one, the cache of what earlier saves saw on disk.
 struct SaveCtx {
     SaveResult& result;
     const fs::path& root;
+    SaveCache* cache = nullptr;
 };
+
+/// Gives the save code access to the entries of a `SaveCache`.
+struct SaveCacheAccess {
+    /// The entry of `file`, or nullptr.
+    static SaveCacheEntry* find(SaveCache& cache, const fs::path& file);
+    /// Stores `entry` for `file` (replacing any) and returns it.
+    static SaveCacheEntry& put(SaveCache& cache, const fs::path& file, SaveCacheEntry entry);
+    /// Forgets `file`.
+    static void forget(SaveCache& cache, const fs::path& file);
+    /// Starts counting the reads of a new save.
+    static void startSave(SaveCache& cache);
+    /// Counts one read from disk.
+    static void countRead(SaveCache& cache);
+};
+
+/// Reads `file` for a save. With `ctx.cache`, a file whose size and modification time match the
+/// cache's entry is not read: its cached contents are returned; else it is read from disk
+/// (counted in `SaveCache::filesReadLastSave`) and remembered. `entry` (when given) receives the
+/// cache entry, or nullptr when there is none. False when the file cannot be read.
+bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out,
+                 SaveCacheEntry** entry = nullptr);
+/// The cache entry of `file` in `ctx.cache`, or nullptr. Looks at nothing on disk: the entry
+/// may be stale (use it only for what does not depend on the file, such as `request`).
+SaveCacheEntry* cachedEntry(SaveCtx& ctx, const fs::path& file);
+/// Records in `ctx.cache` (if any) that this save wrote `contents` to `file`.
+void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents);
 
 /// Lists `file` as not touched.
 void markSkipped(SaveCtx& ctx, const fs::path& file);
 /// True when `file` exists but its bytes cannot be read (so leave it alone).
 bool existsButUnreadable(const fs::path& file);
+/// The same during a save: reads through `readForSave`.
+bool existsButUnreadable(SaveCtx& ctx, const fs::path& file);
 
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
 /// existing text and write it back in our form; nullopt when it does not parse), a file whose
@@ -89,16 +119,25 @@ void writeIfChanged(
 /// Test only: called by writeIfChanged with the file just before it reads it.
 void setBeforeCompareHookForTesting(std::function<void(const fs::path&)> hook);
 
-/// True when `file` exists but `parse` rejects its content (so it must not be touched).
-template <class Parse> bool existingIsUnreadable(const fs::path& file, Parse parse) {
+/// True when `file` exists but `parse` rejects its content (so it must not be touched). Reads
+/// through `readForSave`; a cached result of `parse` is reused while the file is unchanged.
+template <class Parse> bool existingIsUnreadable(SaveCtx& ctx, const fs::path& file, Parse parse) {
     if (!pathExists(file)) {
         return false;
     }
     std::string text;
-    if (!isRegularFile(file) || !readFile(file, text)) {
+    SaveCacheEntry* entry = nullptr;
+    if (!isRegularFile(file) || !readForSave(ctx, file, text, &entry)) {
         return true;
     }
-    return !parse(text);
+    if (entry != nullptr && entry->parses) {
+        return !*entry->parses;
+    }
+    const bool parses = parse(text);
+    if (entry != nullptr) {
+        entry->parses = parses;
+    }
+    return !parses;
 }
 
 /// Returns the clash message if two names differ only in ASCII case, else empty.

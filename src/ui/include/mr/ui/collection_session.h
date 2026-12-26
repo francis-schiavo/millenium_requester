@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
+#include "mr/storage/store.h"
 
 #include <QFileSystemWatcher>
 #include <QObject>
@@ -65,8 +66,13 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// use on disk in that folder (`storage::namesInUse`: stray scripts, plain directories, files
 /// that could not be read, ...), so the app never adopts or overwrites a file it did not write.
 ///
-/// Known limit: saving runs on the UI thread and re-reads the collection first (about 0.1 s per
-/// save at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build).
+/// Saving keeps a `storage::SaveCache`: the save itself reads only files whose size or time
+/// changed since the last save. The cache is cleared on every watcher notification (an outside
+/// edit that keeps both is still seen) and after every rename, move or delete on disk.
+///
+/// Known limit: saving runs on the UI thread, and a save first reloads the collection (see
+/// above), which reads every file (about 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s
+/// in a Debug build).
 class CollectionSession : public QObject {
     Q_OBJECT
   public:
@@ -100,6 +106,9 @@ class CollectionSession : public QObject {
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
     /// Names of the requests whose edits are not on disk yet (sorted).
     [[nodiscard]] QStringList unsavedRequestNames() const;
+    /// Test only: how many files the last save read from disk
+    /// (`storage::SaveCache::filesReadLastSave` of the session's cache).
+    [[nodiscard]] std::size_t lastSaveFilesRead() const { return saveCache_.filesReadLastSave(); }
 
     /// Replaces method, URL, headers, body and scripts of the request at `path` (the slug and
     /// name of `item` are ignored) and restarts the autosave timer.
@@ -329,6 +338,9 @@ class CollectionSession : public QObject {
     QTimer autosaveTimer_;
     QTimer reloadTimer_;
     QFileSystemWatcher watcher_;
+    /// What the saves saw on disk; cleared on every watcher notification and disk rename, move
+    /// or delete.
+    storage::SaveCache saveCache_;
 };
 
 } // namespace mr::ui

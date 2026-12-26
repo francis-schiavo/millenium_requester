@@ -251,6 +251,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     if (renameOnDisk) {
         unwatch(path, isFolder);
         const auto result = storage::renameItemOnDisk(root_, path, newPath->back(), isFolder);
+        saveCache_.clear();
         if (!result.ok) {
             model_ = before;
             rearmWatcher();
@@ -266,6 +267,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     if (save(Sync::AlreadyDone) && moved && !renameOnDisk) {
         unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
+        saveCache_.clear();
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         rearmWatcher();
     }
@@ -339,6 +341,7 @@ std::optional<core::ItemPath> CollectionSession::moveItem(const core::ItemPath& 
         unwatch(path, isFolder);
         const auto result =
             storage::moveItemOnDisk(root_, path, newParent, newPath->back(), isFolder);
+        saveCache_.clear();
         if (!result.ok) {
             model_ = before;
             rearmWatcher();
@@ -443,6 +446,7 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
     if (!gone_) {
         unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
+        saveCache_.clear();
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         save(Sync::AlreadyDone);
     }
@@ -498,7 +502,7 @@ bool CollectionSession::save(Sync sync) {
     }
     autosaveTimer_.stop();
     saving_ = true;
-    const auto result = storage::saveCollection(root_, model_);
+    const auto result = storage::saveCollection(root_, model_, &saveCache_);
     saving_ = false;
     if (!result.ok) {
         if (!fs::exists(root_ / "collection.yaml")) {

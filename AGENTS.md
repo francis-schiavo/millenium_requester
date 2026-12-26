@@ -40,7 +40,9 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   files and makes no outgoing connections.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
-  thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
+  thread (an unchanged file is not read again; the first save after opening or an outside change
+  reads the collection). The session's reload before a save still reads every file (about 0.1 s
+  at 1,000 requests; a known limit).
 - Every public class and function has a `///` doc comment.
 - Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
