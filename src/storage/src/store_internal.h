@@ -10,6 +10,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace mr::storage::detail {
@@ -37,9 +39,22 @@ std::vector<fs::directory_entry> listDir(const fs::path& dir);
 /// The sub-directories of `dir` that hold a `folder.yaml`, keyed by ASCII lower-cased name.
 std::map<std::string, std::string> folderDirsOf(const fs::path& dir);
 /// Renames `from` to `to`; a change of ASCII case only goes through a temporary name. On Windows
-/// a failed rename is retried a few times (another process may briefly hold the file open).
+/// a rename that fails with a transient error (`isTransientRenameError`) is retried a few times
+/// (another process may briefly hold the file open).
 /// False with `error` set on failure.
 bool renamePath(const fs::path& from, const fs::path& to, std::string& error);
+/// True for a rename error that another process may cause for a moment and that is worth
+/// retrying: on Windows `ERROR_ACCESS_DENIED` (5), `ERROR_SHARING_VIOLATION` (32) and
+/// `ERROR_LOCK_VIOLATION` (33) of `std::system_category()`; on every other platform never.
+bool isTransientRenameError(const std::error_code& ec);
+/// Test only: called by renamePath with both paths just before each rename it tries.
+void setBeforeRenameHookForTesting(std::function<void(const fs::path&, const fs::path&)> hook);
+/// Renames each `{from, to}` of `steps` in order, adding `to` (relative to `root`) to
+/// `r.written`. If one fails, those done are renamed back in reverse order and `r` fails with the
+/// rename error, followed by `; could not move back <to>: <error>` for each undo that fails too;
+/// `r.written` then lists exactly the files left at their new name. False on failure.
+bool renameAllOrUndo(const fs::path& root, const std::vector<std::pair<fs::path, fs::path>>& steps,
+                     SaveResult& r);
 /// Marks `r` failed with `message` unless it already failed.
 void fail(SaveResult& r, std::string message);
 

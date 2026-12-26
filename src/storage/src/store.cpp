@@ -342,10 +342,11 @@ bool writeFileAtomically(const fs::path& file, std::string_view contents, std::s
 #ifdef _WIN32
     // On Windows, replacing a file fails with "access denied" while another process (a virus
     // scanner, the search indexer, a file watcher) briefly has it open without sharing delete.
-    // That is transient, so retry a few times with a short backoff before giving up.
+    // That is transient, so retry a few times with a short backoff before giving up; any other
+    // error fails at once.
     constexpr int kRenameRetries = 5;
     constexpr std::chrono::milliseconds kRenameBackoff{20};
-    for (int attempt = 1; ec && attempt <= kRenameRetries; ++attempt) {
+    for (int attempt = 1; isTransientRenameError(ec) && attempt <= kRenameRetries; ++attempt) {
         std::this_thread::sleep_for(kRenameBackoff * attempt);
         ec.clear();
         fs::rename(temp, file, ec);
@@ -640,7 +641,6 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         fail(r, "Cannot rename " + oldSlug + ": " + newSlug + " already exists");
         return r;
     }
-    SaveCtx ctx{.result = r, .root = dir};
     std::string error;
     if (isFolder) {
         const auto from = parent / pathFromUtf8(oldSlug);
@@ -653,18 +653,15 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         }
         return r;
     }
+    // A failed rename puts back the files already renamed, so the request and its scripts never
+    // end up under different names.
+    std::vector<std::pair<fs::path, fs::path>> steps;
     for (const auto suffix : requestFileSuffixes(oldSlug)) {
-        const auto from = withSuffix(parent, oldSlug, suffix);
-        if (!pathExists(from)) {
-            continue;
+        if (const auto from = withSuffix(parent, oldSlug, suffix); pathExists(from)) {
+            steps.emplace_back(from, withSuffix(parent, newSlug, suffix));
         }
-        if (!renamePath(from, withSuffix(parent, newSlug, suffix), error)) {
-            fail(r, error);
-            return r;
-        }
-        ctx.result.written.emplace_back(
-            pathFromUtf8(relPath(dir, withSuffix(parent, newSlug, suffix))));
     }
+    renameAllOrUndo(dir, steps, r);
     return r;
 }
 
@@ -722,32 +719,15 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         return r;
     }
     // Scripts first, the request file last, so a request is never half-visible at the target.
-    std::vector<std::pair<fs::path, fs::path>> moved;
+    std::vector<std::pair<fs::path, fs::path>> steps;
     auto suffixes = requestFileSuffixes(oldSlug); // the request file is first: move it last
     std::ranges::rotate(suffixes, suffixes.begin() + 1);
     for (const auto suffix : suffixes) {
-        const auto from = withSuffix(parent, oldSlug, suffix);
-        if (!pathExists(from)) {
-            continue;
+        if (const auto from = withSuffix(parent, oldSlug, suffix); pathExists(from)) {
+            steps.emplace_back(from, withSuffix(target, newSlug, suffix));
         }
-        const auto to = withSuffix(target, newSlug, suffix);
-        if (!renamePath(from, to, error)) {
-            // Undo in reverse; a failed undo is reported and its file stays listed in `written`.
-            std::vector<fs::path> stranded;
-            for (const auto& [src, dst] : std::views::reverse(moved)) {
-                std::string undoError;
-                if (!renamePath(dst, src, undoError)) {
-                    error += "; could not move back " + relPath(dir, dst) + ": " + undoError;
-                    stranded.push_back(pathFromUtf8(relPath(dir, dst)));
-                }
-            }
-            r.written = std::move(stranded);
-            fail(r, error);
-            return r;
-        }
-        moved.emplace_back(from, to);
-        r.written.emplace_back(pathFromUtf8(relPath(dir, to)));
     }
+    renameAllOrUndo(dir, steps, r);
     return r;
 }
 

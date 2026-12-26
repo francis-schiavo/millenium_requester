@@ -9,9 +9,12 @@
 #include <mr/storage/store.h>
 #include <random>
 #include <sstream>
+#include <system_error>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+
+#include "store_internal.h"
 
 namespace fs = std::filesystem;
 using namespace mr;
@@ -1229,4 +1232,78 @@ TEST_F(Store, SaveNeverOverwritesEnvironmentOrLocalFileWithBadName) {
     const auto removed = storage::removeEnvironmentFiles(dir, "dev");
     EXPECT_FALSE(removed.skipped.empty());
     EXPECT_EQ(snapshotFiles(dir), before);
+}
+
+TEST_F(Store, RequestRenameRollsBackWhenAScriptRenameFails) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX rename semantics";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root";
+    }
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    const auto pets = dir / "pets";
+    const auto request = slurp(pets / "create-pet.request.yaml");
+    const auto script = slurp(pets / "create-pet.pre.js");
+    // The request file is renamed first, its .pre.js second: that one fails (the target is a
+    // directory that is not empty).
+    spit(pets / "adopt-pet.pre.js" / "keep.txt", "mine");
+    const auto r = storage::renameItemOnDisk(dir, {"pets", "create-pet"}, "adopt-pet", false);
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("create-pet.pre.js"), std::string::npos) << r.error;
+    EXPECT_EQ(r.error.find("could not move back"), std::string::npos) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    EXPECT_EQ(slurp(pets / "create-pet.request.yaml"), request);
+    EXPECT_EQ(slurp(pets / "create-pet.pre.js"), script);
+    EXPECT_FALSE(fs::exists(pets / "adopt-pet.request.yaml"));
+    EXPECT_EQ(slurp(pets / "adopt-pet.pre.js" / "keep.txt"), "mine");
+#endif
+}
+
+TEST_F(Store, RequestRenameReportsAFailedUndo) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX rename semantics";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root";
+    }
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    const auto pets = dir / "pets";
+    const auto request = slurp(pets / "create-pet.request.yaml");
+    const auto script = slurp(pets / "create-pet.pre.js");
+    spit(pets / "adopt-pet.pre.js" / "keep.txt", "mine");
+    // The undo (adopt-pet.request.yaml back to create-pet.request.yaml) fails too: something
+    // took the old name meanwhile.
+    storage::detail::setBeforeRenameHookForTesting([&](const fs::path& from, const fs::path& to) {
+        if (from.filename() == "adopt-pet.request.yaml" &&
+            to.filename() == "create-pet.request.yaml") {
+            spit(to / "other.txt", "theirs");
+        }
+    });
+    const auto r = storage::renameItemOnDisk(dir, {"pets", "create-pet"}, "adopt-pet", false);
+    storage::detail::setBeforeRenameHookForTesting({});
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("create-pet.pre.js"), std::string::npos) << r.error;
+    EXPECT_NE(r.error.find("could not move back pets/adopt-pet.request.yaml"), std::string::npos)
+        << r.error;
+    ASSERT_EQ(r.written.size(), 1U);
+    EXPECT_EQ(r.written[0], fs::path("pets/adopt-pet.request.yaml"));
+    // Nothing is deleted: the stranded file, the script and both directories are all there.
+    EXPECT_EQ(slurp(pets / "adopt-pet.request.yaml"), request);
+    EXPECT_EQ(slurp(pets / "create-pet.pre.js"), script);
+    EXPECT_EQ(slurp(pets / "adopt-pet.pre.js" / "keep.txt"), "mine");
+    EXPECT_EQ(slurp(pets / "create-pet.request.yaml" / "other.txt"), "theirs");
+#endif
+}
+
+TEST_F(Store, TransientRenameErrors) {
+    EXPECT_FALSE(storage::detail::isTransientRenameError(
+        std::make_error_code(std::errc::filename_too_long)));
+    EXPECT_FALSE(storage::detail::isTransientRenameError(std::error_code{}));
+#ifdef _WIN32
+    EXPECT_TRUE(
+        storage::detail::isTransientRenameError(std::error_code(32, std::system_category())));
+    EXPECT_FALSE(
+        storage::detail::isTransientRenameError(std::error_code(206, std::system_category())));
+#endif
 }

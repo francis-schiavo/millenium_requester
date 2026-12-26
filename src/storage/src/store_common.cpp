@@ -186,17 +186,46 @@ void writeIfChanged(
     ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
 }
 
-/// Returns the clash message if two names differ only in ASCII case, else empty.
+namespace {
+/// The hook set by `setBeforeRenameHookForTesting` (empty: none).
+std::function<void(const fs::path&, const fs::path&)>& beforeRenameHook() {
+    static std::function<void(const fs::path&, const fs::path&)> hook;
+    return hook;
+}
+} // namespace
+
+void setBeforeRenameHookForTesting(std::function<void(const fs::path&, const fs::path&)> hook) {
+    beforeRenameHook() = std::move(hook);
+}
+
+bool isTransientRenameError(const std::error_code& ec) {
+#ifdef _WIN32
+    constexpr int kAccessDenied = 5;
+    constexpr int kSharingViolation = 32;
+    constexpr int kLockViolation = 33;
+    return ec.category() == std::system_category() &&
+           (ec.value() == kAccessDenied || ec.value() == kSharingViolation ||
+            ec.value() == kLockViolation);
+#else
+    (void)ec;
+    return false;
+#endif
+}
+
 bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
     const auto renameOnce = [](const fs::path& a, const fs::path& b) {
+        if (const auto& hook = beforeRenameHook()) {
+            hook(a, b);
+        }
         std::error_code ec;
         fs::rename(a, b, ec);
 #ifdef _WIN32
         // Another process (a virus scanner, the indexer, a file watcher) may briefly hold the file
-        // open without sharing delete; that is transient, so retry with a short backoff.
+        // open without sharing delete; that is transient, so retry with a short backoff. Other
+        // errors (a name too long, a missing folder) fail at once.
         constexpr int kRetries = 5;
         constexpr std::chrono::milliseconds kBackoff{20};
-        for (int attempt = 1; ec && attempt <= kRetries; ++attempt) {
+        for (int attempt = 1; isTransientRenameError(ec) && attempt <= kRetries; ++attempt) {
             std::this_thread::sleep_for(kBackoff * attempt);
             ec.clear();
             fs::rename(a, b, ec);
@@ -223,6 +252,32 @@ bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
         error = "Cannot rename " + utf8(from.filename()) + " to " + utf8(to.filename()) + ": " +
                 ec.message();
         return false;
+    }
+    return true;
+}
+
+bool renameAllOrUndo(const fs::path& root, const std::vector<std::pair<fs::path, fs::path>>& steps,
+                     SaveResult& r) {
+    std::vector<std::pair<fs::path, fs::path>> done;
+    for (const auto& [from, to] : steps) {
+        std::string error;
+        if (!renamePath(from, to, error)) {
+            // Undo in reverse; a failed undo is reported and its file stays listed in `written`.
+            std::vector<fs::path> stranded;
+            for (auto it = done.rbegin(); it != done.rend(); ++it) {
+                std::string undoError;
+                if (!renamePath(it->second, it->first, undoError)) {
+                    error +=
+                        "; could not move back " + relPath(root, it->second) + ": " + undoError;
+                    stranded.push_back(pathFromUtf8(relPath(root, it->second)));
+                }
+            }
+            r.written = std::move(stranded);
+            fail(r, error);
+            return false;
+        }
+        done.emplace_back(from, to);
+        r.written.emplace_back(pathFromUtf8(relPath(root, to)));
     }
     return true;
 }

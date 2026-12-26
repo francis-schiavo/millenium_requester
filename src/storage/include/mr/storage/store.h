@@ -153,7 +153,11 @@ std::vector<std::string> namesInUse(const std::filesystem::path& folderDir,
 /// by renaming on disk: a folder's directory with everything in it, a request's
 /// `.request.yaml`, `.pre.js` and `.test.js`. Refused when `newSlug` is in use in the parent
 /// (see `namesInUse`). A rename that only changes ASCII case goes through a temporary name, so
-/// it also works on case-insensitive file systems. Contents are not rewritten.
+/// it also works on case-insensitive file systems. Contents are not rewritten. If one of a
+/// request's renames fails, those already done are renamed back and the error returned (it names
+/// the file that failed); a rename back that fails too adds `; could not move back <path>:
+/// <reason>`, nothing is deleted, and `written` then lists exactly the files left under the new
+/// slug (as `moveItemOnDisk`). On success `written` lists the request's new files.
 SaveResult renameItemOnDisk(const std::filesystem::path& dir, const core::ItemPath& path,
                             const std::string& newSlug, bool isFolder);
 
@@ -173,9 +177,10 @@ SaveResult moveItemOnDisk(const std::filesystem::path& dir, const core::ItemPath
 
 /// Writes `contents` to `.<name>.tmp-<random>` next to `file` and renames it over `file`.
 /// The permissions of an existing `file` are copied to the temp file first. The temp file is
-/// removed on failure; `error` is set and false returned. On Windows a failed rename is retried
-/// up to 5 times (20, 40, ... ms apart): another process briefly holding the target open makes
-/// replacing it fail with "access denied".
+/// removed on failure; `error` is set and false returned. On Windows a rename that fails with
+/// access denied, a sharing violation or a lock violation is retried up to 5 times (20, 40, ... ms
+/// apart): another process briefly holding the target open causes those. Other errors fail at
+/// once.
 bool writeFileAtomically(const std::filesystem::path& file, std::string_view contents,
                          std::string& error);
 
