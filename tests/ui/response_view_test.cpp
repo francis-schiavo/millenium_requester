@@ -349,6 +349,25 @@ TEST(ResponseView, CopyAsCurlPutsResolvedCommandOnClipboard) {
     EXPECT_EQ(status, "Copied as curl");
 }
 
+TEST(ResponseView, CopyAsCurlOfHeadWithBodyLeavesBodyOut) {
+    RequestEditor editor;
+    core::RequestItem item;
+    item.slug = "r";
+    item.name = "r";
+    item.request.method = "HEAD";
+    item.request.url = "http://example.test/x";
+    item.request.body.kind = core::BodyKind::Json;
+    item.request.body.text = "{}";
+    editor.setItem(item);
+    QString status;
+    QObject::connect(&editor, &RequestEditor::statusMessage, [&](const QString& m) { status = m; });
+    editor.copyAsCurl();
+    const QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--head")) << text.toStdString();
+    EXPECT_FALSE(text.contains("--data-raw")) << text.toStdString();
+    EXPECT_EQ(status, QString("Copied as curl \xE2\x80\x94 HEAD sends no body; body left out"));
+}
+
 TEST(ResponseView, CopyAsCurlKeepsUnresolvedVariables) {
     RequestEditor editor;
     FIND(url, QLineEdit, editor, "urlEdit");

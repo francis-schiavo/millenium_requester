@@ -16,6 +16,12 @@ namespace mr::core {
 /// `'\''`), so pasting the command into bash or zsh sends the same bytes. There is no
 /// trailing newline. A Content-Type header is added for Json, Raw and File bodies when
 /// no enabled header already sets one.
+///
+/// A HEAD request always becomes `--head` and its body is left out (HEAD sends no body).
 std::string toCurl(const Request& resolved);
+
+/// True when `toCurl` leaves out a body that the request has: a HEAD request whose body would
+/// otherwise be sent.
+bool curlLeavesOutBody(const Request& resolved);
 
 } // namespace mr::core

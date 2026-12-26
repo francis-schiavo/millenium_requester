@@ -12,6 +12,7 @@ ScriptSource src(const std::string& code) { return {"Request tests", "t.js", cod
 
 TestsOutput runT(const std::string& code) {
     TestsInput in;
+    in.stored = mr::core::ScopeValues{};
     return runTests({src(code)}, in, {}, [] { return false; });
 }
 
@@ -109,6 +110,7 @@ TEST(Expect, ScriptErrorComesAfterItsTests) {
 
 TEST(Expect, TestWorksInPreRequest) {
     PreRequestInput in;
+    in.stored = mr::core::ScopeValues{};
     const auto out = runPreRequest({src("test('p', () => { expect(1).toBe(1); });")}, in, {},
                                    [] { return false; });
     ASSERT_EQ(out.tests.size(), 1U);

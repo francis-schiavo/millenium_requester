@@ -16,6 +16,9 @@
 
 namespace mr::scripting {
 namespace detail {
+
+/// The error of a run whose input has no stored snapshot.
+constexpr const char* kNoStoredSnapshot = "Script input has no stored snapshot";
 namespace {
 
 thread_local ApiState* currentState = nullptr;
@@ -229,11 +232,18 @@ bool iequals(std::string_view a, std::string_view b) {
 
 PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequestInput input,
                                const ScriptLimits& limits, const CancelCheck& cancelled) {
+    if (!input.stored) {
+        PreRequestOutput refused;
+        refused.request = std::move(input.request);
+        refused.scopes = std::move(input.scopes);
+        refused.run.error = ScriptError{.origin = {}, .message = detail::kNoStoredSnapshot};
+        return refused;
+    }
     detail::ApiState state;
     state.request = std::move(input.request);
     state.memoryBytes = limits.memoryBytes;
     state.functions = detail::resolveFunctionContext(std::move(input.functions));
-    detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
+    detail::prepareScopes(state, std::move(input.scopes), &*input.stored, input.hasEnvironment);
     PreRequestOutput out;
     for (const auto& script : scripts) {
         ScriptRun run = detail::runOne(script, state, limits, cancelled, false, out.tests);
@@ -253,12 +263,18 @@ PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequ
 
 TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
                      const ScriptLimits& limits, const CancelCheck& cancelled) {
+    if (!input.stored) {
+        TestsOutput refused;
+        refused.errors.push_back(ScriptError{.origin = {}, .message = detail::kNoStoredSnapshot});
+        refused.scopes = std::move(input.scopes);
+        return refused;
+    }
     detail::ApiState state;
     state.request = std::move(input.sentRequest);
     state.response = &input.response;
     state.memoryBytes = limits.memoryBytes;
     state.functions = detail::resolveFunctionContext(std::move(input.functions));
-    detail::prepareScopes(state, std::move(input.scopes), &input.stored, input.hasEnvironment);
+    detail::prepareScopes(state, std::move(input.scopes), &*input.stored, input.hasEnvironment);
     TestsOutput out;
     for (const auto& script : scripts) {
         ScriptRun run = detail::runOne(script, state, limits, cancelled, true, out.results);

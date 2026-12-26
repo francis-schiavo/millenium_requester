@@ -155,8 +155,13 @@ bool sendsBody(const Body& body) {
 
 } // namespace
 
+bool curlLeavesOutBody(const Request& resolved) {
+    return resolved.method == "HEAD" && sendsBody(resolved.body);
+}
+
 std::string toCurl(const Request& resolved) {
-    const auto& body = resolved.body;
+    const bool headOnly = resolved.method == "HEAD";
+    const auto body = headOnly ? Body{} : resolved.body;
     const bool hasBody = sendsBody(body);
     std::vector<std::string> lines{(resolved.url.starts_with('-') ? "curl --url " : "curl ") +
                                    quote(resolved.url)};
@@ -164,7 +169,7 @@ std::string toCurl(const Request& resolved) {
 
     const bool implied =
         (resolved.method == "GET" && !hasBody) || (resolved.method == "POST" && hasBody);
-    if (resolved.method == "HEAD" && !hasBody) {
+    if (headOnly) {
         lines.emplace_back("--head");
     } else if (!implied) {
         lines.push_back("--request " + quote(resolved.method));

@@ -508,6 +508,9 @@ void RequestEditor::copyAsCurl() {
         message += " — Header \"" + detail::shownHeaderName(leftOut.front()) +
                    "\" contains a line break; left out";
     }
+    if (core::curlLeavesOutBody(prepared.request)) {
+        message += " — HEAD sends no body; body left out";
+    }
     emitStatus(message);
 }
 

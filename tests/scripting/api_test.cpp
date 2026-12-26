@@ -42,7 +42,7 @@ PreRequestInput preInput() {
     in.scopes.collection = {{"base", "http://x"}};
     in.scopes.globals = {{"g", "1"}};
     in.stored = in.scopes;
-    in.stored.collection = {{"base", "http://stored"}};
+    in.stored->collection = {{"base", "http://stored"}};
     return in;
 }
 
@@ -59,10 +59,31 @@ TestsInput testsInput() {
     in.response.body = R"({"id":7,"name":"Rex"})";
     in.response.timings.total = std::chrono::microseconds(12500);
     in.response.timings.dns = std::chrono::microseconds(1500);
+    in.stored = in.scopes;
     return in;
 }
 
 } // namespace
+
+TEST(ScriptApi, MissingStoredSnapshotIsAnError) {
+    PreRequestInput pre = preInput();
+    pre.stored.reset();
+    const auto preOut = runPreRequest({src("console.log('ran'); vars.unset('a');")}, pre, {}, {});
+    ASSERT_TRUE(preOut.run.error);
+    EXPECT_EQ(preOut.run.error->message, "Script input has no stored snapshot");
+    EXPECT_TRUE(preOut.run.console.empty());
+
+    TestsInput tests = testsInput();
+    tests.stored.reset();
+    const auto testsOut = runTests({src("console.log('ran'); vars.unset('a');")}, tests, {}, {});
+    ASSERT_EQ(testsOut.errors.size(), 1U);
+    EXPECT_EQ(testsOut.errors.front().message, "Script input has no stored snapshot");
+    EXPECT_TRUE(testsOut.console.empty());
+
+    // An engaged but empty snapshot is valid.
+    pre.stored = core::ScopeValues{};
+    EXPECT_FALSE(runPreRequest({src("console.log('ran');")}, pre, {}, {}).run.error.has_value());
+}
 
 TEST(Api, PreRequestCanEditRequest) {
     auto out = runPreRequest({src(R"(
