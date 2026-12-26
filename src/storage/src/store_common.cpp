@@ -444,7 +444,7 @@ std::string findClash(const std::vector<std::string>& names) {
     return {};
 }
 
-} // namespace detail
+} // namespace mr::storage::detail
 
 namespace mr::storage {
 
