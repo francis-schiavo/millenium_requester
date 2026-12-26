@@ -32,11 +32,13 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`; `mr_core` uses only std and nlohmann/json.
 - No network access outside `mr_http`, and none except the user's own requests, the token requests of the OAuth2 auth they configured and the mock server the user started.
 - The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token for an
-  Authorization Code auth, binds 127.0.0.1 only, serves only the reply page, and stops after the first
+  Authorization Code auth, binds 127.0.0.1 only (before that, a probe socket binds `0.0.0.0:<port>`
+  without `listen()` and closes at once, to detect a wildcard holder), serves only the reply page, and stops after the first
   reply that carries the expected `state`, on Cancel, or after 5 minutes. The OAuth2 login opens the
   browser only then, and only at the auth URL the user configured.
 - The mock server (`mr_http`) is the only other listener the app may open:
-  only when the user starts it (Tools › Mock Server), on 127.0.0.1 only; it runs no scripts, touches no
+  only when the user starts it (Tools › Mock Server), on 127.0.0.1 only (with the same bind-only
+  `0.0.0.0` probe first, closed at once, never listening); it runs no scripts, touches no
   files and makes no outgoing connections.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
