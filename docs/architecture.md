@@ -264,7 +264,8 @@ no scripts, reads and writes no files and makes no outgoing connections. In `mr_
 off at every start; Tools › Mock Server starts it on the `Mock server port` preference
 (`mock/port`, 1024 to 65535, default 8086), read at each start, so a changed port applies at the next
 start. `start` only binds the port and spawns the listener thread, so it runs on the UI thread
-(a few milliseconds); a busy port reports `Port <port> is in use; change it in Preferences` and leaves the
+(a few milliseconds); a busy port (also one held on `0.0.0.0`, found by a probe socket that binds `0.0.0.0` without
+listening and closes at once) reports `Port <port> is in use; change it in Preferences` and leaves the
 action unchecked. Requests are answered on the server's own threads. While it runs, the status bar
 shows `Mock server: http://127.0.0.1:<port>`. Unchecking the action, closing the main window and
 destroying it stop the server; `stop` wakes any `/delay` wait and returns within about a second.

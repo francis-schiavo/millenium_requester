@@ -109,8 +109,8 @@ Register a loopback redirect URI (RFC 8252):
   the listener still binds `127.0.0.1` only. Port `0` (`http://127.0.0.1:0/callback`) means any
   free port, as with an empty Callback URL: the redirect URI names the port the listener got.
 - A Callback URL without a port means port 80. On Linux a port below 1024 needs privileges, so
-  the listener cannot bind it and reports `Port 80 is in use; change the Callback URL` (the port
-  is not really in use): give the URL a port above 1024.
+  the listener cannot bind it and reports `Port 80 needs administrator rights; change the Callback
+  URL`: give the URL a port above 1024.
 
 ### The listener
 
@@ -127,8 +127,14 @@ Register a loopback redirect URI (RFC 8252):
 - Each connection may send at most 8 KB of request line and headers (else `431`) within 5 seconds
   (else it is closed). Connections are served at the same time, so a browser's idle preconnect or
   a `/favicon.ico` request does not delay the reply. At most 16 connections are open at once: a
-  local program that holds 16 idle connections can delay the reply by up to 5 seconds.
-- A fixed port that is taken gives `Port <port> is in use; change the Callback URL`. A failure
+  new one past that closes the oldest idle one (one that has sent nothing yet), so a local program
+  that holds 16 idle connections does not delay the reply. Only when none of the 16 is idle is the
+  new connection closed.
+- A fixed port that is taken gives `Port <port> is in use; change the Callback URL`, also when the
+  program holding it listens on `0.0.0.0` (all addresses) rather than `127.0.0.1`: before it
+  binds, the listener checks the port with a socket bound to `0.0.0.0` that never listens and is
+  closed at once. A port below 1024 that the app may not bind gives `Port <port> needs
+  administrator rights; change the Callback URL`. A failure
   while waiting gives `Cannot listen for the login reply: <reason>`. Cancel stops the login
   without a message.
 

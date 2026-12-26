@@ -123,9 +123,12 @@ bool http2Available();
 ///
 /// A URL without a scheme gets `http://` prepended. Disabled headers are not sent. Form,
 /// multipart and file bodies are built here; a file that cannot be read fails the request with
-/// `ErrorKind::Other` and "Cannot read file <path>: <reason>" before anything is sent.
+/// `ErrorKind::Other` and "Cannot read file <path>: <reason>" before anything is sent; so does a
+/// client certificate or key ("Cannot read client certificate <path>: <reason>", "Cannot read
+/// client key <path>: <reason>"). On Windows both are read here and passed to libcurl as blobs.
 /// A body longer than `SendOptions::maxResponseBytes` aborts the transfer cleanly: the response
-/// keeps the first bytes, `truncated` is set and the error is `None`.
+/// keeps the first bytes, `truncated` is set and the error is `None`, unless `cancel` was set by
+/// then (`ErrorKind::Cancelled`).
 /// Thread-safe: every call uses its own libcurl handle.
 /// @param request what to send
 /// @param options transport options

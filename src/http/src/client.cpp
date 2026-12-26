@@ -1,6 +1,7 @@
 #include "mr/http/client.h"
 
 #include "body.h"
+#include "client_seam.h"
 #include "cookies.h"
 #include "http_version.h"
 
@@ -8,14 +9,26 @@
 #include <array>
 #include <cctype>
 #include <curl/curl.h>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32) && LIBCURL_VERSION_NUM >= 0x074700
+/// Client certificate and key go to libcurl as blobs (`CURLOPT_SSLCERT_BLOB`, 7.71.0+).
+#define MR_HTTP_CERT_BLOBS 1
+#endif
+
 namespace mr::http {
+
+namespace detail {
+std::atomic<void (*)()> sizeCapHookForTest{nullptr};
+} // namespace detail
 
 namespace {
 
@@ -66,6 +79,9 @@ size_t onBody(char* data, size_t size, size_t count, void* user) {
     if (length > room) {
         t->body.append(data, room);
         t->truncated = true;
+        if (auto* hook = detail::sizeCapHookForTest.load()) {
+            hook();
+        }
         return 0; // makes libcurl stop the transfer with CURLE_WRITE_ERROR
     }
     t->body.append(data, length);
@@ -306,6 +322,49 @@ CURLcode perform(CURL* easy, const CancelToken& cancel) {
     return result;
 }
 
+/// The bytes of the file at UTF-8 `path`, or nullopt when it cannot be read.
+[[maybe_unused]] std::optional<std::string> readWholeFile(const std::string& path) {
+    std::ifstream in(detail::pathFromUtf8(path), std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (in.bad()) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+#ifdef MR_HTTP_CERT_BLOBS
+/// Sets the client certificate or key `path` as a blob (`blobOption`, bytes copied by libcurl).
+/// A `pkcs11:` URI stays a path (`pathOption`), and so does any file when this libcurl's TLS
+/// backend refuses the blob. Returns "Cannot read <what> <path>: cannot be read" when the file
+/// cannot be read, else an empty string.
+std::string setFileOption(CURL* h, CURLoption pathOption, CURLoption blobOption,
+                          const std::string& path, const std::string& what) {
+    if (path.empty()) {
+        return {};
+    }
+    if (!path.starts_with("pkcs11:")) {
+        const auto bytes = readWholeFile(path);
+        if (!bytes) {
+            return "Cannot read " + what + " " + path + ": cannot be read";
+        }
+        curl_blob blob{};
+        blob.data = const_cast<char*>(bytes->data()); // NOLINT: libcurl copies, never writes
+        blob.len = bytes->size();
+        blob.flags = CURL_BLOB_COPY;
+        if (curl_easy_setopt(h, blobOption, &blob) == CURLE_OK) {
+            return {};
+        }
+    }
+    if (const CURLcode set = curl_easy_setopt(h, pathOption, path.c_str()); set != CURLE_OK) {
+        return std::string("Could not configure request: ") + curl_easy_strerror(set);
+    }
+    return {};
+}
+#endif
+
 } // namespace
 
 bool http2Available() {
@@ -385,6 +444,10 @@ SendResult send(const core::Request& request, const SendOptions& options,
     o.set(CURLOPT_URL, url.c_str());
     o.set(CURLOPT_ERRORBUFFER, errorBuffer.data());
     o.set(CURLOPT_NOSIGNAL, 1L);
+#if LIBCURL_VERSION_NUM >= 0x075700
+    // A quit while a request is in flight must not wait for (or crash in) the resolver thread.
+    o.set(CURLOPT_QUICK_EXIT, 1L);
+#endif
     o.set(CURLOPT_ACCEPT_ENCODING, "");
 #if LIBCURL_VERSION_NUM >= 0x080D00
     // OBEYCODE lets libcurl turn a redirected POST into GET on 301/302/303 like curl -L.
@@ -432,12 +495,29 @@ SendResult send(const core::Request& request, const SendOptions& options,
         o.set(CURLOPT_POSTFIELDS, request.body.text.c_str());
         o.set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body.text.size()));
     }
+#ifdef MR_HTTP_CERT_BLOBS
+    // libcurl opens these paths through the ANSI code page on Windows, so a non-ASCII folder
+    // would fail. Read them here (UTF-8 path) and hand libcurl the bytes.
+    if (std::string error = setFileOption(h, CURLOPT_SSLCERT, CURLOPT_SSLCERT_BLOB,
+                                          options.clientCert, "client certificate");
+        !error.empty()) {
+        return {
+            .response = std::nullopt, .error = ErrorKind::Other, .message = error, .cookies = {}};
+    }
+    if (std::string error =
+            setFileOption(h, CURLOPT_SSLKEY, CURLOPT_SSLKEY_BLOB, options.clientKey, "client key");
+        !error.empty()) {
+        return {
+            .response = std::nullopt, .error = ErrorKind::Other, .message = error, .cookies = {}};
+    }
+#else
     if (!options.clientCert.empty()) {
         o.set(CURLOPT_SSLCERT, options.clientCert.c_str());
     }
     if (!options.clientKey.empty()) {
         o.set(CURLOPT_SSLKEY, options.clientKey.c_str());
     }
+#endif
     if (!options.clientKeyPassphrase.empty()) {
         o.set(CURLOPT_KEYPASSWD, options.clientKeyPassphrase.c_str());
     }
@@ -463,7 +543,8 @@ SendResult send(const core::Request& request, const SendOptions& options,
                              equalsIgnoreCase(trim(header.name), "Content-Type");
         // A line break in a header would smuggle another header; such a header is never sent.
         const auto hasControl = [](const std::string& text) {
-            return text.find_first_of(std::string("\r\n\0", 3)) != std::string::npos;
+            static constexpr std::string_view kBreaks{"\r\n\0", 3};
+            return text.find_first_of(kBreaks) != std::string::npos;
         };
         if (header.enabled && !header.name.empty() && !skipped && !hasControl(header.name) &&
             !hasControl(header.value)) {
@@ -500,8 +581,8 @@ SendResult send(const core::Request& request, const SendOptions& options,
     }
 
     CURLcode code = perform(h, cancel);
-    if (code == CURLE_WRITE_ERROR && transfer.truncated) {
-        code = CURLE_OK; // our own abort at the size cap: keep what was read
+    if (code == CURLE_WRITE_ERROR && transfer.truncated && !cancel.isCancelled()) {
+        code = CURLE_OK; // our own abort at the size cap: keep what was read (a cancel wins)
     }
     if (code != CURLE_OK) {
         if (const std::string readError = prepared.readError(); !readError.empty()) {

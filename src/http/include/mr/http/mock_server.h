@@ -16,8 +16,10 @@ inline constexpr std::uint16_t kMockDefaultPort = 8086;
 struct MockStart {
     /// Whether the server is listening.
     bool ok = false;
-    /// Why it is not: `Port <port> is in use; change it in Preferences` when the port is busy,
-    /// otherwise `Cannot start the mock server: <reason>`. Empty on success.
+    /// Why it is not: `Port <port> is in use; change it in Preferences` when the port is busy
+    /// (also on `0.0.0.0`), `Port <port> needs administrator rights; change it in Preferences`
+    /// when this process may not bind it, otherwise `Cannot start the mock server: <reason>`.
+    /// Empty on success.
     std::string error;
 };
 
@@ -52,6 +54,10 @@ class MockServer {
 
     /// The bound port while running (the chosen one for port 0); 0 when stopped.
     [[nodiscard]] std::uint16_t port() const;
+
+    /// For tests: how many `/delay` requests are waiting right now (at most
+    /// `detail::kMockMaxConcurrentDelays`). May be read from any thread.
+    [[nodiscard]] int waitingDelays() const;
 
   private:
     struct Impl;
