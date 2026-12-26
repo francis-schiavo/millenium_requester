@@ -3,6 +3,7 @@
 // Helpers shared by the files of `mr_storage` that read and write collection directories
 // (`store.cpp`, `store_env.cpp`). Not part of the public API.
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -10,6 +11,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace mr::storage::detail {
@@ -37,9 +40,22 @@ std::vector<fs::directory_entry> listDir(const fs::path& dir);
 /// The sub-directories of `dir` that hold a `folder.yaml`, keyed by ASCII lower-cased name.
 std::map<std::string, std::string> folderDirsOf(const fs::path& dir);
 /// Renames `from` to `to`; a change of ASCII case only goes through a temporary name. On Windows
-/// a failed rename is retried a few times (another process may briefly hold the file open).
+/// a rename that fails with a transient error (`isTransientRenameError`) is retried a few times
+/// (another process may briefly hold the file open).
 /// False with `error` set on failure.
 bool renamePath(const fs::path& from, const fs::path& to, std::string& error);
+/// True for a rename error that another process may cause for a moment and that is worth
+/// retrying: on Windows `ERROR_ACCESS_DENIED` (5), `ERROR_SHARING_VIOLATION` (32) and
+/// `ERROR_LOCK_VIOLATION` (33) of `std::system_category()`; on every other platform never.
+bool isTransientRenameError(const std::error_code& ec);
+/// Test only: called by renamePath with both paths just before each rename it tries.
+void setBeforeRenameHookForTesting(std::function<void(const fs::path&, const fs::path&)> hook);
+/// Renames each `{from, to}` of `steps` in order, adding `to` (relative to `root`) to
+/// `r.written`. If one fails, those done are renamed back in reverse order and `r` fails with the
+/// rename error, followed by `; could not move back <to>: <error>` for each undo that fails too;
+/// `r.written` then lists exactly the files left at their new name. False on failure.
+bool renameAllOrUndo(const fs::path& root, const std::vector<std::pair<fs::path, fs::path>>& steps,
+                     SaveResult& r);
 /// Marks `r` failed with `message` unless it already failed.
 void fail(SaveResult& r, std::string message);
 
@@ -52,34 +68,85 @@ struct LoadCtx {
 /// Lists `file` as unreadable and adds a "Skipped <path>: <why>" warning.
 void skip(LoadCtx& ctx, const fs::path& file, const std::string& why);
 
-/// Where a save is happening: the result being built and the collection directory.
+/// Where a save is happening: the result being built, the collection directory and, when the
+/// caller keeps one, the cache of what earlier saves saw on disk.
 struct SaveCtx {
     SaveResult& result;
     const fs::path& root;
+    SaveCache* cache = nullptr;
+    /// When set, every directory the save creates is appended (parents before children).
+    std::vector<fs::path>* createdDirs = nullptr;
 };
+
+/// `fs::create_directories(dir)`, recording `dir` in `ctx.createdDirs` when it did not exist.
+/// Fails the result ("Cannot create <dir>: <reason>") and returns false on error.
+bool createDirectoryFor(SaveCtx& ctx, const fs::path& dir);
+
+/// Gives the save code access to the entries of a `SaveCache`.
+struct SaveCacheAccess {
+    /// The entry of `file`, or nullptr.
+    static SaveCacheEntry* find(SaveCache& cache, const fs::path& file);
+    /// Stores `entry` for `file` (replacing any) and returns it.
+    static SaveCacheEntry& put(SaveCache& cache, const fs::path& file, SaveCacheEntry entry);
+    /// Forgets `file`.
+    static void forget(SaveCache& cache, const fs::path& file);
+    /// Starts counting the reads of a new save.
+    static void startSave(SaveCache& cache);
+    /// Counts one read from disk.
+    static void countRead(SaveCache& cache);
+};
+
+/// Size and modification time of the regular file `file`; false when either cannot be read.
+bool fileStampOf(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime);
+/// Reads `file` for a save. With `ctx.cache`, a file whose size and modification time match the
+/// cache's entry is not read: its cached contents are returned; else it is read from disk
+/// (counted in `SaveCache::filesReadLastSave`) and remembered. `entry` (when given) receives the
+/// cache entry, or nullptr when there is none. False when the file cannot be read.
+bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out,
+                 SaveCacheEntry** entry = nullptr);
+/// The cache entry of `file` in `ctx.cache`, or nullptr. Looks at nothing on disk: the entry
+/// may be stale (use it only for what does not depend on the file, such as `request`).
+SaveCacheEntry* cachedEntry(SaveCtx& ctx, const fs::path& file);
+/// Records in `ctx.cache` (if any) that this save wrote `contents` to `file`.
+void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents);
 
 /// Lists `file` as not touched.
 void markSkipped(SaveCtx& ctx, const fs::path& file);
 /// True when `file` exists but its bytes cannot be read (so leave it alone).
 bool existsButUnreadable(const fs::path& file);
+/// The same during a save: reads through `readForSave`.
+bool existsButUnreadable(SaveCtx& ctx, const fs::path& file);
 
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
 /// existing text and write it back in our form; nullopt when it does not parse), a file whose
-/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
+/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout,
+/// and an existing file that differs and does not parse is listed in `skipped` and left alone.
 void writeIfChanged(
     SaveCtx& ctx, const fs::path& file, const std::string& contents,
     const std::function<std::optional<std::string>(const std::string&)>& canonical = {});
 
-/// True when `file` exists but `parse` rejects its content (so it must not be touched).
-template <class Parse> bool existingIsUnreadable(const fs::path& file, Parse parse) {
+/// Test only: called by writeIfChanged with the file just before it reads it.
+void setBeforeCompareHookForTesting(std::function<void(const fs::path&)> hook);
+
+/// True when `file` exists but `parse` rejects its content (so it must not be touched). Reads
+/// through `readForSave`; a cached result of `parse` is reused while the file is unchanged.
+template <class Parse> bool existingIsUnreadable(SaveCtx& ctx, const fs::path& file, Parse parse) {
     if (!pathExists(file)) {
         return false;
     }
     std::string text;
-    if (!isRegularFile(file) || !readFile(file, text)) {
+    SaveCacheEntry* entry = nullptr;
+    if (!isRegularFile(file) || !readForSave(ctx, file, text, &entry)) {
         return true;
     }
-    return !parse(text);
+    if (entry != nullptr && entry->parses) {
+        return !*entry->parses;
+    }
+    const bool parses = parse(text);
+    if (entry != nullptr) {
+        entry->parses = parses;
+    }
+    return !parses;
 }
 
 /// Returns the clash message if two names differ only in ASCII case, else empty.

@@ -81,10 +81,11 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
                                                      std::pair{kTestSuffix, &item.testScript}}) {
                     const auto script = withSuffix(dir, slug, suffix);
                     if (!readScript(script, *target)) {
+                        const auto rel = relPath(ctx.root, script);
                         skip(ctx, path,
-                             (isSymlink(script) ? "symbolic link not followed: "
-                                                : "could not read ") +
-                                 relPath(ctx.root, script));
+                             (isSymlink(script) ? rel + " is a symbolic link (not followed)"
+                                                : "could not read " + rel) +
+                                 "; the request is not loaded and its files are kept");
                         scriptsOk = false;
                         break;
                     }
@@ -127,18 +128,25 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
         const auto pre = withSuffix(dir, item.slug, kPreSuffix);
         const auto test = withSuffix(dir, item.slug, kTestSuffix);
         const bool ownScripts = !isReservedScriptStem(item.slug);
-        if (ownScripts && (existsButUnreadable(pre) || existsButUnreadable(test))) {
-            markSkipped(ctx, existsButUnreadable(pre) ? pre : test);
+        if (ownScripts && (existsButUnreadable(ctx, pre) || existsButUnreadable(ctx, test))) {
+            markSkipped(ctx, existsButUnreadable(ctx, pre) ? pre : test);
             continue;
         }
-        if (existingIsUnreadable(file, [&](const std::string& t) {
+        if (existingIsUnreadable(ctx, file, [&](const std::string& t) {
                 return parseRequestYaml(t, item.slug).value.has_value();
             })) {
             markSkipped(ctx, file);
             continue;
         }
         const bool existed = pathExists(file);
-        writeIfChanged(ctx, file, writeRequestYaml(item),
+        // The YAML of a request is remembered with the request it came from, so an unchanged
+        // request is not written out again just to be compared.
+        const SaveCacheEntry* known = cachedEntry(ctx, file);
+        const std::string contents =
+            known != nullptr && known->request && known->canonical && *known->request == item
+                ? *known->canonical
+                : writeRequestYaml(item);
+        writeIfChanged(ctx, file, contents,
                        [&](const std::string& t) -> std::optional<std::string> {
                            auto parsed = parseRequestYaml(t, item.slug);
                            if (!parsed.value) {
@@ -146,6 +154,9 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
                            }
                            return writeRequestYaml(*parsed.value);
                        });
+        if (auto* seen = cachedEntry(ctx, file); seen != nullptr && seen->canonical == contents) {
+            seen->request = item;
+        }
         if (ownScripts) {
             syncScript(ctx, pre, item.preRequestScript, existed);
             syncScript(ctx, test, item.testScript, existed);
@@ -158,7 +169,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
         }
         const auto childDir = dir / pathFromUtf8(child.slug);
         const auto yamlPath = childDir / "folder.yaml";
-        if (isSymlink(childDir) || existingIsUnreadable(yamlPath, [&](const std::string& t) {
+        if (isSymlink(childDir) || existingIsUnreadable(ctx, yamlPath, [&](const std::string& t) {
                 return parseFolderYaml(t, child.slug).value.has_value();
             })) {
             markSkipped(ctx, isSymlink(childDir) ? childDir : yamlPath);
@@ -174,10 +185,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
             continue;
         }
         const bool childExisted = pathExists(yamlPath);
-        std::error_code ec;
-        fs::create_directories(childDir, ec);
-        if (ec) {
-            fail(ctx.result, "Cannot create " + relPath(ctx.root, childDir) + ": " + ec.message());
+        if (!createDirectoryFor(ctx, childDir)) {
             continue;
         }
         writeIfChanged(ctx, yamlPath, writeFolderYaml(child),
@@ -341,10 +349,11 @@ bool writeFileAtomically(const fs::path& file, std::string_view contents, std::s
 #ifdef _WIN32
     // On Windows, replacing a file fails with "access denied" while another process (a virus
     // scanner, the search indexer, a file watcher) briefly has it open without sharing delete.
-    // That is transient, so retry a few times with a short backoff before giving up.
+    // That is transient, so retry a few times with a short backoff before giving up; any other
+    // error fails at once.
     constexpr int kRenameRetries = 5;
     constexpr std::chrono::milliseconds kRenameBackoff{20};
-    for (int attempt = 1; ec && attempt <= kRenameRetries; ++attempt) {
+    for (int attempt = 1; isTransientRenameError(ec) && attempt <= kRenameRetries; ++attempt) {
         std::this_thread::sleep_for(kRenameBackoff * attempt);
         ec.clear();
         fs::rename(temp, file, ec);
@@ -423,14 +432,22 @@ LoadResult loadCollection(const fs::path& dir) {
     return r;
 }
 
-SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
+namespace {
+
+/// `saveCollection`, recording the directories it creates in `createdDirs` (when set).
+SaveResult saveCollectionImpl(const fs::path& dir, const core::Collection& c, SaveCache* cache,
+                              std::vector<fs::path>* createdDirs) {
     SaveResult r;
+    if (cache != nullptr) {
+        SaveCacheAccess::startSave(*cache);
+    }
     const auto yamlPath = dir / "collection.yaml";
     if (!isDirectory(dir) || !isRegularFile(yamlPath)) {
         fail(r, "Collection folder " + utf8(dir) + " is no longer available");
         return r;
     }
-    if (existingIsUnreadable(yamlPath, [](const std::string& t) {
+    SaveCtx ctx{.result = r, .root = dir, .cache = cache, .createdDirs = createdDirs};
+    if (existingIsUnreadable(ctx, yamlPath, [](const std::string& t) {
             const auto parsed = parseCollectionYaml(t);
             return parsed.value && allSnakeCase(parsed.value->variables);
         })) {
@@ -450,7 +467,6 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
         }
         return r;
     }
-    SaveCtx ctx{.result = r, .root = dir};
     writeIfChanged(ctx, yamlPath, writeCollectionYaml(c),
                    [](const std::string& t) -> std::optional<std::string> {
                        auto parsed = parseCollectionYaml(t);
@@ -465,6 +481,12 @@ SaveResult saveCollection(const fs::path& dir, const core::Collection& c) {
         fail(r, "Not saved: " + utf8(r.skipped.front()) + " could not be read on disk");
     }
     return r;
+}
+
+} // namespace
+
+SaveResult saveCollection(const fs::path& dir, const core::Collection& c, SaveCache* cache) {
+    return saveCollectionImpl(dir, c, cache, nullptr);
 }
 
 SaveResult createCollection(const fs::path& dir, const std::string& name) {
@@ -493,16 +515,132 @@ SaveResult createCollection(const fs::path& dir, const std::string& name) {
     return r;
 }
 
-SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
-    std::error_code ec;
-    if (pathExists(dir) && !(isDirectory(dir) && fs::is_empty(dir, ec) && !ec)) {
-        SaveResult r;
-        fail(r, "Choose an empty folder for the new collection");
-        return r;
+namespace {
+
+/// `text` with every occurrence of `from` replaced by `to`.
+std::string replaceAll(std::string text, const std::string& from, const std::string& to) {
+    if (from.empty()) {
+        return text;
     }
+    for (auto pos = text.find(from); pos != std::string::npos;
+         pos = text.find(from, pos + to.size())) {
+        text.replace(pos, from.size(), to);
+    }
+    return text;
+}
+
+/// Removes each of `dirs` that is empty, last first (they were created parents first).
+void removeEmptyDirs(const std::vector<fs::path>& dirs) {
+    for (const auto& d : std::views::reverse(dirs)) {
+        std::error_code ec;
+        if (fs::is_empty(d, ec) && !ec) {
+            fs::remove(d, ec);
+        }
+    }
+}
+
+/// A name for a temporary folder: `.mr-new-<12 hex digits>`.
+std::string temporaryFolderName() {
+    static constexpr std::string_view kHex = "0123456789abcdef";
+    std::random_device rd;
+    std::string name = ".mr-new-";
+    for (int i = 0; i < 12; ++i) {
+        name += kHex[rd() % 16];
+    }
+    return name;
+}
+
+/// createCollection + saveCollection of `c` into `dir` (missing or empty), recording the
+/// directories created below `dir` in `createdDirs`. `written` lists both steps' files.
+SaveResult writeCollectionFiles(const fs::path& dir, const core::Collection& c,
+                                std::vector<fs::path>& createdDirs) {
     SaveResult created = createCollection(dir, c.name);
     if (!created.ok) {
         return created;
+    }
+    SaveResult saved = saveCollectionImpl(dir, c, nullptr, &createdDirs);
+    saved.written.insert(saved.written.begin(), created.written.begin(), created.written.end());
+    return saved;
+}
+
+/// `dir` does not exist: writes everything into a temporary folder next to it and renames that
+/// to `dir` at the end, so a failure leaves nothing (the temporary folder is all ours).
+SaveResult writeThroughTemporaryFolder(const fs::path& dir, const core::Collection& c) {
+    SaveResult r;
+    fs::path parent = dir.parent_path();
+    if (parent.empty()) {
+        parent = ".";
+    }
+    // Missing parents are created; on failure those still empty are removed again.
+    std::vector<fs::path> createdParents;
+    for (fs::path up = parent; !up.empty() && !pathExists(up); up = up.parent_path()) {
+        createdParents.insert(createdParents.begin(), up);
+        if (up == up.parent_path()) {
+            break;
+        }
+    }
+    std::error_code ec;
+    fs::create_directories(parent, ec);
+    if (ec) {
+        removeEmptyDirs(createdParents);
+        fail(r, "Cannot create " + utf8(parent) + ": " + ec.message());
+        return r;
+    }
+    const fs::path temp = parent / pathFromUtf8(temporaryFolderName());
+    std::vector<fs::path> createdDirs;
+    SaveResult saved = writeCollectionFiles(temp, c, createdDirs);
+    if (saved.ok) {
+        // renamePath retries the transient errors of Windows (a virus scanner or the indexer
+        // holding a file just written), so a complete write is not thrown away for them.
+        if (std::string error; !renamePath(temp, dir, error)) {
+            const std::string prefix =
+                "Cannot rename " + utf8(temp.filename()) + " to " + utf8(dir.filename()) + ": ";
+            fail(saved, "Cannot create " + utf8(dir) + ": " +
+                            (error.starts_with(prefix) ? error.substr(prefix.size()) : error));
+        }
+    }
+    if (!saved.ok) {
+        fs::remove_all(temp, ec);
+        removeEmptyDirs(createdParents);
+        saved.error = replaceAll(saved.error, utf8(temp), utf8(dir));
+        saved.written.clear();
+        saved.skipped.clear();
+    }
+    return saved;
+}
+
+/// `dir` is an existing empty folder: writes into it; on failure removes the files written and
+/// the directories created (each only if empty), deepest first, never `dir` itself. A file that
+/// cannot be removed stays listed in `written` and is named in the error.
+SaveResult writeIntoEmptyFolder(const fs::path& dir, const core::Collection& c) {
+    std::vector<fs::path> createdDirs;
+    SaveResult saved = writeCollectionFiles(dir, c, createdDirs);
+    if (saved.ok) {
+        return saved;
+    }
+    std::vector<fs::path> left;
+    for (const auto& rel : saved.written) {
+        std::error_code ec;
+        fs::remove(dir / rel, ec);
+        if (ec) {
+            saved.error += "; could not remove " + utf8(rel) + ": " + ec.message();
+            left.push_back(rel);
+        }
+    }
+    saved.written = std::move(left);
+    removeEmptyDirs(createdDirs);
+    return saved;
+}
+
+} // namespace
+
+SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
+    std::error_code ec;
+    const bool exists = pathExists(dir);
+    if (exists && !(isDirectory(dir) && fs::is_empty(dir, ec) && !ec)) {
+        SaveResult r;
+        fail(r, std::string(kChooseEmptyFolder));
+        return r;
     }
     core::Collection toWrite = c;
     for (auto& v : toWrite.variables) {
@@ -517,9 +655,7 @@ SaveResult writeNewCollection(const fs::path& dir, const core::Collection& c) {
             }
         }
     }
-    SaveResult saved = saveCollection(dir, toWrite);
-    saved.written.insert(saved.written.begin(), created.written.begin(), created.written.end());
-    return saved;
+    return exists ? writeIntoEmptyFolder(dir, toWrite) : writeThroughTemporaryFolder(dir, toWrite);
 }
 
 SaveResult removeItemFiles(const fs::path& dir, const core::ItemPath& path, bool isFolder) {
@@ -639,7 +775,6 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         fail(r, "Cannot rename " + oldSlug + ": " + newSlug + " already exists");
         return r;
     }
-    SaveCtx ctx{.result = r, .root = dir};
     std::string error;
     if (isFolder) {
         const auto from = parent / pathFromUtf8(oldSlug);
@@ -652,18 +787,15 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         }
         return r;
     }
+    // A failed rename puts back the files already renamed, so the request and its scripts never
+    // end up under different names.
+    std::vector<std::pair<fs::path, fs::path>> steps;
     for (const auto suffix : requestFileSuffixes(oldSlug)) {
-        const auto from = withSuffix(parent, oldSlug, suffix);
-        if (!pathExists(from)) {
-            continue;
+        if (const auto from = withSuffix(parent, oldSlug, suffix); pathExists(from)) {
+            steps.emplace_back(from, withSuffix(parent, newSlug, suffix));
         }
-        if (!renamePath(from, withSuffix(parent, newSlug, suffix), error)) {
-            fail(r, error);
-            return r;
-        }
-        ctx.result.written.emplace_back(
-            pathFromUtf8(relPath(dir, withSuffix(parent, newSlug, suffix))));
     }
+    renameAllOrUndo(dir, steps, r);
     return r;
 }
 
@@ -721,32 +853,15 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
         return r;
     }
     // Scripts first, the request file last, so a request is never half-visible at the target.
-    std::vector<std::pair<fs::path, fs::path>> moved;
+    std::vector<std::pair<fs::path, fs::path>> steps;
     auto suffixes = requestFileSuffixes(oldSlug); // the request file is first: move it last
     std::ranges::rotate(suffixes, suffixes.begin() + 1);
     for (const auto suffix : suffixes) {
-        const auto from = withSuffix(parent, oldSlug, suffix);
-        if (!pathExists(from)) {
-            continue;
+        if (const auto from = withSuffix(parent, oldSlug, suffix); pathExists(from)) {
+            steps.emplace_back(from, withSuffix(target, newSlug, suffix));
         }
-        const auto to = withSuffix(target, newSlug, suffix);
-        if (!renamePath(from, to, error)) {
-            // Undo in reverse; a failed undo is reported and its file stays listed in `written`.
-            std::vector<fs::path> stranded;
-            for (const auto& [src, dst] : std::views::reverse(moved)) {
-                std::string undoError;
-                if (!renamePath(dst, src, undoError)) {
-                    error += "; could not move back " + relPath(dir, dst) + ": " + undoError;
-                    stranded.push_back(pathFromUtf8(relPath(dir, dst)));
-                }
-            }
-            r.written = std::move(stranded);
-            fail(r, error);
-            return r;
-        }
-        moved.emplace_back(from, to);
-        r.written.emplace_back(pathFromUtf8(relPath(dir, to)));
     }
+    renameAllOrUndo(dir, steps, r);
     return r;
 }
 

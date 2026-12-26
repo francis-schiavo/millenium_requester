@@ -24,6 +24,7 @@ gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp storage/tokens_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
+target_include_directories(mr_storage_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/storage/src)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 
 add_executable(mr_http_tests http/client_test.cpp http/curl_wire_test.cpp http/body_test.cpp http/cookies_test.cpp http/oauth2_test.cpp http/callback_listener_test.cpp

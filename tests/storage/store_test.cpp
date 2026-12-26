@@ -9,9 +9,12 @@
 #include <mr/storage/store.h>
 #include <random>
 #include <sstream>
+#include <system_error>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+
+#include "store_internal.h"
 
 namespace fs = std::filesystem;
 using namespace mr;
@@ -339,7 +342,8 @@ TEST_F(Store, UnreadableScriptIsNeverDeleted) {
     EXPECT_EQ(core::findRequest(*loaded.collection, {"pets", "create-pet"}), nullptr);
     ASSERT_EQ(loaded.warnings.size(), 1u);
     EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: could not read "
-                                  "pets/create-pet.pre.js");
+                                  "pets/create-pet.pre.js; the request is not loaded and its "
+                                  "files are kept");
     ASSERT_EQ(loaded.unreadable.size(), 1u);
     EXPECT_EQ(loaded.unreadable[0], fs::path("pets/create-pet.request.yaml"));
 
@@ -405,7 +409,29 @@ TEST_F(Store, ScriptPathThatIsADirectorySkipsRequest) {
     EXPECT_EQ(core::findRequest(*loaded.collection, {"pets", "list-pets"}), nullptr);
     ASSERT_EQ(loaded.warnings.size(), 1u);
     EXPECT_EQ(loaded.warnings[0], "Skipped pets/list-pets.request.yaml: could not read "
-                                  "pets/list-pets.pre.js");
+                                  "pets/list-pets.pre.js; the request is not loaded and its "
+                                  "files are kept");
+}
+
+TEST_F(Store, UnreadableRequestScriptMessage) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    fs::create_directory(dir / "pets" / "create-pet.test.js");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    ASSERT_EQ(loaded.warnings.size(), 1u);
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: could not read "
+                                  "pets/create-pet.test.js; the request is not loaded and its "
+                                  "files are kept");
+}
+
+TEST_F(Store, UnreadableFolderScriptMessage) {
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    fs::create_directory(dir / "pets" / "_folder.pre.js");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection);
+    ASSERT_EQ(loaded.warnings.size(), 1u);
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/_folder.pre.js: could not read it; the folder "
+                                  "loads without it and the file is kept");
 }
 
 TEST_F(Store, NonAsciiNamesAreHandled) {
@@ -504,7 +530,9 @@ TEST_F(Store, SymlinkedScriptFileIsRefused) {
     ASSERT_TRUE(loaded.collection);
     EXPECT_EQ(loaded.unreadable.size(), 1u);
     ASSERT_FALSE(loaded.warnings.empty());
-    EXPECT_NE(loaded.warnings[0].find("symbolic link"), std::string::npos) << loaded.warnings[0];
+    EXPECT_EQ(loaded.warnings[0], "Skipped pets/create-pet.request.yaml: pets/create-pet.pre.js "
+                                  "is a symbolic link (not followed); the request is not loaded "
+                                  "and its files are kept");
     // The link and its target are never written through.
     auto model = sampleCollection();
     model.root.folders[0].requests[0].preRequestScript = "changed();";
@@ -1204,4 +1232,258 @@ TEST_F(Store, SaveNeverOverwritesEnvironmentOrLocalFileWithBadName) {
     const auto removed = storage::removeEnvironmentFiles(dir, "dev");
     EXPECT_FALSE(removed.skipped.empty());
     EXPECT_EQ(snapshotFiles(dir), before);
+}
+
+TEST_F(Store, RequestRenameRollsBackWhenAScriptRenameFails) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX rename semantics";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root";
+    }
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    const auto pets = dir / "pets";
+    const auto request = slurp(pets / "create-pet.request.yaml");
+    const auto script = slurp(pets / "create-pet.pre.js");
+    // The request file is renamed first, its .pre.js second: that one fails (the target is a
+    // directory that is not empty).
+    spit(pets / "adopt-pet.pre.js" / "keep.txt", "mine");
+    const auto r = storage::renameItemOnDisk(dir, {"pets", "create-pet"}, "adopt-pet", false);
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("create-pet.pre.js"), std::string::npos) << r.error;
+    EXPECT_EQ(r.error.find("could not move back"), std::string::npos) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    EXPECT_EQ(slurp(pets / "create-pet.request.yaml"), request);
+    EXPECT_EQ(slurp(pets / "create-pet.pre.js"), script);
+    EXPECT_FALSE(fs::exists(pets / "adopt-pet.request.yaml"));
+    EXPECT_EQ(slurp(pets / "adopt-pet.pre.js" / "keep.txt"), "mine");
+#endif
+}
+
+TEST_F(Store, RequestRenameReportsAFailedUndo) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX rename semantics";
+#else
+    if (geteuid() == 0) {
+        GTEST_SKIP() << "root";
+    }
+    ASSERT_TRUE(save(sampleCollection()).ok);
+    const auto pets = dir / "pets";
+    const auto request = slurp(pets / "create-pet.request.yaml");
+    const auto script = slurp(pets / "create-pet.pre.js");
+    spit(pets / "adopt-pet.pre.js" / "keep.txt", "mine");
+    // The undo (adopt-pet.request.yaml back to create-pet.request.yaml) fails too: something
+    // took the old name meanwhile.
+    storage::detail::setBeforeRenameHookForTesting([&](const fs::path& from, const fs::path& to) {
+        if (from.filename() == "adopt-pet.request.yaml" &&
+            to.filename() == "create-pet.request.yaml") {
+            spit(to / "other.txt", "theirs");
+        }
+    });
+    const auto r = storage::renameItemOnDisk(dir, {"pets", "create-pet"}, "adopt-pet", false);
+    storage::detail::setBeforeRenameHookForTesting({});
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("create-pet.pre.js"), std::string::npos) << r.error;
+    EXPECT_NE(r.error.find("could not move back pets/adopt-pet.request.yaml"), std::string::npos)
+        << r.error;
+    ASSERT_EQ(r.written.size(), 1U);
+    EXPECT_EQ(r.written[0], fs::path("pets/adopt-pet.request.yaml"));
+    // Nothing is deleted: the stranded file, the script and both directories are all there.
+    EXPECT_EQ(slurp(pets / "adopt-pet.request.yaml"), request);
+    EXPECT_EQ(slurp(pets / "create-pet.pre.js"), script);
+    EXPECT_EQ(slurp(pets / "adopt-pet.pre.js" / "keep.txt"), "mine");
+    EXPECT_EQ(slurp(pets / "create-pet.request.yaml" / "other.txt"), "theirs");
+#endif
+}
+
+TEST_F(Store, TransientRenameErrors) {
+    EXPECT_FALSE(storage::detail::isTransientRenameError(
+        std::make_error_code(std::errc::filename_too_long)));
+    EXPECT_FALSE(storage::detail::isTransientRenameError(std::error_code{}));
+#ifdef _WIN32
+    EXPECT_TRUE(
+        storage::detail::isTransientRenameError(std::error_code(32, std::system_category())));
+    EXPECT_FALSE(
+        storage::detail::isTransientRenameError(std::error_code(206, std::system_category())));
+#endif
+}
+
+namespace {
+/// A collection of `folders` folders with `perFolder` requests each (JSON bodies, a test script
+/// on every tenth request).
+core::Collection bigCollection(int folders, int perFolder) {
+    core::Collection c;
+    c.name = "Big";
+    for (int f = 0; f < folders; ++f) {
+        core::Folder folder;
+        folder.slug = "folder-" + std::to_string(f);
+        folder.name = "Folder " + std::to_string(f);
+        for (int i = 0; i < perFolder; ++i) {
+            auto item = makeRequest("request-" + std::to_string(i), "Request " + std::to_string(i));
+            item.request.method = "POST";
+            item.request.headers = {{"Accept", "application/json", true}};
+            item.request.body = {core::BodyKind::Json,
+                                 "{\n  \"n\": " + std::to_string(i) + "\n}",
+                                 "application/json",
+                                 {},
+                                 {}};
+            if (i % 10 == 0) {
+                item.testScript = "test('ok', () => expect(res.status).toBe(200));\n";
+            }
+            folder.requests.push_back(std::move(item));
+            folder.order.push_back("request-" + std::to_string(i));
+        }
+        c.root.order.push_back(folder.slug);
+        c.root.folders.push_back(std::move(folder));
+    }
+    return c;
+}
+
+/// Every regular file below `root` except `.gitignore`.
+std::size_t filesBelow(const fs::path& root) {
+    std::size_t n = 0;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        if (e.is_regular_file() && e.path().filename() != ".gitignore") {
+            ++n;
+        }
+    }
+    return n;
+}
+} // namespace
+
+TEST_F(Store, SecondSaveOfUnchangedCollectionReadsNothing) {
+    const auto model = bigCollection(10, 100);
+    ASSERT_TRUE(storage::createCollection(dir, "Big").ok);
+    storage::SaveCache cache;
+    const auto first = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(first.ok) << first.error;
+    const auto start = std::chrono::steady_clock::now();
+    const auto second = storage::saveCollection(dir, model, &cache);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    ASSERT_TRUE(second.ok) << second.error;
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+    EXPECT_TRUE(second.written.empty());
+    // Measured, not asserted (the target is under 20 ms).
+    std::cout << "cached save of 1,000 unchanged requests: "
+              << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() / 1000.0
+              << " ms\n";
+}
+
+TEST_F(Store, SaveCacheSeesAnOutsideEdit) {
+    auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    const auto file = dir / "pets" / "list-pets.request.yaml";
+    const std::string broken = "name: [an outside edit that no longer parses";
+    ASSERT_NE(broken.size(), fs::file_size(file));
+    spit(file, broken);
+    model.root.folders[0].requests[1].request.url = "http://changed";
+    const auto r = storage::saveCollection(dir, model, &cache);
+    EXPECT_FALSE(r.ok);
+    EXPECT_GE(cache.filesReadLastSave(), 1U);
+    EXPECT_EQ(slurp(file), broken);
+    EXPECT_NE(std::ranges::find(r.skipped, fs::path("pets/list-pets.request.yaml")),
+              r.skipped.end());
+}
+
+TEST_F(Store, SaveCacheClearReadsAgain) {
+    const auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+    cache.clear();
+    const auto r = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    // Every file the save compares (all of them but .gitignore), each read once.
+    EXPECT_EQ(cache.filesReadLastSave(), filesBelow(dir));
+}
+
+namespace {
+/// A collection whose write fails half way, after files and directories were written: in folder
+/// `a`, request `z` writes `z.request.yaml`, then the folder `z.request.yaml` cannot be created
+/// (a file has that name).
+core::Collection failsHalfWay() {
+    core::Collection c;
+    c.name = "Half";
+    core::Folder a;
+    a.slug = "a";
+    a.name = "A";
+    a.requests.push_back(makeRequest("z", "Z"));
+    core::Folder clash;
+    clash.slug = "z.request.yaml";
+    clash.name = "Clash";
+    a.folders.push_back(clash);
+    c.root.folders.push_back(a);
+    c.root.requests.push_back(makeRequest("first", "First"));
+    return c;
+}
+
+/// The names in `d` (hidden ones included).
+std::vector<std::string> entriesOf(const fs::path& d) {
+    std::vector<std::string> names;
+    for (const auto& e : fs::directory_iterator(d)) {
+        names.push_back(e.path().filename().string());
+    }
+    std::ranges::sort(names);
+    return names;
+}
+} // namespace
+
+TEST_F(Store, NewCollectionFailureLeavesNoFolder) {
+    const auto target = dir / "new";
+    const auto r = storage::writeNewCollection(target, failsHalfWay());
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("z.request.yaml"), std::string::npos) << r.error;
+    // The error names the folder chosen, not the temporary one.
+    EXPECT_EQ(r.error.find(".mr-new-"), std::string::npos) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    EXPECT_FALSE(fs::exists(target));
+    EXPECT_TRUE(entriesOf(dir).empty());
+}
+
+TEST_F(Store, NewCollectionFailureInEmptyFolderRemovesOnlyItsFiles) {
+    const auto target = dir / "empty";
+    fs::create_directories(target);
+    const auto r = storage::writeNewCollection(target, failsHalfWay());
+    EXPECT_FALSE(r.ok);
+    EXPECT_NE(r.error.find("z.request.yaml"), std::string::npos) << r.error;
+    EXPECT_TRUE(r.written.empty());
+    ASSERT_TRUE(fs::is_directory(target));
+    EXPECT_TRUE(entriesOf(target).empty());
+    EXPECT_EQ(entriesOf(dir), std::vector<std::string>{"empty"});
+}
+
+TEST_F(Store, NewCollectionIntoMissingFolderStillWorks) {
+    const auto target = dir / "deeper" / "new";
+    const auto model = sampleCollection();
+    const auto r = storage::writeNewCollection(target, model);
+    ASSERT_TRUE(r.ok) << r.error;
+    const auto loaded = storage::loadCollection(target);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.folders.size(), model.root.folders.size());
+    EXPECT_EQ(entriesOf(dir / "deeper"), std::vector<std::string>{"new"});
+    EXPECT_NE(std::ranges::find(r.written, fs::path("collection.yaml")), r.written.end());
+}
+
+TEST_F(Store, SaveCacheForgetReadsOnlyWhatWasForgotten) {
+    const auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    cache.forget(dir / "pets" / "." / "list-pets.request.yaml");
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), 1U);
+    std::size_t inPets = 0;
+    for (const auto& e : fs::directory_iterator(dir / "pets")) {
+        inPets += e.is_regular_file() ? 1 : 0;
+    }
+    cache.forgetIn(dir / "pets" / "");
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), inPets);
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
 }

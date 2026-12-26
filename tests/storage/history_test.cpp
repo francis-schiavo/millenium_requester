@@ -372,3 +372,25 @@ TEST_F(History, OAuth2ClientSecretEmptied) {
     ASSERT_EQ(again.size(), 2U);
     EXPECT_EQ(again[1].request.auth.oauth2.clientSecret, "{{client_secret}}");
 }
+
+TEST_F(History, BearerLineHasNoOAuth2Key) {
+    auto bearer = entry(0);
+    auto oauth = entry(1);
+    oauth.request.auth = {};
+    oauth.request.auth.kind = core::AuthKind::OAuth2;
+    oauth.request.auth.oauth2.tokenUrl = "https://id.test/token";
+    ASSERT_TRUE(storage::appendHistory(dir, bearer, {}, error)) << error;
+    ASSERT_TRUE(storage::appendHistory(dir, oauth, {}, error)) << error;
+    const auto text = slurp(storage::historyFile(dir));
+    const auto firstEnd = text.find('\n');
+    ASSERT_NE(firstEnd, std::string::npos);
+    const auto first = text.substr(0, firstEnd);
+    const auto second = text.substr(firstEnd + 1);
+    EXPECT_EQ(first.find("\"oauth2\""), std::string::npos) << first;
+    EXPECT_NE(second.find("\"oauth2\""), std::string::npos) << second;
+    const auto loaded = storage::loadHistory(dir, error);
+    ASSERT_EQ(loaded.size(), 2U);
+    EXPECT_EQ(loaded[0].request.auth.oauth2, core::OAuth2Settings{});
+    EXPECT_EQ(loaded[0].request, bearer.request);
+    EXPECT_EQ(loaded[1].request.auth.oauth2.tokenUrl, "https://id.test/token");
+}

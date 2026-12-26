@@ -40,7 +40,13 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   files and makes no outgoing connections.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
-  thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
+  thread. A save reads only what changed: the reload before it is skipped while the watcher
+  reported nothing and every stamp (size, time) of the last load matches, and the write step reads
+  only files the watcher reported or whose stamp changed. The watcher reports the app's own writes
+  too: when the reported files hold exactly the bytes the save cache saw and the reported
+  directories hold the expected names, no reload follows. The first save after opening, and each
+  reload (an outside change, or the app's own renames, moves and deletes), read the whole
+  collection: about 0.1 s at 1,000 requests, a known limit.
 - Every public class and function has a `///` doc comment.
 - Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.

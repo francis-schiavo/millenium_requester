@@ -236,6 +236,7 @@ bool CollectionSession::renameEnvironment(const std::string& slug, const std::st
             }
         }
         const auto renamed = storage::renameEnvironmentOnDisk(root_, slug, newSlug);
+        saveCache_.clear();
         if (!renamed.ok) {
             rearmWatcher();
             emit problem(QString::fromStdString(renamed.error));
@@ -256,6 +257,7 @@ bool CollectionSession::renameEnvironment(const std::string& slug, const std::st
     const bool committed = commitEnvironments(before, [&] {
         if (moves) {
             std::ignore = storage::renameEnvironmentOnDisk(root_, newSlug, slug);
+            saveCache_.clear();
             rearmWatcher();
         }
     });
@@ -311,11 +313,13 @@ bool CollectionSession::removeEnvironment(const std::string& slug) {
         }
     }
     const auto removed = storage::removeEnvironmentFiles(root_, slug);
+    saveCache_.clear();
     reportRemoveResult(removed.ok, removed.error, removed.skipped);
     rearmWatcher();
     if (!removed.ok) {
-        // A file that could not be deleted brings its environment back: take in what is on disk.
-        syncWithDisk();
+        // A file that could not be deleted brings its environment back: take in what is on disk
+        // (the disk did not change, so only a forced reload undoes the model's removal).
+        syncWithDisk(SyncMode::Always);
         if (before.active == slug && std::ranges::any_of(model_.environments, [&](const auto& e) {
                 return e.slug == slug;
             })) {

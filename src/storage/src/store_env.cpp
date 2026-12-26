@@ -122,13 +122,7 @@ bool prepareEnvironmentsDir(SaveCtx& ctx, fs::path& dir) {
         markSkipped(ctx, dir);
         return false;
     }
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) {
-        fail(ctx.result, "Cannot create " + relPath(ctx.root, dir) + ": " + ec.message());
-        return false;
-    }
-    return true;
+    return createDirectoryFor(ctx, dir);
 }
 
 /// True when @p line (trimmed) is a pattern that matches the local file @p rel (`/` separators).
@@ -167,7 +161,7 @@ void saveLocalFile(SaveCtx& ctx, const fs::path& file, const core::LocalValues& 
             return;
         }
     }
-    if (existingIsUnreadable(file, readableLocal)) {
+    if (existingIsUnreadable(ctx, file, readableLocal)) {
         // An unreadable file loads as no values: an entry that is still empty changes nothing
         // (it was reported at load); only a value that would have to be written is refused.
         if (!values.empty()) {
@@ -280,7 +274,7 @@ void saveEnvironments(SaveCtx& ctx, const core::Collection& c) {
             continue;
         }
         const auto file = dir / pathFromUtf8(env.slug + std::string(kYamlSuffix));
-        if (existingIsUnreadable(file, readableEnvironment)) {
+        if (existingIsUnreadable(ctx, file, readableEnvironment)) {
             markSkipped(ctx, file);
             continue;
         }

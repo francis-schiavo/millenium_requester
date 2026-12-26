@@ -24,10 +24,11 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
     connect(&autosaveTimer_, &QTimer::timeout, this, &CollectionSession::autosave);
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(kReloadDelay);
-    connect(&reloadTimer_, &QTimer::timeout, this, &CollectionSession::reload);
-    connect(&watcher_, &QFileSystemWatcher::fileChanged, this, &CollectionSession::scheduleReload);
+    connect(&reloadTimer_, &QTimer::timeout, this, &CollectionSession::onReloadTimer);
+    connect(&watcher_, &QFileSystemWatcher::fileChanged, this,
+            [this](const QString& path) { onWatcherEvent(path, false); });
     connect(&watcher_, &QFileSystemWatcher::directoryChanged, this,
-            &CollectionSession::scheduleReload);
+            [this](const QString& path) { onWatcherEvent(path, true); });
     rememberFolderNames(model_);
     rearmWatcher();
     tokens_ = makeTokenBroker(root_);
@@ -251,6 +252,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     if (renameOnDisk) {
         unwatch(path, isFolder);
         const auto result = storage::renameItemOnDisk(root_, path, newPath->back(), isFolder);
+        saveCache_.clear();
         if (!result.ok) {
             model_ = before;
             rearmWatcher();
@@ -266,6 +268,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
     if (save(Sync::AlreadyDone) && moved && !renameOnDisk) {
         unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
+        saveCache_.clear();
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         rearmWatcher();
     }
@@ -339,6 +342,7 @@ std::optional<core::ItemPath> CollectionSession::moveItem(const core::ItemPath& 
         unwatch(path, isFolder);
         const auto result =
             storage::moveItemOnDisk(root_, path, newParent, newPath->back(), isFolder);
+        saveCache_.clear();
         if (!result.ok) {
             model_ = before;
             rearmWatcher();
@@ -443,8 +447,14 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
     if (!gone_) {
         unwatch(path, isFolder);
         const auto removed = storage::removeItemFiles(root_, path, isFolder);
+        saveCache_.clear();
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         save(Sync::AlreadyDone);
+        if (!removed.skipped.empty()) {
+            // Files kept on disk may bring the item back; the disk may not have changed at all,
+            // so only a forced reload shows what is there.
+            syncWithDisk(SyncMode::Always);
+        }
     }
     emit itemRemoved(path);
     emit structureChanged();
@@ -480,12 +490,24 @@ void CollectionSession::reportRemoveResult(bool ok, const std::string& error,
     }
 }
 
-void CollectionSession::syncWithDisk() {
+void CollectionSession::syncWithDisk(SyncMode mode) {
     if (gone_) {
         return;
     }
+    if (mode == SyncMode::Always) {
+        reloadTimer_.stop();
+        reload();
+        return;
+    }
+    // The reload is what keeps a save from writing over a change made on disk. When the watcher
+    // reported nothing, no reload is pending and every stamp of the last load still matches,
+    // the disk holds what that load saw: skip it.
+    bool needed = (diskChangedSinceLoad_ || reloadTimer_.isActive()) && !absorbOwnWrites();
     reloadTimer_.stop();
-    reload();
+    needed = needed || !diskMatchesSnapshot();
+    if (needed) {
+        reload();
+    }
 }
 
 bool CollectionSession::save(Sync sync) {
@@ -498,7 +520,7 @@ bool CollectionSession::save(Sync sync) {
     }
     autosaveTimer_.stop();
     saving_ = true;
-    const auto result = storage::saveCollection(root_, model_);
+    const auto result = storage::saveCollection(root_, model_, &saveCache_);
     saving_ = false;
     if (!result.ok) {
         if (!fs::exists(root_ / "collection.yaml")) {
@@ -526,9 +548,39 @@ bool CollectionSession::save(Sync sync) {
     reportedFolderProblems_.clear();
     pending_.clear();
     dirty_ = false;
-    rearmWatcher();
+    // The files written are in their directories now: a later report of those directories
+    // compares against these names too.
+    for (const auto& rel : result.written) {
+        const fs::path file = root_ / rel;
+        if (const auto names = diskNames_.find(storage::pathKey(file.parent_path()));
+            names != diskNames_.end()) {
+            names->second.insert(file.filename().native());
+        }
+    }
+    rewatchWritten(result.written);
     emit saved();
     return true;
+}
+
+void CollectionSession::rewatchWritten(const std::vector<fs::path>& written) {
+    // A few files replaced in watched directories: watch the new inodes of just those. Anything
+    // else (a new folder, many files) re-arms everything. The reload that the watcher's report
+    // of these writes triggers re-arms everything anyway.
+    constexpr std::size_t kFewFiles = 16;
+    const QStringList watchedDirs = watcher_.directories();
+    const bool few =
+        written.size() <= kFewFiles && std::ranges::all_of(written, [&](const fs::path& rel) {
+            return watchedDirs.contains(toQString((root_ / rel).parent_path()));
+        });
+    if (!few) {
+        rearmWatcher();
+        return;
+    }
+    for (const auto& rel : written) {
+        const QString file = toQString(root_ / rel);
+        watcher_.removePath(file);
+        watcher_.addPath(file);
+    }
 }
 
 void CollectionSession::autosave() {

@@ -83,7 +83,15 @@ with a space. Text that a block cannot hold exactly (carriage returns, other con
 byte-order mark) is written double-quoted with escapes. Single-line text is plain unless that would
 change its meaning (empty, `true`, `null`, numbers, leading `-`, `{`, `#`, `: `, edge spaces, ...),
 in which case it is double-quoted. Either way text round-trips byte for byte, and you may use any
-valid YAML form when editing by hand.
+valid YAML form when editing by hand. The characters NEL (U+0085), line separator (U+2028) and
+paragraph separator (U+2029), which some YAML tools read as line breaks, are written as `\u0085`,
+`\u2028` and `\u2029` in a double-quoted scalar. Bytes that are not valid UTF-8 are written as
+U+FFFD (text typed in the app is always valid UTF-8).
+
+The words `y`, `n`, `yes`, `no`, `on` and `off` (in any case) are written double-quoted, like
+`true` and `false`. The app's YAML reader (YAML 1.2) would read them as text, but YAML 1.1 tools
+read them as booleans, so the quotes keep the files safe for those tools. Hand-written files may
+leave them plain.
 
 ```yaml
 name: Create pet
@@ -266,8 +274,10 @@ tokens:
 - Every save re-reads the file and changes only its own entry (same owner and environment), so two
   windows can share it; other entries are kept as read, also those of folders, requests or
   environments that no longer exist. The file is written only when its meaning changes.
-- A file that cannot be parsed (a malformed `expiresAt` included) is reported and never overwritten;
-  tokens then live in memory for the session.
+- A file that cannot be parsed (a malformed `expiresAt` included) is reported and never overwritten,
+  also when it breaks between the save's read and its write (`Not saved: tokens.local.yaml could
+  not be read on disk`); tokens then live in memory for the session. The other local files follow
+  the same rule.
 - It is not a request or an environment: loading ignores it and it reserves no name.
 - Renaming or moving a folder or request changes its owner path, so its token is not found and a new
   one is needed.
@@ -287,6 +297,9 @@ collection, then the app's own default):
 | `clientKeyPassphrase` | passphrase of the key (stored as typed, see above) |
 | `proxy` | `system`, `none` or `manual` |
 | `proxyUrl` | proxy URL for `manual` |
+
+`proxyUrl` is kept in every proxy mode, so switching back to `manual` restores it; only `manual`
+uses it.
 
 ## Variables and environments
 
@@ -375,6 +388,11 @@ path of the file), or a later `!` line undoes the cover, the app warns once per 
   whole folder), a request whose `.pre.js` / `.test.js` exists but cannot be read, and a request
   whose slug equals a sibling folder's (ignoring ASCII case; "name clash with folder"); each is
   named in a warning. Sub-directories without `folder.yaml` and symbolic links are ignored.
+  The script warnings follow one pattern: `Skipped <x.request.yaml>: could not read <x.pre.js>;
+  the request is not loaded and its files are kept`, `Skipped <x.request.yaml>: <x.pre.js> is a
+  symbolic link (not followed); the request is not loaded and its files are kept`, and for a
+  folder `Skipped <folder/_folder.pre.js>: could not read it; the folder loads without it and the
+  file is kept`.
 - Saving the collection never writes `*.local.yaml`; current values are saved on their own, only
   when they changed, and an empty local file is never created.
 - Saving writes only files whose content changed and never overwrites or deletes a file it could
@@ -397,3 +415,7 @@ path of the file), or a later `!` line undoes the cover, the app warns once per 
   that cannot be read is reported when loading, kept as it is, and never overwritten. Script files are read and written
   byte for byte.
 - A save keeps the permissions of the file it replaces.
+- The app never writes through a symbolic link. A linked file whose content is unchanged is left
+  alone, but a save that would change it fails with `Refusing to write through a symbolic link:
+  <path>`. To save changes to such a file (for example a linked `collection.yaml`), replace the link
+  with a copy of the file it points to.

@@ -16,17 +16,21 @@ version and counts of requests and folders, and the warnings), **Destination**:
 - **Into the open collection:** adds the spec's folders and requests in one save. A variable that
   the collection already has keeps its value, and a name an environment declares takes the
   environment's value (the wizard lists both: `Kept the collection's value for: <names>.` and
-  `The environment's value is used for: <names>.`). A credential variable of the spec
-  (`bearer_token`, `password`, `api_key…`) whose name the collection already uses anywhere (its
-  variables, an environment, a current value) is renamed with a `_<n>` suffix (`bearer_token_2`)
-  and the imported auth uses the new name, so the collection's own credentials are never sent to
-  the spec's server (`Renamed credential variables the collection already uses: bearer_token to
-  bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
+  `The environment's value is used for: <names>.`). Every auth variable of the spec (a
+  credential such as `bearer_token`, `password` or `api_key…`, and any other name its auth uses,
+  such as `username`) whose name the collection already uses anywhere (its variables, an
+  environment, a current value) is renamed with the first free `_<n>` suffix (`bearer_token_2`;
+  importing the same spec again gives `_3`) and the imported auth uses the new name, so the
+  collection's own credentials are never sent to the spec's server (`Renamed credential variables
+  the collection already uses: bearer_token to bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
   them).
 
-If writing a new collection fails part way, the files already written stay ("they were not
-deleted") and the folder is no longer empty: choose another folder, or empty this one, to try
-again.
+If writing a new collection fails part way, nothing is left behind: a folder that did not exist is
+written under a temporary name next to it (`.mr-new-<random>`) and only renamed to the folder chosen
+once everything is written, and an empty folder that already existed gets back to empty (the files
+written and the directories created are removed; the folder itself stays). The wizard says `Could
+not write the collection: <error>. Nothing was left in the folder.` and you can try again with the
+same folder.
 
 ## What is imported
 
