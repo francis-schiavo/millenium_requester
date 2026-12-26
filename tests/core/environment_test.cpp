@@ -182,6 +182,21 @@ TEST(Environment, DuplicateNamesFirstWins) {
     EXPECT_EQ(source->value, "first");
 }
 
+TEST(Environment, FirstDeclarationWinsEvenWithoutValue) {
+    Collection c;
+    c.variables = {{"a", "", true}, {"a", "x", false}};
+    const auto values = scopeValues(c, nullptr, {}, {});
+    EXPECT_FALSE(values.collection.contains("a"));
+    bool found = false;
+    for (const auto& variable : listVariables(c, nullptr, {}, {})) {
+        if (variable.name == "a") {
+            found = true;
+            EXPECT_TRUE(variable.source.secret);
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
 TEST(Environment, DescribeVariableMarksSecret) {
     Collection c;
     c.variables = {{"s", "", true}};

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <gtest/gtest.h>
 #include <mr/core/collection.h>
 #include <string>
@@ -54,6 +55,26 @@ TEST(Collection, DisplayOrderFollowsOrderThenNames) {
     f.requests = {req("b", "b"), req("c", "c")};
     f.order = {"b", "ghost"};
     EXPECT_EQ(displayOrder(f), (Slugs{"b", "a", "c"}));
+}
+
+TEST(Collection, DisplayOrderOfTenThousandItemsIsFast) {
+    Folder f = folder("f", "F");
+    for (int i = 0; i < 10000; ++i) {
+        f.requests.push_back(req("r" + std::to_string(i), "R" + std::to_string(i)));
+    }
+    Slugs expected;
+    for (int i = 9999; i >= 0; --i) {
+        expected.push_back("r" + std::to_string(i));
+    }
+    f.order = expected;
+    for (int i = 0; i < 100; ++i) {
+        f.order.push_back("unknown" + std::to_string(i));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = displayOrder(f);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_EQ(result, expected);
+    EXPECT_LT(elapsed, std::chrono::milliseconds(500));
 }
 
 TEST(Collection, AddRequestAppendsToOrder) {

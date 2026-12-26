@@ -64,13 +64,12 @@ struct ScopeEntry {
 std::vector<ScopeEntry> entriesOf(const ScopeView& view) {
     std::vector<ScopeEntry> entries;
     std::set<std::string, std::less<>> declared;
-    std::set<std::string, std::less<>> emitted;
     for (const auto& variable : *view.variables) {
-        declared.insert(variable.name);
+        if (!declared.insert(variable.name).second) {
+            continue;
+        }
         if (auto value = valueOf(variable, view)) {
-            if (emitted.insert(variable.name).second) {
-                entries.push_back({variable.name, std::move(*value), variable.secret, false});
-            }
+            entries.push_back({variable.name, std::move(*value), variable.secret, false});
         }
     }
     for (const auto& [name, value] : *view.current) {

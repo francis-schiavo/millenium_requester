@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cctype>
 #include <mr/core/collection.h>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace mr::core {
@@ -96,19 +98,20 @@ std::string uniqueSlug(const Folder& parent, std::string_view name) {
 
 std::vector<std::string> displayOrder(const Folder& folder) {
     std::vector<std::string> result;
-    const auto exists = [&](const std::string& slug) {
-        const auto same = [&](const auto& item) { return item.slug == slug; };
-        return std::ranges::any_of(folder.folders, same) ||
-               std::ranges::any_of(folder.requests, same);
-    };
+    std::unordered_set<std::string_view> existing;
+    for (const auto& item : folder.folders) {
+        existing.insert(item.slug);
+    }
+    for (const auto& item : folder.requests) {
+        existing.insert(item.slug);
+    }
+    std::unordered_set<std::string_view> seen;
     for (const auto& slug : folder.order) {
-        if (exists(slug) && std::ranges::find(result, slug) == result.end()) {
+        if (existing.contains(slug) && seen.insert(slug).second) {
             result.push_back(slug);
         }
     }
-    const auto listed = [&](const std::string& slug) {
-        return std::ranges::find(result, slug) != result.end();
-    };
+    const auto listed = [&](const std::string& slug) { return seen.contains(slug); };
     const auto appendRest = [&](const auto& items) {
         std::vector<const std::remove_cvref_t<decltype(items[0])>*> rest;
         for (const auto& item : items) {
