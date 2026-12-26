@@ -552,7 +552,7 @@ bool CollectionSession::save(Sync sync) {
     // compares against these names too.
     for (const auto& rel : result.written) {
         const fs::path file = root_ / rel;
-        if (const auto names = diskNames_.find(file.parent_path().native());
+        if (const auto names = diskNames_.find(storage::pathKey(file.parent_path()));
             names != diskNames_.end()) {
             names->second.insert(file.filename().native());
         }

@@ -21,10 +21,10 @@ void CollectionSession::onWatcherEvent(const QString& path, bool directory) {
     const fs::path where = toPath(path);
     if (directory) {
         saveCache_.forgetIn(where);
-        reportedDirs_.insert(where.native());
+        reportedDirs_.insert(storage::pathKey(where));
     } else {
         saveCache_.forget(where);
-        reportedFiles_.insert(where.native());
+        reportedFiles_.insert(storage::pathKey(where));
     }
     diskChangedSinceLoad_ = true;
     scheduleReload();
@@ -43,6 +43,12 @@ bool readBytes(const fs::path& file, std::string& out) {
     }
     out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     return !in.bad();
+}
+
+/// True when a load may read @p file (YAML files and scripts), so its stamp alone proves nothing.
+bool mayBeLoaded(const fs::path& file) {
+    const auto ext = file.extension();
+    return ext == ".yaml" || ext == ".js";
 }
 } // namespace
 
@@ -100,19 +106,27 @@ bool CollectionSession::absorbOwnWrites() {
             if (!stampOf(p, isDir, now)) {
                 return false;
             }
-            const auto known = diskStamps_.find(p.native());
+            const auto key = storage::pathKey(p);
+            const auto known = diskStamps_.find(key);
             const bool same = known != diskStamps_.end() && known->second.mtime == now.mtime &&
                               known->second.size == now.size;
-            if (same) {
+            if (isDir) {
+                if (!same && known != diskStamps_.end() && !reportedDirs_.contains(key)) {
+                    return false; // changed, and not reported itself (a folder is checked alone)
+                }
+            } else if (saveCache_.knows(p)) {
+                // An outside tool may keep size and time (or the directory may be all that was
+                // reported): the bytes decide.
+                if (!ours(p)) {
+                    return false;
+                }
                 confirmed.push_back(p);
-                continue;
+            } else if (!same || mayBeLoaded(p)) {
+                return false; // changed, or a file the load reads whose bytes are not known
             }
-            if (isDir ? !reportedDirs_.contains(p.native()) && known != diskStamps_.end()
-                      : !ours(p)) {
-                return false; // changed, and not by a save (a folder is checked on its own)
+            if (!same) {
+                refreshed.emplace_back(key, now);
             }
-            refreshed.emplace_back(p.native(), now);
-            confirmed.push_back(p);
         }
         DiskStamp own;
         if (!stampOf(dir, true, own)) {
@@ -155,12 +169,12 @@ void CollectionSession::takeDiskSnapshot() {
             stamp.size = fs::file_size(p, ec);
         }
         if (!ec) {
-            diskStamps_.insert_or_assign(p.native(), stamp);
+            diskStamps_.insert_or_assign(storage::pathKey(p), stamp);
         }
     };
     const auto walk = [&](const auto& self, const fs::path& dir) -> void {
         add(dir, true);
-        auto& names = diskNames_[dir.native()];
+        auto& names = diskNames_[storage::pathKey(dir)];
         std::error_code ec;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             const fs::path& p = it->path();

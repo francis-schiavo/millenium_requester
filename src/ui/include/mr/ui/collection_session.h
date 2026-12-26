@@ -122,6 +122,12 @@ class CollectionSession : public QObject {
     [[nodiscard]] QStringList unsavedRequestNames() const;
     /// Test only: how many times the session loaded the whole collection from disk (reloads).
     [[nodiscard]] int fullLoads() const { return fullLoads_; }
+    /// Test only: while @p blocked, the file watcher's own reports are dropped (so a test can
+    /// choose what is reported with `reportForTest`).
+    void blockWatcherForTest(bool blocked) { watcher_.blockSignals(blocked); }
+    /// Test only: handles a watcher report of @p path (a directory when @p directory), as if the
+    /// file watcher had sent it.
+    void reportForTest(const QString& path, bool directory) { onWatcherEvent(path, directory); }
     /// Test only: how many times watcher reports were the app's own writes, so no reload ran.
     [[nodiscard]] int ownWritesAbsorbed() const { return ownWritesAbsorbed_; }
     /// Test only: how many files the last save read from disk
@@ -311,9 +317,10 @@ class CollectionSession : public QObject {
     void onReloadTimer();
     /// True when every file the watcher reported since the last load holds exactly the bytes the
     /// save cache last saw there, and every directory it reported holds the names the last load
-    /// saw plus the files saves wrote since, with each changed entry checked the same way (only
-    /// those are read). Then the reports are dropped and the snapshot takes the new sizes and
-    /// times, so no reload is needed. False (nothing changed) otherwise.
+    /// saw plus the files saves wrote since, with every file in it the cache knows read and
+    /// compared the same way (a YAML or script file it does not know means a reload; another
+    /// file must keep its stamp). Then the reports are dropped and the snapshot takes the new sizes
+    /// and times, so no reload is needed. False (nothing changed) otherwise.
     bool absorbOwnWrites();
     /// Records the size and time of every file and directory a load looks at (the collection
     /// directory, its folders and `environments`, and the directories directly in them).

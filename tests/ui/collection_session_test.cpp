@@ -1357,3 +1357,54 @@ TEST_F(CollectionSession, LargeCollectionSaveSkipsTheReload) {
     RecordProperty("follow_up_ms",
                    std::to_string(static_cast<double>(follow.nsecsElapsed()) / 1e6));
 }
+
+TEST_F(CollectionSession, SameStampReplaceReportedOnlyByItsDirectoryIsLoaded) {
+    editUrl(listPets, "http://127.0.0.1/aaaa");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    // An outside tool replaces the file by rename, keeping its size and time; only the directory
+    // is reported (as the Windows watcher does).
+    session->blockWatcherForTest(true);
+    const QString path = file("list-pets.request.yaml");
+    const QString ours = readText(path);
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    QString theirs = ours;
+    theirs.replace("/aaaa", "/bbbb");
+    ASSERT_EQ(theirs.size(), ours.size());
+    writeText(dir + "/list-pets.tmp", theirs);
+    std::filesystem::last_write_time((dir + "/list-pets.tmp").toStdU16String(), stamp);
+    std::filesystem::rename((dir + "/list-pets.tmp").toStdU16String(), path.toStdU16String());
+    QTest::qWait(300); // let the real watcher's reports arrive and be dropped
+    session->blockWatcherForTest(false);
+    session->reportForTest(dir, true);
+    ASSERT_TRUE(waitFor([this] { return urlOf(listPets) == "http://127.0.0.1/bbbb"; },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    editUrl(listPets, "http://127.0.0.1/cccc");
+    ASSERT_TRUE(session->flush());
+    EXPECT_TRUE(readText(path).contains("/cccc"));
+}
+
+/// A directory reported with a trailing separator and doubled separators (on Windows, a path
+/// spelled with `/` against keys built with `\\`) still matches the session's keys, so the
+/// app's own write is recognised and no reload runs.
+TEST_F(CollectionSession, ReportedPathSpellingDoesNotMatter) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    session->blockWatcherForTest(true);
+    editUrl(listPets, "http://127.0.0.1/two");
+    ASSERT_TRUE(session->flush());
+    QTest::qWait(300); // drop the real watcher's reports of that save
+    session->blockWatcherForTest(false);
+    const int loads = session->fullLoads();
+    const int absorbed = session->ownWritesAbsorbed();
+    const QString native = QDir::toNativeSeparators(dir);
+    QString spelled = native.mid(1); // keep the root as it is
+    spelled.replace(QDir::separator(), QString(QDir::separator()) + QDir::separator());
+    spelled.prepend(native.left(1));
+    session->reportForTest(spelled + QDir::separator(), true);
+    session->reportForTest(QDir::toNativeSeparators(file("list-pets.request.yaml")), false);
+    ASSERT_TRUE(waitFor([&] { return session->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(session->fullLoads()); }));
+    EXPECT_EQ(session->fullLoads(), loads);
+}

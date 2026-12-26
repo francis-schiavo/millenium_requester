@@ -93,6 +93,11 @@ struct SaveCacheEntry {
 struct SaveCacheAccess;
 } // namespace detail
 
+/// The key under which a path is kept in lookups: `p` lexically normal (on Windows with `\`
+/// separators) and without a trailing separator, as native text. Two spellings of one path ("a/b/",
+/// "a//b", on Windows "a/b" and "a\b") give one key.
+[[nodiscard]] std::filesystem::path::string_type pathKey(const std::filesystem::path& p);
+
 /// What saves saw on disk, per file: size, modification time and contents. A save skips
 /// reading (and parsing) a file whose size and time still match. Not thread-safe; one per
 /// open collection. It holds each file's contents, its canonical form and, for a request, a copy
@@ -112,6 +117,8 @@ class SaveCache {
     /// match the file (call only after checking that the watcher's report was the app's own
     /// write). Reads nothing.
     void confirm(const std::filesystem::path& file);
+    /// True when the cache holds bytes for `file` (read or written by a save, stale or not).
+    [[nodiscard]] bool knows(const std::filesystem::path& file) const;
     /// True when the bytes the cache last saw in `file` (read by a save or written by one, also
     /// after `forget`) are exactly `bytes`: a watcher report of that file is then the app's own
     /// write.

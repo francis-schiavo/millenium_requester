@@ -103,17 +103,33 @@ std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
     return result;
 }
 
+} // namespace mr::storage::detail
+
+namespace mr::storage {
+
+std::filesystem::path::string_type pathKey(const std::filesystem::path& p) {
+    auto n = p.lexically_normal();
+    if (!n.has_filename() && n.has_parent_path() && n != n.root_path()) {
+        n = n.parent_path(); // "a/b/" -> "a/b"
+    }
+    return n.native();
+}
+
+} // namespace mr::storage
+
+namespace mr::storage::detail {
+
 SaveCacheEntry* SaveCacheAccess::find(SaveCache& cache, const fs::path& file) {
-    const auto it = cache.files_.find(file.native());
+    const auto it = cache.files_.find(pathKey(file));
     return it == cache.files_.end() ? nullptr : &it->second;
 }
 
 SaveCacheEntry& SaveCacheAccess::put(SaveCache& cache, const fs::path& file, SaveCacheEntry entry) {
-    return cache.files_.insert_or_assign(file.native(), std::move(entry)).first->second;
+    return cache.files_.insert_or_assign(pathKey(file), std::move(entry)).first->second;
 }
 
 void SaveCacheAccess::forget(SaveCache& cache, const fs::path& file) {
-    cache.files_.erase(file.native());
+    cache.files_.erase(pathKey(file));
 }
 
 void SaveCacheAccess::startSave(SaveCache& cache) { cache.readsLastSave_ = 0; }
@@ -428,7 +444,7 @@ std::string findClash(const std::vector<std::string>& names) {
     return {};
 }
 
-} // namespace mr::storage::detail
+} // namespace detail
 
 namespace mr::storage {
 
@@ -454,30 +470,12 @@ bool directlyIn(const std::filesystem::path::string_type& key,
                         isSeparator);
 }
 
-/// `p` lexically normal and without a trailing separator, as native text.
-std::filesystem::path::string_type plain(const std::filesystem::path& p) {
-    auto n = p.lexically_normal();
-    if (!n.has_filename() && n.has_parent_path() && n != n.root_path()) {
-        n = n.parent_path(); // "a/b/" -> "a/b"
-    }
-    return n.native();
-}
 } // namespace
 
-/// The entry of `file` in `files` (by its text, else by its lexically normal form), or nullptr.
+/// The entry of `file` in `files`, or nullptr.
 template <class Files> static auto lookupIn(Files& files, const std::filesystem::path& file) {
-    using Entry = std::remove_reference_t<decltype((files.begin()->second))>;
-    if (const auto it = files.find(file.native()); it != files.end()) {
-        return static_cast<Entry*>(&it->second);
-    }
-    // Keys are built with operator/ and are normal already; the text of `file` may not be.
-    const auto wanted = plain(file);
-    for (auto& [native, entry] : files) {
-        if (plain(native) == wanted) {
-            return static_cast<Entry*>(&entry);
-        }
-    }
-    return static_cast<Entry*>(nullptr);
+    const auto it = files.find(pathKey(file));
+    return it == files.end() ? nullptr : &it->second;
 }
 
 void SaveCache::forget(const std::filesystem::path& file) {
@@ -487,7 +485,7 @@ void SaveCache::forget(const std::filesystem::path& file) {
 }
 
 void SaveCache::forgetIn(const std::filesystem::path& dir) {
-    const auto wanted = plain(dir);
+    const auto wanted = pathKey(dir);
     for (auto& [native, entry] : files_) {
         if (directlyIn(native, wanted)) {
             entry.stale = true;
@@ -505,6 +503,10 @@ void SaveCache::confirm(const std::filesystem::path& file) {
     if (detail::fileStampOf(file, size, mtime) && size == entry->size && mtime == entry->mtime) {
         entry->stale = false;
     }
+}
+
+bool SaveCache::knows(const std::filesystem::path& file) const {
+    return lookupIn(files_, file) != nullptr;
 }
 
 bool SaveCache::holds(const std::filesystem::path& file, std::string_view bytes) const {
