@@ -126,6 +126,10 @@ class CollectionSession : public QObject {
     [[nodiscard]] QStringList unsavedRequestNames() const;
     /// Test only: how many times the session loaded the whole collection from disk (reloads).
     [[nodiscard]] int fullLoads() const { return fullLoads_; }
+    /// Test only: every file and directory the file watcher watches, as given to it.
+    [[nodiscard]] QStringList watchedPathsForTest() const {
+        return watcher_.files() + watcher_.directories();
+    }
     /// Test only: while @p blocked, the file watcher's own reports are dropped (so a test can
     /// choose what is reported with `reportForTest`).
     void blockWatcherForTest(bool blocked) { watcher_.blockSignals(blocked); }

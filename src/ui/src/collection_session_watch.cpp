@@ -511,7 +511,7 @@ void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
     }
     QStringList drop;
     if (isFolder) {
-        const QString prefix = toQString(target);
+        const QString prefix = watchPath(target);
         const auto under = [&](const QString& p) {
             return p == prefix || p.startsWith(prefix + '/') || p.startsWith(prefix + '\\');
         };
@@ -525,7 +525,7 @@ void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
         for (const char* suffix : {".request.yaml", ".pre.js", ".test.js"}) {
             fs::path f = target;
             f += fromUtf8(suffix);
-            if (const QString q = toQString(f); files.contains(q)) {
+            if (const QString q = watchPath(f); files.contains(q)) {
                 drop << q;
             }
         }
@@ -556,14 +556,14 @@ void CollectionSession::rearmWatcher() {
     QStringList dirs;
     QStringList files;
     const auto addFile = [&](const fs::path& p) {
-        const QString q = toQString(p);
+        const QString q = watchPath(p);
         if (QFileInfo::exists(q)) {
             files << q;
         }
     };
     const auto walk = [&](const auto& self, const core::Folder& folder,
                           const fs::path& dir) -> void {
-        dirs << toQString(dir);
+        dirs << watchPath(dir);
         addFile(dir / (folder.slug.empty() ? "collection.yaml" : "folder.yaml"));
         // The folder's (or, at the root, the collection's) scripts: an edit in place changes no
         // directory entry, so only a watch on the file sees it.
@@ -593,6 +593,11 @@ void CollectionSession::rearmWatcher() {
     if (const auto old = watcher_.files(); !old.isEmpty()) {
         watcher_.removePaths(old);
     }
+    // A path the watcher still lists could not be dropped (on Windows, the watch thread may have
+    // dropped it already, the list follows later): adding it again would be refused, which is not a
+    // watch limit.
+    const QStringList kept = watcher_.files();
+    files.removeIf([&](const QString& f) { return kept.contains(f); });
     QStringList failed;
     if (!files.isEmpty()) {
         failed += watcher_.addPaths(files);
@@ -618,9 +623,13 @@ void CollectionSession::rearmWatcher() {
     if (!newDirs.isEmpty()) {
         failed += watcher_.addPaths(newDirs);
     }
-    // A path that vanished meanwhile is not a watch limit; one that still exists is.
-    const bool limitHit =
-        std::ranges::any_of(failed, [](const QString& p) { return QFileInfo::exists(p); });
+    // A path that vanished meanwhile is not a watch limit, nor one the watcher already has; one
+    // that still exists and is not watched is.
+    const QStringList watchedFiles = watcher_.files();
+    const QStringList watchedNow = watcher_.directories();
+    const bool limitHit = std::ranges::any_of(failed, [&](const QString& p) {
+        return QFileInfo::exists(p) && !watchedFiles.contains(p) && !watchedNow.contains(p);
+    });
     if (limitHit && !watchLimitReported_) {
         watchLimitReported_ = true;
         emit problem("Too many files to watch; changes made outside the app may be missed");

@@ -280,8 +280,10 @@ TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
     sendAndSettle();
     const qint64 took = elapsed.elapsed();
     EXPECT_GE(took, 950);
-    // The event loop kept turning while the script ran: most 20 ms ticks happened.
-    EXPECT_GE(ticks, 20) << "ticks " << ticks << " in " << took << " ms";
+    // The event loop kept turning while the script ran. A blocked UI thread gets at most one or
+    // two ticks (missed ticks fold into one); a free one about 50, fewer on a loaded runner (17
+    // were seen on a macOS CI runner), so 10 tells the two apart with room to spare.
+    EXPECT_GE(ticks, 10) << "ticks " << ticks << " in " << took << " ms";
     EXPECT_EQ(echo.count.load(), 0);
     EXPECT_TRUE(editor->statusText().startsWith("Pre-request script error (Request pre-request"))
         << editor->statusText().toStdString();

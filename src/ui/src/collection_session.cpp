@@ -570,14 +570,14 @@ void CollectionSession::rewatchWritten(const std::vector<fs::path>& written) {
     const QStringList watchedDirs = watcher_.directories();
     const bool few =
         written.size() <= kFewFiles && std::ranges::all_of(written, [&](const fs::path& rel) {
-            return watchedDirs.contains(toQString((root_ / rel).parent_path()));
+            return watchedDirs.contains(watchPath((root_ / rel).parent_path()));
         });
     if (!few) {
         rearmWatcher();
         return;
     }
     for (const auto& rel : written) {
-        const QString file = toQString(root_ / rel);
+        const QString file = watchPath(root_ / rel);
         watcher_.removePath(file);
         watcher_.addPath(file);
     }

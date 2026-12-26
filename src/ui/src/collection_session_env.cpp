@@ -230,7 +230,7 @@ bool CollectionSession::renameEnvironment(const std::string& slug, const std::st
     const bool moves = newSlug != slug;
     if (moves) {
         for (const auto* suffix : {".yaml", ".local.yaml"}) {
-            const QString f = toQString(root_ / "environments" / fromUtf8(slug + suffix));
+            const QString f = watchPath(root_ / "environments" / fromUtf8(slug + suffix));
             if (watcher_.files().contains(f)) {
                 watcher_.removePaths({f});
             }
@@ -307,7 +307,7 @@ bool CollectionSession::removeEnvironment(const std::string& slug) {
     }
     // The model no longer lists it: now delete the files the app manages, nothing else.
     for (const auto* suffix : {".yaml", ".local.yaml"}) {
-        const QString f = toQString(root_ / "environments" / fromUtf8(slug + suffix));
+        const QString f = watchPath(root_ / "environments" / fromUtf8(slug + suffix));
         if (watcher_.files().contains(f)) {
             watcher_.removePaths({f});
         }
@@ -390,19 +390,19 @@ CollectionSession::WatchLists CollectionSession::watchEnvironmentFiles() const {
     const auto envDir = root_ / "environments";
     std::error_code ec;
     if (const auto local = root_ / "collection.local.yaml"; fs::is_regular_file(local, ec)) {
-        out.files << toQString(local);
+        out.files << watchPath(local);
     }
     if (fs::is_symlink(envDir, ec) || !fs::is_directory(envDir, ec) ||
         fs::exists(envDir / "folder.yaml", ec)) {
         return out; // absent, not ours, or an ordinary folder (already walked)
     }
-    out.dirs << toQString(envDir);
+    out.dirs << watchPath(envDir);
     for (fs::directory_iterator it(envDir, ec); !ec && it != fs::directory_iterator();
          it.increment(ec)) {
         const auto name = it->path().filename().u8string();
         const std::string text(name.begin(), name.end());
         if (text.size() > kYaml.size() && text.ends_with(kYaml) && it->is_regular_file(ec)) {
-            out.files << toQString(it->path());
+            out.files << watchPath(it->path());
         }
     }
     return out;

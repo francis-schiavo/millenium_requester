@@ -5,6 +5,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <ranges>
 #include <system_error>
 #include <thread>
 #include <type_traits>
@@ -415,12 +416,11 @@ bool renameAllOrUndo(const fs::path& root, const std::vector<std::pair<fs::path,
         if (!renamePath(from, to, error)) {
             // Undo in reverse; a failed undo is reported and its file stays listed in `written`.
             std::vector<fs::path> stranded;
-            for (auto it = done.rbegin(); it != done.rend(); ++it) {
+            for (const auto& [movedFrom, movedTo] : std::views::reverse(done)) {
                 std::string undoError;
-                if (!renamePath(it->second, it->first, undoError)) {
-                    error +=
-                        "; could not move back " + relPath(root, it->second) + ": " + undoError;
-                    stranded.push_back(pathFromUtf8(relPath(root, it->second)));
+                if (!renamePath(movedTo, movedFrom, undoError)) {
+                    error += "; could not move back " + relPath(root, movedTo) + ": " + undoError;
+                    stranded.push_back(pathFromUtf8(relPath(root, movedTo)));
                 }
             }
             r.written = std::move(stranded);
@@ -462,8 +462,7 @@ bool isSeparator(std::filesystem::path::value_type c) {
 /// True when the native text `key` names an entry directly in the native directory `dir`.
 bool directlyIn(const std::filesystem::path::string_type& key,
                 const std::filesystem::path::string_type& dir) {
-    if (key.size() <= dir.size() + 1 || key.compare(0, dir.size(), dir) != 0 ||
-        !isSeparator(key[dir.size()])) {
+    if (key.size() <= dir.size() + 1 || !key.starts_with(dir) || !isSeparator(key[dir.size()])) {
         return false;
     }
     return std::none_of(key.begin() + static_cast<std::ptrdiff_t>(dir.size()) + 1, key.end(),

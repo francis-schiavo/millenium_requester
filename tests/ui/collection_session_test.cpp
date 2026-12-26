@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
@@ -1512,4 +1513,33 @@ TEST_F(CollectionSession, SameTickBrokenEditIsNotOverwrittenByTheNextSave) {
     session->flush();
     session->blockWatcherForTest(false);
     EXPECT_EQ(readText(path).toStdString(), broken.toStdString());
+}
+
+/// Each watched file and directory has one spelling (`/` separators, nothing doubled), whatever
+/// path built it: a re-watch after a save (`root / "f/x.request.yaml"`) and a full re-arm
+/// (`root / "f" / "x.request.yaml"`) differ on Windows. Two spellings of one file there leave a
+/// stale entry, and the next re-arm reported "Too many files to watch".
+TEST_F(CollectionSession, WatchedPathsHaveOneSpellingAfterSavesAndMoves) {
+    const auto folder = session->addFolder({}, "F");
+    ASSERT_TRUE(folder.has_value());
+    for (const char* name : {"A", "B"}) {
+        ASSERT_TRUE(session->addRequest(*folder, name).has_value());
+    }
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(session->moveItem({"f", "b"}, {"f"}, 0).has_value());
+    ASSERT_TRUE(session->moveItem(listPets, {"f"}, 0).has_value());
+    // A reload re-arms every watch twice.
+    const int loads = session->fullLoads();
+    writeText(dir + "/outside.request.yaml", "name: Outside\nurl: http://127.0.0.1/o\n");
+    ASSERT_TRUE(waitFor([&] { return session->fullLoads() > loads; },
+                        [&] { return QString::number(session->fullLoads()); }));
+    const QStringList watched = session->watchedPathsForTest();
+    ASSERT_FALSE(watched.isEmpty());
+    QSet<QString> files;
+    for (const auto& p : watched) {
+        EXPECT_EQ(p.toStdString(), QDir::cleanPath(p).toStdString());
+        EXPECT_FALSE(files.contains(QFileInfo(p).absoluteFilePath())) << p.toStdString();
+        files.insert(QFileInfo(p).absoluteFilePath());
+    }
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
 }
