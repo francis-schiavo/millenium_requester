@@ -1,11 +1,14 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace mr::storage {
@@ -65,6 +68,71 @@ struct SaveResult {
     std::string warning;
 };
 
+namespace detail {
+/// What a save saw of one file: its size, modification time and contents, and what is known
+/// about them (they parse; their canonical form, as written back by this app). Internal.
+struct SaveCacheEntry {
+    /// File size in bytes when it was read or written.
+    std::uintmax_t size = 0;
+    /// Modification time when it was read or written.
+    std::filesystem::file_time_type mtime;
+    /// The bytes of the file.
+    std::string contents;
+    /// Whether `contents` parses (with the parse check of the save); unknown when empty.
+    std::optional<bool> parses{};
+    /// `contents` parsed and written back in this app's form; unknown when empty.
+    std::optional<std::string> canonical{};
+    /// The request whose YAML is `canonical`, so an unchanged request is not written out again
+    /// to be compared; unknown when empty.
+    std::optional<core::RequestItem> request{};
+    /// Set by `SaveCache::forget`: the next save reads the file again; what is known about the
+    /// contents is kept and reused if the bytes read are the same.
+    bool stale = false;
+};
+/// Gives the save code access to a `SaveCache`. Internal.
+struct SaveCacheAccess;
+} // namespace detail
+
+/// The key under which a path is kept in lookups: `p` lexically normal (on Windows with `\`
+/// separators) and without a trailing separator, as native text. Two spellings of one path ("a/b/",
+/// "a//b", on Windows "a/b" and "a\b") give one key.
+[[nodiscard]] std::filesystem::path::string_type pathKey(const std::filesystem::path& p);
+
+/// What saves saw on disk, per file: size, modification time and contents. A save skips
+/// reading (and parsing) a file whose size and time still match. Not thread-safe; one per
+/// open collection. It holds each file's contents, its canonical form and, for a request, a copy
+/// of the request: about three times the collection's bytes in memory.
+class SaveCache {
+  public:
+    /// Forgets every file (call after a rename, move or delete on disk).
+    void clear();
+    /// Forgets `file` (call when the file watcher reports a change of that file): the next save
+    /// reads it again; if its bytes are unchanged, what was derived from them (parse result,
+    /// canonical form) is reused. Paths are compared after `lexically_normal`.
+    void forget(const std::filesystem::path& file);
+    /// Forgets, as `forget` does, every file directly in `dir` (call when the file watcher reports
+    /// a change of that directory: an entry was added, removed or replaced by a rename).
+    void forgetIn(const std::filesystem::path& dir);
+    /// Undoes `forget` for `file` when the size and modification time the cache recorded still
+    /// match the file (call only after checking that the watcher's report was the app's own
+    /// write). Reads nothing.
+    void confirm(const std::filesystem::path& file);
+    /// True when the cache holds bytes for `file` (read or written by a save, stale or not).
+    [[nodiscard]] bool knows(const std::filesystem::path& file) const;
+    /// True when the bytes the cache last saw in `file` (read by a save or written by one, also
+    /// after `forget`) are exactly `bytes`: a watcher report of that file is then the app's own
+    /// write.
+    [[nodiscard]] bool holds(const std::filesystem::path& file, std::string_view bytes) const;
+    /// How many files the last save that used this cache read from disk.
+    [[nodiscard]] std::size_t filesReadLastSave() const;
+
+  private:
+    friend struct detail::SaveCacheAccess;
+    /// Keyed by the native text of the path (cheaper to compare than a path).
+    std::unordered_map<std::filesystem::path::string_type, detail::SaveCacheEntry> files_;
+    std::size_t readsLastSave_ = 0;
+};
+
 /// Writes every file of `c` (including `environments/<slug>.yaml`, never `*.local.yaml`; an
 /// environment file that cannot be parsed is skipped like a request file) below `dir` whose
 /// content differs from what is on disk (unchanged
@@ -86,7 +154,11 @@ struct SaveResult {
 /// ("Name clash in ...", the folder's own `folder.yaml` / `collection.yaml` is still written).
 /// The directory and its `collection.yaml` must already exist (else
 /// "Collection folder <dir> is no longer available"); this never creates a collection.
-SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c);
+/// With a `cache` (kept by the caller between saves of one collection), a file whose size and
+/// modification time are those the cache last saw is not read again; an edit that keeps both
+/// is seen only after `SaveCache::clear`.
+SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c,
+                          SaveCache* cache = nullptr);
 
 /// Writes the local (untracked) files of `local` below `dir`: `collection.local.yaml` and
 /// `environments/<slug>.local.yaml` for every entry, only when their meaning changed and never
@@ -120,11 +192,22 @@ SaveResult renameEnvironmentOnDisk(const std::filesystem::path& dir, const std::
 /// `collection.yaml` and a `.gitignore` containing `*.local.yaml`.
 SaveResult createCollection(const std::filesystem::path& dir, const std::string& name);
 
+/// The error of `writeNewCollection` when `dir` exists and is not an empty folder (nothing is
+/// written then).
+inline constexpr std::string_view kChooseEmptyFolder =
+    "Choose an empty folder for the new collection";
+
 /// Writes a brand-new collection `c` into `dir`: `createCollection(dir, c.name)` (so `dir` must
-/// not exist or be empty, else "Choose an empty folder for the new collection"), then
+/// not exist or be empty, else `kChooseEmptyFolder`), then
 /// `saveCollection(dir, c)` with its variables, environments, folders and requests. Secret
 /// variables have no stored value on disk and no `*.local.yaml` is written. Touches no session,
-/// so it is safe off the UI thread.
+/// so it is safe off the UI thread. A failed write leaves nothing behind: when `dir` does not
+/// exist, everything is written into a temporary `.mr-new-<random>` folder next to it (missing
+/// parents are created) that is renamed to `dir` at the end and removed on failure (the error
+/// names `dir`, not the temporary folder); when `dir` is an existing empty folder, the files
+/// written and the directories created are removed (each directory only if empty), never `dir`
+/// itself. After a failure `written` is empty, unless a file could not be removed: it then
+/// stays listed and the error adds `; could not remove <path>: <reason>`.
 SaveResult writeNewCollection(const std::filesystem::path& dir, const core::Collection& c);
 
 /// Deletes what `loadCollection` takes in for a request or a folder, nothing else. A request:
@@ -153,7 +236,11 @@ std::vector<std::string> namesInUse(const std::filesystem::path& folderDir,
 /// by renaming on disk: a folder's directory with everything in it, a request's
 /// `.request.yaml`, `.pre.js` and `.test.js`. Refused when `newSlug` is in use in the parent
 /// (see `namesInUse`). A rename that only changes ASCII case goes through a temporary name, so
-/// it also works on case-insensitive file systems. Contents are not rewritten.
+/// it also works on case-insensitive file systems. Contents are not rewritten. If one of a
+/// request's renames fails, those already done are renamed back and the error returned (it names
+/// the file that failed); a rename back that fails too adds `; could not move back <path>:
+/// <reason>`, nothing is deleted, and `written` then lists exactly the files left under the new
+/// slug (as `moveItemOnDisk`). On success `written` lists the request's new files.
 SaveResult renameItemOnDisk(const std::filesystem::path& dir, const core::ItemPath& path,
                             const std::string& newSlug, bool isFolder);
 
@@ -173,9 +260,10 @@ SaveResult moveItemOnDisk(const std::filesystem::path& dir, const core::ItemPath
 
 /// Writes `contents` to `.<name>.tmp-<random>` next to `file` and renames it over `file`.
 /// The permissions of an existing `file` are copied to the temp file first. The temp file is
-/// removed on failure; `error` is set and false returned. On Windows a failed rename is retried
-/// up to 5 times (20, 40, ... ms apart): another process briefly holding the target open makes
-/// replacing it fail with "access denied".
+/// removed on failure; `error` is set and false returned. On Windows a rename that fails with
+/// access denied, a sharing violation or a lock violation is retried up to 5 times (20, 40, ... ms
+/// apart): another process briefly holding the target open causes those. Other errors fail at
+/// once.
 bool writeFileAtomically(const std::filesystem::path& file, std::string_view contents,
                          std::string& error);
 

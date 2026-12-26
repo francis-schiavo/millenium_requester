@@ -5,13 +5,280 @@
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iterator>
 #include <mr/storage/store.h>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
 namespace mr::ui {
 
 using namespace detail;
+
+void CollectionSession::onWatcherEvent(const QString& path, bool directory) {
+    // Something changed there (maybe our own write): a change that kept a file's size and time
+    // must not be hidden by the save cache, nor the reload before the next save skipped.
+    const fs::path where = toPath(path);
+    if (directory) {
+        saveCache_.forgetIn(where);
+        reportedDirs_.insert(storage::pathKey(where));
+    } else {
+        saveCache_.forget(where);
+        reportedFiles_.insert(storage::pathKey(where));
+    }
+    diskChangedSinceLoad_ = true;
+    scheduleReload();
+}
+
+namespace {
+/// Reads all bytes of the regular file @p file; false when it cannot be read.
+bool readBytes(const fs::path& file, std::string& out) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        return false;
+    }
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+/// How recent a time must be for a stamp to be racy. A file system's clock ticks coarsely (a
+/// few milliseconds on Linux, 2 s on FAT): a change in the tick of a stamp can keep its time.
+/// Known limit: on a network file system whose server clock runs more than this behind the
+/// client's, no stamp is racy, and only the watcher catches a change made in a stamp's tick.
+constexpr auto kRacyStampWindow = std::chrono::seconds(2);
+
+/// Size and time of @p p now (a directory: time only), with `racy` set when the time is recent;
+/// false when it cannot be read.
+template <class Stamp> bool stampNow(const fs::path& p, bool directory, Stamp& stamp) {
+    std::error_code ec;
+    stamp = Stamp{.directory = directory};
+    stamp.mtime = fs::last_write_time(p, ec);
+    if (!ec && !directory) {
+        stamp.size = fs::file_size(p, ec);
+    }
+    stamp.racy = stamp.mtime + kRacyStampWindow >= fs::file_time_type::clock::now();
+    return !ec;
+}
+
+/// The names in @p dir; nullopt when it cannot be listed.
+std::optional<std::set<fs::path::string_type>> namesIn(const fs::path& dir) {
+    std::set<fs::path::string_type> names;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        names.insert(it->path().filename().native());
+    }
+    if (ec) {
+        return std::nullopt;
+    }
+    return names;
+}
+
+/// True when a load may read @p file (YAML files and scripts). `tokens.local.yaml` is read by the
+/// token broker, never by a load.
+bool mayBeLoaded(const fs::path& file) {
+    if (file.filename() == "tokens.local.yaml") {
+        return false;
+    }
+    const auto ext = file.extension();
+    return ext == ".yaml" || ext == ".js";
+}
+} // namespace
+
+void CollectionSession::onReloadTimer() {
+    if (!gone_ && diskChangedSinceLoad_ && absorbOwnWrites()) {
+        return;
+    }
+    reload();
+}
+
+bool CollectionSession::absorbOwnWrites() {
+    if (!haveDiskSnapshot_) {
+        return false;
+    }
+    std::vector<std::pair<fs::path::string_type, DiskStamp>> refreshed;
+    std::vector<fs::path> confirmed;
+    const auto stampOf = [](const fs::path& p, bool directory, DiskStamp& stamp) {
+        return stampNow(p, directory, stamp);
+    };
+    // True when the file @p p holds exactly what the save cache saw there.
+    const auto ours = [this](const fs::path& p) {
+        std::string bytes;
+        return readBytes(p, bytes) && saveCache_.holds(p, bytes);
+    };
+    for (const auto& native : reportedDirs_) {
+        const fs::path dir(native);
+        const auto expected = diskNames_.find(native);
+        if (expected == diskNames_.end()) {
+            return false;
+        }
+        const auto names = namesIn(dir);
+        if (!names || *names != expected->second) {
+            return false; // an entry was added or removed (not by a save)
+        }
+        for (const auto& name : *names) {
+            const fs::path p = dir / name;
+            std::error_code typeEc;
+            const auto status = fs::symlink_status(p, typeEc);
+            const bool isDir = fs::is_directory(status);
+            if (typeEc || !(isDir || fs::is_regular_file(status) || fs::is_symlink(status))) {
+                continue;
+            }
+            DiskStamp now;
+            if (!stampOf(p, isDir, now)) {
+                return false;
+            }
+            const auto key = storage::pathKey(p);
+            const auto known = diskStamps_.find(key);
+            const bool same = known != diskStamps_.end() && known->second.mtime == now.mtime &&
+                              known->second.size == now.size;
+            if (isDir) {
+                if (known != diskStamps_.end() && !reportedDirs_.contains(key) &&
+                    (!same || (known->second.racy && !racyStampHolds(p, true)))) {
+                    return false; // changed, and not reported itself (a folder is checked alone)
+                }
+            } else if (saveCache_.knows(p)) {
+                // An outside tool may keep size and time (or the directory may be all that was
+                // reported): the bytes decide.
+                if (!ours(p)) {
+                    return false;
+                }
+                confirmed.push_back(p);
+            } else if (!same || (mayBeLoaded(p) && known->second.racy)) {
+                // Changed, or a file the load reads (e.g. collection.local.yaml, which saves do
+                // not read) whose stamp may hide a change made in its tick. With a stamp older than
+                // that, an unchanged one holds: each file the load reads has its own watch, so an
+                // edit in place is reported for the file itself.
+                return false;
+            }
+            if (!same) {
+                refreshed.emplace_back(key, now);
+            }
+        }
+        DiskStamp own;
+        if (!stampOf(dir, true, own)) {
+            return false;
+        }
+        refreshed.emplace_back(native, own);
+    }
+    for (const auto& native : reportedFiles_) {
+        const fs::path p(native);
+        DiskStamp now;
+        if (!ours(p) || !stampOf(p, false, now)) {
+            return false;
+        }
+        refreshed.emplace_back(native, now);
+        confirmed.push_back(p);
+    }
+    for (auto& [native, stamp] : refreshed) {
+        diskStamps_.insert_or_assign(native, stamp);
+    }
+    // What the reports made the save cache forget is still true: keep it.
+    for (const auto& p : confirmed) {
+        saveCache_.confirm(p);
+    }
+    reportedFiles_.clear();
+    reportedDirs_.clear();
+    diskChangedSinceLoad_ = false;
+    ++ownWritesAbsorbed_;
+    return true;
+}
+
+void CollectionSession::takeDiskSnapshot() {
+    diskStamps_.clear();
+    diskNames_.clear();
+    haveDiskSnapshot_ = false;
+    const auto add = [this](const fs::path& p, bool directory) {
+        DiskStamp stamp;
+        if (stampNow(p, directory, stamp)) {
+            diskStamps_.insert_or_assign(storage::pathKey(p), stamp);
+        }
+    };
+    const auto walk = [&](const auto& self, const fs::path& dir) -> void {
+        add(dir, true);
+        auto& names = diskNames_[storage::pathKey(dir)];
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const fs::path& p = it->path();
+            names.insert(p.filename().native());
+            std::error_code typeEc;
+            const auto status = it->symlink_status(typeEc);
+            if (typeEc) {
+                continue;
+            }
+            if (fs::is_directory(status)) {
+                std::error_code folderEc;
+                if (fs::is_regular_file(p / "folder.yaml", folderEc) ||
+                    (dir == root_ && p.filename() == "environments")) {
+                    self(self, p);
+                } else {
+                    add(p, true); // a folder.yaml added there changes its time...
+                    // ...unless in the tick of that stamp: then its names tell (it is not watched)
+                    if (auto plainNames = namesIn(p)) {
+                        diskNames_.insert_or_assign(storage::pathKey(p), std::move(*plainNames));
+                    }
+                }
+            } else if (fs::is_regular_file(status) || fs::is_symlink(status)) {
+                add(p, false);
+            }
+        }
+    };
+    walk(walk, root_);
+    haveDiskSnapshot_ = true;
+}
+
+bool CollectionSession::namesMatch(const fs::path& dir) const {
+    const auto expected = diskNames_.find(storage::pathKey(dir));
+    if (expected == diskNames_.end()) {
+        return false;
+    }
+    const auto names = namesIn(dir);
+    return names && *names == expected->second;
+}
+
+bool CollectionSession::racyStampHolds(const fs::path& p, bool directory) const {
+    if (directory) {
+        return namesMatch(p);
+    }
+    if (!mayBeLoaded(p)) {
+        return true; // the load does not read it (e.g. .gitignore): it cannot change the model
+    }
+    std::string bytes;
+    return saveCache_.knows(p) && readBytes(p, bytes) && saveCache_.holds(p, bytes);
+}
+
+bool CollectionSession::diskMatchesSnapshot() {
+    if (!haveDiskSnapshot_) {
+        return false;
+    }
+    for (auto& [native, stamp] : diskStamps_) {
+        const fs::path p(native);
+        DiskStamp now;
+        if (!stampNow(p, stamp.directory, now) || now.mtime != stamp.mtime ||
+            now.size != stamp.size) {
+            return false;
+        }
+        if (stamp.racy) {
+            // Taken in the clock tick of a change, maybe: look at what is there.
+            if (!racyStampHolds(p, stamp.directory)) {
+                if (!stamp.directory) {
+                    // Changed in its tick, maybe: the save must not trust what it saw there (e.g.
+                    // that it parses).
+                    saveCache_.forget(p);
+                }
+                return false;
+            }
+            stamp.racy = now.racy; // once old enough, the stamp alone is proof again
+        }
+    }
+    return true;
+}
 
 void CollectionSession::scheduleReload() {
     if (saving_) {
@@ -122,10 +389,16 @@ void CollectionSession::reload() {
         markGone();
         return;
     }
-    // Fresh watches before reading, so a change made while we read is not missed.
+    // Fresh watches and stamps before reading, so a change made while we read is not missed.
     rearmWatcher();
+    diskChangedSinceLoad_ = false;
+    reportedFiles_.clear();
+    reportedDirs_.clear();
+    takeDiskSnapshot();
+    ++fullLoads_;
     auto loaded = storage::loadCollection(root_);
     if (!loaded.collection) {
+        haveDiskSnapshot_ = false; // nothing was taken in: look again next time
         const auto error = QString::fromStdString(loaded.error);
         if (error != lastLoadError_) {
             lastLoadError_ = error;
@@ -238,7 +511,7 @@ void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
     }
     QStringList drop;
     if (isFolder) {
-        const QString prefix = toQString(target);
+        const QString prefix = watchPath(target);
         const auto under = [&](const QString& p) {
             return p == prefix || p.startsWith(prefix + '/') || p.startsWith(prefix + '\\');
         };
@@ -252,7 +525,7 @@ void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
         for (const char* suffix : {".request.yaml", ".pre.js", ".test.js"}) {
             fs::path f = target;
             f += fromUtf8(suffix);
-            if (const QString q = toQString(f); files.contains(q)) {
+            if (const QString q = watchPath(f); files.contains(q)) {
                 drop << q;
             }
         }
@@ -283,14 +556,14 @@ void CollectionSession::rearmWatcher() {
     QStringList dirs;
     QStringList files;
     const auto addFile = [&](const fs::path& p) {
-        const QString q = toQString(p);
+        const QString q = watchPath(p);
         if (QFileInfo::exists(q)) {
             files << q;
         }
     };
     const auto walk = [&](const auto& self, const core::Folder& folder,
                           const fs::path& dir) -> void {
-        dirs << toQString(dir);
+        dirs << watchPath(dir);
         addFile(dir / (folder.slug.empty() ? "collection.yaml" : "folder.yaml"));
         // The folder's (or, at the root, the collection's) scripts: an edit in place changes no
         // directory entry, so only a watch on the file sees it.
@@ -320,6 +593,11 @@ void CollectionSession::rearmWatcher() {
     if (const auto old = watcher_.files(); !old.isEmpty()) {
         watcher_.removePaths(old);
     }
+    // A path the watcher still lists could not be dropped (on Windows, the watch thread may have
+    // dropped it already, the list follows later): adding it again would be refused, which is not a
+    // watch limit.
+    const QStringList kept = watcher_.files();
+    files.removeIf([&](const QString& f) { return kept.contains(f); });
     QStringList failed;
     if (!files.isEmpty()) {
         failed += watcher_.addPaths(files);
@@ -345,9 +623,13 @@ void CollectionSession::rearmWatcher() {
     if (!newDirs.isEmpty()) {
         failed += watcher_.addPaths(newDirs);
     }
-    // A path that vanished meanwhile is not a watch limit; one that still exists is.
-    const bool limitHit =
-        std::ranges::any_of(failed, [](const QString& p) { return QFileInfo::exists(p); });
+    // A path that vanished meanwhile is not a watch limit, nor one the watcher already has; one
+    // that still exists and is not watched is.
+    const QStringList watchedFiles = watcher_.files();
+    const QStringList watchedNow = watcher_.directories();
+    const bool limitHit = std::ranges::any_of(failed, [&](const QString& p) {
+        return QFileInfo::exists(p) && !watchedFiles.contains(p) && !watchedNow.contains(p);
+    });
     if (limitHit && !watchLimitReported_) {
         watchLimitReported_ = true;
         emit problem("Too many files to watch; changes made outside the app may be missed");

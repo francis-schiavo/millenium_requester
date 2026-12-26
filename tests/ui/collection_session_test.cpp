@@ -7,14 +7,18 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mr/storage/store.h>
@@ -1168,4 +1172,374 @@ TEST_F(CollectionSession, MovedTabKeepsEdits) {
     EXPECT_TRUE(waitForContains([&] { return readText(where + "/archive/pets/list.request.yaml"); },
                                 "/edited/again"));
     EXPECT_FALSE(QFileInfo::exists(where + "/pets"));
+}
+
+TEST_F(CollectionSession, WatcherEventClearsSaveCache) {
+    // A second request, so a save has something to write while list-pets stays unchanged.
+    const auto other = session->addRequest({}, "Other");
+    ASSERT_TRUE(other.has_value()) << problems.join('\n').toStdString();
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    // An outside edit of the same size whose time is put back: only the watcher can tell.
+    const QString path = file("list-pets.request.yaml");
+    const QString before = readText(path);
+    ASSERT_TRUE(before.contains("/old"));
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    QString after = before;
+    after.replace("/old", "/new");
+    ASSERT_EQ(after.size(), before.size());
+    writeText(path, after);
+    std::filesystem::last_write_time(path.toStdU16String(), stamp);
+    ASSERT_TRUE(waitFor([this] { return !changedOnDisk.empty(); },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/new");
+    editUrl(*other, "http://127.0.0.1/other");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    EXPECT_GE(session->lastSaveFilesRead(), 1U);
+    EXPECT_TRUE(readText(path).contains("/new"));
+}
+
+namespace {
+/// Waits until the watcher's report of the session's own last save has been handled (found to be
+/// its own writes, or reloaded), so the disk is quiet and known again.
+bool waitForOwnWrites(const Session& session, int absorbedBefore, int loadsBefore) {
+    return static_cast<bool>(waitFor(
+        [&] {
+            return session.ownWritesAbsorbed() > absorbedBefore ||
+                   session.fullLoads() > loadsBefore;
+        },
+        [&] {
+            return QString("absorbed %1, loads %2")
+                .arg(session.ownWritesAbsorbed())
+                .arg(session.fullLoads());
+        }));
+}
+} // namespace
+
+TEST_F(CollectionSession, OwnSaveIsNotFollowedByAFullLoad) {
+    // Settle the writes of SetUp first.
+    editUrl(listPets, "http://127.0.0.1/zero");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
+    const int absorbed = session->ownWritesAbsorbed();
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitFor([&] { return session->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(session->fullLoads()); }));
+    EXPECT_EQ(session->fullLoads(), loads);
+    EXPECT_TRUE(changedOnDisk.empty());
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/one");
+}
+
+TEST_F(CollectionSession, SameSizeOutsideEditRightAfterOwnSaveIsLoaded) {
+    editUrl(listPets, "http://127.0.0.1/aaaa");
+    ASSERT_TRUE(session->flush());
+    // Before the watcher reports the save: same size, and the time put back.
+    const QString path = file("list-pets.request.yaml");
+    const QString ours = readText(path);
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    QString theirs = ours;
+    theirs.replace("/aaaa", "/bbbb");
+    ASSERT_EQ(theirs.size(), ours.size());
+    writeText(path, theirs);
+    std::filesystem::last_write_time(path.toStdU16String(), stamp);
+    ASSERT_TRUE(waitFor([this] { return urlOf(listPets) == "http://127.0.0.1/bbbb"; },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    EXPECT_TRUE(readText(path).contains("/bbbb"));
+}
+
+TEST_F(CollectionSession, OutsideNewFileRightAfterOwnSaveIsLoaded) {
+    const auto folder = session->addFolder({}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    // Before the watcher reports the save.
+    writeText(dir + "/pets/extra.request.yaml", "name: Extra\nmethod: GET\nurl: http://x/\n");
+    ASSERT_TRUE(waitFor(
+        [this] { return core::findRequest(session->collection(), {"pets", "extra"}) != nullptr; },
+        [] { return QString("pets/extra not loaded"); }));
+}
+
+TEST_F(CollectionSession, UnchangedDiskSkipsTheReloadBeforeASave) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
+    editUrl(listPets, "http://127.0.0.1/two");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    EXPECT_EQ(session->fullLoads(), loads);
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/two"));
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+TEST_F(CollectionSession, UnreportedOutsideEditIsSeenBeforeASave) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
+    // No event loop runs between the write and the save: the watcher's signal is not delivered.
+    writeText(file("list-pets.request.yaml"),
+              "name: List pets\nmethod: GET\nurl: http://127.0.0.1/outside-edit\n");
+    const auto added = session->addRequest({}, "Other");
+    ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
+    EXPECT_GT(session->fullLoads(), loads);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/outside-edit");
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/outside-edit"));
+}
+
+TEST_F(CollectionSession, NewFileInAFolderIsSeenBeforeASave) {
+    const auto folder = session->addFolder({}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
+    writeText(dir + "/pets/extra.request.yaml", "name: Extra\nmethod: GET\nurl: http://x/\n");
+    const auto added = session->addRequest({}, "Other");
+    ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
+    EXPECT_GT(session->fullLoads(), loads);
+    EXPECT_NE(core::findRequest(session->collection(), {"pets", "extra"}), nullptr);
+}
+
+TEST_F(CollectionSession, LargeCollectionSaveSkipsTheReload) {
+    QTemporaryDir big;
+    ASSERT_TRUE(big.isValid());
+    const QString where = big.path() + "/big";
+    core::Collection c;
+    c.name = "Big";
+    for (int f = 0; f < 10; ++f) {
+        core::Folder folder;
+        folder.slug = "folder-" + std::to_string(f);
+        folder.name = "Folder " + std::to_string(f);
+        for (int i = 0; i < 100; ++i) {
+            core::RequestItem item;
+            item.slug = "request-" + std::to_string(i);
+            item.name = "Request " + std::to_string(i);
+            item.request.method = "POST";
+            item.request.url = "https://example.com/" + std::to_string(i);
+            item.request.body = {core::BodyKind::Json,
+                                 "{\n  \"n\": " + std::to_string(i) + "\n}",
+                                 "application/json",
+                                 {},
+                                 {}};
+            folder.requests.push_back(item);
+            folder.order.push_back(item.slug);
+        }
+        c.root.order.push_back(folder.slug);
+        c.root.folders.push_back(std::move(folder));
+    }
+    ASSERT_TRUE(mr::storage::writeNewCollection(where.toStdU16String(), c).ok);
+    QString error;
+    auto large = Session::open(where, error);
+    ASSERT_NE(large, nullptr) << error.toStdString();
+    const core::ItemPath path{"folder-3", "request-7"};
+    const auto edit = [&](const std::string& url) {
+        core::RequestItem item = *core::findRequest(large->collection(), path);
+        item.request.url = url;
+        large->updateRequest(path, item);
+    };
+    // The first save after opening loads and reads everything.
+    edit("https://example.com/first");
+    ASSERT_TRUE(large->flush());
+    ASSERT_TRUE(waitForOwnWrites(*large, large->ownWritesAbsorbed(), large->fullLoads()));
+    const int loads = large->fullLoads();
+    const int absorbed = large->ownWritesAbsorbed();
+    edit("https://example.com/second");
+    QElapsedTimer timer;
+    timer.start();
+    ASSERT_TRUE(large->flush());
+    const auto elapsedMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    EXPECT_EQ(large->fullLoads(), loads);
+    EXPECT_LT(elapsedMs, 2000.0); // wide margin: a regression to a full reload is far slower
+    RecordProperty("save_ms", std::to_string(elapsedMs));
+    RecordProperty("save_files_read", std::to_string(large->lastSaveFilesRead()));
+    // The watcher's report of that save: the app's own write, so no reload follows.
+    QElapsedTimer follow;
+    follow.start();
+    ASSERT_TRUE(waitFor([&] { return large->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(large->fullLoads()); }));
+    EXPECT_EQ(large->fullLoads(), loads);
+    RecordProperty("follow_up_ms",
+                   std::to_string(static_cast<double>(follow.nsecsElapsed()) / 1e6));
+}
+
+TEST_F(CollectionSession, SameStampReplaceReportedOnlyByItsDirectoryIsLoaded) {
+    editUrl(listPets, "http://127.0.0.1/aaaa");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    // An outside tool replaces the file by rename, keeping its size and time; only the directory
+    // is reported (as the Windows watcher does).
+    session->blockWatcherForTest(true);
+    const QString path = file("list-pets.request.yaml");
+    const QString ours = readText(path);
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    QString theirs = ours;
+    theirs.replace("/aaaa", "/bbbb");
+    ASSERT_EQ(theirs.size(), ours.size());
+    writeText(dir + "/list-pets.tmp", theirs);
+    std::filesystem::last_write_time((dir + "/list-pets.tmp").toStdU16String(), stamp);
+    std::filesystem::rename((dir + "/list-pets.tmp").toStdU16String(), path.toStdU16String());
+    QTest::qWait(300); // let the real watcher's reports arrive and be dropped
+    session->blockWatcherForTest(false);
+    session->reportForTest(dir, true);
+    ASSERT_TRUE(waitFor([this] { return urlOf(listPets) == "http://127.0.0.1/bbbb"; },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    editUrl(listPets, "http://127.0.0.1/cccc");
+    ASSERT_TRUE(session->flush());
+    EXPECT_TRUE(readText(path).contains("/cccc"));
+}
+
+/// A directory reported with a trailing separator and doubled separators (on Windows, a path
+/// spelled with `/` against keys built with `\\`) still matches the session's keys, so the
+/// app's own write is recognised and no reload runs.
+TEST_F(CollectionSession, ReportedPathSpellingDoesNotMatter) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    session->blockWatcherForTest(true);
+    editUrl(listPets, "http://127.0.0.1/two");
+    ASSERT_TRUE(session->flush());
+    QTest::qWait(300); // drop the real watcher's reports of that save
+    session->blockWatcherForTest(false);
+    const int loads = session->fullLoads();
+    const int absorbed = session->ownWritesAbsorbed();
+    const QString native = QDir::toNativeSeparators(dir);
+    QString spelled = native.mid(1); // keep the root as it is
+    spelled.replace(QDir::separator(), QString(QDir::separator()) + QDir::separator());
+    spelled.prepend(native.left(1));
+    session->reportForTest(spelled + QDir::separator(), true);
+    session->reportForTest(QDir::toNativeSeparators(file("list-pets.request.yaml")), false);
+    ASSERT_TRUE(waitFor([&] { return session->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(session->fullLoads()); }));
+    EXPECT_EQ(session->fullLoads(), loads);
+}
+
+namespace {
+/// Makes `<dir>/later` a plain directory (no folder.yaml) that a load has seen, then, within what
+/// is one tick of the file system's clock for that load (its time put back), turns it into a
+/// folder with a request. The watcher's own reports are dropped throughout.
+void makePlainDirectoryAFolderWithinOneTick(Session& session, const QString& dir) {
+    session.blockWatcherForTest(true);
+    ASSERT_TRUE(QDir(dir).mkdir("later"));
+    writeText(dir + "/later/notes.txt", "mine\n");
+    QTest::qWait(300); // drop the real watcher's reports
+    session.blockWatcherForTest(false);
+    const int loads = session.fullLoads();
+    session.reportForTest(dir, true);
+    ASSERT_TRUE(waitFor([&] { return session.fullLoads() > loads; },
+                        [&] { return QString::number(session.fullLoads()); }));
+    const auto later = (dir + "/later").toStdU16String();
+    const auto stamp = std::filesystem::last_write_time(later);
+    session.blockWatcherForTest(true);
+    writeText(dir + "/later/folder.yaml", "name: Later\n");
+    writeText(dir + "/later/extra.request.yaml", "name: Extra\nurl: http://127.0.0.1/extra\n");
+    std::filesystem::last_write_time(later, stamp);
+    QTest::qWait(300);
+    session.blockWatcherForTest(false);
+}
+} // namespace
+
+TEST_F(CollectionSession, SameTickChangeInAPlainDirectoryIsNotTakenForOwnWrites) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    makePlainDirectoryAFolderWithinOneTick(*session, dir);
+    session->reportForTest(dir, true); // the root's report, late, as under load
+    EXPECT_TRUE(waitFor(
+        [this] { return core::findRequest(session->collection(), {"later", "extra"}) != nullptr; },
+        [] { return QString("later/extra not loaded"); }));
+}
+
+TEST_F(CollectionSession, SameTickChangeInAPlainDirectoryIsSeenBeforeASave) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    makePlainDirectoryAFolderWithinOneTick(*session, dir);
+    // Nothing reported: the save's own check of the stamps must not trust that time.
+    const auto added = session->addRequest({}, "Other");
+    ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
+    EXPECT_NE(core::findRequest(session->collection(), {"later", "extra"}), nullptr);
+}
+
+TEST_F(CollectionSession, OwnSaveBesideLocalFilesIsNotFollowedByAFullLoad) {
+    // A root-level request beside collection.local.yaml (current values) and tokens.local.yaml:
+    // saves never read those, so only their stamps can show they did not change.
+    session->blockWatcherForTest(true);
+    writeText(file("collection.local.yaml"), "version: 1\nvalues:\n  base: x\n");
+    writeText(file("tokens.local.yaml"), "version: 1\n");
+    // Older than the racy window: their stamps alone are proof.
+    const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(10);
+    std::filesystem::last_write_time(file("collection.local.yaml").toStdU16String(), old);
+    std::filesystem::last_write_time(file("tokens.local.yaml").toStdU16String(), old);
+    QTest::qWait(300); // drop the real watcher's reports
+    session->blockWatcherForTest(false);
+    const int reloads = session->fullLoads();
+    session->reportForTest(dir, true);
+    ASSERT_TRUE(waitFor([&] { return session->fullLoads() > reloads; },
+                        [&] { return QString::number(session->fullLoads()); }));
+    ASSERT_TRUE(session->localState().collection.contains("base"));
+    editUrl(listPets, "http://127.0.0.1/zero");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+
+    const int loads = session->fullLoads();
+    const int absorbed = session->ownWritesAbsorbed();
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitFor([&] { return session->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(session->fullLoads()); }));
+    EXPECT_EQ(session->fullLoads(), loads);
+
+    // An edit of collection.local.yaml made outside the app is still taken in.
+    writeText(file("collection.local.yaml"), "version: 1\nvalues:\n  base: y\n  other: z\n");
+    EXPECT_TRUE(waitFor([&] { return session->localState().collection.contains("other"); },
+                        [&] { return QString("other missing"); }));
+}
+
+TEST_F(CollectionSession, SameTickBrokenEditIsNotOverwrittenByTheNextSave) {
+    editUrl(listPets, "http://127.0.0.1/aaaa");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    // By hand, in the clock tick of our write (same size, its time put back), before the watcher
+    // reports it: the file no longer parses.
+    session->blockWatcherForTest(true);
+    const QString path = file("list-pets.request.yaml");
+    const QString ours = readText(path);
+    QString broken = ours;
+    broken.replace("name: L", "name: [");
+    ASSERT_NE(broken, ours);
+    ASSERT_EQ(broken.size(), ours.size());
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    writeText(path, broken);
+    std::filesystem::last_write_time(path.toStdU16String(), stamp);
+    // Pending edits of that request, then a save.
+    editUrl(listPets, "http://127.0.0.1/bbbb");
+    session->flush();
+    session->blockWatcherForTest(false);
+    EXPECT_EQ(readText(path).toStdString(), broken.toStdString());
+}
+
+/// Each watched file and directory has one spelling (`/` separators, nothing doubled), whatever
+/// path built it: a re-watch after a save (`root / "f/x.request.yaml"`) and a full re-arm
+/// (`root / "f" / "x.request.yaml"`) differ on Windows. Two spellings of one file there leave a
+/// stale entry, and the next re-arm reported "Too many files to watch".
+TEST_F(CollectionSession, WatchedPathsHaveOneSpellingAfterSavesAndMoves) {
+    const auto folder = session->addFolder({}, "F");
+    ASSERT_TRUE(folder.has_value());
+    for (const char* name : {"A", "B"}) {
+        ASSERT_TRUE(session->addRequest(*folder, name).has_value());
+    }
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(session->moveItem({"f", "b"}, {"f"}, 0).has_value());
+    ASSERT_TRUE(session->moveItem(listPets, {"f"}, 0).has_value());
+    // A reload re-arms every watch twice.
+    const int loads = session->fullLoads();
+    writeText(dir + "/outside.request.yaml", "name: Outside\nurl: http://127.0.0.1/o\n");
+    ASSERT_TRUE(waitFor([&] { return session->fullLoads() > loads; },
+                        [&] { return QString::number(session->fullLoads()); }));
+    const QStringList watched = session->watchedPathsForTest();
+    ASSERT_FALSE(watched.isEmpty());
+    QSet<QString> files;
+    for (const auto& p : watched) {
+        EXPECT_EQ(p.toStdString(), QDir::cleanPath(p).toStdString());
+        EXPECT_FALSE(files.contains(QFileInfo(p).absoluteFilePath())) << p.toStdString();
+        files.insert(QFileInfo(p).absoluteFilePath());
+    }
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
 }

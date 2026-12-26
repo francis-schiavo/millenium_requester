@@ -13,7 +13,9 @@ UI thread. Two running instances share it best-effort (a trim can lose the other
 
 Requests are stored as typed: `{{variables}}` stay unresolved, so current and secret values are not
 written. Body kind, auth kind and proxy mode are stored by the names the YAML request format uses
-(`json`, `bearer`, `manual`, ...); older files that hold numbers are still read. Bodies are text:
+(`json`, `bearer`, `manual`, ...); older files that hold numbers are still read. The OAuth 2.0
+settings are stored only for a request whose auth is OAuth 2.0; a line without them reads as the
+default settings. Bodies are text:
 a binary response body is stored lossily, with every invalid UTF-8 sequence replaced by U+FFFD.
 
 ## What is kept out

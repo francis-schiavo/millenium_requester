@@ -264,7 +264,8 @@ no scripts, reads and writes no files and makes no outgoing connections. In `mr_
 off at every start; Tools › Mock Server starts it on the `Mock server port` preference
 (`mock/port`, 1024 to 65535, default 8086), read at each start, so a changed port applies at the next
 start. `start` only binds the port and spawns the listener thread, so it runs on the UI thread
-(a few milliseconds); a busy port reports `Port <port> is in use; change it in Preferences` and leaves the
+(a few milliseconds); a busy port (also one held on `0.0.0.0`, found by a probe socket that binds `0.0.0.0` without
+listening and closes at once) reports `Port <port> is in use; change it in Preferences` and leaves the
 action unchecked. Requests are answered on the server's own threads. While it runs, the status bar
 shows `Mock server: http://127.0.0.1:<port>`. Unchecking the action, closing the main window and
 destroying it stop the server; `stop` wakes any `/delay` wait and returns within about a second.
@@ -273,11 +274,40 @@ destroying it stop the server; `stop` wakes any `/delay` wait and returns within
 
 Network I/O and scripts never block the UI: they only run inside the send pipeline on a worker
 thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
-thread through Qt signals. The mock server answers on its own threads (see [Mock server](#mock-server)). Collection saves run on the UI thread and
-re-read the collection first (so a change made on disk is never overwritten); that costs about
-0.1 s per save for a 1,000-request collection. This is a known limit; moving storage off the
-UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per
-call) and cancellation is cooperative through `CancelToken`.
+thread through Qt signals. The mock server answers on its own threads (see
+[Mock server](#mock-server)). `send` is thread-safe (one libcurl handle per call) and cancellation
+is cooperative through `CancelToken`.
+
+Collection saves run on the UI thread. A save first reloads the collection (so a change made on
+disk is never overwritten) unless nothing can have changed: no watcher notification arrived since
+the last load, no reload is scheduled, and every file and directory the last load looked at still
+has its size and modification time (a new or removed file changes its directory's time, so an
+outside change the watcher has not reported yet is still caught).
+
+A stamp taken less than 2 s after its time is racy: a change in the same tick of the file system's
+clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a look at what is there
+(the bytes the save cache saw for a file the load reads, the names the load saw for a directory,
+including a plain one that is not watched). When that look fails for a file, the save cache
+forgets the file. On a network file system whose server clock runs more than 2 s behind the
+client's, no stamp is racy and only the watcher catches such a change.
+
+The write step keeps a `storage::SaveCache` per open collection: a file is read again only when its
+stamp changed or the watcher reported it or its directory. The watcher reports the app's own writes
+too. Before a reload, the session reads each reported file and compares it with the bytes the cache
+last wrote or read there. It compares each reported directory's names with those of the last load
+plus the files written since, and reads every file in it the cache knows. A file the load reads
+that saves never read (`collection.local.yaml`, `environments/<slug>.local.yaml`) passes when its
+stamp is unchanged and not racy: it has its own watch, so an edit in place is reported for the file
+itself. `tokens.local.yaml` is never read by a load. When everything matches, the reports were the
+app's own writes: no reload runs, and the snapshot and cache take the new stamps. Anything else
+reloads: an outside edit (even one that keeps size and time), or a new or removed file.
+
+A save of one edited request in a 1,000-request collection takes about 20–35 ms in a Debug build,
+and checking the watcher's reports after it takes about 7 ms (it reads the written folder's files).
+The first save after opening, and a reload after an outside change (or after the app's own
+renames, moves, deletes and current-value writes), read every file: about 0.1 s for a
+1,000-request collection. This is a known limit; moving storage off the UI thread is a planned
+improvement.
 
 ## Where to start reading
 

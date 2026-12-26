@@ -31,7 +31,7 @@ void syncScript(SaveCtx& ctx, const fs::path& file, const std::string& script, b
     if (!ownerExisted || !pathExists(file)) {
         return;
     }
-    if (existsButUnreadable(file)) {
+    if (existsButUnreadable(ctx, file)) {
         markSkipped(ctx, file);
         return;
     }
@@ -119,7 +119,7 @@ void saveFolderScripts(SaveCtx& ctx, const fs::path& dir, const core::Folder& fo
     for (const auto& [suffix, script] : {std::pair{kPreSuffix, &folder.preRequestScript},
                                          std::pair{kTestSuffix, &folder.testScript}}) {
         const auto file = withSuffix(dir, stem, suffix);
-        if (existsButUnreadable(file)) {
+        if (existsButUnreadable(ctx, file)) {
             // Loading left the script empty and reported it. Only a script typed since
             // would have to overwrite the file: refuse that.
             if (!script->empty()) {

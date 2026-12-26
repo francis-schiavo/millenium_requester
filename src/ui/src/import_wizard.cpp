@@ -34,6 +34,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -67,11 +68,49 @@ ReadOutcome readSpec(const std::filesystem::path& file, const std::atomic<bool>&
     return out;
 }
 
+/// The text fields of @p auth that may hold `{{placeholders}}` (const when @p auth is).
+template <class AuthT> auto authTextFields(AuthT& auth) {
+    using Field = std::conditional_t<std::is_const_v<AuthT>, const std::string*, std::string*>;
+    return std::vector<Field>{
+        &auth.username,        &auth.password,          &auth.token,
+        &auth.keyName,         &auth.keyValue,          &auth.oauth2.authUrl,
+        &auth.oauth2.tokenUrl, &auth.oauth2.clientId,   &auth.oauth2.clientSecret,
+        &auth.oauth2.scope,    &auth.oauth2.callbackUrl};
+}
+
+void addAuthPlaceholders(const core::Auth& auth, std::set<std::string, std::less<>>& names) {
+    for (const std::string* field : authTextFields(auth)) {
+        for (const core::Placeholder& p : core::findPlaceholders(*field)) {
+            names.insert(p.name);
+        }
+    }
+}
+
+void addAuthPlaceholders(const core::Folder& folder, std::set<std::string, std::less<>>& names) {
+    addAuthPlaceholders(folder.auth, names);
+    for (const core::RequestItem& r : folder.requests) {
+        addAuthPlaceholders(r.request.auth, names);
+    }
+    for (const core::Folder& f : folder.folders) {
+        addAuthPlaceholders(f, names);
+    }
+}
+
+/// The placeholder names used in the auth fields of @p imported: its own auth (on the root
+/// folder too), its folders' and its requests'.
+std::set<std::string, std::less<>> authVariableNames(const core::Collection& imported) {
+    std::set<std::string, std::less<>> names;
+    addAuthPlaceholders(imported.auth, names);
+    addAuthPlaceholders(imported.root, names);
+    return names;
+}
+
 /// Where the open collection already declares the imported variables, and how the imported
-/// credential (secret) variables are renamed so that none of them takes a value the collection
-/// already has (`bearer_token` -> `bearer_token_2`, the importer's `_<n>` suffix scheme).
+/// auth variables (secrets and every name an imported auth uses) are renamed so that none of them
+/// takes a value the collection already has (`bearer_token` -> `bearer_token_2`, `username` ->
+/// `username_2`, the importer's `_<n>` suffix scheme).
 struct IntoOpenPlan {
-    /// Imported secret name -> its new name.
+    /// Imported auth variable name -> its new name.
     std::map<std::string, std::string, std::less<>> renames;
     /// Non-secret imported names the collection declares (or has a local-only current value of).
     QStringList kept;
@@ -104,10 +143,11 @@ IntoOpenPlan planIntoOpen(const core::Collection& target, const core::LocalState
     for (const core::Variable& v : imported.variables) {
         taken.insert(v.name);
     }
+    const auto authNames = authVariableNames(imported);
     IntoOpenPlan plan;
     for (const core::Variable& v : imported.variables) {
         const bool declared = inCollection.contains(v.name) || inEnvironment.contains(v.name);
-        if (v.secret && declared) {
+        if ((v.secret || authNames.contains(v.name)) && declared) {
             // Drop a `_<digits>` suffix the importer may have added (`api_key_2`).
             std::string base = v.name;
             std::size_t digits = base.size();
@@ -155,7 +195,7 @@ void renamePlaceholders(std::string& text,
 
 void renamePlaceholders(core::Auth& auth,
                         const std::map<std::string, std::string, std::less<>>& renames) {
-    for (std::string* field : {&auth.username, &auth.password, &auth.token, &auth.keyValue}) {
+    for (std::string* field : authTextFields(auth)) {
         renamePlaceholders(*field, renames);
     }
 }
@@ -488,11 +528,14 @@ void ImportWizard::finishWriting() {
     writing_->clear();
     setBusy(false);
     if (!saved.ok) {
-        QString text = QString::fromStdString(saved.error);
-        if (!saved.written.empty()) {
-            text += "\n\nThe folder may now hold partial files of the collection; they were not "
-                    "deleted. Choose another folder, or empty this one, to try again.";
+        // A failed write removes what it wrote (storage::writeNewCollection); only a file that
+        // could not be removed stays, and the error names it.
+        if (saved.error == storage::kChooseEmptyFolder) {
+            showError(QString::fromStdString(saved.error)); // refused: nothing was written
+            return;
         }
+        QString text = "Could not write the collection: " + QString::fromStdString(saved.error);
+        text += saved.written.empty() ? QString(". Nothing was left in the folder.") : QString(".");
         showError(text);
         return;
     }

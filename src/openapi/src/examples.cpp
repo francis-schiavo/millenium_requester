@@ -1,3 +1,5 @@
+#include "examples_internal.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
@@ -5,10 +7,41 @@
 #include <new>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace mr::openapi {
+namespace detail {
+
+/// `type` of schema @p s: the string, the first non-`"null"` entry of a type array, `"null"` for
+/// `type: ["null"]`, `""` for `type: []`; without `type`, `"object"` when it has `properties`,
+/// `"array"` when it has `items`, else `""`.
+std::string typeOf(const Json& s) {
+    const auto it = s.find("type");
+    if (it != s.end()) {
+        if (it->is_string()) {
+            return it->get<std::string>();
+        }
+        if (it->is_array()) {
+            for (const Json& t : *it) {
+                if (t.is_string() && t.get<std::string>() != "null") {
+                    return t.get<std::string>();
+                }
+            }
+            return it->empty() ? std::string() : std::string("null");
+        }
+    }
+    if (s.contains("properties")) {
+        return "object";
+    }
+    if (s.contains("items")) {
+        return "array";
+    }
+    return {};
+}
+
+} // namespace detail
 namespace {
 
 /// Most nested composition steps (`$ref`, `allOf`, `oneOf`, `anyOf`) between two structural levels;
@@ -44,6 +77,13 @@ class Generator {
         : spec_(spec), warnings_(warnings), limits_(limits) {}
 
     Json schema(const Json& node, const std::string& file, int depth, int chain) {
+        current_ = &node;
+        currentFile_ = file;
+        if (const std::size_t hook =
+                detail::throwBadAllocOnSchemaCall.load(std::memory_order_relaxed);
+            hook != 0 && ++schemaCalls_ == hook) {
+            throw std::bad_alloc();
+        }
         if (!countValue(file)) {
             return nullptr;
         }
@@ -70,6 +110,8 @@ class Generator {
     }
 
     Json media(const Json& mediaType, const std::string& file) {
+        current_ = &mediaType;
+        currentFile_ = file;
         const Resolved resolved = resolve(spec_, mediaType, file, warnings_);
         if (resolved.node == nullptr || !resolved.node->is_object()) {
             return nullptr;
@@ -136,30 +178,6 @@ class Generator {
         }
         values_ += n;
         return v;
-    }
-
-    static std::string typeOf(const Json& s) {
-        const auto it = s.find("type");
-        if (it != s.end()) {
-            if (it->is_string()) {
-                return it->get<std::string>();
-            }
-            if (it->is_array()) {
-                for (const Json& t : *it) {
-                    if (t.is_string() && t.get<std::string>() != "null") {
-                        return t.get<std::string>();
-                    }
-                }
-                return it->empty() ? std::string() : std::string("null");
-            }
-        }
-        if (s.contains("properties")) {
-            return "object";
-        }
-        if (s.contains("items")) {
-            return "array";
-        }
-        return {};
     }
 
     static Json stringFor(const Json& s) {
@@ -268,7 +286,7 @@ class Generator {
                 return schema(it->front(), file, depth, chain + 1);
             }
         }
-        const std::string type = typeOf(s);
+        const std::string type = detail::typeOf(s);
         if (type == "object") {
             return objectFor(s, file, {.depth = depth, .chain = chain});
         }
@@ -291,6 +309,56 @@ class Generator {
         return nullptr;
     }
 
+  public:
+    /// `<file>#<JSON pointer>` of the schema being generated (the last one entered), or just the
+    /// file when it cannot be located. Walks the file's tree, so call it only on a failure path.
+    [[nodiscard]] std::string where() const {
+        if (detail::throwBadAllocInWhere.load(std::memory_order_relaxed)) {
+            throw std::bad_alloc();
+        }
+        std::string pointer;
+        if (current_ != nullptr) {
+            if (const auto it = spec_.files.find(currentFile_);
+                it != spec_.files.end() && pointerOf(it->second, current_, pointer)) {
+                return currentFile_ + "#" + pointer;
+            }
+        }
+        return currentFile_;
+    }
+
+    /// File of the schema being generated (the fallback `where`).
+    [[nodiscard]] const std::string& file() const { return currentFile_; }
+
+  private:
+    static bool pointerOf(const Json& node, const Json* target, std::string& pointer) {
+        if (&node == target) {
+            return true;
+        }
+        if (!node.is_structured()) {
+            return false;
+        }
+        const std::size_t size = pointer.size();
+        std::size_t index = 0;
+        for (auto it = node.begin(); it != node.end(); ++it, ++index) {
+            pointer += '/';
+            if (node.is_object()) {
+                for (const char ch : it.key()) {
+                    pointer += ch == '~' ? "~0" : ch == '/' ? "~1" : std::string(1, ch);
+                }
+            } else {
+                pointer += std::to_string(index);
+            }
+            if (pointerOf(*it, target, pointer)) {
+                return true;
+            }
+            pointer.resize(size);
+        }
+        return false;
+    }
+
+    const Json* current_ = nullptr;
+    std::string currentFile_;
+    std::size_t schemaCalls_ = 0;
     const Spec& spec_;
     std::vector<Problem>& warnings_;
     ExampleLimits limits_;
@@ -303,11 +371,16 @@ class Generator {
 
 namespace {
 
-/// Removes repeated (where, message) entries added to @p warnings from index @p from on.
+/// Removes repeated (where, message) entries added to @p warnings from index @p from on, keeping
+/// the order of first appearance.
 void dedupe(std::vector<Problem>& warnings, std::size_t from) {
+    std::unordered_set<std::string> seen;
     std::vector<Problem> kept;
     for (std::size_t i = from; i < warnings.size(); ++i) {
-        if (std::ranges::find(kept, warnings[i]) == kept.end()) {
+        std::string id = warnings[i].where;
+        id.push_back('\0');
+        id += warnings[i].message;
+        if (seen.insert(std::move(id)).second) {
             kept.push_back(std::move(warnings[i]));
         }
     }
@@ -316,14 +389,31 @@ void dedupe(std::vector<Problem>& warnings, std::size_t from) {
                     std::make_move_iterator(kept.end()));
 }
 
-template <typename Fn> Json guarded(std::vector<Problem>& warnings, Fn&& fn) {
+template <typename Fn>
+Json guarded(std::vector<Problem>& warnings, const Generator& generator, Fn&& fn) {
     const std::size_t from = warnings.size();
     Json out;
     try {
         out = fn();
     } catch (const std::bad_alloc&) {
         out = nullptr;
-        warnings.push_back({"", "Example cut short: not enough memory"});
+        // Locating the schema allocates too: if that fails, name the file; if even that fails,
+        // leave `where` empty. Nothing escapes from this handler.
+        std::string where;
+        try {
+            where = generator.where();
+        } catch (...) {
+            try {
+                where = generator.file();
+            } catch (...) {
+                where.clear();
+            }
+        }
+        try {
+            warnings.push_back({std::move(where), "Example cut short: not enough memory"});
+        } catch (...) { // NOLINT(bugprone-empty-catch): no memory for the warning itself; the
+                        // example is dropped anyway
+        }
     }
     dedupe(warnings, from);
     return out;
@@ -333,14 +423,14 @@ template <typename Fn> Json guarded(std::vector<Problem>& warnings, Fn&& fn) {
 
 Json exampleForMedia(const Spec& spec, const Json& mediaType, const std::string& file,
                      std::vector<Problem>& warnings, const ExampleLimits& limits) {
-    return guarded(warnings,
-                   [&] { return Generator(spec, warnings, limits).media(mediaType, file); });
+    Generator generator(spec, warnings, limits);
+    return guarded(warnings, generator, [&] { return generator.media(mediaType, file); });
 }
 
 Json exampleForSchema(const Spec& spec, const Json& schema, const std::string& file,
                       std::vector<Problem>& warnings, const ExampleLimits& limits) {
-    return guarded(warnings,
-                   [&] { return Generator(spec, warnings, limits).schema(schema, file, 0, 0); });
+    Generator generator(spec, warnings, limits);
+    return guarded(warnings, generator, [&] { return generator.schema(schema, file, 0, 0); });
 }
 
 } // namespace mr::openapi

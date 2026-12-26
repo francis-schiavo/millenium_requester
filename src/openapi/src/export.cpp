@@ -1,4 +1,5 @@
 #include "import_internal.h"
+#include "yaml_json.h"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <yaml-cpp/yaml.h>
 
 namespace mr::openapi {
 
@@ -777,21 +777,6 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
         return;
     }
     SplitUrl url = splitUrl(req.url);
-    if (!url.origin.empty()) {
-        if (contains(url.origin, "{{")) {
-            warn(item.name, "The host of \"" + item.name +
-                                "\" contains a variable; exported without a server");
-        } else {
-            if (stripUserinfo(url.origin)) {
-                warn(item.name,
-                     "The URL of \"" + item.name + "\" has credentials; they were left out");
-            }
-            addServer(url.origin, "");
-        }
-    } else if (!url.serverVariable.empty()) {
-        addServerVariable(url.serverVariable);
-    }
-
     // Path template.
     const std::string pathPart = url.rest.substr(0, url.rest.find_first_of("?#"));
     std::string pathKey;
@@ -831,6 +816,21 @@ void Exporter::exportRequest(const core::RequestItem& item, const core::ItemPath
         warn(item.name,
              "The path of \"" + item.name + "\" is longer than 1,000 characters; skipped");
         return;
+    }
+    // Only a request that is exported adds its server.
+    if (!url.origin.empty()) {
+        if (contains(url.origin, "{{")) {
+            warn(item.name, "The host of \"" + item.name +
+                                "\" contains a variable; exported without a server");
+        } else {
+            if (stripUserinfo(url.origin)) {
+                warn(item.name,
+                     "The URL of \"" + item.name + "\" has credentials; they were left out");
+            }
+            addServer(url.origin, "");
+        }
+    } else if (!url.serverVariable.empty()) {
+        addServerVariable(url.serverVariable);
     }
     // Paths that differ only in parameter names are the same path (OpenAPI 3.1 section 4.8.8).
     std::vector<std::string> finalNames = names;
@@ -1038,75 +1038,6 @@ Json Exporter::build() {
     return doc;
 }
 
-/// A string that YAML reads back as itself when written plain.
-bool plainSafe(const std::string& s) {
-    if (s.empty() || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))) {
-        return false;
-    }
-    const bool chars = std::ranges::all_of(s, [](char ch) {
-        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
-               ch == '_' || ch == '-' || ch == '.' || ch == ' ';
-    });
-    if (!chars || s.back() == ' ') {
-        return false;
-    }
-    const std::string l = lowerAscii(s);
-    return l != "true" && l != "false" && l != "null" && l != "yes" && l != "no" && l != "on" &&
-           l != "off" && l != "y" && l != "n" && !l.starts_with("inf") && l != "nan";
-}
-
-/// @p s with invalid UTF-8 replaced (the emitters need valid text).
-std::string validUtf8(const std::string& s) {
-    if (std::ranges::none_of(s, [](char ch) { return static_cast<unsigned char>(ch) >= 0x80; })) {
-        return s;
-    }
-    return Json::parse(Json(s).dump(-1, ' ', false, Json::error_handler_t::replace))
-        .get<std::string>();
-}
-
-void emitString(YAML::Emitter& out, const std::string& raw) {
-    const std::string s = validUtf8(raw);
-    if (plainSafe(s)) {
-        out << s;
-    } else {
-        out << YAML::DoubleQuoted << s;
-    }
-}
-
-void emitYaml(YAML::Emitter& out, const Json& v) {
-    switch (v.type()) {
-    case Json::value_t::object:
-        out << YAML::BeginMap;
-        for (const auto& [key, value] : v.items()) {
-            out << YAML::Key;
-            emitString(out, key);
-            out << YAML::Value;
-            emitYaml(out, value);
-        }
-        out << YAML::EndMap;
-        break;
-    case Json::value_t::array:
-        out << YAML::BeginSeq;
-        for (const auto& value : v) {
-            emitYaml(out, value);
-        }
-        out << YAML::EndSeq;
-        break;
-    case Json::value_t::string:
-        emitString(out, v.get_ref<const std::string&>());
-        break;
-    case Json::value_t::boolean:
-        out << YAML::TrueFalseBool << v.get<bool>();
-        break;
-    case Json::value_t::null:
-        out << YAML::Null;
-        break;
-    default:
-        out << v.dump();
-        break;
-    }
-}
-
 } // namespace
 
 ExportResult exportSpec(const core::Collection& c, const core::ItemPath& folder, Format format) {
@@ -1117,13 +1048,11 @@ ExportResult exportSpec(const core::Collection& c, const core::ItemPath& folder,
         result.text = doc.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
         return result;
     }
-    YAML::Emitter out;
-    out.SetIndent(2);
-    emitYaml(out, doc);
-    if (!out.good()) {
-        result.warnings.push_back({"", "The YAML emitter failed: " + out.GetLastError()});
+    std::string error;
+    result.text = detail::toYaml(doc, error) + "\n";
+    if (!error.empty()) {
+        result.warnings.push_back({"", "The YAML emitter failed: " + error});
     }
-    result.text = std::string(out.c_str()) + "\n";
     return result;
 }
 

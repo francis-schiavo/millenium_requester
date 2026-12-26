@@ -1,7 +1,9 @@
 #include "mr/http/callback_listener.h"
 
+#include "callback_loop.h"
 #include "mr/core/url.h"
 #include "mr/http/oauth2.h"
+#include "port_probe.h"
 #include "text.h"
 
 #include <algorithm>
@@ -232,15 +234,28 @@ class Socket {
     NativeSocket s_ = kInvalidSocket;
 };
 
-/// A non-blocking socket listening on 127.0.0.1:@p port, and the port it got; nullopt when
-/// the port cannot be bound.
-std::optional<std::pair<Socket, int>> listenOnLoopback(int port) {
+/// A listening socket and the port it got, or the error of the call that failed.
+struct Listened {
+    /// The non-blocking listening socket; invalid when `error` is set.
+    Socket socket;
+    /// The bound port.
+    int port = 0;
+    /// The socket error of the failed call (0 when it failed without one, or did not fail).
+    int error = 0;
+    /// Whether the socket listens.
+    [[nodiscard]] bool ok() const { return socket.valid(); }
+};
+
+/// A non-blocking socket listening on 127.0.0.1:@p port, or the error that stopped it.
+Listened listenOnLoopback(int port) {
+    Listened result;
     if (port < 0 || port > 65535) {
-        return std::nullopt;
+        return result;
     }
     Socket s(newTcpSocket());
     if (!s.valid()) {
-        return std::nullopt;
+        result.error = lastSocketError();
+        return result;
     }
     prepareListener(s.get());
     sockaddr_in addr{};
@@ -248,16 +263,22 @@ std::optional<std::pair<Socket, int>> listenOnLoopback(int port) {
     addr.sin_port = htons(static_cast<std::uint16_t>(port));
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::bind(s.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        ::listen(s.get(), 16) != 0 || !makeNonBlocking(s.get())) {
-        return std::nullopt;
+        ::listen(s.get(), 16) != 0) {
+        result.error = lastSocketError();
+        return result;
+    }
+    if (!makeNonBlocking(s.get())) {
+        return result;
     }
     sockaddr_in bound{};
     socklen_t length = sizeof(bound);
     if (::getsockname(s.get(), reinterpret_cast<sockaddr*>(&bound), &length) != 0) {
-        return std::nullopt;
+        result.error = lastSocketError();
+        return result;
     }
-    const int actual = ntohs(bound.sin_port);
-    return std::make_pair(std::move(s), actual);
+    result.port = ntohs(bound.sin_port);
+    result.socket = std::move(s);
+    return result;
 }
 
 // ---- HTTP ---------------------------------------------------------------------------------
@@ -267,7 +288,7 @@ constexpr std::size_t kMaxConnections = 16;
 /// Longest wait for a client to close after its response.
 constexpr std::chrono::milliseconds kMaxDrain{1000};
 /// Longest single wait, so cancellation is seen within 100 ms.
-constexpr std::chrono::milliseconds kPollSlice{100};
+constexpr std::chrono::milliseconds kPollSlice = detail::kCallbackPollSlice;
 
 std::string htmlEscape(std::string_view text) {
     std::string out;
@@ -439,6 +460,34 @@ void continueWriting(Connection& c, Clock::time_point now, std::chrono::millisec
     c.deadline = now + drain;
 }
 
+/// How many of @p connections are still open.
+std::size_t openCount(const std::vector<Connection>& connections) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(connections, [](const Connection& c) { return !c.closed; }));
+}
+
+/// Makes room for a new connection at the limit: closes (abortively) the idle connection, one
+/// still reading that has received nothing, with the oldest deadline, from @p connections or the
+/// just @p accepted ones. False when none is idle.
+bool closeOldestIdle(std::vector<Connection>& connections, std::vector<Connection>& accepted) {
+    Connection* oldest = nullptr;
+    for (auto* list : {&connections, &accepted}) {
+        for (auto& c : *list) {
+            if (!c.closed && c.phase == Connection::Phase::Reading && c.in.empty() &&
+                (oldest == nullptr || c.deadline < oldest->deadline)) {
+                oldest = &c;
+            }
+        }
+    }
+    if (oldest == nullptr) {
+        return false;
+    }
+    makeCloseAbortive(oldest->socket.get());
+    oldest->socket.reset();
+    oldest->closed = true;
+    return true;
+}
+
 /// Closes every connection abortively, so none leaves TIME_WAIT on the port.
 void dropAll(std::vector<Connection>& connections) {
     for (const auto& c : connections) {
@@ -452,11 +501,12 @@ std::string cannotListenMessage(int error) {
     return "Cannot listen for the login reply: " + std::system_category().message(error);
 }
 
-/// Consecutive failed waits after which the listener gives up instead of spinning.
-constexpr int kMaxPollFailures = 10;
-
-/// The message for a port that cannot be bound.
-std::string portInUseMessage(int port) {
+/// The message for a port that cannot be bound, for @p problem.
+std::string portProblemMessage(int port, detail::PortProblem problem) {
+    if (problem == detail::PortProblem::NeedsPrivilege) {
+        return "Port " + std::to_string(port) +
+               " needs administrator rights; change the Callback URL";
+    }
     return "Port " + std::to_string(port) + " is in use; change the Callback URL";
 }
 
@@ -465,15 +515,22 @@ std::string portInUseMessage(int port) {
 CallbackResult listenForCallback(const CallbackOptions& options, const CancelToken& cancel,
                                  const std::function<void(int port)>& onListening) {
     [[maybe_unused]] const NetworkInit network;
-    auto bound = listenOnLoopback(options.port);
-    if (!bound) {
+    // A program on 0.0.0.0 would get the browser's connection on some systems: in use too.
+    if (const auto problem = detail::probeWildcardPort(options.port);
+        problem != detail::PortProblem::Free) {
         CallbackResult failed;
-        failed.message = portInUseMessage(options.port);
+        failed.message = portProblemMessage(options.port, problem);
         return failed;
     }
-    Socket listener = std::move(bound->first);
+    Listened bound = listenOnLoopback(options.port);
+    if (!bound.ok()) {
+        CallbackResult failed;
+        failed.message = portProblemMessage(options.port, detail::bindErrorProblem(bound.error));
+        return failed;
+    }
+    Socket listener = std::move(bound.socket);
     if (onListening) {
-        onListening(bound->second);
+        onListening(bound.port);
     }
 
     const auto readTimeout = std::max(options.readTimeout, std::chrono::milliseconds{1});
@@ -541,8 +598,9 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
         }
         const int ready = pollSockets(fds, waitFor);
         if (ready < 0) {
-            if (!wouldBlock() && ++pollFailures >= kMaxPollFailures) {
-                const int error = lastSocketError();
+            const int error = lastSocketError();
+            const auto failure = detail::afterFailedPoll(pollFailures, wouldBlock());
+            if (failure.giveUp) {
                 dropAll(connections);
                 if (outcome) {
                     return *outcome;
@@ -551,6 +609,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
                 failed.message = cannotListenMessage(error);
                 return failed;
             }
+            // Any failed poll waits a slice, so one that keeps failing cannot spin.
+            std::this_thread::sleep_for(failure.wait);
             continue;
         }
         pollFailures = 0;
@@ -573,7 +633,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
                         }
                         break;
                     }
-                    if (connections.size() + accepted.size() >= kMaxConnections ||
+                    if ((openCount(connections) + accepted.size() >= kMaxConnections &&
+                         !closeOldestIdle(connections, accepted)) ||
                         !makeNonBlocking(client.get())) {
                         makeCloseAbortive(client.get());
                         continue; // closed by `client`'s destructor
@@ -590,7 +651,7 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
 
         for (auto& c : connections) {
             const short revents = fds[index++].revents;
-            if (revents == 0) {
+            if (revents == 0 || c.closed) {
                 continue;
             }
             if (c.phase == Connection::Phase::Writing) {
@@ -625,7 +686,9 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
             continueWriting(c, now, drain);
         }
         for (auto& c : accepted) {
-            connections.push_back(std::move(c));
+            if (!c.closed) {
+                connections.push_back(std::move(c));
+            }
         }
     }
 }

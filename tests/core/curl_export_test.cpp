@@ -135,6 +135,21 @@ TEST(CurlExport, CurlCommandPerBodyKind) {
                             "--data-binary '@/tmp/data.bin'");
 }
 
+TEST(CurlExport, HeadWithBodyUsesHeadAndDropsBody) {
+    Request r;
+    r.method = "HEAD";
+    r.url = "http://h/x";
+    r.body.kind = BodyKind::Json;
+    r.body.text = "{}";
+    const auto cmd = toCurl(r);
+    EXPECT_NE(cmd.find("--head"), std::string::npos) << cmd;
+    EXPECT_EQ(cmd.find("--request"), std::string::npos) << cmd;
+    EXPECT_EQ(cmd.find("--data-raw"), std::string::npos) << cmd;
+    EXPECT_TRUE(curlLeavesOutBody(r));
+    r.body = {};
+    EXPECT_FALSE(curlLeavesOutBody(r));
+}
+
 TEST(CurlExport, MethodAndOptions) {
     Request r;
     r.url = "http://h/";

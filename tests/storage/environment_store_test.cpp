@@ -1,3 +1,5 @@
+#include "store_internal.h"
+
 #include <algorithm>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -110,6 +112,27 @@ TEST_F(EnvironmentStore, LocalFilesRoundTrip) {
     EXPECT_EQ(loaded.local.collection.at("alpha"), "");
     // Unchanged state writes nothing.
     EXPECT_TRUE(storage::saveLocal(dir, local).written.empty());
+}
+
+TEST_F(EnvironmentStore, UnparsableLocalFileBetweenReadsIsKept) {
+    core::LocalState local;
+    local.collection = {{"token", "one"}};
+    ASSERT_TRUE(storage::saveLocal(dir, local).ok);
+    const auto file = dir / "collection.local.yaml";
+    const std::string broken = "{not yaml";
+    storage::detail::setBeforeCompareHookForTesting([&](const fs::path& f) {
+        if (f.filename() == "collection.local.yaml") {
+            spit(f, broken);
+        }
+    });
+    local.collection["token"] = "two";
+    const auto saved = storage::saveLocal(dir, local);
+    storage::detail::setBeforeCompareHookForTesting({});
+    EXPECT_EQ(slurp(file), broken);
+    EXPECT_FALSE(saved.ok);
+    EXPECT_TRUE(saved.written.empty());
+    ASSERT_EQ(saved.skipped.size(), 1U);
+    EXPECT_EQ(saved.skipped[0], fs::path("collection.local.yaml"));
 }
 
 TEST_F(EnvironmentStore, SaveLocalNeverCreatesEmptyFilesOrDeletes) {

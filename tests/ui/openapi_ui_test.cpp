@@ -717,3 +717,150 @@ TEST_F(OpenApiUi, ToolbarAndMenusHaveActions) {
     EXPECT_EQ(subject->text(), "F");
     dialog->reject();
 }
+
+TEST_F(OpenApiUi, ExportDialogSavesTheFile) {
+    const QString dir = tmp.path() + "/c";
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), "C").ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    window->findChild<QAction*>("exportAction")->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(combo, QComboBox, *dialog, "exportFormat");
+    FIND(button, QPushButton, *dialog, "exportButton");
+    combo->setCurrentText("JSON");
+    button->click();
+    auto* files = dialog->findChild<QFileDialog*>("exportFileDialog");
+    ASSERT_NE(files, nullptr);
+    ASSERT_TRUE(QDir().mkpath(tmp.path() + "/out"));
+    files->setDirectory(tmp.path() + "/out");
+    files->selectFile("saved");                 // typed without a suffix: the dialog adds `.json`
+    QMetaObject::invokeMethod(files, "accept"); // a protected override of a slot
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                        [] { return QString("dialog still open"); }));
+    const QString file = tmp.path() + "/out/saved.json";
+    ASSERT_TRUE(QFile::exists(file));
+    EXPECT_FALSE(QFile::exists(tmp.path() + "/out/saved"));
+    const auto loaded = mr::openapi::loadSpec(pathOf(file));
+    ASSERT_TRUE(loaded.spec.has_value()) << loaded.error;
+}
+
+TEST_F(OpenApiUi, FailedWriteSaysNothingWasLeft) {
+    // The folder chosen cannot be created: its parent is a file.
+    writeText(tmp.path() + "/blocker", "mine");
+    const QString dir = tmp.path() + "/blocker/new";
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, fixture("petstore-30.yaml")));
+    wizard->next();
+    FIND(folder, QLineEdit, *wizard, "importDestination");
+    folder->setText(dir);
+    wizard->accept();
+    QMessageBox* box = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            box = wizard->findChild<QMessageBox*>("importErrorBox");
+            return box != nullptr && box->isVisible();
+        },
+        [] { return QString("no message box"); }, 15000));
+    EXPECT_TRUE(box->text().startsWith("Could not write the collection: "))
+        << box->text().toStdString();
+    EXPECT_TRUE(box->text().endsWith(". Nothing was left in the folder."))
+        << box->text().toStdString();
+    EXPECT_FALSE(box->text().contains("partial")) << box->text().toStdString();
+    box->accept();
+    EXPECT_TRUE(wizard->isVisible());
+    EXPECT_EQ(readBytes(tmp.path() + "/blocker"), "mine");
+    EXPECT_EQ(tree->topLevelItemCount(), 0);
+}
+
+namespace {
+constexpr auto kBasicSpec = R"(openapi: "3.0.3"
+info: {title: Basic API, version: "1"}
+components:
+  securitySchemes:
+    basic: {type: http, scheme: basic}
+security: [{basic: []}]
+paths:
+  /me:
+    get: {summary: Who am I, responses: {"200": {description: ok}}}
+)";
+} // namespace
+
+TEST_F(OpenApiUi, ImportBasicAuthRenamesClashingUsername) {
+    const QString dir = tmp.path() + "/mine";
+    core::Collection mine;
+    mine.name = "Mine";
+    mine.variables.push_back({.name = "username", .value = "me", .secret = false});
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/basic.yaml";
+    writeText(spec, kBasicSpec);
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(note, QLabel, *wizard, "importIntoOpenNote");
+    intoRadio->setChecked(true);
+    EXPECT_TRUE(note->text().contains("username to username_2")) << note->text().toStdString();
+    EXPECT_FALSE(note->text().contains("Kept")) << note->text().toStdString();
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+
+    const core::Folder* folder = core::findFolder(session->collection(), {"basic-api"});
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->auth.kind, core::AuthKind::Basic);
+    EXPECT_EQ(folder->auth.username, "{{username_2}}");
+    EXPECT_EQ(folder->auth.password, "{{password}}");
+    const auto& vars = session->collection().variables;
+    const auto own = std::ranges::find(vars, std::string("username"), &core::Variable::name);
+    ASSERT_NE(own, vars.end());
+    EXPECT_EQ(own->value, "me");
+    const auto added = std::ranges::find(vars, std::string("username_2"), &core::Variable::name);
+    ASSERT_NE(added, vars.end());
+    EXPECT_FALSE(added->secret);
+    EXPECT_TRUE(added->value.empty());
+}
+
+TEST_F(OpenApiUi, SecondImportGivesUsernameThree) {
+    const QString dir = tmp.path() + "/mine";
+    core::Collection mine;
+    mine.name = "Mine";
+    mine.variables.push_back({.name = "username", .value = "me", .secret = false});
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/basic.yaml";
+    writeText(spec, kBasicSpec);
+    for (int round = 0; round < 2; ++round) {
+        ImportWizard* wizard = startImport();
+        ASSERT_NE(wizard, nullptr);
+        ASSERT_TRUE(readSpec(wizard, spec));
+        wizard->next();
+        FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+        intoRadio->setChecked(true);
+        wizard->accept();
+        ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                            [] { return QString("wizard still open"); }));
+    }
+    const auto& vars = session->collection().variables;
+    for (const char* name : {"username", "username_2", "username_3"}) {
+        EXPECT_NE(std::ranges::find(vars, std::string(name), &core::Variable::name), vars.end())
+            << name;
+    }
+    EXPECT_EQ(std::ranges::find(vars, std::string("username_4"), &core::Variable::name),
+              vars.end());
+    const auto& folders = session->collection().root.folders;
+    ASSERT_EQ(folders.size(), 2U);
+    EXPECT_EQ(folders[0].auth.username, "{{username_2}}");
+    EXPECT_EQ(folders[1].auth.username, "{{username_3}}");
+    // The second import's password clashes with the first one's (a secret): renamed too.
+    EXPECT_EQ(folders[1].auth.password, "{{password_2}}");
+}

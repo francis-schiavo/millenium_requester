@@ -5,8 +5,11 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <ranges>
 #include <system_error>
 #include <thread>
+#include <type_traits>
+#include <utility>
 
 namespace mr::storage::detail {
 
@@ -101,6 +104,137 @@ std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
     return result;
 }
 
+} // namespace mr::storage::detail
+
+namespace mr::storage {
+
+std::filesystem::path::string_type pathKey(const std::filesystem::path& p) {
+    auto n = p.lexically_normal();
+    if (!n.has_filename() && n.has_parent_path() && n != n.root_path()) {
+        n = n.parent_path(); // "a/b/" -> "a/b"
+    }
+    return n.native();
+}
+
+} // namespace mr::storage
+
+namespace mr::storage::detail {
+
+SaveCacheEntry* SaveCacheAccess::find(SaveCache& cache, const fs::path& file) {
+    const auto it = cache.files_.find(pathKey(file));
+    return it == cache.files_.end() ? nullptr : &it->second;
+}
+
+SaveCacheEntry& SaveCacheAccess::put(SaveCache& cache, const fs::path& file, SaveCacheEntry entry) {
+    return cache.files_.insert_or_assign(pathKey(file), std::move(entry)).first->second;
+}
+
+void SaveCacheAccess::forget(SaveCache& cache, const fs::path& file) {
+    cache.files_.erase(pathKey(file));
+}
+
+void SaveCacheAccess::startSave(SaveCache& cache) { cache.readsLastSave_ = 0; }
+
+void SaveCacheAccess::countRead(SaveCache& cache) { ++cache.readsLastSave_; }
+
+namespace {
+/// Size and modification time of the regular file `file`; false when either cannot be read.
+bool fileStamp(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime) {
+    std::error_code ec;
+    size = fs::file_size(file, ec);
+    if (ec) {
+        return false;
+    }
+    mtime = fs::last_write_time(file, ec);
+    return !ec;
+}
+} // namespace
+
+bool fileStampOf(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime) {
+    return fileStamp(file, size, mtime);
+}
+
+bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCacheEntry** entry) {
+    if (entry != nullptr) {
+        *entry = nullptr;
+    }
+    if (ctx.cache == nullptr) {
+        return readFile(file, out);
+    }
+    std::uintmax_t size = 0;
+    fs::file_time_type mtime;
+    // The stamp is taken before reading: if the file changes in between, the next save sees a
+    // stamp that differs and reads it again.
+    const bool stamped = fileStamp(file, size, mtime);
+    if (stamped) {
+        if (auto* hit = SaveCacheAccess::find(*ctx.cache, file);
+            hit != nullptr && !hit->stale && hit->size == size && hit->mtime == mtime) {
+            out = hit->contents;
+            if (entry != nullptr) {
+                *entry = hit;
+            }
+            return true;
+        }
+    }
+    SaveCacheAccess::countRead(*ctx.cache);
+    if (!stamped || !readFile(file, out)) {
+        SaveCacheAccess::forget(*ctx.cache, file);
+        return stamped ? false : readFile(file, out);
+    }
+    auto* known = SaveCacheAccess::find(*ctx.cache, file);
+    if (known != nullptr && known->contents == out) {
+        // Forgotten (or touched) but the same bytes: keep what was derived from them.
+        known->size = size;
+        known->mtime = mtime;
+        known->stale = false;
+    } else {
+        known = &SaveCacheAccess::put(
+            *ctx.cache, file, SaveCacheEntry{.size = size, .mtime = mtime, .contents = out});
+    }
+    auto& stored = *known;
+    if (entry != nullptr) {
+        *entry = &stored;
+    }
+    return true;
+}
+
+SaveCacheEntry* cachedEntry(SaveCtx& ctx, const fs::path& file) {
+    return ctx.cache == nullptr ? nullptr : SaveCacheAccess::find(*ctx.cache, file);
+}
+
+void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents) {
+    if (ctx.cache == nullptr) {
+        return;
+    }
+    std::uintmax_t size = 0;
+    fs::file_time_type mtime;
+    if (!fileStamp(file, size, mtime)) {
+        SaveCacheAccess::forget(*ctx.cache, file);
+        return;
+    }
+    // What this app writes parses and is already in canonical form.
+    SaveCacheAccess::put(*ctx.cache, file,
+                         SaveCacheEntry{.size = size,
+                                        .mtime = mtime,
+                                        .contents = contents,
+                                        .parses = true,
+                                        .canonical = contents});
+}
+
+bool createDirectoryFor(SaveCtx& ctx, const fs::path& dir) {
+    const bool existed = isDirectory(dir);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        fail(ctx.result, "Cannot create " + relPath(ctx.root, dir) + ": " + ec.message());
+        return false;
+    }
+    if (!existed && ctx.createdDirs != nullptr) {
+        ctx.createdDirs->push_back(dir);
+    }
+    return true;
+}
+
 void fail(SaveResult& r, std::string message) {
     if (r.ok) {
         r.ok = false;
@@ -127,23 +261,66 @@ bool existsButUnreadable(const fs::path& file) {
     return isSymlink(file) || !isRegularFile(file) || !readFile(file, ignored);
 }
 
+bool existsButUnreadable(SaveCtx& ctx, const fs::path& file) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(file, ec);
+    if (!fs::exists(status)) {
+        return false;
+    }
+    std::string ignored;
+    return !fs::is_regular_file(status) || !readForSave(ctx, file, ignored);
+}
+
+namespace {
+/// The hook set by `setBeforeCompareHookForTesting` (empty: none).
+std::function<void(const fs::path&)>& beforeCompareHook() {
+    static std::function<void(const fs::path&)> hook;
+    return hook;
+}
+} // namespace
+
+void setBeforeCompareHookForTesting(std::function<void(const fs::path&)> hook) {
+    beforeCompareHook() = std::move(hook);
+}
+
 /// Writes `contents` to `file` unless the file already holds it. With `canonical` (parse the
 /// existing text and write it back in our form; nullopt when it does not parse), a file whose
-/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout.
+/// canonical form equals `contents` is also left alone, keeping hand-written comments and layout,
+/// and an existing file that differs and does not parse is listed in `skipped` and left alone.
 void writeIfChanged(
     SaveCtx& ctx, const fs::path& file, const std::string& contents,
     const std::function<std::optional<std::string>(const std::string&)>& canonical) {
+    if (const auto& hook = beforeCompareHook()) {
+        hook(file);
+    }
     std::string existing;
     if (pathExists(file)) {
-        if (!isRegularFile(file) || !readFile(file, existing)) {
+        SaveCacheEntry* entry = nullptr;
+        if (!isRegularFile(file) || !readForSave(ctx, file, existing, &entry)) {
             markSkipped(ctx, file);
             return;
         }
         if (existing == contents) {
+            if (canonical && entry != nullptr) {
+                entry->canonical = contents; // what this app writes is its canonical form
+            }
             return;
         }
-        if (canonical && canonical(existing) == contents) {
-            return;
+        if (canonical) {
+            auto ours =
+                entry != nullptr && entry->canonical ? entry->canonical : canonical(existing);
+            if (!ours) {
+                // It parsed when the caller read it but not now (a hand edit in between): the
+                // user's file is never overwritten.
+                markSkipped(ctx, file);
+                return;
+            }
+            if (entry != nullptr) {
+                entry->canonical = ours;
+            }
+            if (*ours == contents) {
+                return;
+            }
         }
     }
     if (isSymlink(file)) {
@@ -157,20 +334,50 @@ void writeIfChanged(
         fail(ctx.result, error);
         return;
     }
+    rememberWritten(ctx, file, contents);
     ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
 }
 
-/// Returns the clash message if two names differ only in ASCII case, else empty.
+namespace {
+/// The hook set by `setBeforeRenameHookForTesting` (empty: none).
+std::function<void(const fs::path&, const fs::path&)>& beforeRenameHook() {
+    static std::function<void(const fs::path&, const fs::path&)> hook;
+    return hook;
+}
+} // namespace
+
+void setBeforeRenameHookForTesting(std::function<void(const fs::path&, const fs::path&)> hook) {
+    beforeRenameHook() = std::move(hook);
+}
+
+bool isTransientRenameError(const std::error_code& ec) {
+#ifdef _WIN32
+    constexpr int kAccessDenied = 5;
+    constexpr int kSharingViolation = 32;
+    constexpr int kLockViolation = 33;
+    return ec.category() == std::system_category() &&
+           (ec.value() == kAccessDenied || ec.value() == kSharingViolation ||
+            ec.value() == kLockViolation);
+#else
+    (void)ec;
+    return false;
+#endif
+}
+
 bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
     const auto renameOnce = [](const fs::path& a, const fs::path& b) {
+        if (const auto& hook = beforeRenameHook()) {
+            hook(a, b);
+        }
         std::error_code ec;
         fs::rename(a, b, ec);
 #ifdef _WIN32
         // Another process (a virus scanner, the indexer, a file watcher) may briefly hold the file
-        // open without sharing delete; that is transient, so retry with a short backoff.
+        // open without sharing delete; that is transient, so retry with a short backoff. Other
+        // errors (a name too long, a missing folder) fail at once.
         constexpr int kRetries = 5;
         constexpr std::chrono::milliseconds kBackoff{20};
-        for (int attempt = 1; ec && attempt <= kRetries; ++attempt) {
+        for (int attempt = 1; isTransientRenameError(ec) && attempt <= kRetries; ++attempt) {
             std::this_thread::sleep_for(kBackoff * attempt);
             ec.clear();
             fs::rename(a, b, ec);
@@ -201,6 +408,31 @@ bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
     return true;
 }
 
+bool renameAllOrUndo(const fs::path& root, const std::vector<std::pair<fs::path, fs::path>>& steps,
+                     SaveResult& r) {
+    std::vector<std::pair<fs::path, fs::path>> done;
+    for (const auto& [from, to] : steps) {
+        std::string error;
+        if (!renamePath(from, to, error)) {
+            // Undo in reverse; a failed undo is reported and its file stays listed in `written`.
+            std::vector<fs::path> stranded;
+            for (const auto& [movedFrom, movedTo] : std::views::reverse(done)) {
+                std::string undoError;
+                if (!renamePath(movedTo, movedFrom, undoError)) {
+                    error += "; could not move back " + relPath(root, movedTo) + ": " + undoError;
+                    stranded.push_back(pathFromUtf8(relPath(root, movedTo)));
+                }
+            }
+            r.written = std::move(stranded);
+            fail(r, error);
+            return false;
+        }
+        done.emplace_back(from, to);
+        r.written.emplace_back(pathFromUtf8(relPath(root, to)));
+    }
+    return true;
+}
+
 std::string findClash(const std::vector<std::string>& names) {
     std::map<std::string, std::string> seen;
     for (const auto& name : names) {
@@ -213,3 +445,74 @@ std::string findClash(const std::vector<std::string>& names) {
 }
 
 } // namespace mr::storage::detail
+
+namespace mr::storage {
+
+void SaveCache::clear() {
+    files_.clear();
+    readsLastSave_ = 0;
+}
+
+namespace {
+/// True for `/`, and for `\` on Windows.
+bool isSeparator(std::filesystem::path::value_type c) {
+    return c == '/' || c == std::filesystem::path::preferred_separator;
+}
+
+/// True when the native text `key` names an entry directly in the native directory `dir`.
+bool directlyIn(const std::filesystem::path::string_type& key,
+                const std::filesystem::path::string_type& dir) {
+    if (key.size() <= dir.size() + 1 || !key.starts_with(dir) || !isSeparator(key[dir.size()])) {
+        return false;
+    }
+    return std::none_of(key.begin() + static_cast<std::ptrdiff_t>(dir.size()) + 1, key.end(),
+                        isSeparator);
+}
+
+} // namespace
+
+/// The entry of `file` in `files`, or nullptr.
+template <class Files> static auto lookupIn(Files& files, const std::filesystem::path& file) {
+    const auto it = files.find(pathKey(file));
+    return it == files.end() ? nullptr : &it->second;
+}
+
+void SaveCache::forget(const std::filesystem::path& file) {
+    if (auto* entry = lookupIn(files_, file)) {
+        entry->stale = true;
+    }
+}
+
+void SaveCache::forgetIn(const std::filesystem::path& dir) {
+    const auto wanted = pathKey(dir);
+    for (auto& [native, entry] : files_) {
+        if (directlyIn(native, wanted)) {
+            entry.stale = true;
+        }
+    }
+}
+
+void SaveCache::confirm(const std::filesystem::path& file) {
+    auto* entry = lookupIn(files_, file);
+    if (entry == nullptr || !entry->stale) {
+        return;
+    }
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type mtime;
+    if (detail::fileStampOf(file, size, mtime) && size == entry->size && mtime == entry->mtime) {
+        entry->stale = false;
+    }
+}
+
+bool SaveCache::knows(const std::filesystem::path& file) const {
+    return lookupIn(files_, file) != nullptr;
+}
+
+bool SaveCache::holds(const std::filesystem::path& file, std::string_view bytes) const {
+    const auto* entry = lookupIn(files_, file);
+    return entry != nullptr && entry->contents == bytes;
+}
+
+std::size_t SaveCache::filesReadLastSave() const { return readsLastSave_; }
+
+} // namespace mr::storage

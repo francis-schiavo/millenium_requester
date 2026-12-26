@@ -1,3 +1,5 @@
+#include "store_internal.h"
+
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -163,6 +165,23 @@ TEST_F(Tokens, UnparsableFileIsNeverOverwritten) {
     const auto removed = storage::removeToken(dir, "", "");
     EXPECT_FALSE(removed.ok);
     EXPECT_EQ(slurp(file()), text);
+}
+
+TEST_F(Tokens, UnparsableFileBetweenReadsIsKept) {
+    ASSERT_TRUE(storage::saveToken(dir, token("", "", "first")).ok);
+    const std::string broken = "{not yaml";
+    storage::detail::setBeforeCompareHookForTesting([&](const fs::path& f) {
+        if (f.filename() == storage::kTokensFile) {
+            spit(f, broken);
+        }
+    });
+    const auto saved = storage::saveToken(dir, token("", "", "second"));
+    storage::detail::setBeforeCompareHookForTesting({});
+    EXPECT_EQ(slurp(file()), broken);
+    EXPECT_FALSE(saved.ok);
+    EXPECT_TRUE(saved.written.empty());
+    ASSERT_EQ(saved.skipped.size(), 1U);
+    EXPECT_EQ(saved.skipped[0], fs::path(storage::kTokensFile));
 }
 
 TEST_F(Tokens, WrongShapesAreErrors) {

@@ -1,9 +1,11 @@
+#include "client_seam.h"
 #include "http_version.h"
 #include "mr/http/client.h"
 #include "test_server.h"
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <mutex>
 #include <string>
@@ -428,6 +430,59 @@ TEST(HttpClient, ResponseIsTruncatedAtCap) {
     EXPECT_FALSE(whole.response->truncated);
     EXPECT_EQ(whole.response->body.size(), std::size_t{2 * 1024 * 1024});
 }
+
+namespace {
+/// The token `cancelAtCap` cancels; set by the test that installs it.
+CancelToken* capToken = nullptr;
+void cancelAtCap() { capToken->cancel(); }
+} // namespace
+
+TEST(HttpClient, CancelAtTheSizeCapIsCancelled) {
+    TestServer server;
+    server.server().Get("/big", [](const httplib::Request&, httplib::Response& res) {
+        res.set_content(std::string(2 * 1024 * 1024, 'x'), "text/plain");
+    });
+    SendOptions options;
+    options.maxResponseBytes = 1024 * 1024;
+    CancelToken token;
+    capToken = &token;
+    // The user's cancel lands at the moment the cap trips; the cancel must win.
+    mr::http::detail::sizeCapHookForTest = cancelAtCap;
+    const auto result = mr::http::send(get(server.url("/big")), options, token);
+    mr::http::detail::sizeCapHookForTest = nullptr;
+    capToken = nullptr;
+    EXPECT_EQ(result.error, ErrorKind::Cancelled) << result.message;
+    EXPECT_EQ(result.message, mr::http::kCancelledMessage);
+    EXPECT_FALSE(result.response.has_value());
+}
+
+#if GTEST_HAS_DEATH_TEST
+TEST(HttpClient, QuitDuringALoginLeavesNoCrash) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+        {
+            // Leaked on purpose: the child exits while the request is still in flight.
+            auto* server = new TestServer;
+            server->server().Get("/token", [server](const httplib::Request&, httplib::Response&) {
+                server->sleepInterruptibly(60s); // accepts, never answers
+            });
+            std::atomic<bool> started{false};
+            std::thread([server, &started] {
+                started = true;
+                const auto result = mr::http::send(get(server->url("/token")), {}, CancelToken{});
+                std::ignore = result;
+            }).detach();
+            while (!started) {
+                std::this_thread::sleep_for(10ms);
+            }
+            std::this_thread::sleep_for(200ms); // the request is now waiting for an answer
+            std::exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+#else
+TEST(HttpClient, QuitDuringALoginLeavesNoCrash) { GTEST_SKIP() << "no death tests here"; }
+#endif
 
 TEST(HttpVersionChoice, CoversEveryCombination) {
     using mr::http::HttpVersion;

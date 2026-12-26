@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
+#include "mr/storage/store.h"
 
 #include <QFileSystemWatcher>
 #include <QObject>
@@ -22,6 +23,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace mr::ui {
@@ -65,8 +67,30 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// use on disk in that folder (`storage::namesInUse`: stray scripts, plain directories, files
 /// that could not be read, ...), so the app never adopts or overwrites a file it did not write.
 ///
-/// Known limit: saving runs on the UI thread and re-reads the collection first (about 0.1 s per
-/// save at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build).
+/// Saving keeps a `storage::SaveCache`: the save itself reads only files whose size or time
+/// changed since the last save. A watcher notification makes it forget the file, or every file
+/// of the directory, it names (so an outside edit that keeps both is still seen; the app's own
+/// writes are reported too); a rename, move or delete on disk clears it.
+///
+/// The reload before a save is skipped when nothing can have changed: no watcher notification
+/// arrived since the last load, no reload is scheduled, and every file and directory the last
+/// load looked at still has its size and time (a new or removed file changes its directory's
+/// time). That check catches an outside change the watcher has not reported yet.
+///
+/// The watcher reports the app's own writes too. Before a reload the reported files are read and
+/// compared with what the save cache saw (written or read) there, and the reported directories'
+/// names with the last load's plus the files written since; when all match, the reports are the
+/// app's own writes and no reload runs. Anything else (an outside edit, even one that keeps size
+/// and time, a new or removed file) reloads. A file in a reported directory that saves never read
+/// (`*.local.yaml`, which has its own watch) passes when its stamp is unchanged.
+/// A stamp taken less than 2 s after its time is racy (a change in the same clock tick keeps it):
+/// both checks then look at the bytes or names instead of trusting it, and a file the load reads
+/// whose bytes are not known then means a reload.
+///
+/// Known limit: saving and reloading run on the UI thread; a reload reads every file (about
+/// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). It runs on the first
+/// save after opening and after every change made outside the app (or by its own renames, moves,
+/// deletes and local-value writes).
 class CollectionSession : public QObject {
     Q_OBJECT
   public:
@@ -100,6 +124,23 @@ class CollectionSession : public QObject {
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
     /// Names of the requests whose edits are not on disk yet (sorted).
     [[nodiscard]] QStringList unsavedRequestNames() const;
+    /// Test only: how many times the session loaded the whole collection from disk (reloads).
+    [[nodiscard]] int fullLoads() const { return fullLoads_; }
+    /// Test only: every file and directory the file watcher watches, as given to it.
+    [[nodiscard]] QStringList watchedPathsForTest() const {
+        return watcher_.files() + watcher_.directories();
+    }
+    /// Test only: while @p blocked, the file watcher's own reports are dropped (so a test can
+    /// choose what is reported with `reportForTest`).
+    void blockWatcherForTest(bool blocked) { watcher_.blockSignals(blocked); }
+    /// Test only: handles a watcher report of @p path (a directory when @p directory), as if the
+    /// file watcher had sent it.
+    void reportForTest(const QString& path, bool directory) { onWatcherEvent(path, directory); }
+    /// Test only: how many times watcher reports were the app's own writes, so no reload ran.
+    [[nodiscard]] int ownWritesAbsorbed() const { return ownWritesAbsorbed_; }
+    /// Test only: how many files the last save read from disk
+    /// (`storage::SaveCache::filesReadLastSave` of the session's cache).
+    [[nodiscard]] std::size_t lastSaveFilesRead() const { return saveCache_.filesReadLastSave(); }
 
     /// Replaces method, URL, headers, body and scripts of the request at `path` (the slug and
     /// name of `item` are ignored) and restarts the autosave timer.
@@ -260,7 +301,11 @@ class CollectionSession : public QObject {
     enum class Sync : std::uint8_t { First, AlreadyDone };
 
     bool save(Sync sync = Sync::First);
-    void syncWithDisk();
+    /// When `syncWithDisk` reloads: only if the disk may have changed (see the class comment), or
+    /// always (to undo a change of the model that did not reach the disk).
+    enum class SyncMode : std::uint8_t { IfChanged, Always };
+    /// Takes in changes made on disk (a reload), unless nothing can have changed.
+    void syncWithDisk(SyncMode mode = SyncMode::IfChanged);
     /// Re-keys the pending edits at or below `from` to `to`.
     void remapPending(const core::ItemPath& from, const core::ItemPath& to);
     void unwatch(const core::ItemPath& path, bool isFolder);
@@ -271,12 +316,35 @@ class CollectionSession : public QObject {
     void watchForReturn();
     void autosave();
     void scheduleReload();
+    /// A watcher notification for `path` (a directory when `directory`): forgets what the save
+    /// cache knows of it, notes that the disk changed and schedules a reload.
+    void onWatcherEvent(const QString& path, bool directory);
     void reload();
+    /// The reload timer fired: reloads, unless every watcher report since the last load is the
+    /// app's own write (`absorbOwnWrites`).
+    void onReloadTimer();
+    /// True when every file the watcher reported since the last load holds exactly the bytes the
+    /// save cache last saw there, and every directory it reported holds the names the last load
+    /// saw plus the files saves wrote since, with every file in it the cache knows read and
+    /// compared the same way (a YAML or script file it does not know means a reload; another
+    /// file must keep its stamp). Then the reports are dropped and the snapshot takes the new sizes
+    /// and times, so no reload is needed. False (nothing changed) otherwise.
+    bool absorbOwnWrites();
+    /// Records the size and time of every file and directory a load looks at (the collection
+    /// directory, its folders and `environments`, and the directories directly in them).
+    void takeDiskSnapshot();
+    /// True when every entry of the last snapshot still has its size and time (cheap: one stat
+    /// each, nothing is read).
+    [[nodiscard]] bool diskMatchesSnapshot();
     void merge(const core::Collection& disk);
     void markGone();
     void reportGone();
     void rememberFolderNames(const core::Collection& from);
     void rearmWatcher();
+    /// After a save: watches the files of `written` (relative to the collection) again, as each
+    /// is a new inode now; re-arms everything when there are many or one is in a directory not
+    /// watched yet.
+    void rewatchWritten(const std::vector<std::filesystem::path>& written);
     /// Directories and files to watch for the environments and the local files.
     struct WatchLists {
         QStringList dirs;
@@ -329,6 +397,41 @@ class CollectionSession : public QObject {
     QTimer autosaveTimer_;
     QTimer reloadTimer_;
     QFileSystemWatcher watcher_;
+    /// What the saves saw on disk. A watcher notification forgets the file or directory it names;
+    /// a rename, move or delete on disk clears it.
+    storage::SaveCache saveCache_;
+    /// A watcher notification arrived since the last load.
+    bool diskChangedSinceLoad_ = false;
+    /// Size and time of one entry of the disk snapshot.
+    struct DiskStamp {
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type mtime{};
+        bool directory = false;
+        /// The time was recent when it was taken (`kRacyStampWindow`): a change made in the same
+        /// tick of the file system's clock keeps it, so an equal stamp proves nothing alone.
+        bool racy = false;
+    };
+    /// True when a racy stamp of @p p still holds: a file's bytes are those the save cache saw,
+    /// a directory's names those the last load saw; a file the load does not read always holds.
+    /// False when that cannot be known (a YAML or script file the cache does not know).
+    [[nodiscard]] bool racyStampHolds(const std::filesystem::path& p, bool directory) const;
+    /// True when the names in @p dir are those the last load saw (plus the files saves wrote).
+    [[nodiscard]] bool namesMatch(const std::filesystem::path& dir) const;
+    /// The snapshot taken by the last load (empty before the first one).
+    std::unordered_map<std::filesystem::path::string_type, DiskStamp> diskStamps_;
+    bool haveDiskSnapshot_ = false;
+    /// The names in each directory the last load walked (and in each plain directory it saw),
+    /// plus the files saves wrote since.
+    std::unordered_map<std::filesystem::path::string_type,
+                       std::set<std::filesystem::path::string_type>>
+        diskNames_;
+    /// Files and directories the watcher reported since the last load.
+    std::set<std::filesystem::path::string_type> reportedFiles_;
+    std::set<std::filesystem::path::string_type> reportedDirs_;
+    /// How many times watcher reports were found to be the app's own writes (`ownWritesAbsorbed`).
+    int ownWritesAbsorbed_ = 0;
+    /// How many times the collection was loaded from disk (`fullLoads`).
+    int fullLoads_ = 0;
 };
 
 } // namespace mr::ui

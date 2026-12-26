@@ -1,6 +1,7 @@
 #include "mr/http/mock_server.h"
 
 #include "mock_routes.h"
+#include "port_probe.h"
 
 #include <algorithm>
 #include <atomic>
@@ -222,6 +223,7 @@ struct MockServer::Impl {
     bool stopping = false; // guarded by wakeMutex
     std::atomic<bool> running{false};
     std::atomic<std::uint16_t> port{0};
+    std::atomic<int> waitingDelays{0}; // changed under wakeMutex
 
     void handle(const httplib::Request& in, httplib::Response& out);
     void configure(httplib::Server& s);
@@ -247,11 +249,22 @@ void MockServer::Impl::handle(const httplib::Request& in, httplib::Response& out
     auto response = detail::route(request, state);
     if (response.delay.count() > 0) {
         std::unique_lock<std::mutex> lock(wakeMutex);
-        if (wake.wait_for(lock, response.delay, [this] { return stopping; })) {
+        if (waitingDelays >= detail::kMockMaxConcurrentDelays) {
+            // Each wait holds a worker thread: past the cap, answer at once.
             response = detail::MockResponse{};
             response.status = 503;
             response.headers = {{"Content-Type", "application/json"}};
-            response.body = R"({"error":"The mock server stopped"})";
+            response.body = nlohmann::json{{"error", detail::kMockTooManyDelaysMessage}}.dump();
+        } else {
+            ++waitingDelays;
+            const bool stopped = wake.wait_for(lock, response.delay, [this] { return stopping; });
+            --waitingDelays;
+            if (stopped) {
+                response = detail::MockResponse{};
+                response.status = 503;
+                response.headers = {{"Content-Type", "application/json"}};
+                response.body = R"({"error":"The mock server stopped"})";
+            }
         }
     }
 
@@ -374,6 +387,24 @@ MockStart MockServer::start(std::uint16_t port) {
     auto server = std::make_unique<MockHttpServer>();
     impl_->configure(*server);
 
+    const auto inUse = [port] {
+        return MockStart{.ok = false,
+                         .error = "Port " + std::to_string(port) +
+                                  " is in use; change it in Preferences"};
+    };
+    const auto needsPrivilege = [port] {
+        return MockStart{.ok = false,
+                         .error = "Port " + std::to_string(port) +
+                                  " needs administrator rights; change it in Preferences"};
+    };
+    // A program on 0.0.0.0 would get the client's connection on some systems: in use too.
+    if (const auto problem = detail::probeWildcardPort(port);
+        problem == detail::PortProblem::InUse) {
+        return inUse();
+    } else if (problem == detail::PortProblem::NeedsPrivilege) {
+        return needsPrivilege();
+    }
+
     errno = 0;
 #ifdef _WIN32
     ::WSASetLastError(0);
@@ -386,10 +417,12 @@ MockStart MockServer::start(std::uint16_t port) {
     }
     const int error = bound > 0 ? 0 : lastSocketError();
     if (bound <= 0) {
+        if (port != 0 && error != 0 &&
+            detail::bindErrorProblem(error) == detail::PortProblem::NeedsPrivilege) {
+            return needsPrivilege();
+        }
         if (port != 0 && (error == 0 || isAddressInUse(error))) {
-            return {.ok = false,
-                    .error =
-                        "Port " + std::to_string(port) + " is in use; change it in Preferences"};
+            return inUse();
         }
         const std::string reason =
             error != 0 ? std::system_category().message(error) : "cannot bind 127.0.0.1";
@@ -452,5 +485,7 @@ void MockServer::stop() {
 bool MockServer::isRunning() const { return impl_->running; }
 
 std::uint16_t MockServer::port() const { return impl_->port; }
+
+int MockServer::waitingDelays() const { return impl_->waitingDelays; }
 
 } // namespace mr::http

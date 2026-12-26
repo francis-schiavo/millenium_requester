@@ -1,3 +1,5 @@
+#include "examples_internal.h"
+
 #include <chrono>
 #include <gtest/gtest.h>
 #include <mr/openapi/examples.h>
@@ -216,6 +218,61 @@ TEST(Examples, HugeSchemaIsCut) {
     EXPECT_LE(out.size(), 10'000U);
     ASSERT_EQ(w.size(), 1U);
     EXPECT_EQ(w[0].message, "Example cut short at 10,000 values");
+}
+
+TEST(Examples, DedupeWarningsWithASet) {
+    // 10,000 refs to the same missing target warn once; a second missing target stays second.
+    Json props = Json::object();
+    for (int i = 0; i < 10000; ++i) {
+        props[key("p", i)] = Json{{"$ref", "#/components/schemas/Missing"}};
+    }
+    props["z"] = Json{{"$ref", "#/components/schemas/Other"}};
+    const Json schema{{"type", "object"}, {"properties", props}};
+    std::vector<Problem> warnings;
+    gen(schema, Json::object(), ExampleLimits{.maxDepth = 8, .maxValues = 100000}, &warnings);
+    ASSERT_EQ(warnings.size(), 2U);
+    EXPECT_NE(warnings[0].message.find("Missing"), std::string::npos);
+    EXPECT_NE(warnings[1].message.find("Other"), std::string::npos);
+}
+
+TEST(Examples, OutOfMemoryWarningNamesTheSchema) {
+    Spec spec = specWith(
+        Json{{"components",
+              Json{{"schemas",
+                    Json{{"a/b", Json{{"type", "object"},
+                                      {"properties", Json{{"a", Json{{"type", "string"}}}}}}}}}}}});
+    const Json& schema = spec.files["main.json"]["components"]["schemas"]["a/b"];
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 2; // the property schema
+    std::vector<Problem> warnings;
+    const Json out = mr::openapi::exampleForSchema(spec, schema, "main.json", warnings, {});
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 0;
+    EXPECT_TRUE(out.is_null());
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings[0].message, "Example cut short: not enough memory");
+    EXPECT_EQ(warnings[0].where, "main.json#/components/schemas/a~1b/properties/a");
+}
+
+TEST(Examples, OutOfMemoryWhileLocatingTheSchemaFallsBackToTheFile) {
+    const Spec spec = specWith(Json{{"type", "object"}});
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 1;
+    mr::openapi::detail::throwBadAllocInWhere = true;
+    std::vector<Problem> warnings;
+    Json out;
+    EXPECT_NO_THROW(out = mr::openapi::exampleForSchema(spec, spec.files.at("main.json"),
+                                                        "main.json", warnings, {}));
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 0;
+    mr::openapi::detail::throwBadAllocInWhere = false;
+    EXPECT_TRUE(out.is_null());
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings[0].message, "Example cut short: not enough memory");
+    EXPECT_EQ(warnings[0].where, "main.json");
+}
+
+TEST(Examples, TypeOfNullAndEmpty) {
+    EXPECT_EQ(mr::openapi::detail::typeOf(Json{{"type", Json::array({"null"})}}), "null");
+    EXPECT_EQ(mr::openapi::detail::typeOf(Json{{"type", Json::array()}}), "");
+    EXPECT_EQ(mr::openapi::detail::typeOf(Json{{"type", Json::array({"null", "string"})}}),
+              "string");
 }
 
 } // namespace

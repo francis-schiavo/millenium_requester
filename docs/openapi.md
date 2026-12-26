@@ -16,17 +16,21 @@ version and counts of requests and folders, and the warnings), **Destination**:
 - **Into the open collection:** adds the spec's folders and requests in one save. A variable that
   the collection already has keeps its value, and a name an environment declares takes the
   environment's value (the wizard lists both: `Kept the collection's value for: <names>.` and
-  `The environment's value is used for: <names>.`). A credential variable of the spec
-  (`bearer_token`, `password`, `api_key…`) whose name the collection already uses anywhere (its
-  variables, an environment, a current value) is renamed with a `_<n>` suffix (`bearer_token_2`)
-  and the imported auth uses the new name, so the collection's own credentials are never sent to
-  the spec's server (`Renamed credential variables the collection already uses: bearer_token to
-  bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
+  `The environment's value is used for: <names>.`). Every auth variable of the spec (a
+  credential such as `bearer_token`, `password` or `api_key…`, and any other name its auth uses,
+  such as `username`) whose name the collection already uses anywhere (its variables, an
+  environment, a current value) is renamed with the first free `_<n>` suffix (`bearer_token_2`;
+  importing the same spec again gives `_3`) and the imported auth uses the new name, so the
+  collection's own credentials are never sent to the spec's server (`Renamed credential variables
+  the collection already uses: bearer_token to bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
   them).
 
-If writing a new collection fails part way, the files already written stay ("they were not
-deleted") and the folder is no longer empty: choose another folder, or empty this one, to try
-again.
+If writing a new collection fails part way, nothing is left behind: a folder that did not exist is
+written under a temporary name next to it (`.mr-new-<random>`) and only renamed to the folder chosen
+once everything is written, and an empty folder that already existed gets back to empty (the files
+written and the directories created are removed; the folder itself stays). The wizard says `Could
+not write the collection: <error>. Nothing was left in the folder.` and you can try again with the
+same folder.
 
 ## What is imported
 
@@ -147,7 +151,11 @@ The import goes on and lists what it skipped. Messages, with the part of the spe
 never followed to a URL (`https:…`, `//host`), to an absolute path, outside the folder (`..`), or
 through a symlink; those become warnings and the node is left out. A split spec resolves each
 `$ref` relative to the file that holds it. A chain of up to 64 `$ref`s is followed; a cycle is
-reported. Example generation stops at depth 8 or 10,000 values; deeper values are `null`.
+reported. On Windows, `$ref` paths that differ only in letter case name the same file and load it
+once. Example generation stops at depth 8 or 10,000 values; deeper values are `null`. A required
+parameter with no example gets one generated from its type, on purpose (so every placeholder
+resolves); an optional one does not. An example cut short by running out of memory gives the
+warning `Example cut short: not enough memory`, located at the schema being generated (`<file>#<JSON pointer>`).
 
 ## Limits
 
@@ -166,7 +174,9 @@ A hostile or broken file gives an error or a warning, not a crash.
 | text produced by one import | 128 MB | "Import examples cut at 128 MB" |
 
 Out of memory is "Not enough memory to load the spec". A YAML alias bomb hits the value or string
-limit.
+limit. The "512 MB" in the message is the limit itself. An unquoted `openapi: 3.10` is read as the
+text `3.10` (not the number 3.1) and refused. A mapping key that is an alias or a collection has no
+name of its own: it is stored as `<complex key 1>`, `<complex key 2>`, … in that mapping.
 
 ## Credentials
 
@@ -233,6 +243,15 @@ flatten into their top-level folder; a warning says so). Each request becomes an
   repeated path and method, is skipped with a warning.
 
 Export writes only the file you chose (the save dialog confirms an overwrite).
+
+**Redaction.** A name that holds `token`, `secret`, `session` or one of the other strong words
+above is always treated as credential-looking, even when it is harmless (`tokenizer`,
+`sessionCount`). This is by design: the export never under-redacts, and a false positive only
+costs an example value.
+
+YAML export writes characters that YAML readers may drop or replace (U+FDD0–U+FDEF and the last
+two code points of each plane, such as U+FFFE) as `\u` escapes in a double-quoted string, so they
+survive an export and a re-import byte for byte, as in JSON.
 
 ## Round trip
 

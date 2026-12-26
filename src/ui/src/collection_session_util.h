@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 
+#include <QDir>
 #include <QString>
 #include <algorithm>
 #include <cctype>
@@ -24,6 +25,11 @@ inline constexpr std::string_view kRequestSuffix = ".request.yaml";
 inline fs::path toPath(const QString& s) { return {s.toStdU16String()}; }
 
 inline QString toQString(const fs::path& p) { return QString::fromStdU16String(p.u16string()); }
+
+/// The one spelling of @p p given to the file watcher (`/` separators, no doubled or trailing
+/// ones). The watcher compares paths as text, while Windows maps every spelling of a file to one
+/// watch: two spellings of a file leave a stale entry that later reads as a refused watch.
+inline QString watchPath(const fs::path& p) { return QDir::cleanPath(toQString(p)); }
 
 inline fs::path fromUtf8(const std::string& s) { return {std::u8string(s.begin(), s.end())}; }
 

@@ -68,7 +68,7 @@ Every route answers every method (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE
 |---|---|---|---|
 | `/anything`, `/anything/{path}` | all | A JSON echo of the request: `method`, `url`, `args` (the query), `headers`, `body`, `json` (the body parsed, for a JSON content type), `form` (form and multipart text fields) and `files` (multipart file parts). | |
 | `/status/{code}` | all | That status; an error status has `{"error":"<reason>"}` as its body. | 100 to 599 |
-| `/delay/{s}` | all | The `/anything` echo after `s` seconds. | 0 to 10 |
+| `/delay/{s}` | all | The `/anything` echo after `s` seconds. At most 4 wait at once: another one gets `503` with `{"error":"Too many delayed requests at once (at most 4); try again later"}` at once. | 0 to 10 |
 | `/bytes/{n}` | all | `n` bytes of `application/octet-stream`, the same bytes every time. | 0 to 1048576 (1 MB) |
 | `/json`, `/xml`, `/html` | all | A fixed document of that type. | |
 | `/basic-auth/{user}/{pass}` | all | `200` when the Basic auth user name and password match the path, else `401`. | |
@@ -139,8 +139,4 @@ invalid_client: The mock server's client is mock-client with the secret mock-sec
 | `Could not copy the samples: <reason>` | The copy failed, for example in a folder you cannot write to. The files it copied are removed again; anything else in the folder stays. Pick another folder. |
 | `Could not connect to 127.0.0.1: …` | The mock server is not running, or runs on another port than `base_url`. Start it with **Tools › Mock Server**, or fix the port. |
 
-On macOS and Windows the mock server can start on a port that another program already holds for
-all addresses (`0.0.0.0`): no "in use" message appears, and the mock takes that program's local
-traffic on the port. If the other program stops getting requests from your computer while the mock
-runs, or the samples get answers that are not the mock's, stop the mock server and give it another
-port.
+A port that another program holds for all addresses (`0.0.0.0`) also gives the "in use" message.

@@ -24,9 +24,15 @@ browser's redirect after an Authorization Code login. It uses plain sockets (Win
 Windows) and binds `127.0.0.1` only, on the callback URL's port or a free one (0); a port that
 cannot be bound gives `Port <port> is in use; change the Callback URL` (Windows binds with
 `SO_EXCLUSIVEADDRUSE`, POSIX with `SO_REUSEADDR`, which only allows ports with `TIME_WAIT`
-connections, never `SO_REUSEPORT`). One poll loop serves up to 16 connections at once, so an idle
-preconnect or a `/favicon.ico` request never delays the real reply; a local process holding 16 idle
-connections can still delay it by up to 5 seconds at a time. Connections the listener drops while
+connections, never `SO_REUSEPORT`), and a port the process may not bind (`EACCES`, below 1024 on
+Linux) gives `Port <port> needs administrator rights; change the Callback URL`. Before the real
+bind, `detail::probeWildcardPort` (`src/port_probe.h`, shared with the mock server) binds a probe
+socket on `0.0.0.0:<port>` without `listen()` and closes it at once (`SO_REUSEADDR` on POSIX, no
+option on Windows), so a program listening on the wildcard address counts as in use on every
+platform. One poll loop serves up to 16 connections at once, so an idle
+preconnect or a `/favicon.ico` request never delays the real reply; at the limit a new connection closes the
+oldest idle one (still reading, nothing received), and is refused only when none is idle. Every
+failed poll waits one poll slice (100 ms) before the next, so a failure cannot spin. Connections the listener drops while
 the client keeps them open (idle ones after the reply, all of them on cancel or timeout, a slow
 one) are closed abortively (`SO_LINGER` 0), so a fixed port can be bound again at once. If waiting
 itself keeps failing after the port was bound, it stops with `Cannot listen for the login reply:
@@ -47,8 +53,10 @@ minutes`). `parseCallbackUrl` says whether a callback URL can use the listener (
 cpp-httplib (plain HTTP; no TLS, zlib or Brotli; linked privately, its headers stay in
 `mock_server.cpp`). It starts only when asked, runs on its own threads, runs no scripts, reads and
 writes no files and makes no outgoing connections. `start(port)` returns once it listens; a busy
-port gives `Port <port> is in use; change it in Preferences`, any other failure `Cannot start the
-mock server: <reason>`. POSIX binds with `SO_REUSEADDR` (never httplib's default `SO_REUSEPORT`,
+port gives `Port <port> is in use; change it in Preferences` (also one held on `0.0.0.0`, found by
+the same probe as the callback listener's), a port the process may not bind `Port <port> needs
+administrator rights; change it in Preferences`, any other failure `Cannot start the mock server:
+<reason>`. POSIX binds with `SO_REUSEADDR` (never httplib's default `SO_REUSEPORT`,
 which would let a second server share the port). Windows binds with no option: its default refuses
 a port another socket listens on and is not blocked by `TIME_WAIT`, whereas `SO_EXCLUSIVEADDRUSE`
 would refuse the port while connections the old server accepted are still closing (a false "in
@@ -73,10 +81,10 @@ httplib while it reads the body (httplib would parse a multipart body into its o
 the body empty, and refuse a URL-encoded body above 8 KB) and puts it back before routing; a
 client header named `X-Mock-Content-Type`, the name used for this, is dropped. A JSON body is parsed only through `detail::parseJsonLimited`:
 nested deeper than 64 levels it gets `400` (`{"error":"JSON nested deeper than 64 levels"}`).
-On macOS (BSD `SO_REUSEADDR`) and on Windows, binding `127.0.0.1:<port>` succeeds while another app
-listens on `0.0.0.0:<port>`, so no "in use" message is shown and the mock takes that app's loopback
-traffic on the port (same as the callback listener). Requests are served by httplib's worker pool
-(at least 8 threads); eight `/delay/10` at once hold other requests back for up to 10 s.
+Requests are served by httplib's worker pool
+(at least 8 threads). At most 4 `/delay` requests wait at once (`detail::kMockMaxConcurrentDelays`),
+so delays never hold every worker; a fifth gets `503` at once
+(`{"error":"Too many delayed requests at once (at most 4); try again later"}`).
 
 The routes are the pure function `detail::route` (`src/mock_routes.h`), which the tests call
 directly. Every route answers every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE;

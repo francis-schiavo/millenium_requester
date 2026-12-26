@@ -408,3 +408,28 @@ TEST(HttpTls, ClientCertMissingFileIsReported) {
     EXPECT_NE(result.message.find(cert), std::string::npos) << result.message;
     EXPECT_EQ(seen.count.load(), 0);
 }
+
+TEST(HttpTls, ClientCertUnderNonAsciiFolder) {
+    // Windows is where this matters (libcurl would open the path in the ANSI code page); the
+    // checks hold on every platform, so they run everywhere.
+    TestServer s;
+    Seen seen;
+    addEcho(s, seen);
+    const TempDir dir;
+    const fs::path folder = dir.path() / fs::path(u8"s\u00e9rtificat");
+    fs::create_directories(folder);
+    for (const auto* what : {"client certificate", "client key"}) {
+        const std::string isCert = what;
+        const fs::path file = folder / (isCert == "client certificate" ? "client.pem" : "key.pem");
+        const std::string path = utf8(file);
+        const std::string missing = "Cannot read " + isCert + " " + path;
+        SendOptions options;
+        (isCert == "client certificate" ? options.clientCert : options.clientKey) = path;
+        const auto absent = mr::http::send(post(s), options, CancelToken{});
+        EXPECT_EQ(absent.error, ErrorKind::Other);
+        EXPECT_TRUE(absent.message.starts_with(missing)) << absent.message;
+        writeFile(file, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n");
+        const auto present = mr::http::send(post(s), options, CancelToken{});
+        EXPECT_FALSE(present.message.starts_with(missing)) << present.message;
+    }
+}

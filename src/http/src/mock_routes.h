@@ -27,6 +27,14 @@ inline constexpr std::size_t kMockMaxBytes = std::size_t{1024} * 1024;
 /// Longest `/delay/{s}`, in seconds.
 inline constexpr int kMockMaxDelaySeconds = 10;
 
+/// Most `/delay` requests that wait at once; more are answered `503` with
+/// `kMockTooManyDelaysMessage` at once, so delays never hold every worker thread.
+inline constexpr int kMockMaxConcurrentDelays = 4;
+
+/// The `error` of the `503` for a `/delay` past `kMockMaxConcurrentDelays`.
+inline constexpr std::string_view kMockTooManyDelaysMessage =
+    "Too many delayed requests at once (at most 4); try again later";
+
 /// Most hops of `/redirect/{n}`.
 inline constexpr int kMockMaxRedirects = 10;
 

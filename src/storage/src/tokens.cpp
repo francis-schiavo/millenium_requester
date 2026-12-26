@@ -209,6 +209,11 @@ SaveResult updateTokens(const fs::path& dir, bool createIfMissing, Change change
                                }
                                return writeTokens(*parsed.tokens);
                            });
+    if (result.ok && !result.skipped.empty()) {
+        // The file stopped parsing between the read above and the write (a hand edit).
+        detail::fail(result,
+                     "Not saved: " + std::string(kTokensFile) + " could not be read on disk");
+    }
     return result;
 }
 

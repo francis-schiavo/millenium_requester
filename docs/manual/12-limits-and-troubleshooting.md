@@ -42,7 +42,7 @@ See [The listener](../oauth2.md#the-listener).
 |---|---|
 | Request body | 1 MB (`413`, `The request body is larger than 1 MB`); a chunked body gets `411` |
 | JSON in a request body | nested at most 64 levels (`400`, `JSON nested deeper than 64 levels`) |
-| `/delay/{s}` | 10 seconds |
+| `/delay/{s}` | 10 seconds; at most 4 waiting at once (`503`, `Too many delayed requests at once (at most 4); try again later`) |
 | `/bytes/{n}` | 1048576 bytes (1 MB) |
 | `/redirect/{n}` | 10 redirects |
 | Pets | 1000 (`409`); emptied on every start of the server |
@@ -98,6 +98,7 @@ Every route and its limits are in [Routes](13-samples-and-mock-server.md#routes)
 | `Could not open the browser` | No browser could be started. In the login dialog, use **Paste redirect URL**; in the manual, copy the link and open it yourself. |
 | `Login timed out after 5 minutes` | Press **Get New Access Token** again and finish the login in the browser sooner. |
 | `Port 8765 is in use; change the Callback URL` | Another program uses the port of your **Callback URL:**. Pick another port, and register the new URL with your provider. |
+| `Port 80 needs administrator rights; change the Callback URL` | Ports below 1024 need administrator rights (a **Callback URL:** without a port means port 80). Give the URL a port of 1024 or above, and register the new URL with your provider. |
 | `Token request failed: HTTP 401` | The provider refused the token request: check the **Client ID:**, **Client Secret:** and **Token URL:**. |
 
 Every message is in [Token request errors](../oauth2.md#token-request-errors) and

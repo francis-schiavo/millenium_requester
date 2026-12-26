@@ -1,5 +1,7 @@
+#include "callback_loop.h"
 #include "mr/http/callback_listener.h"
 #include "mr/http/client.h"
+#include "socket_test_helpers.h"
 
 #include <chrono>
 #include <cstdint>
@@ -491,3 +493,110 @@ TEST(CallbackUrl, CodeFromPastedUrl) {
 }
 
 } // namespace
+
+TEST(CallbackListener, PortHeldOnWildcardIsInUse) {
+    const socket_test::WildcardHolder holder;
+    ASSERT_GT(holder.port(), 0);
+    auto o = options();
+    o.port = holder.port();
+    bool called = false;
+    const auto r = mr::http::listenForCallback(o, CancelToken{}, [&](int) { called = true; });
+    EXPECT_FALSE(called);
+    EXPECT_EQ(r.message,
+              "Port " + std::to_string(holder.port()) + " is in use; change the Callback URL");
+}
+
+TEST(CallbackListener, RestartOnSamePortAfterUseWorks) {
+    const int port = socket_test::freeLoopbackPort();
+    ASSERT_GT(port, 0);
+    auto o = options();
+    o.port = port;
+    o.readTimeout = 200ms;
+    socket_test::Socket client;
+    {
+        Listening l(o);
+        ASSERT_EQ(l.port(), port);
+        ASSERT_TRUE(client.connectToLoopback(port));
+        ASSERT_TRUE(client.sendAll("GET /callback?code=abc&state=S HTTP/1.1\r\n"
+                                   "Host: 127.0.0.1\r\n\r\n"));
+        EXPECT_NE(client.readResponse().find("200 OK"), std::string::npos);
+        // The client keeps its end open: the listener closes first.
+        ASSERT_TRUE(l.finishedWithin(3s));
+        EXPECT_EQ(l.result().code, "abc");
+    }
+    client.close();
+    Listening again(o);
+    EXPECT_EQ(again.port(), port);
+}
+
+TEST(CallbackListener, PrivilegedPortNeedsRights) {
+    {
+        const socket_test::Socket plain;
+        const int error = plain.bindTo("127.0.0.1", 80);
+#ifdef _WIN32
+        const bool privileged = false;
+#else
+        const bool privileged = error == EACCES;
+#endif
+        if (!privileged) {
+            GTEST_SKIP() << "port 80 needs no rights here (bind error " << error << ")";
+        }
+    }
+    auto o = options();
+    o.port = 80;
+    bool called = false;
+    const auto r = mr::http::listenForCallback(o, CancelToken{}, [&](int) { called = true; });
+    EXPECT_FALSE(called);
+    EXPECT_EQ(r.message, "Port 80 needs administrator rights; change the Callback URL");
+}
+
+TEST(CallbackLoop, FailedPollAlwaysWaits) {
+    int failures = 0;
+    for (int i = 0; i < 100; ++i) {
+        const auto f = mr::http::detail::afterFailedPoll(failures, true);
+        EXPECT_FALSE(f.giveUp) << i;
+        EXPECT_EQ(f.wait, 100ms) << i;
+    }
+    for (int i = 1; i <= 9; ++i) {
+        const auto f = mr::http::detail::afterFailedPoll(failures, false);
+        EXPECT_FALSE(f.giveUp) << i;
+        EXPECT_EQ(f.wait, 100ms) << i;
+    }
+    EXPECT_TRUE(mr::http::detail::afterFailedPoll(failures, false).giveUp);
+}
+
+TEST(CallbackListener, SeventeenthConnectionClosesTheOldestIdle) {
+    Listening l(options());
+    ASSERT_GT(l.port(), 0);
+    std::vector<std::unique_ptr<socket_test::Socket>> idle;
+    for (int i = 0; i < 16; ++i) {
+        idle.push_back(std::make_unique<socket_test::Socket>());
+        ASSERT_TRUE(idle.back()->connectToLoopback(l.port())) << i;
+    }
+    std::this_thread::sleep_for(200ms); // the listener has accepted all 16
+    const auto start = std::chrono::steady_clock::now();
+    socket_test::Socket last;
+    ASSERT_TRUE(last.connectToLoopback(l.port()));
+    ASSERT_TRUE(last.sendAll("GET /callback?code=abc&state=S HTTP/1.1\r\n"
+                             "Host: 127.0.0.1\r\n\r\n"));
+    EXPECT_NE(last.readResponse().find("200 OK"), std::string::npos);
+    last.close();
+    ASSERT_TRUE(l.finishedWithin(3s));
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 3s);
+    EXPECT_EQ(l.result().code, "abc");
+}
+
+TEST(CallbackListener, CancelAfterTheOutcomeKeepsTheOutcome) {
+    Listening l(options());
+    socket_test::Socket client;
+    ASSERT_TRUE(client.connectToLoopback(l.port()));
+    ASSERT_TRUE(client.sendAll("GET /callback?code=abc&state=S HTTP/1.1\r\n"
+                               "Host: 127.0.0.1\r\n\r\n"));
+    EXPECT_NE(client.readResponse().find("200 OK"), std::string::npos);
+    // The client keeps its end open, so the listener is still draining the reply.
+    l.cancel();
+    ASSERT_TRUE(l.finishedWithin(3s));
+    const auto r = l.result();
+    EXPECT_EQ(r.code, "abc");
+    EXPECT_TRUE(r.message.empty()) << r.message;
+}

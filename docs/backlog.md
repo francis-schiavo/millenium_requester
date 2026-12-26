@@ -4,11 +4,11 @@ Known bugs, gaps and costs left after v0.1.0. Each entry is ready to become a Gi
 the title, the text and the labels. Entries marked `good first issue` are small and need no deep
 knowledge of the code. Remove an entry in the PR that fixes it.
 
-Sources: the deferred lists of PRs #2 to #6 and the review notes of Plan 7. Each entry was checked
-against the code of v0.1.0, some by running code; items already fixed are not listed. Three
+Sources: the deferred lists of PRs #2 to #6, the review notes of Plan 7 and the reviews of the
+wave 1 bug sweep (entries from those cite its code). Each entry was checked
+against the code of v0.1.0, some by running code; items already fixed are not listed. Two
 Windows-only entries could not be checked here and need a Windows run: "The file watcher holds
-directory handles on Windows", "Non-ASCII client certificate and key paths on Windows" and
-"Collection keys of unreachable UNC paths". File and line references are to that version.
+directory handles on Windows" and "Collection keys of unreachable UNC paths". File and line references are to that version.
 
 ## Packaging and releases
 
@@ -78,134 +78,6 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
 - **Where:** `THIRD_PARTY_NOTICES.txt:46`.
 - **Done when:** every line fits in 80 columns. `good first issue`
 
-## Core (`mr_core`)
-
-### Duplicated variable names: secret flag lost; quadratic check
-
-- **What happens:** when a scope declares a name twice, `entriesOf` takes the first declaration
-  *that has a value*. If the first is a secret without a local value and the second is not secret,
-  the second's stored value is used and the entry is not marked secret. The duplicate check scans
-  all entries for each variable (O(n²)).
-- **Where:** `src/core/src/environment.cpp:63-82` (`entriesOf`).
-- **Fix:** let the first declaration win even without a value; track seen names in the existing
-  `std::set`.
-- **Done when:** a test with `[secret a, a: "x"]` gives no value for `a`, and the check uses the
-  set.
-
-### `displayOrder` is quadratic
-
-- **What happens:** for each slug in `order` it scans all folders and requests and the result list,
-  so a folder with n items costs O(n²).
-- **Where:** `src/core/src/collection.cpp:93-123` (`displayOrder`).
-- **Fix:** build a set of existing slugs and a set of listed slugs once.
-- **Done when:** a test with 10,000 items in one folder runs in well under 100 ms.
-  `good first issue`
-
-## Storage (`mr_storage`)
-
-### Collection saves run on the UI thread and re-read the collection
-
-- **What happens:** every save first re-reads the collection from disk, on the UI thread: about
-  0.1 s per save at 1,000 requests (stated as a known limit in `AGENTS.md`).
-- **Where:** `src/storage/src/store.cpp` (`saveCollection`), `src/ui/src/collection_session.cpp`.
-- **Fix:** keep a stat snapshot (size, mtime) per file and skip re-reading files that have not
-  changed, or skip the re-read while the file watcher has reported nothing.
-- **Done when:** a save of an unchanged 1,000-request collection takes under 20 ms.
-
-### A request rename that fails half way is not rolled back
-
-- **What happens:** renaming a request renames `<slug>.request.yaml`, then `.pre.js`, then
-  `.test.js`. If a later rename fails, the earlier ones stay done, so the request and its scripts
-  end up under different names.
-- **Where:** `src/storage/src/store.cpp:592-603` (`renameItemOnDisk`).
-- **Fix:** on failure, rename the files already moved back to the old slug, then report the error.
-- **Done when:** a test that makes the second rename fail (POSIX: read-only target) leaves all files
-  under the old name.
-
-### Windows renames retry on every error
-
-- **What happens:** on Windows a failed rename is retried 5 times with a growing pause (about 0.3 s
-  in all), whatever the error. The retry is meant for sharing violations from virus scanners and
-  indexers; a permanent error (access denied by permissions, name too long) also waits.
-- **Where:** `src/storage/src/store_common.cpp:164-178` (`renamePath`),
-  `src/storage/src/store.cpp:339-348` (atomic write).
-- **Fix:** retry only for `ERROR_SHARING_VIOLATION` and `ERROR_ACCESS_DENIED` caused by a pending
-  delete (check `ec.value()`).
-- **Done when:** a permanent rename error returns at once (Windows CI test).
-
-### Values with invalid UTF-8 or U+0085 are written raw
-
-- **What happens:** the YAML writer escapes ASCII control characters and the BOM, but copies other
-  bytes as they are. A value with invalid UTF-8 makes the file invalid YAML for other tools, and
-  U+0085 (NEL) in a plain scalar is a line break for YAML 1.1 parsers. yaml-cpp reads both back
-  unchanged, so the app itself is not affected.
-- **Where:** `src/storage/src/format_common.cpp` (`doubleQuoted`, `isPlainSafe`).
-- **Fix:** quote and escape U+0085 (`\N`), U+2028 and U+2029. YAML cannot hold invalid UTF-8 (a
-  `\xNN` escape is a code point, not a byte), so replace it with U+FFFD on save and warn.
-- **Done when:** `KeywordLikeValuesRoundTrip` also covers NUL, NEL, U+2028 and invalid UTF-8, and
-  the written files pass a strict YAML parser.
-
-### `y` and `n` are quoted
-
-- **What happens:** the writer quotes `y`, `n`, `on`, `off`, `yes` and `no` because YAML 1.1 reads
-  them as booleans. yaml-cpp (YAML 1.2) does not need it; the quotes make hand-written files and
-  written files look different.
-- **Where:** `src/storage/src/format_common.cpp` (`isPlainSafe`, the word list).
-- **Fix:** decide: keep the quotes for YAML 1.1 tools (and say so in `docs/file-format.md`), or
-  drop `y` and `n` from the list.
-- **Done when:** the choice is in the code comment and in `docs/file-format.md`. `good first issue`
-
-### Folder-script and request-script messages are worded differently
-
-- **What happens:** an unreadable request script gives `Skipped <request.yaml>: could not read
-  <script>`. An unreadable folder script gives `Skipped <script>: could not read it; the folder
-  loads without it and the file is kept`.
-- **Where:** `src/storage/src/store.cpp:80-86` (request scripts),
-  `src/storage/src/store_scripts.cpp:106-113` (folder scripts).
-- **Done when:** both use one sentence pattern, with a test for each. `good first issue`
-
-### Symlinked `collection.yaml` cannot save changes
-
-- **What happens:** by design the app never writes through a symlink. An unchanged symlinked file is
-  left alone, but a real change is refused with `Refusing to write through a symbolic link: …`, so
-  such collections cannot save edits to `collection.yaml`. `docs/file-format.md` does not mention
-  it.
-- **Where:** `src/storage/src/store_common.cpp:152` (`writeIfChanged`), `docs/file-format.md`.
-- **Fix:** none planned in the code; document the error and how to replace the link with a file.
-  The case at quit is covered by "A save failing at quit shows no error".
-- **Done when:** `docs/file-format.md` explains the error. `good first issue`
-
-## HTTP (`mr_http`)
-
-### A Cancel exactly at the 200 MB cap reads as a truncated success
-
-- **What happens:** when the body reaches `kMaxResponseBytes`, the write callback stops the
-  transfer and the client turns the error into success with `truncated = true`, without checking
-  the cancel token. A Cancel pressed at that moment shows a truncated response instead of
-  "Request cancelled".
-- **Where:** `src/http/src/client.cpp:503-505`.
-- **Fix:** check `cancel.isCancelled()` before treating the cap as success.
-- **Done when:** a test that cancels while the cap is hit gets `ErrorKind::Cancelled`.
-  `good first issue`
-
-### Two string allocations per header for the line-break check
-
-- **What happens:** `hasControl` builds `std::string("\r\n\0", 3)` on every call, twice per header.
-- **Where:** `src/http/src/client.cpp:465-467`.
-- **Fix:** use a `static constexpr std::string_view`.
-- **Done when:** the check allocates nothing. `good first issue`
-
-### Non-ASCII client certificate and key paths on Windows
-
-- **What happens:** the client passes the certificate and key paths to libcurl as UTF-8
-  (`CURLOPT_SSLCERT`, `CURLOPT_SSLKEY`). Whether libcurl opens a UTF-8 path with non-ASCII
-  characters on Windows depends on how the vcpkg libcurl was built (Unicode file name support); this
-  cannot be checked from the code or on Linux.
-- **Where:** `src/http/src/client.cpp:435-445`.
-- **Fix:** add a Windows-only test with a certificate under a non-ASCII folder name; if it fails,
-  read the files and pass them as blobs (`CURLOPT_SSLCERT_BLOB`, `CURLOPT_SSLKEY_BLOB`).
-- **Done when:** that test passes on Windows CI.
-
 ## Scripting (`mr_scripting`, send pipeline)
 
 ### The response is copied for tests
@@ -218,98 +90,19 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
 - **Done when:** a test checks that the body buffer is the same before and after the test run (no
   copy).
 
-### `stored` snapshot is a caller contract only
-
-- **What happens:** `unset` falls back to the stored values in the script input. The header says
-  the caller must fill them; nothing checks it.
-- **Where:** `src/scripting/include/mr/scripting/api.h:18`, `docs/scripting-api.md`.
-- **Fix:** build the snapshot inside `mr_scripting` from the scope values, or assert in debug builds
-  that it matches.
-- **Done when:** a test fails when a caller leaves the snapshot empty for a declared variable.
-
-## OpenAPI (`mr_openapi`)
-
-### Loader edge cases
+### Small scripting cleanups
 
 - **What happens:**
-  - On Windows, `$ref` paths that differ only in case load the same file twice: the file key is the
-    path as written (`spec.cpp:139`, `safeKey`). The value budget still applies.
-  - An unquoted `openapi: 3.10` is a YAML number, read as 3.1 and accepted as 3.1
-    (`spec.cpp:257-274`).
-  - The "512 MB" in `The document expands to more than 512 MB` is typed, not taken from the limit
-    (`yaml_json.cpp:350`).
-  - An alias used as a mapping key becomes `<complex key N>` (`yaml_json.cpp:313`).
-  - No test counts the `safeKey` calls (each `$ref` should cost one).
-- **Where:** `src/openapi/src/spec.cpp`, `src/openapi/src/yaml_json.cpp`,
-  `tests/openapi/spec_test.cpp`.
-- **Done when:** each point has a test and either a fix or a sentence in `docs/openapi.md`.
-
-### Example warnings and types
-
-- **What happens:** example warnings are de-duplicated with a linear search per warning (O(k²)); the
-  `Example cut short: not enough memory` warning has an empty `where`; `typeOf` returns `"null"` for
-  `type: ["null"]` and `""` for `type: []`, which no caller documents; the `bad_alloc` path has no
-  test. Required parameters get type-generated examples (an accepted deviation; document it).
-- **Where:** `src/openapi/src/examples.cpp:141-160` (`typeOf`), `:307-330` (`dedupe`, `guarded`).
-- **Done when:** de-duplication uses a set, the warning names the schema, `typeOf` is documented and
-  the memory path is tested (with an injected allocation failure).
-
-### Export: a request skipped for a long path has already added its server
-
-- **What happens:** the exporter adds a request's server before it checks the path length, so a
-  request skipped because its path is longer than 1,000 characters still adds its server.
-- **Where:** `src/openapi/src/export.cpp:566-619`.
-- **Fix:** check the path first, then add the server.
-- **Done when:** a test exports only such a request and gets no `servers`. `good first issue`
-
-### Export: YAML turns U+FFFE into U+FFFD
-
-- **What happens:** strings that are not plain-safe are written with yaml-cpp's double-quoted style,
-  which writes U+FFFE as U+FFFD. The JSON export keeps it. The YAML emitter also lives in
-  `export.cpp`, away from the parser in `yaml_json.cpp`.
-- **Where:** `src/openapi/src/export.cpp:844-885` (`emitString`, `emitYaml`).
-- **Fix:** escape non-characters as `\uFFFE` ourselves, and move the emitter to `yaml_json.cpp`.
-- **Done when:** a value with U+FFFE survives a YAML export and re-import.
-
-### New-collection import: partial files and no cancel
-
-- **What happens:** when writing a new collection fails half way, the files already written stay;
-  the wizard says so (`The folder may now hold partial files …`). The write cannot be cancelled.
-  The sentence has no test.
-- **Where:** `src/storage/src/store.cpp:445-471` (`writeNewCollection`),
-  `src/ui/src/import_wizard.cpp:480-492`.
-- **Fix:** write into a temporary folder next to the target and rename it at the end.
-- **Done when:** a failed write leaves no new files, and a test covers the message.
-
-### Import into an open collection keeps a clashing `username`
-
-- **What happens:** on import into an open collection, only *secret* variables that clash are
-  renamed (`token2`, ...). The Basic auth `username` is not secret, so a clashing `username` is kept
-  and the imported auth uses the existing value; the note lists it as kept.
-- **Where:** `src/ui/src/import_wizard.cpp:108-128`, `src/openapi/src/import_auth.cpp:40-42`.
-- **Fix:** rename every auth variable that clashes, not only secrets, or say in `docs/openapi.md`
-  that `username` is shared.
-- **Done when:** a test imports Basic auth into a collection that has `username` and gets the chosen
-  behaviour.
-
-### `sensitiveName` blanks harmless names
-
-- **What happens:** export and import redact by strong substrings (`token`, `secret`, `session`,
-  ...) or exact words, so names like `tokenizer` are blanked; non-ASCII letters count as separators.
-  This is the chosen side: never under-redact.
-- **Where:** `src/openapi/src/export.cpp:75-101` (`sensitiveName`), `docs/openapi.md`.
-- **Fix:** an allow-list of common harmless words, with tests that no credential name slips through.
-- **Done when:** `tokenizer` is exported and every name in the current redaction tests is still
-  blanked.
-
-### OpenAPI test gaps
-
-- **What happens:** `FolderExportUsesTheFoldersEffectiveAuth` covers one folder level only (auth on
-  a grandparent is untested); `ExportFileDialogAddsTheSuffix` checks the dialog's properties but
-  never saves a file.
-- **Where:** `tests/openapi/export_test.cpp:545`, `tests/ui/openapi_ui_test.cpp:644`.
-- **Done when:** a two-level folder test and a test that saves through the dialog exist.
-  `good first issue`
+  - `src/scripting/src/api_vars.cpp:32`: the `st.stored == nullptr` branch of `storedMapOf` can no
+    longer be reached from the script entry points, which refuse first; it only guards other uses
+    of `ApiState`.
+  - `src/scripting/src/api_run.cpp`: the constant for the missing-snapshot refusal has no `///`
+    comment and is a `const char*`.
+  - A run refused for a missing stored snapshot in the tests path leaves `results` empty, with no
+    row saying why (the refusal is reported, but the Test Results tab shows nothing).
+- **Fix:** comment or remove the branch; add the `///` comment and make it a `std::string_view`;
+  decide whether a refused tests run shows one error row.
+- **Done when:** each item is gone or decided. `good first issue`
 
 ## UI: request editor and Copy as curl (`mr_ui`, `mr_core`)
 
@@ -341,23 +134,18 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
 - **Done when:** Copy as curl of a request without options contains `--max-time 30`.
   `good first issue`
 
-### HEAD with a body is exported as `--request HEAD`
+### Copy as curl: small cleanups
 
-- **What happens:** a HEAD request with a body becomes `--request HEAD` plus `--data`. curl then
-  waits for a response body that never comes, until the timeout.
-- **Where:** `src/core/src/curl_export.cpp:165-171`.
-- **Fix:** export `--head` and leave the body out with a note, or refuse a body on HEAD in the
-  editor.
-- **Done when:** the exported command for HEAD with a body returns at once.
-
-### `proxyUrl` is saved in every proxy mode
-
-- **What happens:** a typed proxy URL is saved even when the mode is System or None. It is not used
-  (only Manual reads it, `send_prepare.cpp:130-134`), but it stays in the file.
-- **Where:** `src/ui/src/options_tab.cpp:237-243`, `src/storage/src/format_fields.cpp:171-173`.
-- **Fix:** decide: keep it (so switching back to Manual restores it) and document it, or drop it
-  when the mode is not Manual.
-- **Done when:** the choice is tested and in `docs/file-format.md`. `good first issue`
+- **What happens:**
+  - `src/core/src/curl_export.cpp:164`: `const auto body = headOnly ? Body{} : resolved.body;`
+    copies the whole body on every Copy as curl, also for large raw bodies of other methods.
+  - `tests/core/curl_export_test.cpp`: the HEAD test does not check that no `Content-Type` header
+    is exported for a HEAD request with a JSON body.
+  - `tests/core/environment_test.cpp`: the new variables test goes through `listVariables`, so it
+    covers `entriesOf` only indirectly.
+- **Fix:** bind a reference to a `static const Body` for HEAD; add the `Content-Type` assertion;
+  add a direct `entriesOf` case.
+- **Done when:** each item is gone. `good first issue`
 
 ## UI: response view (`mr_ui`)
 
@@ -454,7 +242,81 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
   titles in the moving-tab image.
 - **Done when:** a test shows a `&` title as wide as its text, and the colours stay during a drag.
 
+## Storage (`mr_storage`)
+
+### Save cache: the stamp is taken after the rename
+
+- **What happens:** `rememberWritten` (`src/storage/src/store_common.cpp`) stats a file after
+  renaming it into place. A program that writes the file between the rename and the stat gets its
+  stamp recorded with the app's contents; only a watcher report or a later stamp change corrects
+  it. The window is a few microseconds.
+- **Where:** `src/storage/src/store_common.cpp` (`rememberWritten`, `writeIfChanged`).
+- **Fix:** stat the temporary file before the rename (the rename keeps the time), or say in a
+  comment why the window is accepted.
+- **Done when:** the stamp cannot belong to another writer's contents, or the comment says why it
+  may.
+
+### Save cache keeps about three times the collection in memory
+
+- **What happens:** each open collection's `storage::SaveCache` holds every file's contents, its
+  canonical form and a copy of each request: about three times the collection's bytes (a 2 MB
+  body costs about 6 MB). `store.h` states it; nothing bounds it.
+- **Where:** `src/storage/include/mr/storage/store.h` (`SaveCache`), `src/storage/src/store.cpp`
+  (`saveFolder`).
+- **Fix:** keep a digest instead of the contents for large files, or drop the canonical form when
+  it equals the contents.
+- **Done when:** a collection with a 2 MB body costs less than twice its bytes in the cache.
+
+### Small storage cleanups
+
+- **What happens:**
+  - `src/storage/src/format_common.cpp` (`doubleQuoted`): each invalid UTF-8 **byte** becomes
+    U+FFFD (a truncated `\xE2\x80` gives two), where Unicode's "maximal subpart" practice gives
+    one. `docs/file-format.md` says "bytes that are not valid UTF-8 are written as U+FFFD", which
+    matches the code.
+  - `tests/storage/format_test.cpp`: the UTF-8 oracle repeats the production decoder; it has no
+    overlong (`\xC0\xAF`) or surrogate (`\xED\xA0\x80`) vector.
+  - The before-compare and before-rename test hooks (`store_common.cpp`) are read by every
+    production save, also on the token-save thread. Setting one while a save runs is a data race;
+    no comment says to set them only while no save runs.
+  - `renameAllOrUndo` (`src/storage/src/store_internal.h:57`) returns `bool`, and both callers
+    ignore it.
+  - `store.cpp` (`saveFolder`): `existsButUnreadable(ctx, pre)` is evaluated twice per request
+    script (cached, so cheap).
+  - `writeNewCollection` (POSIX): `rename()` of the temporary folder replaces an *empty* directory
+    created at the target after the existence check. Nothing is lost, but a re-check just before
+    the rename would rule it out.
+- **Fix:** keep per-byte replacement or switch to maximal subparts (and the doc with it); add the
+  two vectors; add the thread comment to both hooks; mark `renameAllOrUndo` `[[nodiscard]]` or
+  make it `void`; evaluate the check once; re-check the target before the rename.
+- **Done when:** each item is gone or decided. `good first issue`
+
 ## UI: collections, sessions and shutdown (`mr_ui`)
+
+### Racy stamps are missed when the file server's clock runs behind
+
+- **What happens:** a stamp less than 2 s old is racy and is checked by its bytes or names
+  (`kRacyStampWindow`, `src/ui/src/collection_session_watch.cpp`). The age is measured with the
+  client's clock. On a network file system whose server clock runs more than 2 s behind the
+  client, no stamp is ever racy, so a change made in a stamp's clock tick is caught only by the
+  watcher.
+- **Where:** `src/ui/src/collection_session_watch.cpp` (`stampNow`, `kRacyStampWindow`).
+- **Fix:** measure "recent" against a time from the same file system (as git compares with the
+  index file's time), for example the time of a file the session writes, or treat stamps newer
+  than the client's clock as racy too.
+- **Done when:** a test with stamps set 10 s in the future and in the past still finds a
+  same-tick change.
+
+### Session: watcher paths are normalised on every lookup
+
+- **What happens:** `storage::pathKey` builds a `lexically_normal` path for every save-cache and
+  snapshot lookup (about a thousand per save of a 1,000-request collection). It costs little at
+  these sizes but is repeated work.
+- **Where:** `src/storage/src/store_common.cpp` (`pathKey`, `lookupIn`),
+  `src/ui/src/collection_session_watch.cpp`.
+- **Fix:** keep keys normal from where they are built (`root_ / rel`) and normalise only watcher
+  paths.
+- **Done when:** a save normalises only the paths the watcher reported.
 
 ### Logout does not save state
 
@@ -515,6 +377,60 @@ directory handles on Windows", "Non-ASCII client certificate and key paths on Wi
   the window open, or log them to a file in `AppPaths` when there is no way to show them).
 - **Done when:** a test that makes a save fail at close sees the error reported.
 
+## HTTP client and listeners (`mr_http`)
+
+### Port probe reads other bind errors as "in use"
+
+- **What happens:** on POSIX the port probe maps every bind error other than `EACCES` to `InUse`
+  (`src/http/src/port_probe.cpp:65`). `EADDRNOTAVAIL` or `ENOBUFS` then shows `Port <port> is in
+  use; ...` for the mock server and the OAuth 2.0 callback listener, where the real bind used to
+  give `Cannot start the mock server: <reason>`.
+- **Where:** `src/http/src/port_probe.cpp`, `src/http/src/mock_server.cpp`,
+  `src/http/src/callback_listener.cpp`.
+- **Fix:** return `Free` for errors other than `EADDRINUSE` and `EACCES` (the "cannot tell" rule
+  the probe already uses when it cannot create a socket) and let the real bind report them.
+- **Done when:** a probe failing with `EADDRNOTAVAIL` leads to the real bind's message.
+
+### Windows and macOS: checks still open
+
+- **What happens:** these were reasoned about but never run on the platform:
+  - Mutual TLS with Schannel: `client.cpp` passes the client certificate and key as blobs; a real
+    handshake on Windows is untested, and the "TLS backend refuses the blob" fallback is
+    practically dead (libcurl stores blobs for any backend; Schannel fails at the handshake).
+  - Restarting the mock server or the callback listener on the same port on Windows, where the
+    probe runs against the old server's `TIME_WAIT` sockets and httplib may use
+    `SO_EXCLUSIVEADDRUSE` (`RestartOnSamePortAfterUseWorks`).
+  - `PortHeldOnWildcardIsInUse` on macOS (BSD `SO_REUSEADDR` rules).
+- **Where:** `src/http/src/client.cpp`, `src/http/src/port_probe.cpp`, `tests/http/`.
+- **Fix:** run those tests on Windows and macOS CI and a real mTLS handshake against a test
+  server with a client CA on Windows; fix what fails.
+- **Done when:** each check has passed on its platform, or has an issue of its own.
+
+### Small HTTP cleanups
+
+- **What happens:**
+  - `src/http/src/client.cpp:339-367`: the comment on the blob fallback promises more than the
+    code gives (see above).
+  - `client.cpp:326`: `readWholeFile` sits outside `#ifdef MR_HTTP_CERT_BLOBS` with
+    `[[maybe_unused]]`, though only the blob code uses it.
+  - `client.cpp:351`: the `Cannot read ...: cannot be read` message is built by hand instead of
+    with `readFailure` (`body.cpp`), so the two formats can drift.
+  - `tests/http/client_test.cpp`: `GTEST_FLAG_SET(death_test_style, "threadsafe")` is never
+    restored; `QuitDuringALoginLeavesNoCrash` also passes without its fix on Linux.
+  - `tests/http/socket_test_helpers.h`: `socket_test::Socket` duplicates the raw-socket helpers in
+    `callback_listener_test.cpp` and `mock_raw_test.cpp`; its `::send`/`::recv` casts to `int`
+    would warn under `-Wsign-conversion`.
+  - `tests/http/callback_listener_test.cpp`: the connection-eviction test does not check that the
+    closed connection is an idle (or the oldest) one, and has an unneeded 200 ms sleep;
+    `CancelAfterTheOutcomeKeepsTheOutcome` may pass without a cancel during the drain on a slow
+    machine.
+  - `src/http/src/callback_listener.cpp:291`: `kPollSlice` only aliases
+    `detail::kCallbackPollSlice`.
+- **Fix:** reword the comment; move the function into the `#ifdef`; use `readFailure`; restore
+  the flag; move the older tests to the shared helpers and fix the casts; strengthen the two
+  tests; use the detail constant.
+- **Done when:** each item is gone. `good first issue`
+
 ## OAuth 2.0 (`mr_http`, `mr_storage`, `mr_ui`)
 
 Deferred from Plan 8's OAuth 2.0 work (`docs/oauth2.md`). The first three are non-goals of the
@@ -549,56 +465,6 @@ design, listed so they can be picked up when someone asks.
   resend (scripts must not run twice).
 - **Done when:** a test server that refuses the first token gets one retry with a new one.
 
-### A privileged port is reported as "in use"
-
-- **What happens:** a Callback URL without a port (port 80) or with a port below 1024 fails on
-  Linux with `Port 80 is in use; change the Callback URL`: the bind fails with `EACCES`, not
-  `EADDRINUSE`, but every bind failure gets the same message.
-- **Where:** `src/http/src/callback_listener.cpp` (`listenOnLoopback`, `portInUseMessage`).
-- **Fix:** keep `errno` from `bind` and report `Port <port> needs administrator rights; change the
-  Callback URL` for `EACCES`; update `docs/oauth2.md`.
-- **Done when:** a test that binds a port below 1024 as a normal user gets the new message.
-  `good first issue`
-
-### A login thread left behind at exit can race libcurl's teardown
-
-- **What happens:** a login worker stuck in a DNS lookup is detached at quit after a bounded wait.
-  It can still be inside libcurl when `exit()` runs OpenSSL's atexit cleanup. The handle is
-  cancelled before it connects, so the window is tiny.
-- **Where:** `src/ui/src/oauth2_login.cpp:118-129` (`Workers::launch`), `src/http/src/client.cpp`.
-- **Fix:** set `CURLOPT_QUICK_EXIT` (libcurl 7.87 and later) so libcurl does not wait for its
-  resolver thread, or use the threaded resolver's cancel.
-- **Done when:** a test with a hanging resolver quits without a crash under ASan.
-
-### The listener: busy waits and a foreign wildcard bind
-
-- **What happens:**
-  - A `poll` error that counts as "would block" (`EAGAIN`, `EINTR`; on Windows `WSAEWOULDBLOCK`,
-    `WSAEINTR`, `WSAEINPROGRESS`) continues at once, without a sleep or a count; a persistent one
-    would spin until the 5-minute timeout.
-  - On POSIX, another program bound to the wildcard address (`0.0.0.0`) on the callback port does
-    not make our `127.0.0.1` bind fail, so the port is not reported as busy; our listener gets the
-    loopback traffic.
-  - A local program that holds the 16 allowed connections open delays the reply until they time
-    out (5 s each).
-- **Where:** `src/http/src/callback_listener.cpp` (`listenForCallback`, `kMaxConnections`).
-- **Fix:** sleep one poll slice after any failed `poll`; decide whether a wildcard listener on the
-  port should count as busy; close the oldest idle connection instead of refusing a new one.
-- **Done when:** tests cover a failing `poll`, the connection limit and a Cancel that arrives after
-  the outcome is known.
-
-### Token file: a write can race another writer
-
-- **What happens:** a token save re-reads `tokens.local.yaml`, then writes it. Between the two
-  reads inside `writeIfChanged` another writer can add an entry (which this write drops), or a hand
-  edit can make the file unparsable, which this write then overwrites. `saveLocalFile` has the same
-  pattern.
-- **Where:** `src/storage/src/tokens.cpp` (`updateTokens`), `src/storage/src/store_common.cpp`
-  (`writeIfChanged`), `src/storage/src/store_env.cpp` (`saveLocalFile`).
-- **Fix:** make `writeIfChanged` refuse when the file it re-reads cannot be parsed, for every local
-  file at once.
-- **Done when:** a test that makes the file unparsable between the two reads keeps the user's file.
-
 ### Token broker: lost save at quit, exception safety, runner note
 
 - **What happens:**
@@ -613,15 +479,6 @@ design, listed so they can be picked up when someone asks.
   runner.
 - **Done when:** a test sees the token saved when the broker is released after the event loop, and
   the runner shows the note.
-
-### History lines carry an empty OAuth 2.0 object
-
-- **What happens:** every history line stores an `oauth2` object (about 200 bytes) whatever the
-  auth kind, so 500 entries carry about 100 KB of empty fields.
-- **Where:** `src/storage/src/history.cpp:113`.
-- **Fix:** write `oauth2` only when the kind is `oauth2`, and make sure reading accepts a line
-  without it.
-- **Done when:** a Bearer request's history line has no `oauth2` key. `good first issue`
 
 ### Small OAuth 2.0 cleanups
 
@@ -660,29 +517,60 @@ design, listed so they can be picked up when someone asks.
 - **Fix:** run the copy off the UI thread and open the collection when it finishes.
 - **Done when:** the window repaints during a copy that is slowed down by a test hook.
 
-### The mock binds a port another app holds on `0.0.0.0` (macOS, Windows)
+### Mock delay cap: the message hard-codes the number
 
-- **What happens:** on macOS (BSD `SO_REUSEADDR`) and Windows, binding `127.0.0.1:<port>` succeeds
-  while another program listens on `0.0.0.0:<port>`. No `Port <port> is in use; change it in
-  Preferences` appears, and the mock takes that program's loopback traffic on the port. The OAuth
-  callback listener has the same gap.
-- **Where:** `src/http/src/mock_server.cpp` (`setSocketOptions`, `start`),
-  `src/http/src/callback_listener.cpp`.
-- **Fix:** before binding, try a probe bind of `0.0.0.0:<port>` without `SO_REUSEADDR` and report
-  the port as in use when it fails.
-- **Done when:** on macOS and Windows, starting the mock on a port another socket holds on
-  `0.0.0.0` gives the "in use" message.
+- **What happens:** `kMockTooManyDelaysMessage` (`src/http/src/mock_routes.h:35`) says "at most 4"
+  apart from `kMockMaxConcurrentDelays`, which the docs quote too. `mock_server.h` documents the
+  test accessor with the name of the `detail` constant, which no public header shows, and the
+  `std::atomic<int>` delay count is read outside its mutex only by that accessor.
+- **Where:** `src/http/src/mock_routes.h:31-36`, `src/http/include/mr/http/mock_server.h`,
+  `src/http/src/mock_server.cpp`.
+- **Fix:** add `static_assert(kMockMaxConcurrentDelays == 4)` next to the message (or build the
+  text from the constant); say "at most 4" in the public comment.
+- **Done when:** changing the constant without the message fails to compile. `good first issue`
 
-### Eight concurrent `/delay/10` requests stall the mock
+## OpenAPI (`mr_openapi`, import wizard)
 
-- **What happens:** requests are served by httplib's worker pool: 8 threads, or one fewer than the
-  CPU cores on a machine with more than 9. That many `/delay/10` requests at once hold every
-  worker, so other requests wait for up to 10 s.
-- **Where:** `src/http/src/mock_server.cpp`, `src/http/src/mock_routes.cpp` (`/delay`).
-- **Fix:** answer delayed requests from a timer instead of a sleeping worker, or cap how many
-  delays may wait at once and answer the rest with `503`.
-- **Done when:** a test with 8 `/delay/10` requests in flight gets an answer from `/json` within
-  1 s.
+### Export copies the whole document to choose a marker
+
+- **What happens:** `toYaml` (`src/openapi/src/yaml_json.cpp`) calls `doc.dump(...)` to build a
+  full JSON copy of the document only to choose the non-character marker, doubling peak memory on
+  a large export. The rewrite after it assumes yaml-cpp never splits a double-quoted scalar across
+  lines; no test pins that.
+- **Where:** `src/openapi/src/yaml_json.cpp` (`toYaml`), `tests/openapi/`
+  (`NonCharacterSurvivesYaml`).
+- **Fix:** choose the marker by walking the strings (or check it inside `emitString`); add a title
+  over 80 characters with a non-character in the middle to `NonCharacterSurvivesYaml`.
+- **Done when:** an export makes no full copy of the document, and the long-title case passes.
+
+### Small OpenAPI cleanups
+
+- **What happens:**
+  - `tests/openapi/spec_test.cpp` (`AliasAsMappingKey`): `operator[]` on a `const Json&` turns a
+    missing key into an assert or undefined behaviour instead of a test failure.
+  - `src/openapi/src/spec.cpp:486-489`: the `resolve` fallback (`safeKey` on a `refKeys` miss)
+    skips the main-file alias added at load; the two paths differ (unreachable for refs collected
+    at load).
+  - `foldCase` is ASCII-only: on Windows, non-ASCII file names that differ only in case load
+    twice. Warning `where` values now show lower-cased file names on Windows.
+  - `examples_internal.h` and `spec_internal.h` are not listed in `add_library(mr_openapi ...)`
+    (`src/openapi/CMakeLists.txt:1`); the `typeOf` `///` comment is in both `examples.cpp` and
+    `examples_internal.h`.
+  - `yaml_json.cpp` includes `import_internal.h` only for `lowerAscii`.
+  - `docs/openapi.md:177`: "The "512 MB" in the message is the limit itself." reads oddly.
+  - `FolderExportUsesGrandparentAuth` does not assert `components.securitySchemes.bearerAuth`.
+  - Import into an open collection: the note `Renamed credential variables the collection already
+    uses:` now also lists non-credentials (`username`, `client_id`), and no test follows a renamed
+    OAuth 2.0 `client_id` or API-key value.
+  - Import wizard (`src/ui/src/import_wizard.cpp`): a storage error ending in `.` would give `..`
+    in `Could not write the collection: <error>.` (none does today); `FailedWriteSaysNothingWasLeft`
+    covers the message, not the cleanup (the storage tests do).
+- **Fix:** use `.at()`; share one `fileKey()` helper; say "ASCII letter case" in `docs/openapi.md`
+  or fold Unicode, and keep the written names for `where`; list the headers and keep the comment
+  on the declaration; move `lowerAscii` to a small shared header; drop the sentence; add the
+  assertion; say "auth variables" (code and docs) and add the OAuth 2.0 and API-key cases; trim a
+  trailing `.` and add a comment to the test.
+- **Done when:** each item is gone or decided. `good first issue`
 
 ## Tests and build
 
@@ -771,6 +659,15 @@ design, listed so they can be picked up when someone asks.
   `good first issue`
 
 ## Manual
+
+### Copy as curl's HEAD note is not in the manual
+
+- **What happens:** Copy as curl of a HEAD request with a body says
+  `— HEAD sends no body; body left out` (`src/ui/src/request_editor.cpp:512`), but no manual page
+  mentions it.
+- **Where:** `docs/manual/02-requests-and-responses.md` (Copy as curl).
+- **Fix:** add a sentence that a HEAD request's body is left out, quoting the note.
+- **Done when:** the note is quoted in the manual. `good first issue`
 
 ### Manual screenshots
 

@@ -5,6 +5,7 @@
 #include "mr/core/model.h"
 #include "mr/scripting/script.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,9 +18,10 @@ struct PreRequestInput {
     /// Effective values of every scope; `scopes.local` starts empty.
     core::ScopeValues scopes;
     /// What `unset` falls back to. The caller must fill it: the stored values of each scope only
-    /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. Left
-    /// empty, `unset` makes stored variables disappear for the rest of the run.
-    core::ScopeValues stored;
+    /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. An
+    /// engaged but empty snapshot means nothing is stored. Left unset (`nullopt`), the run does
+    /// not start and the error is `Script input has no stored snapshot`.
+    std::optional<core::ScopeValues> stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
     /// What `Uuidv4()`, `ParentDir(n)` and `Timestamp(format)` use: the folder names of the request
@@ -70,9 +72,10 @@ struct TestsInput {
     /// Effective values of every scope; `scopes.local` carries the pre-request `vars`.
     core::ScopeValues scopes;
     /// What `unset` falls back to. The caller must fill it: the stored values of each scope only
-    /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. Left
-    /// empty, `unset` makes stored variables disappear for the rest of the run.
-    core::ScopeValues stored;
+    /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. An
+    /// engaged but empty snapshot means nothing is stored. Left unset (`nullopt`), the run does
+    /// not start and the error is `Script input has no stored snapshot`.
+    std::optional<core::ScopeValues> stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
     /// What `Uuidv4()`, `ParentDir(n)` and `Timestamp(format)` use: the folder names of the request

@@ -32,15 +32,25 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`; `mr_core` uses only std and nlohmann/json.
 - No network access outside `mr_http`, and none except the user's own requests, the token requests of the OAuth2 auth they configured and the mock server the user started.
 - The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token for an
-  Authorization Code auth, binds 127.0.0.1 only, serves only the reply page, and stops after the first
+  Authorization Code auth, binds 127.0.0.1 only (before that, a probe socket binds `0.0.0.0:<port>`
+  without `listen()` and closes at once, to detect a wildcard holder), serves only the reply page, and stops after the first
   reply that carries the expected `state`, on Cancel, or after 5 minutes. The OAuth2 login opens the
   browser only then, and only at the auth URL the user configured.
 - The mock server (`mr_http`) is the only other listener the app may open:
-  only when the user starts it (Tools › Mock Server), on 127.0.0.1 only; it runs no scripts, touches no
+  only when the user starts it (Tools › Mock Server), on 127.0.0.1 only (with the same bind-only
+  `0.0.0.0` probe first, closed at once, never listening); it runs no scripts, touches no
   files and makes no outgoing connections.
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
-  thread (they re-read the collection first: about 0.1 s per save at 1,000 requests; a known limit).
+  thread. A save reads only what changed: the reload before it is skipped while the watcher
+  reported nothing and every stamp (size, time) of the last load matches, and the write step reads
+  only files the watcher reported or whose stamp changed. The watcher reports the app's own writes
+  too: when the reported files hold exactly the bytes the save cache saw and the reported
+  directories hold the expected names (their `*.local.yaml` files with unchanged, not racy stamps),
+  no reload follows. A stamp less than 2 s old is racy and is trusted only after a look at the
+  bytes or names. The first save after opening, and each reload (an outside change, or the app's
+  own renames, moves, deletes and current-value writes), read the whole collection: about 0.1 s at
+  1,000 requests, a known limit.
 - Every public class and function has a `///` doc comment.
 - Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
