@@ -236,15 +236,20 @@ TEST(Examples, DedupeWarningsWithASet) {
 }
 
 TEST(Examples, OutOfMemoryWarningNamesTheSchema) {
-    mr::openapi::detail::throwBadAllocOnSchemaCall = 2;
+    Spec spec = specWith(
+        Json{{"components",
+              Json{{"schemas",
+                    Json{{"a/b", Json{{"type", "object"},
+                                      {"properties", Json{{"a", Json{{"type", "string"}}}}}}}}}}}});
+    const Json& schema = spec.files["main.json"]["components"]["schemas"]["a/b"];
+    mr::openapi::detail::throwBadAllocOnSchemaCall = 2; // the property schema
     std::vector<Problem> warnings;
-    const Json schema{{"type", "object"}, {"properties", Json{{"a", Json{{"type", "string"}}}}}};
-    const Json out = gen(schema, Json::object(), {}, &warnings);
+    const Json out = mr::openapi::exampleForSchema(spec, schema, "main.json", warnings, {});
     mr::openapi::detail::throwBadAllocOnSchemaCall = 0;
     EXPECT_TRUE(out.is_null());
     ASSERT_EQ(warnings.size(), 1U);
     EXPECT_EQ(warnings[0].message, "Example cut short: not enough memory");
-    EXPECT_EQ(warnings[0].where, "main.json");
+    EXPECT_EQ(warnings[0].where, "main.json#/components/schemas/a~1b/properties/a");
 }
 
 TEST(Examples, TypeOfNullAndEmpty) {

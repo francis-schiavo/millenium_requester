@@ -151,7 +151,7 @@ reported. On Windows, `$ref` paths that differ only in letter case name the same
 once. Example generation stops at depth 8 or 10,000 values; deeper values are `null`. A required
 parameter with no example gets one generated from its type, on purpose (so every placeholder
 resolves); an optional one does not. An example cut short by running out of memory gives the
-warning `Example cut short: not enough memory`, located at the file of the example.
+warning `Example cut short: not enough memory`, located at the schema being generated (`<file>#<JSON pointer>`).
 
 ## Limits
 

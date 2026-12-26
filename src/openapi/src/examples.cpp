@@ -77,6 +77,8 @@ class Generator {
         : spec_(spec), warnings_(warnings), limits_(limits) {}
 
     Json schema(const Json& node, const std::string& file, int depth, int chain) {
+        current_ = &node;
+        currentFile_ = file;
         if (const std::size_t hook =
                 detail::throwBadAllocOnSchemaCall.load(std::memory_order_relaxed);
             hook != 0 && ++schemaCalls_ == hook) {
@@ -108,6 +110,8 @@ class Generator {
     }
 
     Json media(const Json& mediaType, const std::string& file) {
+        current_ = &mediaType;
+        currentFile_ = file;
         const Resolved resolved = resolve(spec_, mediaType, file, warnings_);
         if (resolved.node == nullptr || !resolved.node->is_object()) {
             return nullptr;
@@ -305,6 +309,50 @@ class Generator {
         return nullptr;
     }
 
+  public:
+    /// `<file>#<JSON pointer>` of the schema being generated (the last one entered), or just the
+    /// file when it cannot be located. Walks the file's tree, so call it only on a failure path.
+    std::string where() const {
+        std::string pointer;
+        if (current_ != nullptr) {
+            if (const auto it = spec_.files.find(currentFile_);
+                it != spec_.files.end() && pointerOf(it->second, current_, pointer)) {
+                return currentFile_ + "#" + pointer;
+            }
+        }
+        return currentFile_;
+    }
+
+  private:
+  private:
+    static bool pointerOf(const Json& node, const Json* target, std::string& pointer) {
+        if (&node == target) {
+            return true;
+        }
+        if (!node.is_structured()) {
+            return false;
+        }
+        const std::size_t size = pointer.size();
+        std::size_t index = 0;
+        for (auto it = node.begin(); it != node.end(); ++it, ++index) {
+            pointer += '/';
+            if (node.is_object()) {
+                for (const char ch : it.key()) {
+                    pointer += ch == '~' ? "~0" : ch == '/' ? "~1" : std::string(1, ch);
+                }
+            } else {
+                pointer += std::to_string(index);
+            }
+            if (pointerOf(*it, target, pointer)) {
+                return true;
+            }
+            pointer.resize(size);
+        }
+        return false;
+    }
+
+    const Json* current_ = nullptr;
+    std::string currentFile_;
     std::size_t schemaCalls_ = 0;
     const Spec& spec_;
     std::vector<Problem>& warnings_;
@@ -337,14 +385,14 @@ void dedupe(std::vector<Problem>& warnings, std::size_t from) {
 }
 
 template <typename Fn>
-Json guarded(std::vector<Problem>& warnings, const std::string& file, Fn&& fn) {
+Json guarded(std::vector<Problem>& warnings, const Generator& generator, Fn&& fn) {
     const std::size_t from = warnings.size();
     Json out;
     try {
         out = fn();
     } catch (const std::bad_alloc&) {
         out = nullptr;
-        warnings.push_back({file, "Example cut short: not enough memory"});
+        warnings.push_back({generator.where(), "Example cut short: not enough memory"});
     }
     dedupe(warnings, from);
     return out;
@@ -354,14 +402,14 @@ Json guarded(std::vector<Problem>& warnings, const std::string& file, Fn&& fn) {
 
 Json exampleForMedia(const Spec& spec, const Json& mediaType, const std::string& file,
                      std::vector<Problem>& warnings, const ExampleLimits& limits) {
-    return guarded(warnings, file,
-                   [&] { return Generator(spec, warnings, limits).media(mediaType, file); });
+    Generator generator(spec, warnings, limits);
+    return guarded(warnings, generator, [&] { return generator.media(mediaType, file); });
 }
 
 Json exampleForSchema(const Spec& spec, const Json& schema, const std::string& file,
                       std::vector<Problem>& warnings, const ExampleLimits& limits) {
-    return guarded(warnings, file,
-                   [&] { return Generator(spec, warnings, limits).schema(schema, file, 0, 0); });
+    Generator generator(spec, warnings, limits);
+    return guarded(warnings, generator, [&] { return generator.schema(schema, file, 0, 0); });
 }
 
 } // namespace mr::openapi
