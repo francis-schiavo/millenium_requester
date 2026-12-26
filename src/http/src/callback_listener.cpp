@@ -1,5 +1,6 @@
 #include "mr/http/callback_listener.h"
 
+#include "callback_loop.h"
 #include "mr/core/url.h"
 #include "mr/http/oauth2.h"
 #include "port_probe.h"
@@ -287,7 +288,7 @@ constexpr std::size_t kMaxConnections = 16;
 /// Longest wait for a client to close after its response.
 constexpr std::chrono::milliseconds kMaxDrain{1000};
 /// Longest single wait, so cancellation is seen within 100 ms.
-constexpr std::chrono::milliseconds kPollSlice{100};
+constexpr std::chrono::milliseconds kPollSlice = detail::kCallbackPollSlice;
 
 std::string htmlEscape(std::string_view text) {
     std::string out;
@@ -459,6 +460,34 @@ void continueWriting(Connection& c, Clock::time_point now, std::chrono::millisec
     c.deadline = now + drain;
 }
 
+/// How many of @p connections are still open.
+std::size_t openCount(const std::vector<Connection>& connections) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(connections, [](const Connection& c) { return !c.closed; }));
+}
+
+/// Makes room for a new connection at the limit: closes (abortively) the idle connection, one
+/// still reading that has received nothing, with the oldest deadline, from @p connections or the
+/// just @p accepted ones. False when none is idle.
+bool closeOldestIdle(std::vector<Connection>& connections, std::vector<Connection>& accepted) {
+    Connection* oldest = nullptr;
+    for (auto* list : {&connections, &accepted}) {
+        for (auto& c : *list) {
+            if (!c.closed && c.phase == Connection::Phase::Reading && c.in.empty() &&
+                (oldest == nullptr || c.deadline < oldest->deadline)) {
+                oldest = &c;
+            }
+        }
+    }
+    if (oldest == nullptr) {
+        return false;
+    }
+    makeCloseAbortive(oldest->socket.get());
+    oldest->socket.reset();
+    oldest->closed = true;
+    return true;
+}
+
 /// Closes every connection abortively, so none leaves TIME_WAIT on the port.
 void dropAll(std::vector<Connection>& connections) {
     for (const auto& c : connections) {
@@ -471,9 +500,6 @@ void dropAll(std::vector<Connection>& connections) {
 std::string cannotListenMessage(int error) {
     return "Cannot listen for the login reply: " + std::system_category().message(error);
 }
-
-/// Consecutive failed waits after which the listener gives up instead of spinning.
-constexpr int kMaxPollFailures = 10;
 
 /// The message for a port that cannot be bound, for @p problem.
 std::string portProblemMessage(int port, detail::PortProblem problem) {
@@ -572,8 +598,9 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
         }
         const int ready = pollSockets(fds, waitFor);
         if (ready < 0) {
-            if (!wouldBlock() && ++pollFailures >= kMaxPollFailures) {
-                const int error = lastSocketError();
+            const int error = lastSocketError();
+            const auto failure = detail::afterFailedPoll(pollFailures, wouldBlock());
+            if (failure.giveUp) {
                 dropAll(connections);
                 if (outcome) {
                     return *outcome;
@@ -582,6 +609,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
                 failed.message = cannotListenMessage(error);
                 return failed;
             }
+            // Any failed poll waits a slice, so one that keeps failing cannot spin.
+            std::this_thread::sleep_for(failure.wait);
             continue;
         }
         pollFailures = 0;
@@ -604,7 +633,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
                         }
                         break;
                     }
-                    if (connections.size() + accepted.size() >= kMaxConnections ||
+                    if ((openCount(connections) + accepted.size() >= kMaxConnections &&
+                         !closeOldestIdle(connections, accepted)) ||
                         !makeNonBlocking(client.get())) {
                         makeCloseAbortive(client.get());
                         continue; // closed by `client`'s destructor
@@ -621,7 +651,7 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
 
         for (auto& c : connections) {
             const short revents = fds[index++].revents;
-            if (revents == 0) {
+            if (revents == 0 || c.closed) {
                 continue;
             }
             if (c.phase == Connection::Phase::Writing) {
@@ -656,7 +686,9 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
             continueWriting(c, now, drain);
         }
         for (auto& c : accepted) {
-            connections.push_back(std::move(c));
+            if (!c.closed) {
+                connections.push_back(std::move(c));
+            }
         }
     }
 }

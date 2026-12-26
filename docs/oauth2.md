@@ -127,7 +127,9 @@ Register a loopback redirect URI (RFC 8252):
 - Each connection may send at most 8 KB of request line and headers (else `431`) within 5 seconds
   (else it is closed). Connections are served at the same time, so a browser's idle preconnect or
   a `/favicon.ico` request does not delay the reply. At most 16 connections are open at once: a
-  local program that holds 16 idle connections can delay the reply by up to 5 seconds.
+  new one past that closes the oldest idle one (one that has sent nothing yet), so a local program
+  that holds 16 idle connections does not delay the reply. Only when none of the 16 is idle is the
+  new connection closed.
 - A fixed port that is taken gives `Port <port> is in use; change the Callback URL`, also when the
   program holding it listens on `0.0.0.0` (all addresses) rather than `127.0.0.1`: before it
   binds, the listener checks the port with a socket bound to `0.0.0.0` that never listens and is
