@@ -1455,3 +1455,61 @@ TEST_F(CollectionSession, SameTickChangeInAPlainDirectoryIsSeenBeforeASave) {
     ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
     EXPECT_NE(core::findRequest(session->collection(), {"later", "extra"}), nullptr);
 }
+
+TEST_F(CollectionSession, OwnSaveBesideLocalFilesIsNotFollowedByAFullLoad) {
+    // A root-level request beside collection.local.yaml (current values) and tokens.local.yaml:
+    // saves never read those, so only their stamps can show they did not change.
+    session->blockWatcherForTest(true);
+    writeText(file("collection.local.yaml"), "version: 1\nvalues:\n  base: x\n");
+    writeText(file("tokens.local.yaml"), "version: 1\n");
+    // Older than the racy window: their stamps alone are proof.
+    const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::seconds(10);
+    std::filesystem::last_write_time(file("collection.local.yaml").toStdU16String(), old);
+    std::filesystem::last_write_time(file("tokens.local.yaml").toStdU16String(), old);
+    QTest::qWait(300); // drop the real watcher's reports
+    session->blockWatcherForTest(false);
+    const int reloads = session->fullLoads();
+    session->reportForTest(dir, true);
+    ASSERT_TRUE(waitFor([&] { return session->fullLoads() > reloads; },
+                        [&] { return QString::number(session->fullLoads()); }));
+    ASSERT_TRUE(session->localState().collection.contains("base"));
+    editUrl(listPets, "http://127.0.0.1/zero");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+
+    const int loads = session->fullLoads();
+    const int absorbed = session->ownWritesAbsorbed();
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitFor([&] { return session->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(session->fullLoads()); }));
+    EXPECT_EQ(session->fullLoads(), loads);
+
+    // An edit of collection.local.yaml made outside the app is still taken in.
+    writeText(file("collection.local.yaml"), "version: 1\nvalues:\n  base: y\n  other: z\n");
+    EXPECT_TRUE(waitFor([&] { return session->localState().collection.contains("other"); },
+                        [&] { return QString("other missing"); }));
+}
+
+TEST_F(CollectionSession, SameTickBrokenEditIsNotOverwrittenByTheNextSave) {
+    editUrl(listPets, "http://127.0.0.1/aaaa");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    // By hand, in the clock tick of our write (same size, its time put back), before the watcher
+    // reports it: the file no longer parses.
+    session->blockWatcherForTest(true);
+    const QString path = file("list-pets.request.yaml");
+    const QString ours = readText(path);
+    QString broken = ours;
+    broken.replace("name: L", "name: [");
+    ASSERT_NE(broken, ours);
+    ASSERT_EQ(broken.size(), ours.size());
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    writeText(path, broken);
+    std::filesystem::last_write_time(path.toStdU16String(), stamp);
+    // Pending edits of that request, then a save.
+    editUrl(listPets, "http://127.0.0.1/bbbb");
+    session->flush();
+    session->blockWatcherForTest(false);
+    EXPECT_EQ(readText(path).toStdString(), broken.toStdString());
+}

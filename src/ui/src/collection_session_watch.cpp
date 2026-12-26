@@ -50,6 +50,8 @@ bool readBytes(const fs::path& file, std::string& out) {
 
 /// How recent a time must be for a stamp to be racy. A file system's clock ticks coarsely (a
 /// few milliseconds on Linux, 2 s on FAT): a change in the tick of a stamp can keep its time.
+/// Known limit: on a network file system whose server clock runs more than this behind the
+/// client's, no stamp is racy, and only the watcher catches a change made in a stamp's tick.
 constexpr auto kRacyStampWindow = std::chrono::seconds(2);
 
 /// Size and time of @p p now (a directory: time only), with `racy` set when the time is recent;
@@ -78,8 +80,12 @@ std::optional<std::set<fs::path::string_type>> namesIn(const fs::path& dir) {
     return names;
 }
 
-/// True when a load may read @p file (YAML files and scripts), so its stamp alone proves nothing.
+/// True when a load may read @p file (YAML files and scripts). `tokens.local.yaml` is read by the
+/// token broker, never by a load.
 bool mayBeLoaded(const fs::path& file) {
+    if (file.filename() == "tokens.local.yaml") {
+        return false;
+    }
     const auto ext = file.extension();
     return ext == ".yaml" || ext == ".js";
 }
@@ -144,8 +150,12 @@ bool CollectionSession::absorbOwnWrites() {
                     return false;
                 }
                 confirmed.push_back(p);
-            } else if (!same || mayBeLoaded(p)) {
-                return false; // changed, or a file the load reads whose bytes are not known
+            } else if (!same || (mayBeLoaded(p) && known->second.racy)) {
+                // Changed, or a file the load reads (e.g. collection.local.yaml, which saves do
+                // not read) whose stamp may hide a change made in its tick. With a stamp older than
+                // that, an unchanged one holds: each file the load reads has its own watch, so an
+                // edit in place is reported for the file itself.
+                return false;
             }
             if (!same) {
                 refreshed.emplace_back(key, now);
@@ -257,6 +267,11 @@ bool CollectionSession::diskMatchesSnapshot() {
         if (stamp.racy) {
             // Taken in the clock tick of a change, maybe: look at what is there.
             if (!racyStampHolds(p, stamp.directory)) {
+                if (!stamp.directory) {
+                    // Changed in its tick, maybe: the save must not trust what it saw there (e.g.
+                    // that it parses).
+                    saveCache_.forget(p);
+                }
                 return false;
             }
             stamp.racy = now.racy; // once old enough, the stamp alone is proof again

@@ -81,9 +81,11 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// compared with what the save cache saw (written or read) there, and the reported directories'
 /// names with the last load's plus the files written since; when all match, the reports are the
 /// app's own writes and no reload runs. Anything else (an outside edit, even one that keeps size
-/// and time, a new or removed file) reloads.
+/// and time, a new or removed file) reloads. A file in a reported directory that saves never read
+/// (`*.local.yaml`, which has its own watch) passes when its stamp is unchanged.
 /// A stamp taken less than 2 s after its time is racy (a change in the same clock tick keeps it):
-/// both checks then look at the bytes or names instead of trusting it.
+/// both checks then look at the bytes or names instead of trusting it, and a file the load reads
+/// whose bytes are not known then means a reload.
 ///
 /// Known limit: saving and reloading run on the UI thread; a reload reads every file (about
 /// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). It runs on the first
