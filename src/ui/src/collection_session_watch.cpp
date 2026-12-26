@@ -5,9 +5,12 @@
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <mr/storage/store.h>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -45,6 +48,36 @@ bool readBytes(const fs::path& file, std::string& out) {
     return !in.bad();
 }
 
+/// How recent a time must be for a stamp to be racy. A file system's clock ticks coarsely (a
+/// few milliseconds on Linux, 2 s on FAT): a change in the tick of a stamp can keep its time.
+constexpr auto kRacyStampWindow = std::chrono::seconds(2);
+
+/// Size and time of @p p now (a directory: time only), with `racy` set when the time is recent;
+/// false when it cannot be read.
+template <class Stamp> bool stampNow(const fs::path& p, bool directory, Stamp& stamp) {
+    std::error_code ec;
+    stamp = Stamp{.directory = directory};
+    stamp.mtime = fs::last_write_time(p, ec);
+    if (!ec && !directory) {
+        stamp.size = fs::file_size(p, ec);
+    }
+    stamp.racy = stamp.mtime + kRacyStampWindow >= fs::file_time_type::clock::now();
+    return !ec;
+}
+
+/// The names in @p dir; nullopt when it cannot be listed.
+std::optional<std::set<fs::path::string_type>> namesIn(const fs::path& dir) {
+    std::set<fs::path::string_type> names;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        names.insert(it->path().filename().native());
+    }
+    if (ec) {
+        return std::nullopt;
+    }
+    return names;
+}
+
 /// True when a load may read @p file (YAML files and scripts), so its stamp alone proves nothing.
 bool mayBeLoaded(const fs::path& file) {
     const auto ext = file.extension();
@@ -65,15 +98,8 @@ bool CollectionSession::absorbOwnWrites() {
     }
     std::vector<std::pair<fs::path::string_type, DiskStamp>> refreshed;
     std::vector<fs::path> confirmed;
-    // Size and time of @p p now (a directory: time only); false when it cannot be read.
     const auto stampOf = [](const fs::path& p, bool directory, DiskStamp& stamp) {
-        std::error_code ec;
-        stamp = DiskStamp{.directory = directory};
-        stamp.mtime = fs::last_write_time(p, ec);
-        if (!ec && !directory) {
-            stamp.size = fs::file_size(p, ec);
-        }
-        return !ec;
+        return stampNow(p, directory, stamp);
     };
     // True when the file @p p holds exactly what the save cache saw there.
     const auto ours = [this](const fs::path& p) {
@@ -86,15 +112,11 @@ bool CollectionSession::absorbOwnWrites() {
         if (expected == diskNames_.end()) {
             return false;
         }
-        std::set<fs::path::string_type> names;
-        std::error_code ec;
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            names.insert(it->path().filename().native());
-        }
-        if (ec || names != expected->second) {
+        const auto names = namesIn(dir);
+        if (!names || *names != expected->second) {
             return false; // an entry was added or removed (not by a save)
         }
-        for (const auto& name : names) {
+        for (const auto& name : *names) {
             const fs::path p = dir / name;
             std::error_code typeEc;
             const auto status = fs::symlink_status(p, typeEc);
@@ -111,7 +133,8 @@ bool CollectionSession::absorbOwnWrites() {
             const bool same = known != diskStamps_.end() && known->second.mtime == now.mtime &&
                               known->second.size == now.size;
             if (isDir) {
-                if (!same && known != diskStamps_.end() && !reportedDirs_.contains(key)) {
+                if (known != diskStamps_.end() && !reportedDirs_.contains(key) &&
+                    (!same || (known->second.racy && !racyStampHolds(p, true)))) {
                     return false; // changed, and not reported itself (a folder is checked alone)
                 }
             } else if (saveCache_.knows(p)) {
@@ -162,13 +185,8 @@ void CollectionSession::takeDiskSnapshot() {
     diskNames_.clear();
     haveDiskSnapshot_ = false;
     const auto add = [this](const fs::path& p, bool directory) {
-        std::error_code ec;
-        DiskStamp stamp{.directory = directory};
-        stamp.mtime = fs::last_write_time(p, ec);
-        if (!ec && !directory) {
-            stamp.size = fs::file_size(p, ec);
-        }
-        if (!ec) {
+        DiskStamp stamp;
+        if (stampNow(p, directory, stamp)) {
             diskStamps_.insert_or_assign(storage::pathKey(p), stamp);
         }
     };
@@ -190,7 +208,11 @@ void CollectionSession::takeDiskSnapshot() {
                     (dir == root_ && p.filename() == "environments")) {
                     self(self, p);
                 } else {
-                    add(p, true); // a folder.yaml added there changes its time
+                    add(p, true); // a folder.yaml added there changes its time...
+                    // ...unless in the tick of that stamp: then its names tell (it is not watched)
+                    if (auto plainNames = namesIn(p)) {
+                        diskNames_.insert_or_assign(storage::pathKey(p), std::move(*plainNames));
+                    }
                 }
             } else if (fs::is_regular_file(status) || fs::is_symlink(status)) {
                 add(p, false);
@@ -201,18 +223,43 @@ void CollectionSession::takeDiskSnapshot() {
     haveDiskSnapshot_ = true;
 }
 
-bool CollectionSession::diskMatchesSnapshot() const {
+bool CollectionSession::namesMatch(const fs::path& dir) const {
+    const auto expected = diskNames_.find(storage::pathKey(dir));
+    if (expected == diskNames_.end()) {
+        return false;
+    }
+    const auto names = namesIn(dir);
+    return names && *names == expected->second;
+}
+
+bool CollectionSession::racyStampHolds(const fs::path& p, bool directory) const {
+    if (directory) {
+        return namesMatch(p);
+    }
+    if (!mayBeLoaded(p)) {
+        return true; // the load does not read it (e.g. .gitignore): it cannot change the model
+    }
+    std::string bytes;
+    return saveCache_.knows(p) && readBytes(p, bytes) && saveCache_.holds(p, bytes);
+}
+
+bool CollectionSession::diskMatchesSnapshot() {
     if (!haveDiskSnapshot_) {
         return false;
     }
-    for (const auto& [native, stamp] : diskStamps_) {
+    for (auto& [native, stamp] : diskStamps_) {
         const fs::path p(native);
-        std::error_code ec;
-        if (fs::last_write_time(p, ec) != stamp.mtime || ec) {
+        DiskStamp now;
+        if (!stampNow(p, stamp.directory, now) || now.mtime != stamp.mtime ||
+            now.size != stamp.size) {
             return false;
         }
-        if (!stamp.directory && (fs::file_size(p, ec) != stamp.size || ec)) {
-            return false;
+        if (stamp.racy) {
+            // Taken in the clock tick of a change, maybe: look at what is there.
+            if (!racyStampHolds(p, stamp.directory)) {
+                return false;
+            }
+            stamp.racy = now.racy; // once old enough, the stamp alone is proof again
         }
     }
     return true;

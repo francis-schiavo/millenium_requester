@@ -82,6 +82,8 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// names with the last load's plus the files written since; when all match, the reports are the
 /// app's own writes and no reload runs. Anything else (an outside edit, even one that keeps size
 /// and time, a new or removed file) reloads.
+/// A stamp taken less than 2 s after its time is racy (a change in the same clock tick keeps it):
+/// both checks then look at the bytes or names instead of trusting it.
 ///
 /// Known limit: saving and reloading run on the UI thread; a reload reads every file (about
 /// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). It runs on the first
@@ -327,7 +329,7 @@ class CollectionSession : public QObject {
     void takeDiskSnapshot();
     /// True when every entry of the last snapshot still has its size and time (cheap: one stat
     /// each, nothing is read).
-    [[nodiscard]] bool diskMatchesSnapshot() const;
+    [[nodiscard]] bool diskMatchesSnapshot();
     void merge(const core::Collection& disk);
     void markGone();
     void reportGone();
@@ -399,11 +401,21 @@ class CollectionSession : public QObject {
         std::uintmax_t size = 0;
         std::filesystem::file_time_type mtime{};
         bool directory = false;
+        /// The time was recent when it was taken (`kRacyStampWindow`): a change made in the same
+        /// tick of the file system's clock keeps it, so an equal stamp proves nothing alone.
+        bool racy = false;
     };
+    /// True when a racy stamp of @p p still holds: a file's bytes are those the save cache saw,
+    /// a directory's names those the last load saw; a file the load does not read always holds.
+    /// False when that cannot be known (a YAML or script file the cache does not know).
+    [[nodiscard]] bool racyStampHolds(const std::filesystem::path& p, bool directory) const;
+    /// True when the names in @p dir are those the last load saw (plus the files saves wrote).
+    [[nodiscard]] bool namesMatch(const std::filesystem::path& dir) const;
     /// The snapshot taken by the last load (empty before the first one).
     std::unordered_map<std::filesystem::path::string_type, DiskStamp> diskStamps_;
     bool haveDiskSnapshot_ = false;
-    /// The names in each directory the last load walked, plus the files saves wrote since.
+    /// The names in each directory the last load walked (and in each plain directory it saw),
+    /// plus the files saves wrote since.
     std::unordered_map<std::filesystem::path::string_type,
                        std::set<std::filesystem::path::string_type>>
         diskNames_;

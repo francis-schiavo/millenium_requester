@@ -279,7 +279,10 @@ reloads the collection (so a change made on disk is never overwritten) unless no
 changed: no watcher notification arrived since the last load, no reload is scheduled, and every
 file and directory the last load looked at still has its size and modification time (a new or
 removed file changes its directory's time, so an outside change the watcher has not reported yet
-is still caught). The write step keeps a `storage::SaveCache` per open collection: a file is read
+is still caught). A stamp taken less than 2 s after its time is racy: a change in the same tick of
+the file system's clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a
+look at what is there (the bytes the save cache saw for a file the load reads, the names the load
+saw for a directory, including a plain one that is not watched). The write step keeps a `storage::SaveCache` per open collection: a file is read
 again only when its stamp changed or the watcher reported it or its directory. The watcher reports
 the app's own writes too. Before a reload, the session reads each reported file and compares it with
 the bytes the cache last wrote or read there, and compares each reported directory's names with

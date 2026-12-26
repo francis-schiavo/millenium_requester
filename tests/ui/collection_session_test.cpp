@@ -1408,3 +1408,50 @@ TEST_F(CollectionSession, ReportedPathSpellingDoesNotMatter) {
                         [&] { return QString("loads %1").arg(session->fullLoads()); }));
     EXPECT_EQ(session->fullLoads(), loads);
 }
+
+namespace {
+/// Makes `<dir>/later` a plain directory (no folder.yaml) that a load has seen, then, within what
+/// is one tick of the file system's clock for that load (its time put back), turns it into a
+/// folder with a request. The watcher's own reports are dropped throughout.
+void makePlainDirectoryAFolderWithinOneTick(Session& session, const QString& dir) {
+    session.blockWatcherForTest(true);
+    ASSERT_TRUE(QDir(dir).mkdir("later"));
+    writeText(dir + "/later/notes.txt", "mine\n");
+    QTest::qWait(300); // drop the real watcher's reports
+    session.blockWatcherForTest(false);
+    const int loads = session.fullLoads();
+    session.reportForTest(dir, true);
+    ASSERT_TRUE(waitFor([&] { return session.fullLoads() > loads; },
+                        [&] { return QString::number(session.fullLoads()); }));
+    const auto later = (dir + "/later").toStdU16String();
+    const auto stamp = std::filesystem::last_write_time(later);
+    session.blockWatcherForTest(true);
+    writeText(dir + "/later/folder.yaml", "name: Later\n");
+    writeText(dir + "/later/extra.request.yaml", "name: Extra\nurl: http://127.0.0.1/extra\n");
+    std::filesystem::last_write_time(later, stamp);
+    QTest::qWait(300);
+    session.blockWatcherForTest(false);
+}
+} // namespace
+
+TEST_F(CollectionSession, SameTickChangeInAPlainDirectoryIsNotTakenForOwnWrites) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    makePlainDirectoryAFolderWithinOneTick(*session, dir);
+    session->reportForTest(dir, true); // the root's report, late, as under load
+    EXPECT_TRUE(waitFor(
+        [this] { return core::findRequest(session->collection(), {"later", "extra"}) != nullptr; },
+        [] { return QString("later/extra not loaded"); }));
+}
+
+TEST_F(CollectionSession, SameTickChangeInAPlainDirectoryIsSeenBeforeASave) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    makePlainDirectoryAFolderWithinOneTick(*session, dir);
+    // Nothing reported: the save's own check of the stamps must not trust that time.
+    const auto added = session->addRequest({}, "Other");
+    ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
+    EXPECT_NE(core::findRequest(session->collection(), {"later", "extra"}), nullptr);
+}
