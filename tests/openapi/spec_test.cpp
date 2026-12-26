@@ -1,3 +1,6 @@
+#include "spec_internal.h"
+#include "yaml_json.h"
+
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -560,5 +563,78 @@ TEST(Spec, MaxFilesLimitIsAWarning) {
     EXPECT_EQ(result.spec->files.size(), 3U);
     EXPECT_EQ(result.warnings.size(), 1U);
 }
+
+TEST(Spec, UnquotedThreePointTenIsRefused) {
+    TempDir dir;
+    writeFile(dir.path() / "a.yaml",
+              "openapi: 3.10\ninfo: {title: T, version: \"1\"}\npaths: {}\n");
+    const auto bad = mr::openapi::loadSpec(dir.path() / "a.yaml");
+    EXPECT_FALSE(bad.spec.has_value());
+    EXPECT_EQ(bad.error, "OpenAPI 3.10 is not supported (only 3.0 and 3.1)");
+    writeFile(dir.path() / "b.yaml", "openapi: 3.1\ninfo: {title: T, version: \"1\"}\npaths: {}\n");
+    const auto good = mr::openapi::loadSpec(dir.path() / "b.yaml");
+    ASSERT_TRUE(good.spec.has_value()) << good.error;
+    EXPECT_EQ(good.spec->version, "3.1");
+}
+
+TEST(Spec, ExpandLimitMessageUsesTheLimit) {
+    const LoadLimits defaults;
+    EXPECT_EQ(mr::openapi::detail::expandLimitMessage(defaults.maxExpandedBytes),
+              "The document expands to more than " +
+                  std::to_string(defaults.maxExpandedBytes / (1024 * 1024)) + " MB");
+    TempDir dir;
+    writeFile(dir.path() / "s.yaml", std::string(kHeader) + "x-s: &A \"" +
+                                         std::string(1024 * 1024, 'a') + "\"\nx-l: [*A, *A, *A]\n");
+    LoadLimits limits;
+    limits.maxExpandedBytes = 2ULL * 1024 * 1024;
+    const auto result = mr::openapi::loadSpec(dir.path() / "s.yaml", limits);
+    EXPECT_FALSE(result.spec.has_value());
+    EXPECT_EQ(result.error, "The document expands to more than 2 MB");
+}
+
+TEST(Spec, AliasAsMappingKey) {
+    TempDir dir;
+    writeFile(dir.path() / "k.yaml", std::string(kHeader) + "x-k: {&A a: 1, *A : 2}\n");
+    const auto result = mr::openapi::loadSpec(dir.path() / "k.yaml");
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    const Json& k = result.spec->files.at("k.yaml")["x-k"];
+    EXPECT_EQ(k.size(), 2U);
+    EXPECT_EQ(k["a"], 1);
+    EXPECT_EQ(k["<complex key 1>"], 2);
+}
+
+TEST(Spec, EachRefCostsOneSafeKey) {
+    TempDir dir;
+    writeFile(dir.path() / "a.yaml", "a: 1\n");
+    writeFile(dir.path() / "b.yaml", "b: 1\n");
+    writeFile(dir.path() / "main.yaml", std::string(kHeader) +
+                                            "x-1: {$ref: \"a.yaml\"}\nx-2: {$ref: \"./a.yaml\"}\n"
+                                            "x-3: {$ref: \"b.yaml\"}\nx-4: {$ref: \"./b.yaml\"}\n"
+                                            "x-5: {$ref: \"sub/../a.yaml#/a\"}\n");
+    mr::openapi::detail::safeKeyCalls = 0;
+    const auto result = mr::openapi::loadSpec(dir.path() / "main.yaml");
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    EXPECT_EQ(result.spec->files.size(), 3U);
+    EXPECT_EQ(mr::openapi::detail::safeKeyCalls.load(), 5U);
+    std::vector<Problem> warnings;
+    const Json& main = result.spec->files.at("main.yaml");
+    for (const char* key : {"x-1", "x-2", "x-3", "x-4", "x-5"}) {
+        EXPECT_NE(mr::openapi::resolve(*result.spec, main[key], "main.yaml", warnings).node,
+                  nullptr);
+    }
+    EXPECT_EQ(mr::openapi::detail::safeKeyCalls.load(), 5U); // resolve reuses the loaded keys
+}
+
+#ifdef _WIN32
+TEST(Spec, CaseOnlyDifferentRefsLoadOnce) {
+    TempDir dir;
+    writeFile(dir.path() / "A.yaml", "a: 1\n");
+    writeFile(dir.path() / "main.yaml",
+              std::string(kHeader) + "x-1: {$ref: \"./A.yaml\"}\nx-2: {$ref: \"./a.yaml\"}\n");
+    const auto result = mr::openapi::loadSpec(dir.path() / "main.yaml");
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    EXPECT_EQ(result.spec->files.size(), 2U);
+}
+#endif
 
 } // namespace

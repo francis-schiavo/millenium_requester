@@ -1,3 +1,4 @@
+#include "spec_internal.h"
 #include "yaml_json.h"
 
 #include <algorithm>
@@ -99,10 +100,24 @@ bool isUrl(const std::string& file) {
 
 bool startsWithDotDot(const fs::path& rel) { return !rel.empty() && *rel.begin() == ".."; }
 
+/// @p key lower-cased (ASCII) on Windows, where `A.yaml` and `a.yaml` are the same file, so file
+/// keys that differ only in case load once; unchanged elsewhere.
+std::string foldCase(std::string key) {
+#ifdef _WIN32
+    for (char& c : key) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+#endif
+    return key;
+}
+
 /// The key in `Spec::files` for @p refFile written in @p fromFile, or nullopt when it is absolute,
 /// leaves the spec folder, or passes through a symlink.
 std::optional<std::string> safeKey(const fs::path& folder, const std::string& fromFile,
                                    const std::string& refFile) {
+    detail::safeKeyCalls.fetch_add(1, std::memory_order_relaxed);
     const fs::path ref = pathFromUtf8(refFile);
     if (ref.empty() || ref.is_absolute() || ref.has_root_name() || ref.has_root_directory()) {
         return std::nullopt;
@@ -136,7 +151,7 @@ std::optional<std::string> safeKey(const fs::path& folder, const std::string& fr
     if (inside.empty() || startsWithDotDot(inside) || inside.is_absolute()) {
         return std::nullopt;
     }
-    return utf8(rel);
+    return foldCase(utf8(rel));
 }
 
 /// True for a short decimal array index without a leading zero.
@@ -350,10 +365,12 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             }
             auto known = spec.refKeys.find({current, parts.file});
             if (known == spec.refKeys.end()) {
-                known = spec.refKeys
-                            .emplace(std::pair{current, parts.file},
-                                     safeKey(spec.folder, current, parts.file))
-                            .first;
+                auto fresh = safeKey(spec.folder, current, parts.file);
+                if (fresh && foldCase(spec.mainFile) == *fresh) {
+                    fresh = spec.mainFile; // a ref back to the main file, spelled in another case
+                }
+                known =
+                    spec.refKeys.emplace(std::pair{current, parts.file}, std::move(fresh)).first;
             }
             const auto key = known->second;
             if (!key || spec.files.find(*key) != spec.files.end() || failed.count(*key) == 1) {

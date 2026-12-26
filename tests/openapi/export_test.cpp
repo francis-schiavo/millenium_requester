@@ -581,6 +581,52 @@ TEST(Export, MissingFolderWarns) {
     EXPECT_TRUE(parsedJson(out.text)["paths"].empty());
 }
 
+TEST(Export, FolderExportUsesGrandparentAuth) {
+    mr::core::Collection c;
+    c.name = "F";
+    const auto top = *mr::core::addFolder(c, {}, "Top");
+    mr::core::findFolder(c, top)->auth.kind = AuthKind::Bearer;
+    const auto mid = *mr::core::addFolder(c, top, "Mid");
+    const auto leaf = *mr::core::addFolder(c, mid, "Leaf");
+    mr::core::addRequest(c, leaf, "x", req("GET", "https://h.example.com/x"));
+    const Json doc = parsedJson(mr::openapi::exportSpec(c, leaf, Format::Json).text);
+    ASSERT_TRUE(doc.contains("security"));
+    EXPECT_EQ(doc["security"][0].begin().key(), "bearerAuth");
+    EXPECT_FALSE(doc["paths"]["/x"]["get"].contains("security"));
+}
+
+TEST(Export, SkippedLongPathAddsNoServer) {
+    mr::core::Collection c;
+    c.name = "L";
+    mr::core::addRequest(c, {}, "long",
+                         req("GET", "https://only.example.com/" + std::string(1100, 'a')));
+    for (const auto format : {Format::Json, Format::Yaml}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        EXPECT_EQ(out.text.find("only.example.com"), std::string::npos) << out.text;
+        EXPECT_EQ(out.text.find("servers"), std::string::npos) << out.text;
+        ASSERT_FALSE(out.warnings.empty());
+    }
+}
+
+TEST(Export, NonCharacterSurvivesYaml) {
+    // U+FFFE, U+FFFF, U+FDD0 and U+1FFFE, among text.
+    const std::string title = "a\xEF\xBF\xBE"
+                              "b\xEF\xBF\xBF"
+                              "c\xEF\xB7\x90"
+                              "d\xF0\x9F\xBF\xBE"
+                              "e";
+    mr::core::Collection c;
+    c.name = title;
+    mr::core::addRequest(c, {}, "r", req("GET", "https://h.example.com/x"));
+    for (const auto format : {Format::Json, Format::Yaml}) {
+        const auto out = mr::openapi::exportSpec(c, {}, format);
+        const auto loaded = load(out.text, format);
+        ASSERT_TRUE(loaded.spec) << loaded.error << "\n" << out.text;
+        const Json& doc = loaded.spec->files.at(loaded.spec->mainFile);
+        EXPECT_EQ(doc["info"]["title"].get<std::string>(), title) << out.text;
+    }
+}
+
 } // namespace
 
 namespace {
