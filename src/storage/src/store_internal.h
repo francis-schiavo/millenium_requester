@@ -3,6 +3,7 @@
 // Helpers shared by the files of `mr_storage` that read and write collection directories
 // (`store.cpp`, `store_env.cpp`). Not part of the public API.
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -95,6 +96,8 @@ struct SaveCacheAccess {
     static void countRead(SaveCache& cache);
 };
 
+/// Size and modification time of the regular file `file`; false when either cannot be read.
+bool fileStampOf(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime);
 /// Reads `file` for a save. With `ctx.cache`, a file whose size and modification time match the
 /// cache's entry is not read: its cached contents are returned; else it is read from disk
 /// (counted in `SaveCache::filesReadLastSave`) and remembered. `entry` (when given) receives the

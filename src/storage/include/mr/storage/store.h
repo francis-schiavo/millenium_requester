@@ -108,6 +108,14 @@ class SaveCache {
     /// Forgets, as `forget` does, every file directly in `dir` (call when the file watcher reports
     /// a change of that directory: an entry was added, removed or replaced by a rename).
     void forgetIn(const std::filesystem::path& dir);
+    /// Undoes `forget` for `file` when the size and modification time the cache recorded still
+    /// match the file (call only after checking that the watcher's report was the app's own
+    /// write). Reads nothing.
+    void confirm(const std::filesystem::path& file);
+    /// True when the bytes the cache last saw in `file` (read by a save or written by one, also
+    /// after `forget`) are exactly `bytes`: a watcher report of that file is then the app's own
+    /// write.
+    [[nodiscard]] bool holds(const std::filesystem::path& file, std::string_view bytes) const;
     /// How many files the last save that used this cache read from disk.
     [[nodiscard]] std::size_t filesReadLastSave() const;
 

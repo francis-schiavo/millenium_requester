@@ -7,6 +7,7 @@
 #include <iterator>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 namespace mr::storage::detail {
@@ -131,6 +132,10 @@ bool fileStamp(const fs::path& file, std::uintmax_t& size, fs::file_time_type& m
     return !ec;
 }
 } // namespace
+
+bool fileStampOf(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime) {
+    return fileStamp(file, size, mtime);
+}
 
 bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCacheEntry** entry) {
     if (entry != nullptr) {
@@ -432,25 +437,79 @@ void SaveCache::clear() {
     readsLastSave_ = 0;
 }
 
+namespace {
+/// True for `/`, and for `\` on Windows.
+bool isSeparator(std::filesystem::path::value_type c) {
+    return c == '/' || c == std::filesystem::path::preferred_separator;
+}
+
+/// True when the native text `key` names an entry directly in the native directory `dir`.
+bool directlyIn(const std::filesystem::path::string_type& key,
+                const std::filesystem::path::string_type& dir) {
+    if (key.size() <= dir.size() + 1 || key.compare(0, dir.size(), dir) != 0 ||
+        !isSeparator(key[dir.size()])) {
+        return false;
+    }
+    return std::none_of(key.begin() + static_cast<std::ptrdiff_t>(dir.size()) + 1, key.end(),
+                        isSeparator);
+}
+
+/// `p` lexically normal and without a trailing separator, as native text.
+std::filesystem::path::string_type plain(const std::filesystem::path& p) {
+    auto n = p.lexically_normal();
+    if (!n.has_filename() && n.has_parent_path() && n != n.root_path()) {
+        n = n.parent_path(); // "a/b/" -> "a/b"
+    }
+    return n.native();
+}
+} // namespace
+
+/// The entry of `file` in `files` (by its text, else by its lexically normal form), or nullptr.
+template <class Files> static auto lookupIn(Files& files, const std::filesystem::path& file) {
+    using Entry = std::remove_reference_t<decltype((files.begin()->second))>;
+    if (const auto it = files.find(file.native()); it != files.end()) {
+        return static_cast<Entry*>(&it->second);
+    }
+    // Keys are built with operator/ and are normal already; the text of `file` may not be.
+    const auto wanted = plain(file);
+    for (auto& [native, entry] : files) {
+        if (plain(native) == wanted) {
+            return static_cast<Entry*>(&entry);
+        }
+    }
+    return static_cast<Entry*>(nullptr);
+}
+
 void SaveCache::forget(const std::filesystem::path& file) {
-    const auto wanted = file.lexically_normal();
+    if (auto* entry = lookupIn(files_, file)) {
+        entry->stale = true;
+    }
+}
+
+void SaveCache::forgetIn(const std::filesystem::path& dir) {
+    const auto wanted = plain(dir);
     for (auto& [native, entry] : files_) {
-        if (std::filesystem::path(native).lexically_normal() == wanted) {
+        if (directlyIn(native, wanted)) {
             entry.stale = true;
         }
     }
 }
 
-void SaveCache::forgetIn(const std::filesystem::path& dir) {
-    auto wanted = dir.lexically_normal();
-    if (!wanted.has_filename()) {
-        wanted = wanted.parent_path(); // "a/b/" -> "a/b"
+void SaveCache::confirm(const std::filesystem::path& file) {
+    auto* entry = lookupIn(files_, file);
+    if (entry == nullptr || !entry->stale) {
+        return;
     }
-    for (auto& [native, entry] : files_) {
-        if (std::filesystem::path(native).lexically_normal().parent_path() == wanted) {
-            entry.stale = true;
-        }
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type mtime;
+    if (detail::fileStampOf(file, size, mtime) && size == entry->size && mtime == entry->mtime) {
+        entry->stale = false;
     }
+}
+
+bool SaveCache::holds(const std::filesystem::path& file, std::string_view bytes) const {
+    const auto* entry = lookupIn(files_, file);
+    return entry != nullptr && entry->contents == bytes;
 }
 
 std::size_t SaveCache::filesReadLastSave() const { return readsLastSave_; }

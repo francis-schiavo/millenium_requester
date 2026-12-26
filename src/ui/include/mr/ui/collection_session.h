@@ -77,9 +77,16 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// load looked at still has its size and time (a new or removed file changes its directory's
 /// time). That check catches an outside change the watcher has not reported yet.
 ///
+/// The watcher reports the app's own writes too. Before a reload the reported files are read and
+/// compared with what the save cache saw (written or read) there, and the reported directories'
+/// names with the last load's plus the files written since; when all match, the reports are the
+/// app's own writes and no reload runs. Anything else (an outside edit, even one that keeps size
+/// and time, a new or removed file) reloads.
+///
 /// Known limit: saving and reloading run on the UI thread; a reload reads every file (about
-/// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). The app's own
-/// writes are reported by the watcher too, so each save is followed by one reload.
+/// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). It runs on the first
+/// save after opening and after every change made outside the app (or by its own renames, moves,
+/// deletes and local-value writes).
 class CollectionSession : public QObject {
     Q_OBJECT
   public:
@@ -115,6 +122,8 @@ class CollectionSession : public QObject {
     [[nodiscard]] QStringList unsavedRequestNames() const;
     /// Test only: how many times the session loaded the whole collection from disk (reloads).
     [[nodiscard]] int fullLoads() const { return fullLoads_; }
+    /// Test only: how many times watcher reports were the app's own writes, so no reload ran.
+    [[nodiscard]] int ownWritesAbsorbed() const { return ownWritesAbsorbed_; }
     /// Test only: how many files the last save read from disk
     /// (`storage::SaveCache::filesReadLastSave` of the session's cache).
     [[nodiscard]] std::size_t lastSaveFilesRead() const { return saveCache_.filesReadLastSave(); }
@@ -297,6 +306,15 @@ class CollectionSession : public QObject {
     /// cache knows of it, notes that the disk changed and schedules a reload.
     void onWatcherEvent(const QString& path, bool directory);
     void reload();
+    /// The reload timer fired: reloads, unless every watcher report since the last load is the
+    /// app's own write (`absorbOwnWrites`).
+    void onReloadTimer();
+    /// True when every file the watcher reported since the last load holds exactly the bytes the
+    /// save cache last saw there, and every directory it reported holds the names the last load
+    /// saw plus the files saves wrote since, with each changed entry checked the same way (only
+    /// those are read). Then the reports are dropped and the snapshot takes the new sizes and
+    /// times, so no reload is needed. False (nothing changed) otherwise.
+    bool absorbOwnWrites();
     /// Records the size and time of every file and directory a load looks at (the collection
     /// directory, its folders and `environments`, and the directories directly in them).
     void takeDiskSnapshot();
@@ -378,6 +396,15 @@ class CollectionSession : public QObject {
     /// The snapshot taken by the last load (empty before the first one).
     std::unordered_map<std::filesystem::path::string_type, DiskStamp> diskStamps_;
     bool haveDiskSnapshot_ = false;
+    /// The names in each directory the last load walked, plus the files saves wrote since.
+    std::unordered_map<std::filesystem::path::string_type,
+                       std::set<std::filesystem::path::string_type>>
+        diskNames_;
+    /// Files and directories the watcher reported since the last load.
+    std::set<std::filesystem::path::string_type> reportedFiles_;
+    std::set<std::filesystem::path::string_type> reportedDirs_;
+    /// How many times watcher reports were found to be the app's own writes (`ownWritesAbsorbed`).
+    int ownWritesAbsorbed_ = 0;
     /// How many times the collection was loaded from disk (`fullLoads`).
     int fullLoads_ = 0;
 };

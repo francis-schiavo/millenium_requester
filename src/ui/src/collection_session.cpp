@@ -24,7 +24,7 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
     connect(&autosaveTimer_, &QTimer::timeout, this, &CollectionSession::autosave);
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(kReloadDelay);
-    connect(&reloadTimer_, &QTimer::timeout, this, &CollectionSession::reload);
+    connect(&reloadTimer_, &QTimer::timeout, this, &CollectionSession::onReloadTimer);
     connect(&watcher_, &QFileSystemWatcher::fileChanged, this,
             [this](const QString& path) { onWatcherEvent(path, false); });
     connect(&watcher_, &QFileSystemWatcher::directoryChanged, this,
@@ -450,6 +450,11 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
         saveCache_.clear();
         reportRemoveResult(removed.ok, removed.error, removed.skipped);
         save(Sync::AlreadyDone);
+        if (!removed.skipped.empty()) {
+            // Files kept on disk may bring the item back; the disk may not have changed at all,
+            // so only a forced reload shows what is there.
+            syncWithDisk(SyncMode::Always);
+        }
     }
     emit itemRemoved(path);
     emit structureChanged();
@@ -497,8 +502,9 @@ void CollectionSession::syncWithDisk(SyncMode mode) {
     // The reload is what keeps a save from writing over a change made on disk. When the watcher
     // reported nothing, no reload is pending and every stamp of the last load still matches,
     // the disk holds what that load saw: skip it.
-    const bool needed = diskChangedSinceLoad_ || reloadTimer_.isActive() || !diskMatchesSnapshot();
+    bool needed = (diskChangedSinceLoad_ || reloadTimer_.isActive()) && !absorbOwnWrites();
     reloadTimer_.stop();
+    needed = needed || !diskMatchesSnapshot();
     if (needed) {
         reload();
     }
@@ -542,6 +548,15 @@ bool CollectionSession::save(Sync sync) {
     reportedFolderProblems_.clear();
     pending_.clear();
     dirty_ = false;
+    // The files written are in their directories now: a later report of those directories
+    // compares against these names too.
+    for (const auto& rel : result.written) {
+        const fs::path file = root_ / rel;
+        if (const auto names = diskNames_.find(file.parent_path().native());
+            names != diskNames_.end()) {
+            names->second.insert(file.filename().native());
+        }
+    }
     rewatchWritten(result.written);
     emit saved();
     return true;

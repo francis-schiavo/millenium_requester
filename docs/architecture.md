@@ -279,11 +279,16 @@ changed: no watcher notification arrived since the last load, no reload is sched
 file and directory the last load looked at still has its size and modification time (a new or
 removed file changes its directory's time, so an outside change the watcher has not reported yet
 is still caught). The write step keeps a `storage::SaveCache` per open collection: a file is read
-again only when its stamp changed or the watcher reported it or its directory (the app's own writes
-are reported too, so the folder just written is read again; bytes that did not change keep their
-parse result). A save of one edited request in a 1,000-request collection takes about 20 ms in a
-Debug build. The first save after opening, and the reload that follows each save (triggered by the
-watcher), read every file: about 0.1 s for a 1,000-request collection. This is
+again only when its stamp changed or the watcher reported it or its directory. The watcher reports
+the app's own writes too. Before a reload, the session reads each reported file and compares it with
+the bytes the cache last wrote or read there, and compares each reported directory's names with
+those of the last load plus the files written since (a changed entry in it is checked the same
+way). When everything matches, the reports were the app's own writes: no reload runs, and the
+snapshot and cache take the new stamps. Anything else reloads: an outside edit (even one that keeps
+size and time), or a new or removed file. A save of one edited request in a 1,000-request
+collection takes about 20–35 ms in a Debug build, and checking the watcher's reports after it takes
+about 2 ms. The first save after opening, and a reload after an outside change (or after the app's
+own renames, moves and deletes), read every file: about 0.1 s for a 1,000-request collection. This is
 a known limit; moving storage off the UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per
 call) and cancellation is cooperative through `CancelToken`.
 

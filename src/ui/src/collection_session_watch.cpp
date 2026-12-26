@@ -5,6 +5,8 @@
 #include <QFileInfo>
 #include <QSet>
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <mr/storage/store.h>
 #include <string>
 #include <utility>
@@ -16,17 +18,134 @@ using namespace detail;
 void CollectionSession::onWatcherEvent(const QString& path, bool directory) {
     // Something changed there (maybe our own write): a change that kept a file's size and time
     // must not be hidden by the save cache, nor the reload before the next save skipped.
+    const fs::path where = toPath(path);
     if (directory) {
-        saveCache_.forgetIn(toPath(path));
+        saveCache_.forgetIn(where);
+        reportedDirs_.insert(where.native());
     } else {
-        saveCache_.forget(toPath(path));
+        saveCache_.forget(where);
+        reportedFiles_.insert(where.native());
     }
     diskChangedSinceLoad_ = true;
     scheduleReload();
 }
 
+namespace {
+/// Reads all bytes of the regular file @p file; false when it cannot be read.
+bool readBytes(const fs::path& file, std::string& out) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        return false;
+    }
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+} // namespace
+
+void CollectionSession::onReloadTimer() {
+    if (!gone_ && diskChangedSinceLoad_ && absorbOwnWrites()) {
+        return;
+    }
+    reload();
+}
+
+bool CollectionSession::absorbOwnWrites() {
+    if (!haveDiskSnapshot_) {
+        return false;
+    }
+    std::vector<std::pair<fs::path::string_type, DiskStamp>> refreshed;
+    std::vector<fs::path> confirmed;
+    // Size and time of @p p now (a directory: time only); false when it cannot be read.
+    const auto stampOf = [](const fs::path& p, bool directory, DiskStamp& stamp) {
+        std::error_code ec;
+        stamp = DiskStamp{.directory = directory};
+        stamp.mtime = fs::last_write_time(p, ec);
+        if (!ec && !directory) {
+            stamp.size = fs::file_size(p, ec);
+        }
+        return !ec;
+    };
+    // True when the file @p p holds exactly what the save cache saw there.
+    const auto ours = [this](const fs::path& p) {
+        std::string bytes;
+        return readBytes(p, bytes) && saveCache_.holds(p, bytes);
+    };
+    for (const auto& native : reportedDirs_) {
+        const fs::path dir(native);
+        const auto expected = diskNames_.find(native);
+        if (expected == diskNames_.end()) {
+            return false;
+        }
+        std::set<fs::path::string_type> names;
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            names.insert(it->path().filename().native());
+        }
+        if (ec || names != expected->second) {
+            return false; // an entry was added or removed (not by a save)
+        }
+        for (const auto& name : names) {
+            const fs::path p = dir / name;
+            std::error_code typeEc;
+            const auto status = fs::symlink_status(p, typeEc);
+            const bool isDir = fs::is_directory(status);
+            if (typeEc || !(isDir || fs::is_regular_file(status) || fs::is_symlink(status))) {
+                continue;
+            }
+            DiskStamp now;
+            if (!stampOf(p, isDir, now)) {
+                return false;
+            }
+            const auto known = diskStamps_.find(p.native());
+            const bool same = known != diskStamps_.end() && known->second.mtime == now.mtime &&
+                              known->second.size == now.size;
+            if (same) {
+                confirmed.push_back(p);
+                continue;
+            }
+            if (isDir ? !reportedDirs_.contains(p.native()) && known != diskStamps_.end()
+                      : !ours(p)) {
+                return false; // changed, and not by a save (a folder is checked on its own)
+            }
+            refreshed.emplace_back(p.native(), now);
+            confirmed.push_back(p);
+        }
+        DiskStamp own;
+        if (!stampOf(dir, true, own)) {
+            return false;
+        }
+        refreshed.emplace_back(native, own);
+    }
+    for (const auto& native : reportedFiles_) {
+        const fs::path p(native);
+        DiskStamp now;
+        if (!ours(p) || !stampOf(p, false, now)) {
+            return false;
+        }
+        refreshed.emplace_back(native, now);
+        confirmed.push_back(p);
+    }
+    for (auto& [native, stamp] : refreshed) {
+        diskStamps_.insert_or_assign(native, stamp);
+    }
+    // What the reports made the save cache forget is still true: keep it.
+    for (const auto& p : confirmed) {
+        saveCache_.confirm(p);
+    }
+    reportedFiles_.clear();
+    reportedDirs_.clear();
+    diskChangedSinceLoad_ = false;
+    ++ownWritesAbsorbed_;
+    return true;
+}
+
 void CollectionSession::takeDiskSnapshot() {
     diskStamps_.clear();
+    diskNames_.clear();
     haveDiskSnapshot_ = false;
     const auto add = [this](const fs::path& p, bool directory) {
         std::error_code ec;
@@ -41,9 +160,11 @@ void CollectionSession::takeDiskSnapshot() {
     };
     const auto walk = [&](const auto& self, const fs::path& dir) -> void {
         add(dir, true);
+        auto& names = diskNames_[dir.native()];
         std::error_code ec;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             const fs::path& p = it->path();
+            names.insert(p.filename().native());
             std::error_code typeEc;
             const auto status = it->symlink_status(typeEc);
             if (typeEc) {
@@ -195,6 +316,8 @@ void CollectionSession::reload() {
     // Fresh watches and stamps before reading, so a change made while we read is not missed.
     rearmWatcher();
     diskChangedSinceLoad_ = false;
+    reportedFiles_.clear();
+    reportedDirs_.clear();
     takeDiskSnapshot();
     ++fullLoads_;
     auto loaded = storage::loadCollection(root_);

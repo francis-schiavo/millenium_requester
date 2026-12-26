@@ -1198,20 +1198,70 @@ TEST_F(CollectionSession, WatcherEventClearsSaveCache) {
 }
 
 namespace {
-/// Waits until the reload that follows the session's own last save has run, so the disk is
-/// quiet and known again.
-bool waitForOwnReload(const Session& session, int loadsBefore) {
-    return static_cast<bool>(waitFor([&] { return session.fullLoads() > loadsBefore; },
-                                     [&] { return QString::number(session.fullLoads()); }));
+/// Waits until the watcher's report of the session's own last save has been handled (found to be
+/// its own writes, or reloaded), so the disk is quiet and known again.
+bool waitForOwnWrites(const Session& session, int absorbedBefore, int loadsBefore) {
+    return static_cast<bool>(waitFor(
+        [&] {
+            return session.ownWritesAbsorbed() > absorbedBefore ||
+                   session.fullLoads() > loadsBefore;
+        },
+        [&] {
+            return QString("absorbed %1, loads %2")
+                .arg(session.ownWritesAbsorbed())
+                .arg(session.fullLoads());
+        }));
 }
 } // namespace
+
+TEST_F(CollectionSession, OwnSaveIsNotFollowedByAFullLoad) {
+    // Settle the writes of SetUp first.
+    editUrl(listPets, "http://127.0.0.1/zero");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
+    const int absorbed = session->ownWritesAbsorbed();
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(waitFor([&] { return session->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(session->fullLoads()); }));
+    EXPECT_EQ(session->fullLoads(), loads);
+    EXPECT_TRUE(changedOnDisk.empty());
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/one");
+}
+
+TEST_F(CollectionSession, SameSizeOutsideEditRightAfterOwnSaveIsLoaded) {
+    editUrl(listPets, "http://127.0.0.1/aaaa");
+    ASSERT_TRUE(session->flush());
+    // Before the watcher reports the save: same size, and the time put back.
+    const QString path = file("list-pets.request.yaml");
+    const QString ours = readText(path);
+    const auto stamp = std::filesystem::last_write_time(path.toStdU16String());
+    QString theirs = ours;
+    theirs.replace("/aaaa", "/bbbb");
+    ASSERT_EQ(theirs.size(), ours.size());
+    writeText(path, theirs);
+    std::filesystem::last_write_time(path.toStdU16String(), stamp);
+    ASSERT_TRUE(waitFor([this] { return urlOf(listPets) == "http://127.0.0.1/bbbb"; },
+                        [this] { return QString::fromStdString(urlOf(listPets)); }));
+    EXPECT_TRUE(readText(path).contains("/bbbb"));
+}
+
+TEST_F(CollectionSession, OutsideNewFileRightAfterOwnSaveIsLoaded) {
+    const auto folder = session->addFolder({}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    // Before the watcher reports the save.
+    writeText(dir + "/pets/extra.request.yaml", "name: Extra\nmethod: GET\nurl: http://x/\n");
+    ASSERT_TRUE(waitFor(
+        [this] { return core::findRequest(session->collection(), {"pets", "extra"}) != nullptr; },
+        [] { return QString("pets/extra not loaded"); }));
+}
 
 TEST_F(CollectionSession, UnchangedDiskSkipsTheReloadBeforeASave) {
     editUrl(listPets, "http://127.0.0.1/one");
     ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
-    int loads = session->fullLoads();
-    ASSERT_TRUE(waitForOwnReload(*session, loads));
-    loads = session->fullLoads();
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
     editUrl(listPets, "http://127.0.0.1/two");
     ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
     EXPECT_EQ(session->fullLoads(), loads);
@@ -1222,9 +1272,8 @@ TEST_F(CollectionSession, UnchangedDiskSkipsTheReloadBeforeASave) {
 TEST_F(CollectionSession, UnreportedOutsideEditIsSeenBeforeASave) {
     editUrl(listPets, "http://127.0.0.1/one");
     ASSERT_TRUE(session->flush());
-    int loads = session->fullLoads();
-    ASSERT_TRUE(waitForOwnReload(*session, loads));
-    loads = session->fullLoads();
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
     // No event loop runs between the write and the save: the watcher's signal is not delivered.
     writeText(file("list-pets.request.yaml"),
               "name: List pets\nmethod: GET\nurl: http://127.0.0.1/outside-edit\n");
@@ -1238,9 +1287,8 @@ TEST_F(CollectionSession, UnreportedOutsideEditIsSeenBeforeASave) {
 TEST_F(CollectionSession, NewFileInAFolderIsSeenBeforeASave) {
     const auto folder = session->addFolder({}, "Pets");
     ASSERT_TRUE(folder.has_value());
-    int loads = session->fullLoads();
-    ASSERT_TRUE(waitForOwnReload(*session, loads));
-    loads = session->fullLoads();
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const int loads = session->fullLoads();
     writeText(dir + "/pets/extra.request.yaml", "name: Extra\nmethod: GET\nurl: http://x/\n");
     const auto added = session->addRequest({}, "Other");
     ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
@@ -1285,12 +1333,12 @@ TEST_F(CollectionSession, LargeCollectionSaveSkipsTheReload) {
         item.request.url = url;
         large->updateRequest(path, item);
     };
-    // The first save after opening loads and reads everything; then the app's own reload.
+    // The first save after opening loads and reads everything.
     edit("https://example.com/first");
     ASSERT_TRUE(large->flush());
-    int loads = large->fullLoads();
-    ASSERT_TRUE(waitForOwnReload(*large, loads));
-    loads = large->fullLoads();
+    ASSERT_TRUE(waitForOwnWrites(*large, large->ownWritesAbsorbed(), large->fullLoads()));
+    const int loads = large->fullLoads();
+    const int absorbed = large->ownWritesAbsorbed();
     edit("https://example.com/second");
     QElapsedTimer timer;
     timer.start();
@@ -1299,6 +1347,13 @@ TEST_F(CollectionSession, LargeCollectionSaveSkipsTheReload) {
     EXPECT_EQ(large->fullLoads(), loads);
     EXPECT_LT(elapsedMs, 2000.0); // wide margin: a regression to a full reload is far slower
     RecordProperty("save_ms", std::to_string(elapsedMs));
-    std::cout << "session save at 1,000 requests: " << elapsedMs << " ms, files read "
-              << large->lastSaveFilesRead() << "\n";
+    RecordProperty("save_files_read", std::to_string(large->lastSaveFilesRead()));
+    // The watcher's report of that save: the app's own write, so no reload follows.
+    QElapsedTimer follow;
+    follow.start();
+    ASSERT_TRUE(waitFor([&] { return large->ownWritesAbsorbed() > absorbed; },
+                        [&] { return QString("loads %1").arg(large->fullLoads()); }));
+    EXPECT_EQ(large->fullLoads(), loads);
+    RecordProperty("follow_up_ms",
+                   std::to_string(static_cast<double>(follow.nsecsElapsed()) / 1e6));
 }
