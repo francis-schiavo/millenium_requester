@@ -146,7 +146,7 @@ bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCache
     const bool stamped = fileStamp(file, size, mtime);
     if (stamped) {
         if (auto* hit = SaveCacheAccess::find(*ctx.cache, file);
-            hit != nullptr && hit->size == size && hit->mtime == mtime) {
+            hit != nullptr && !hit->stale && hit->size == size && hit->mtime == mtime) {
             out = hit->contents;
             if (entry != nullptr) {
                 *entry = hit;
@@ -159,8 +159,17 @@ bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCache
         SaveCacheAccess::forget(*ctx.cache, file);
         return stamped ? false : readFile(file, out);
     }
-    auto& stored = SaveCacheAccess::put(
-        *ctx.cache, file, SaveCacheEntry{.size = size, .mtime = mtime, .contents = out});
+    auto* known = SaveCacheAccess::find(*ctx.cache, file);
+    if (known != nullptr && known->contents == out) {
+        // Forgotten (or touched) but the same bytes: keep what was derived from them.
+        known->size = size;
+        known->mtime = mtime;
+        known->stale = false;
+    } else {
+        known = &SaveCacheAccess::put(
+            *ctx.cache, file, SaveCacheEntry{.size = size, .mtime = mtime, .contents = out});
+    }
+    auto& stored = *known;
     if (entry != nullptr) {
         *entry = &stored;
     }
@@ -270,6 +279,9 @@ void writeIfChanged(
             return;
         }
         if (existing == contents) {
+            if (canonical && entry != nullptr) {
+                entry->canonical = contents; // what this app writes is its canonical form
+            }
             return;
         }
         if (canonical) {
@@ -418,6 +430,27 @@ namespace mr::storage {
 void SaveCache::clear() {
     files_.clear();
     readsLastSave_ = 0;
+}
+
+void SaveCache::forget(const std::filesystem::path& file) {
+    const auto wanted = file.lexically_normal();
+    for (auto& [native, entry] : files_) {
+        if (std::filesystem::path(native).lexically_normal() == wanted) {
+            entry.stale = true;
+        }
+    }
+}
+
+void SaveCache::forgetIn(const std::filesystem::path& dir) {
+    auto wanted = dir.lexically_normal();
+    if (!wanted.has_filename()) {
+        wanted = wanted.parent_path(); // "a/b/" -> "a/b"
+    }
+    for (auto& [native, entry] : files_) {
+        if (std::filesystem::path(native).lexically_normal().parent_path() == wanted) {
+            entry.stale = true;
+        }
+    }
 }
 
 std::size_t SaveCache::filesReadLastSave() const { return readsLastSave_; }

@@ -317,8 +317,9 @@ bool CollectionSession::removeEnvironment(const std::string& slug) {
     reportRemoveResult(removed.ok, removed.error, removed.skipped);
     rearmWatcher();
     if (!removed.ok) {
-        // A file that could not be deleted brings its environment back: take in what is on disk.
-        syncWithDisk();
+        // A file that could not be deleted brings its environment back: take in what is on disk
+        // (the disk did not change, so only a forced reload undoes the model's removal).
+        syncWithDisk(SyncMode::Always);
         if (before.active == slug && std::ranges::any_of(model_.environments, [&](const auto& e) {
                 return e.slug == slug;
             })) {

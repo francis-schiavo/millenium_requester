@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mr/storage/store.h>
@@ -1193,4 +1195,110 @@ TEST_F(CollectionSession, WatcherEventClearsSaveCache) {
     ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
     EXPECT_GE(session->lastSaveFilesRead(), 1U);
     EXPECT_TRUE(readText(path).contains("/new"));
+}
+
+namespace {
+/// Waits until the reload that follows the session's own last save has run, so the disk is
+/// quiet and known again.
+bool waitForOwnReload(const Session& session, int loadsBefore) {
+    return static_cast<bool>(waitFor([&] { return session.fullLoads() > loadsBefore; },
+                                     [&] { return QString::number(session.fullLoads()); }));
+}
+} // namespace
+
+TEST_F(CollectionSession, UnchangedDiskSkipsTheReloadBeforeASave) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    int loads = session->fullLoads();
+    ASSERT_TRUE(waitForOwnReload(*session, loads));
+    loads = session->fullLoads();
+    editUrl(listPets, "http://127.0.0.1/two");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    EXPECT_EQ(session->fullLoads(), loads);
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/two"));
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+TEST_F(CollectionSession, UnreportedOutsideEditIsSeenBeforeASave) {
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush());
+    int loads = session->fullLoads();
+    ASSERT_TRUE(waitForOwnReload(*session, loads));
+    loads = session->fullLoads();
+    // No event loop runs between the write and the save: the watcher's signal is not delivered.
+    writeText(file("list-pets.request.yaml"),
+              "name: List pets\nmethod: GET\nurl: http://127.0.0.1/outside-edit\n");
+    const auto added = session->addRequest({}, "Other");
+    ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
+    EXPECT_GT(session->fullLoads(), loads);
+    EXPECT_EQ(urlOf(listPets), "http://127.0.0.1/outside-edit");
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/outside-edit"));
+}
+
+TEST_F(CollectionSession, NewFileInAFolderIsSeenBeforeASave) {
+    const auto folder = session->addFolder({}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    int loads = session->fullLoads();
+    ASSERT_TRUE(waitForOwnReload(*session, loads));
+    loads = session->fullLoads();
+    writeText(dir + "/pets/extra.request.yaml", "name: Extra\nmethod: GET\nurl: http://x/\n");
+    const auto added = session->addRequest({}, "Other");
+    ASSERT_TRUE(added.has_value()) << problems.join('\n').toStdString();
+    EXPECT_GT(session->fullLoads(), loads);
+    EXPECT_NE(core::findRequest(session->collection(), {"pets", "extra"}), nullptr);
+}
+
+TEST_F(CollectionSession, LargeCollectionSaveSkipsTheReload) {
+    QTemporaryDir big;
+    ASSERT_TRUE(big.isValid());
+    const QString where = big.path() + "/big";
+    core::Collection c;
+    c.name = "Big";
+    for (int f = 0; f < 10; ++f) {
+        core::Folder folder;
+        folder.slug = "folder-" + std::to_string(f);
+        folder.name = "Folder " + std::to_string(f);
+        for (int i = 0; i < 100; ++i) {
+            core::RequestItem item;
+            item.slug = "request-" + std::to_string(i);
+            item.name = "Request " + std::to_string(i);
+            item.request.method = "POST";
+            item.request.url = "https://example.com/" + std::to_string(i);
+            item.request.body = {core::BodyKind::Json,
+                                 "{\n  \"n\": " + std::to_string(i) + "\n}",
+                                 "application/json",
+                                 {},
+                                 {}};
+            folder.requests.push_back(item);
+            folder.order.push_back(item.slug);
+        }
+        c.root.order.push_back(folder.slug);
+        c.root.folders.push_back(std::move(folder));
+    }
+    ASSERT_TRUE(mr::storage::writeNewCollection(where.toStdU16String(), c).ok);
+    QString error;
+    auto large = Session::open(where, error);
+    ASSERT_NE(large, nullptr) << error.toStdString();
+    const core::ItemPath path{"folder-3", "request-7"};
+    const auto edit = [&](const std::string& url) {
+        core::RequestItem item = *core::findRequest(large->collection(), path);
+        item.request.url = url;
+        large->updateRequest(path, item);
+    };
+    // The first save after opening loads and reads everything; then the app's own reload.
+    edit("https://example.com/first");
+    ASSERT_TRUE(large->flush());
+    int loads = large->fullLoads();
+    ASSERT_TRUE(waitForOwnReload(*large, loads));
+    loads = large->fullLoads();
+    edit("https://example.com/second");
+    QElapsedTimer timer;
+    timer.start();
+    ASSERT_TRUE(large->flush());
+    const auto elapsedMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    EXPECT_EQ(large->fullLoads(), loads);
+    EXPECT_LT(elapsedMs, 2000.0); // wide margin: a regression to a full reload is far slower
+    RecordProperty("save_ms", std::to_string(elapsedMs));
+    std::cout << "session save at 1,000 requests: " << elapsedMs << " ms, files read "
+              << large->lastSaveFilesRead() << "\n";
 }

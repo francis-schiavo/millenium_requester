@@ -273,13 +273,17 @@ destroying it stop the server; `stop` wakes any `/delay` wait and returns within
 
 Network I/O and scripts never block the UI: they only run inside the send pipeline on a worker
 thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
-thread through Qt signals. The mock server answers on its own threads (see [Mock server](#mock-server)). Collection saves run on the UI thread. The
-write step keeps a `storage::SaveCache` per open collection: an unchanged file (same size and
-modification time as the cache last saw) is not read again, so writing an unchanged 1,000-request
-collection takes about 20 ms in a Debug build; the first save after opening, and the first after
-any watcher notification (an outside change, or the app's own write), reads the files it compares.
-The session still reloads the collection before a save (so a change made on disk is never
-overwritten), which reads every file: about 0.1 s per save for a 1,000-request collection. This is
+thread through Qt signals. The mock server answers on its own threads (see [Mock server](#mock-server)). Collection saves run on the UI thread. A save first
+reloads the collection (so a change made on disk is never overwritten) unless nothing can have
+changed: no watcher notification arrived since the last load, no reload is scheduled, and every
+file and directory the last load looked at still has its size and modification time (a new or
+removed file changes its directory's time, so an outside change the watcher has not reported yet
+is still caught). The write step keeps a `storage::SaveCache` per open collection: a file is read
+again only when its stamp changed or the watcher reported it or its directory (the app's own writes
+are reported too, so the folder just written is read again; bytes that did not change keep their
+parse result). A save of one edited request in a 1,000-request collection takes about 20 ms in a
+Debug build. The first save after opening, and the reload that follows each save (triggered by the
+watcher), read every file: about 0.1 s for a 1,000-request collection. This is
 a known limit; moving storage off the UI thread is a planned improvement. `send` is thread-safe (one libcurl handle per
 call) and cancellation is cooperative through `CancelToken`.
 

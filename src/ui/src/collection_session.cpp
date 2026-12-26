@@ -25,9 +25,10 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(kReloadDelay);
     connect(&reloadTimer_, &QTimer::timeout, this, &CollectionSession::reload);
-    connect(&watcher_, &QFileSystemWatcher::fileChanged, this, &CollectionSession::scheduleReload);
+    connect(&watcher_, &QFileSystemWatcher::fileChanged, this,
+            [this](const QString& path) { onWatcherEvent(path, false); });
     connect(&watcher_, &QFileSystemWatcher::directoryChanged, this,
-            &CollectionSession::scheduleReload);
+            [this](const QString& path) { onWatcherEvent(path, true); });
     rememberFolderNames(model_);
     rearmWatcher();
     tokens_ = makeTokenBroker(root_);
@@ -484,12 +485,23 @@ void CollectionSession::reportRemoveResult(bool ok, const std::string& error,
     }
 }
 
-void CollectionSession::syncWithDisk() {
+void CollectionSession::syncWithDisk(SyncMode mode) {
     if (gone_) {
         return;
     }
+    if (mode == SyncMode::Always) {
+        reloadTimer_.stop();
+        reload();
+        return;
+    }
+    // The reload is what keeps a save from writing over a change made on disk. When the watcher
+    // reported nothing, no reload is pending and every stamp of the last load still matches,
+    // the disk holds what that load saw: skip it.
+    const bool needed = diskChangedSinceLoad_ || reloadTimer_.isActive() || !diskMatchesSnapshot();
     reloadTimer_.stop();
-    reload();
+    if (needed) {
+        reload();
+    }
 }
 
 bool CollectionSession::save(Sync sync) {
@@ -530,9 +542,30 @@ bool CollectionSession::save(Sync sync) {
     reportedFolderProblems_.clear();
     pending_.clear();
     dirty_ = false;
-    rearmWatcher();
+    rewatchWritten(result.written);
     emit saved();
     return true;
+}
+
+void CollectionSession::rewatchWritten(const std::vector<fs::path>& written) {
+    // A few files replaced in watched directories: watch the new inodes of just those. Anything
+    // else (a new folder, many files) re-arms everything. The reload that the watcher's report
+    // of these writes triggers re-arms everything anyway.
+    constexpr std::size_t kFewFiles = 16;
+    const QStringList watchedDirs = watcher_.directories();
+    const bool few =
+        written.size() <= kFewFiles && std::ranges::all_of(written, [&](const fs::path& rel) {
+            return watchedDirs.contains(toQString((root_ / rel).parent_path()));
+        });
+    if (!few) {
+        rearmWatcher();
+        return;
+    }
+    for (const auto& rel : written) {
+        const QString file = toQString(root_ / rel);
+        watcher_.removePath(file);
+        watcher_.addPath(file);
+    }
 }
 
 void CollectionSession::autosave() {

@@ -1468,3 +1468,22 @@ TEST_F(Store, NewCollectionIntoMissingFolderStillWorks) {
     EXPECT_EQ(entriesOf(dir / "deeper"), std::vector<std::string>{"new"});
     EXPECT_NE(std::ranges::find(r.written, fs::path("collection.yaml")), r.written.end());
 }
+
+TEST_F(Store, SaveCacheForgetReadsOnlyWhatWasForgotten) {
+    const auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    cache.forget(dir / "pets" / "." / "list-pets.request.yaml");
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), 1U);
+    std::size_t inPets = 0;
+    for (const auto& e : fs::directory_iterator(dir / "pets")) {
+        inPets += e.is_regular_file() ? 1 : 0;
+    }
+    cache.forgetIn(dir / "pets" / "");
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), inPets);
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+}

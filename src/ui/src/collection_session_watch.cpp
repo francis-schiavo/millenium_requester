@@ -13,10 +13,77 @@ namespace mr::ui {
 
 using namespace detail;
 
+void CollectionSession::onWatcherEvent(const QString& path, bool directory) {
+    // Something changed there (maybe our own write): a change that kept a file's size and time
+    // must not be hidden by the save cache, nor the reload before the next save skipped.
+    if (directory) {
+        saveCache_.forgetIn(toPath(path));
+    } else {
+        saveCache_.forget(toPath(path));
+    }
+    diskChangedSinceLoad_ = true;
+    scheduleReload();
+}
+
+void CollectionSession::takeDiskSnapshot() {
+    diskStamps_.clear();
+    haveDiskSnapshot_ = false;
+    const auto add = [this](const fs::path& p, bool directory) {
+        std::error_code ec;
+        DiskStamp stamp{.directory = directory};
+        stamp.mtime = fs::last_write_time(p, ec);
+        if (!ec && !directory) {
+            stamp.size = fs::file_size(p, ec);
+        }
+        if (!ec) {
+            diskStamps_.insert_or_assign(p.native(), stamp);
+        }
+    };
+    const auto walk = [&](const auto& self, const fs::path& dir) -> void {
+        add(dir, true);
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const fs::path& p = it->path();
+            std::error_code typeEc;
+            const auto status = it->symlink_status(typeEc);
+            if (typeEc) {
+                continue;
+            }
+            if (fs::is_directory(status)) {
+                std::error_code folderEc;
+                if (fs::is_regular_file(p / "folder.yaml", folderEc) ||
+                    (dir == root_ && p.filename() == "environments")) {
+                    self(self, p);
+                } else {
+                    add(p, true); // a folder.yaml added there changes its time
+                }
+            } else if (fs::is_regular_file(status) || fs::is_symlink(status)) {
+                add(p, false);
+            }
+        }
+    };
+    walk(walk, root_);
+    haveDiskSnapshot_ = true;
+}
+
+bool CollectionSession::diskMatchesSnapshot() const {
+    if (!haveDiskSnapshot_) {
+        return false;
+    }
+    for (const auto& [native, stamp] : diskStamps_) {
+        const fs::path p(native);
+        std::error_code ec;
+        if (fs::last_write_time(p, ec) != stamp.mtime || ec) {
+            return false;
+        }
+        if (!stamp.directory && (fs::file_size(p, ec) != stamp.size || ec)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void CollectionSession::scheduleReload() {
-    // Something changed on disk (maybe our own write): a change that kept a file's size and
-    // time must not be hidden by the save cache.
-    saveCache_.clear();
     if (saving_) {
         return;
     }
@@ -125,10 +192,14 @@ void CollectionSession::reload() {
         markGone();
         return;
     }
-    // Fresh watches before reading, so a change made while we read is not missed.
+    // Fresh watches and stamps before reading, so a change made while we read is not missed.
     rearmWatcher();
+    diskChangedSinceLoad_ = false;
+    takeDiskSnapshot();
+    ++fullLoads_;
     auto loaded = storage::loadCollection(root_);
     if (!loaded.collection) {
+        haveDiskSnapshot_ = false; // nothing was taken in: look again next time
         const auto error = QString::fromStdString(loaded.error);
         if (error != lastLoadError_) {
             lastLoadError_ = error;

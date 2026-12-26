@@ -23,6 +23,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace mr::ui {
@@ -67,12 +68,18 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// that could not be read, ...), so the app never adopts or overwrites a file it did not write.
 ///
 /// Saving keeps a `storage::SaveCache`: the save itself reads only files whose size or time
-/// changed since the last save. The cache is cleared on every watcher notification (an outside
-/// edit that keeps both is still seen) and after every rename, move or delete on disk.
+/// changed since the last save. A watcher notification makes it forget the file, or every file
+/// of the directory, it names (so an outside edit that keeps both is still seen; the app's own
+/// writes are reported too); a rename, move or delete on disk clears it.
 ///
-/// Known limit: saving runs on the UI thread, and a save first reloads the collection (see
-/// above), which reads every file (about 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s
-/// in a Debug build).
+/// The reload before a save is skipped when nothing can have changed: no watcher notification
+/// arrived since the last load, no reload is scheduled, and every file and directory the last
+/// load looked at still has its size and time (a new or removed file changes its directory's
+/// time). That check catches an outside change the watcher has not reported yet.
+///
+/// Known limit: saving and reloading run on the UI thread; a reload reads every file (about
+/// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). The app's own
+/// writes are reported by the watcher too, so each save is followed by one reload.
 class CollectionSession : public QObject {
     Q_OBJECT
   public:
@@ -106,6 +113,8 @@ class CollectionSession : public QObject {
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
     /// Names of the requests whose edits are not on disk yet (sorted).
     [[nodiscard]] QStringList unsavedRequestNames() const;
+    /// Test only: how many times the session loaded the whole collection from disk (reloads).
+    [[nodiscard]] int fullLoads() const { return fullLoads_; }
     /// Test only: how many files the last save read from disk
     /// (`storage::SaveCache::filesReadLastSave` of the session's cache).
     [[nodiscard]] std::size_t lastSaveFilesRead() const { return saveCache_.filesReadLastSave(); }
@@ -269,7 +278,11 @@ class CollectionSession : public QObject {
     enum class Sync : std::uint8_t { First, AlreadyDone };
 
     bool save(Sync sync = Sync::First);
-    void syncWithDisk();
+    /// When `syncWithDisk` reloads: only if the disk may have changed (see the class comment), or
+    /// always (to undo a change of the model that did not reach the disk).
+    enum class SyncMode : std::uint8_t { IfChanged, Always };
+    /// Takes in changes made on disk (a reload), unless nothing can have changed.
+    void syncWithDisk(SyncMode mode = SyncMode::IfChanged);
     /// Re-keys the pending edits at or below `from` to `to`.
     void remapPending(const core::ItemPath& from, const core::ItemPath& to);
     void unwatch(const core::ItemPath& path, bool isFolder);
@@ -280,12 +293,25 @@ class CollectionSession : public QObject {
     void watchForReturn();
     void autosave();
     void scheduleReload();
+    /// A watcher notification for `path` (a directory when `directory`): forgets what the save
+    /// cache knows of it, notes that the disk changed and schedules a reload.
+    void onWatcherEvent(const QString& path, bool directory);
     void reload();
+    /// Records the size and time of every file and directory a load looks at (the collection
+    /// directory, its folders and `environments`, and the directories directly in them).
+    void takeDiskSnapshot();
+    /// True when every entry of the last snapshot still has its size and time (cheap: one stat
+    /// each, nothing is read).
+    [[nodiscard]] bool diskMatchesSnapshot() const;
     void merge(const core::Collection& disk);
     void markGone();
     void reportGone();
     void rememberFolderNames(const core::Collection& from);
     void rearmWatcher();
+    /// After a save: watches the files of `written` (relative to the collection) again, as each
+    /// is a new inode now; re-arms everything when there are many or one is in a directory not
+    /// watched yet.
+    void rewatchWritten(const std::vector<std::filesystem::path>& written);
     /// Directories and files to watch for the environments and the local files.
     struct WatchLists {
         QStringList dirs;
@@ -338,9 +364,22 @@ class CollectionSession : public QObject {
     QTimer autosaveTimer_;
     QTimer reloadTimer_;
     QFileSystemWatcher watcher_;
-    /// What the saves saw on disk; cleared on every watcher notification and disk rename, move
-    /// or delete.
+    /// What the saves saw on disk. A watcher notification forgets the file or directory it names;
+    /// a rename, move or delete on disk clears it.
     storage::SaveCache saveCache_;
+    /// A watcher notification arrived since the last load.
+    bool diskChangedSinceLoad_ = false;
+    /// Size and time of one entry of the disk snapshot.
+    struct DiskStamp {
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type mtime{};
+        bool directory = false;
+    };
+    /// The snapshot taken by the last load (empty before the first one).
+    std::unordered_map<std::filesystem::path::string_type, DiskStamp> diskStamps_;
+    bool haveDiskSnapshot_ = false;
+    /// How many times the collection was loaded from disk (`fullLoads`).
+    int fullLoads_ = 0;
 };
 
 } // namespace mr::ui

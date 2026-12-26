@@ -85,6 +85,9 @@ struct SaveCacheEntry {
     /// The request whose YAML is `canonical`, so an unchanged request is not written out again
     /// to be compared; unknown when empty.
     std::optional<core::RequestItem> request{};
+    /// Set by `SaveCache::forget`: the next save reads the file again; what is known about the
+    /// contents is kept and reused if the bytes read are the same.
+    bool stale = false;
 };
 /// Gives the save code access to a `SaveCache`. Internal.
 struct SaveCacheAccess;
@@ -92,11 +95,19 @@ struct SaveCacheAccess;
 
 /// What saves saw on disk, per file: size, modification time and contents. A save skips
 /// reading (and parsing) a file whose size and time still match. Not thread-safe; one per
-/// open collection.
+/// open collection. It holds each file's contents, its canonical form and, for a request, a copy
+/// of the request: about three times the collection's bytes in memory.
 class SaveCache {
   public:
-    /// Forgets every file (call when the file watcher reports a change).
+    /// Forgets every file (call after a rename, move or delete on disk).
     void clear();
+    /// Forgets `file` (call when the file watcher reports a change of that file): the next save
+    /// reads it again; if its bytes are unchanged, what was derived from them (parse result,
+    /// canonical form) is reused. Paths are compared after `lexically_normal`.
+    void forget(const std::filesystem::path& file);
+    /// Forgets, as `forget` does, every file directly in `dir` (call when the file watcher reports
+    /// a change of that directory: an entry was added, removed or replaced by a rename).
+    void forgetIn(const std::filesystem::path& dir);
     /// How many files the last save that used this cache read from disk.
     [[nodiscard]] std::size_t filesReadLastSave() const;
 
