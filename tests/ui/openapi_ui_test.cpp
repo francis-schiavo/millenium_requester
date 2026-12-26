@@ -735,7 +735,7 @@ TEST_F(OpenApiUi, ExportDialogSavesTheFile) {
     ASSERT_NE(files, nullptr);
     ASSERT_TRUE(QDir().mkpath(tmp.path() + "/out"));
     files->setDirectory(tmp.path() + "/out");
-    files->selectFile("saved"); // typed without a suffix: the dialog adds `.json`
+    files->selectFile("saved");                 // typed without a suffix: the dialog adds `.json`
     QMetaObject::invokeMethod(files, "accept"); // a protected override of a slot
     ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
                         [] { return QString("dialog still open"); }));
