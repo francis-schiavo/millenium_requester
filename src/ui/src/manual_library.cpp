@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFragment>
@@ -134,6 +135,41 @@ bool keepsInAnchor(QChar::Category category) {
     }
 }
 
+/// `markdown` without what cannot hold an image: fenced code blocks and inline code spans become
+/// spaces (so nothing shifts).
+QString withoutCode(const QString& markdown) {
+    QString out = markdown;
+    static const QRegularExpression fence(
+        QStringLiteral(R"(^[ ]{0,3}(`{3,}|~{3,}).*?$[\s\S]*?(^[ ]{0,3}\1[`~]*[ \t]*$|\z))"),
+        QRegularExpression::MultilineOption);
+    static const QRegularExpression span(QStringLiteral(R"((`+)[\s\S]*?[^`]\1(?!`))"));
+    for (const auto* pattern : {&fence, &span}) {
+        for (auto it = pattern->globalMatch(out); it.hasNext();) {
+            const QRegularExpressionMatch match = it.next();
+            out.replace(match.capturedStart(), match.capturedLength(),
+                        QString(match.capturedLength(), QLatin1Char(' ')));
+        }
+    }
+    return out;
+}
+
+/// The inline images `![alt](source "title")` of `markdown`, in order: source and alt text (with
+/// backslash escapes removed). Qt before 6.8 keeps no alt text in the rendered document.
+std::vector<ManualImage> markdownImages(const QString& markdown) {
+    static const QRegularExpression image(QStringLiteral(
+        R"(!\[((?:[^\]\\]|\\.)*)\]\(\s*(?:<([^>\n]*)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\))"));
+    static const QRegularExpression escape(QStringLiteral(R"(\\([!-/:-@\[-`{-~]))"));
+    std::vector<ManualImage> images;
+    for (auto it = image.globalMatch(withoutCode(markdown)); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        QString alt = match.captured(1);
+        alt.replace(escape, QStringLiteral("\\1"));
+        const QString source = match.hasCaptured(2) ? match.captured(2) : match.captured(3);
+        images.push_back({.source = source, .alt = alt.trimmed()});
+    }
+    return images;
+}
+
 } // namespace
 
 QString headingAnchor(const QString& text) {
@@ -147,6 +183,37 @@ QString headingAnchor(const QString& text) {
         }
     }
     return out;
+}
+
+std::vector<ImageRun> imageRuns(const QTextDocument& document) {
+    std::vector<ImageRun> runs;
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        bool inRun = false; // the previous fragment of this block was an image
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()) {
+                inRun = false;
+                continue;
+            }
+            const QTextImageFormat format = fragment.charFormat().toImageFormat();
+            QString alt;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+            alt = format.stringProperty(QTextFormat::ImageAltText);
+#endif
+            if (inRun && runs.back().format.name() == format.name() &&
+                runs.back().position + runs.back().length == fragment.position()) {
+                runs.back().length += fragment.length();
+                runs.back().formatAlt += alt;
+                continue;
+            }
+            runs.push_back({.position = fragment.position(),
+                            .length = fragment.length(),
+                            .format = format,
+                            .formatAlt = alt});
+            inRun = true;
+        }
+    }
+    return runs;
 }
 
 const ManualLibrary& ManualLibrary::instance() {
@@ -183,6 +250,8 @@ ManualLibrary::ManualLibrary(QString root) : root_(std::move(root)) {
         document.setMarkdown(page.markdown, QTextDocument::MarkdownDialectGitHub);
         std::vector<Block> blocks;
         QHash<QString, int> anchorCounts;
+        const std::vector<ManualImage> written = markdownImages(page.markdown);
+        std::size_t nextWritten = 0;
         for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
             const QString text = renderedText(block.text());
             const int level = block.blockFormat().headingLevel();
@@ -197,7 +266,9 @@ ManualLibrary::ManualLibrary(QString root) : root_(std::move(root)) {
                 page.headings.push_back(heading);
             }
             if (!text.trimmed().isEmpty()) {
-                blocks.push_back({text, static_cast<int>(page.headings.size()) - 1});
+                blocks.push_back({.text = text,
+                                  .heading = static_cast<int>(page.headings.size()) - 1,
+                                  .isHeading = level > 0});
             }
             QString lastHref;
             for (auto it = block.begin(); !it.atEnd(); ++it) {
@@ -206,15 +277,24 @@ ManualLibrary::ManualLibrary(QString root) : root_(std::move(root)) {
                     continue;
                 }
                 const QTextCharFormat format = fragment.charFormat();
-                if (format.isImageFormat()) {
-                    page.images.push_back(format.toImageFormat().name());
-                }
                 const QString href = format.isAnchor() ? format.anchorHref() : QString();
                 if (!href.isEmpty() && href != lastHref) {
                     page.links.push_back(href);
                 }
                 lastHref = href;
             }
+        }
+        for (const ImageRun& run : imageRuns(document)) {
+            // The alt text of the next image written with this source.
+            ManualImage image{.source = run.format.name(), .alt = {}};
+            for (std::size_t i = nextWritten; i < written.size(); ++i) {
+                if (written[i].source == image.source) {
+                    image.alt = written[i].alt;
+                    nextWritten = i + 1;
+                    break;
+                }
+            }
+            page.images.push_back(std::move(image));
         }
         if (page.title.isEmpty()) {
             page.title = QFileInfo(path).completeBaseName();
@@ -291,33 +371,57 @@ std::vector<ManualHit> ManualLibrary::search(const QString& query, std::size_t m
     }
     for (std::size_t p = 0; p < pages_.size(); ++p) {
         const ManualPage& manualPage = pages_[p];
+        const std::vector<Block>& blocks = blocks_[p];
         std::size_t onPage = 0;
-        for (const Block& block : blocks_[p]) {
+        // Records a match at `pos` in `text`; false once no more hits are wanted.
+        const auto add = [&](const Block& block, const QString& text, qsizetype pos,
+                             bool acrossBlocks) {
+            ManualHit hit;
+            hit.page = manualPage.path;
+            if (block.heading >= 0) {
+                const ManualHeading& heading =
+                    manualPage.headings[static_cast<std::size_t>(block.heading)];
+                hit.heading = heading.text;
+                hit.anchor = heading.anchor;
+            } else {
+                hit.heading = manualPage.title;
+            }
+            hit.snippet = snippetAround(text, pos, needle.size());
+            hit.acrossBlocks = acrossBlocks;
+            hits.push_back(std::move(hit));
+            ++onPage;
+            return onPage < kMaxHitsPerPage && hits.size() < maxHits;
+        };
+        for (std::size_t b = 0; b < blocks.size(); ++b) {
             if (onPage >= kMaxHitsPerPage) {
                 break; // the next pages get their say
             }
-            if (block.text.size() < needle.size()) {
-                continue;
+            const Block& block = blocks[b];
+            bool more = true;
+            for (qsizetype pos = block.text.indexOf(needle, 0, Qt::CaseInsensitive);
+                 pos >= 0 && more;
+                 pos = block.text.indexOf(needle, pos + needle.size(), Qt::CaseInsensitive)) {
+                more = add(block, block.text, pos, false);
             }
-            qsizetype pos = block.text.indexOf(needle, 0, Qt::CaseInsensitive);
-            while (pos >= 0 && onPage < kMaxHitsPerPage) {
-                ManualHit hit;
-                hit.page = manualPage.path;
-                if (block.heading >= 0) {
-                    const ManualHeading& heading =
-                        manualPage.headings[static_cast<std::size_t>(block.heading)];
-                    hit.heading = heading.text;
-                    hit.anchor = heading.anchor;
-                } else {
-                    hit.heading = manualPage.title;
+            // Across the boundary into the next block of the same section: a match that starts in
+            // this block and ends in the next (one wholly inside either is found there).
+            if (more && b + 1 < blocks.size()) {
+                const Block& next = blocks[b + 1];
+                if (!block.isHeading && !next.isHeading && next.heading == block.heading) {
+                    const QString joined = block.text + QLatin1Char(' ') + next.text;
+                    const qsizetype from =
+                        std::max<qsizetype>(0, block.text.size() - needle.size() + 1);
+                    for (qsizetype pos = joined.indexOf(needle, from, Qt::CaseInsensitive);
+                         pos >= 0 && pos < block.text.size() && more;
+                         pos = joined.indexOf(needle, pos + 1, Qt::CaseInsensitive)) {
+                        if (pos + needle.size() > block.text.size() + 1) {
+                            more = add(block, joined, pos, true);
+                        }
+                    }
                 }
-                hit.snippet = snippetAround(block.text, pos, needle.size());
-                hits.push_back(std::move(hit));
-                ++onPage;
-                if (hits.size() >= maxHits) {
-                    return hits;
-                }
-                pos = block.text.indexOf(needle, pos + needle.size(), Qt::CaseInsensitive);
+            }
+            if (hits.size() >= maxHits) {
+                return hits;
             }
         }
     }

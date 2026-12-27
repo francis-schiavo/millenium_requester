@@ -68,6 +68,11 @@ class ManualBrowser : public QTextBrowser {
     std::vector<QUrl> requests_;
 };
 
+/// Test seam: whether the stand-in of a refused image may take the alt text Qt keeps in the text
+/// format (Qt 6.8 and newer; the default, true). False takes the path of Qt 6.5 to 6.7, where the
+/// format has none: the alt text written in the page's Markdown (`ManualPage::images`).
+void setImageAltFromFormat(bool use);
+
 } // namespace detail
 
 /// The manual window (`manualWindow`, `Millenium Requester Manual`): a top-level, non-modal
@@ -92,7 +97,8 @@ class ManualWindow : public QWidget {
     /// and activates it. `from` is the widget asking: the root window above it (the one
     /// with no parent) owns the manual, never a popup menu, a modal widget or a window deleted on
     /// close such as the runner (then the manual is a parentless window, deleted on close). While
-    /// a modal widget is open the manual moves under it, so it is not blocked; when that widget is
+    /// a modal widget is open the manual moves under it, so it is not blocked: here, and (once
+    /// made) as soon as a modal widget is shown while the manual is shown; when that widget is
     /// hidden or destroyed it moves back under the next modal widget up, else the root window
     /// above it (none: a parentless window, deleted on close), keeping its geometry and window
     /// state.

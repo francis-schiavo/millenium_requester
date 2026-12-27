@@ -48,6 +48,18 @@ QWidget* rootOwner(QWidget* from) {
     }
     return root;
 }
+/// True when `widget` is `owner` or has it among its parents, across windows (unlike
+/// `QWidget::isAncestorOf`, which stops at a window).
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the widget, then its would-be owner
+bool ownedBy(const QWidget* widget, const QWidget* owner) {
+    for (const QWidget* w = widget; w != nullptr; w = w->parentWidget()) {
+        if (w == owner) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* const kTopicPage = "mrHelpPage";
 const char* const kTopicAnchor = "mrHelpAnchor";
 constexpr int kPathRole = Qt::UserRole;
@@ -90,23 +102,30 @@ class ManualDocument : public QTextDocument {
     detail::ManualBrowser* browser_;
 };
 
-/// The text shown instead of an image that is not bundled: its alt text, else `[image]`.
-QString imageStandIn(const QTextImageFormat& format) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    QString alt = format.stringProperty(QTextFormat::ImageAltText).trimmed();
-    if (!alt.isEmpty()) {
-        return alt;
+/// See `detail::setImageAltFromFormat`.
+bool& imageAltFromFormat() {
+    static bool use = true;
+    return use;
+}
+
+/// The text shown instead of an image that is not bundled: its alt text, else `[image]`. Qt 6.8
+/// and newer keep the alt text in the formats (`formatAlt`); before that it comes from the page's
+/// Markdown (`written`, the `ManualImage::alt` of that image).
+QString imageStandIn(const QString& formatAlt, const QString& written) {
+    QString alt = imageAltFromFormat() ? formatAlt.trimmed() : QString();
+    if (alt.isEmpty()) {
+        alt = written.trimmed();
     }
-#else
-    Q_UNUSED(format);
-#endif
-    return QStringLiteral("[image]");
+    return alt.isEmpty() ? QStringLiteral("[image]") : alt;
 }
 
 /// Replaces every image of `document` that `bundled` refuses by its stand-in text (italic, still
 /// a link when the image was one). Qt's image handler would otherwise read a local file itself
-/// when `loadResource` gives nothing.
-template <class Bundled> void replaceForeignImages(QTextDocument* document, Bundled bundled) {
+/// when `loadResource` gives nothing. `images` are the page's images in order (the library
+/// rendered the same Markdown), for their alt text.
+template <class Bundled>
+void replaceForeignImages(QTextDocument* document, const std::vector<detail::ManualImage>& images,
+                          Bundled bundled) {
     struct Foreign {
         int position;
         int length;
@@ -114,24 +133,22 @@ template <class Bundled> void replaceForeignImages(QTextDocument* document, Bund
         QString text;
     };
     std::vector<Foreign> foreign;
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()) {
-                continue;
-            }
-            const QTextImageFormat image = fragment.charFormat().toImageFormat();
-            if (bundled(image.name())) {
-                continue;
-            }
-            QTextCharFormat plain;
-            plain.setFontItalic(true);
-            if (image.isAnchor()) {
-                plain.setAnchor(true);
-                plain.setAnchorHref(image.anchorHref());
-            }
-            foreign.push_back({fragment.position(), fragment.length(), plain, imageStandIn(image)});
+    const std::vector<detail::ImageRun> runs = detail::imageRuns(*document);
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        const detail::ImageRun& run = runs[i];
+        const QString name = run.format.name();
+        if (bundled(name)) {
+            continue;
         }
+        const QString written =
+            i < images.size() && images[i].source == name ? images[i].alt : QString();
+        QTextCharFormat plain;
+        plain.setFontItalic(true);
+        if (run.format.isAnchor()) {
+            plain.setAnchor(true);
+            plain.setAnchorHref(run.format.anchorHref());
+        }
+        foreign.push_back({run.position, run.length, plain, imageStandIn(run.formatAlt, written)});
     }
     QTextCursor cursor(document);
     for (auto it = foreign.rbegin(); it != foreign.rend(); ++it) {
@@ -260,6 +277,8 @@ QVariant ManualBrowser::loadResource(int type, const QUrl& name) {
 
 const std::vector<QUrl>& ManualBrowser::resourceRequests() const { return requests_; }
 
+void setImageAltFromFormat(bool use) { imageAltFromFormat() = use; }
+
 } // namespace detail
 
 ManualWindow::ManualWindow(const detail::ManualLibrary& library, QWidget* parent)
@@ -364,9 +383,11 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
         if (owner == nullptr) {
             instance->setAttribute(Qt::WA_DeleteOnClose);
         }
+        // Follow every modal widget shown from now on (see `eventFilter`).
+        qApp->installEventFilter(instance);
     }
     if (modal != nullptr && modal != instance && instance->parentWidget() != modal &&
-        !instance->isAncestorOf(modal)) {
+        !ownedBy(modal, instance)) {
         instance->moveUnder(modal);
     }
     // Shown first, so the page is laid out at its real size before it scrolls to the anchor.
@@ -418,6 +439,17 @@ void ManualWindow::returnFromOwner() {
 }
 
 bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Show && watched->isWidgetType() && isVisible()) {
+        // A modal widget opening while the manual is shown: move under it once now, so the
+        // manual is not blocked (no F1 needed and no reparenting on every focus change).
+        auto* widget = static_cast<QWidget*>(watched);
+        if (widget->isWindow() && widget->windowModality() != Qt::NonModal &&
+            widget->windowType() != Qt::Popup && parentWidget() != widget &&
+            !ownedBy(widget, this)) {
+            moveUnder(widget);
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (watched == modalOwner_ && event->type() == QEvent::Hide && !event->spontaneous()) {
         returnFromOwner();
     }
@@ -460,9 +492,11 @@ void ManualWindow::render(const Location& location) {
         page_->setCurrentPage(location.page);
         page_->document()->setMarkdown(manualPage != nullptr ? manualPage->markdown : QString(),
                                        QTextDocument::MarkdownDialectGitHub);
-        replaceForeignImages(page_->document(), [this, &location](const QString& name) {
-            return !library_.imagePath(location.page, name).isEmpty();
-        });
+        static const std::vector<detail::ManualImage> none;
+        replaceForeignImages(page_->document(), manualPage != nullptr ? manualPage->images : none,
+                             [this, &location](const QString& name) {
+                                 return !library_.imagePath(location.page, name).isEmpty();
+                             });
         shownPage_ = location.page;
     }
     scrollToAnchor(location.anchor);
@@ -578,16 +612,17 @@ void ManualWindow::openHit(int row) {
         return;
     }
     const detail::ManualHit hit = hits_[static_cast<std::size_t>(row)];
-    // Which match under that heading it is: the library counts them in the same order.
+    // Which match under that heading it is: the library counts them in the same order. A match
+    // across two blocks is not one the page's find sees.
     int nth = 0;
     for (int i = 0; i < row; ++i) {
         const auto& earlier = hits_[static_cast<std::size_t>(i)];
-        if (earlier.page == hit.page && earlier.anchor == hit.anchor) {
+        if (earlier.page == hit.page && earlier.anchor == hit.anchor && !earlier.acrossBlocks) {
             ++nth;
         }
     }
-    if (!navigate({.page = hit.page, .anchor = hit.anchor})) {
-        return;
+    if (!navigate({.page = hit.page, .anchor = hit.anchor}) || hit.acrossBlocks) {
+        return; // Across two blocks: stay at the heading.
     }
     QTextCursor cursor = page_->textCursor();
     for (int i = 0; i <= nth; ++i) {

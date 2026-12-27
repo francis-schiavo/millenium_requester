@@ -238,18 +238,21 @@ resources (`qt_add_resources(mr_ui manual …)` in `src/ui/CMakeLists.txt`, ever
 `:/manual/<chapter>.md` and `:/manual/reference/<name>.md`. `detail::ManualLibrary` loads them once:
 the pages and their `##` headings with GitHub-style anchors, link resolution (`resolve`: a bundled
 page, an `http`/`https` link, a missing page or a refused link) and a plain-text search (page order,
-at most 5 hits per page and 100 in all). `ManualWindow` is the one non-modal manual window
+at most 5 hits per page and 100 in all; a phrase may run across two adjacent text blocks of one
+section, never into a heading). `ManualWindow` is the one non-modal manual window
 (`ManualWindow::show`): contents, search (250 ms after typing stops), Back and Forward, the page
 and a message line. It is owned by the root window above the widget that asked, never by a popup
-menu, a modal dialog or a window deleted on close such as the runner; while a modal dialog is
-open it moves under it so it is not blocked, and back when the dialog goes. `installHelpKey`
+menu, a modal dialog or a window deleted on close such as the runner; when a modal dialog opens
+while it is shown (an application event filter on the dialog's show event) it moves under it once
+so it is not blocked, and back when the dialog goes. `installHelpKey`
 (called by `MainWindow`) installs an app-wide event filter for F1: from the focused widget up its
 parents, the first help topic set with `setHelpTopic` (the script editors: the scripting tutorial;
 the Auth tab: the auth chapter), else `index.md`.
 
 The viewer reads nothing but the bundle: `ManualBrowser::loadResource` answers only with images
 under `:/manual/images/`, its document never falls back to files or `data:` URLs, and foreign
-images are replaced by text before layout. Links are not followed by Qt (`setOpenLinks(false)`):
+images are replaced by their alt text before layout (from the Markdown source before Qt 6.8, whose
+text formats keep none). Links are not followed by Qt (`setOpenLinks(false)`):
 a bundled page opens in the window, an `http`/`https` link opens in the system browser only on a
 click (through `openUrl`; `Could not open the browser` when that fails), and any other link is
 refused. The manual makes no network access of its own.

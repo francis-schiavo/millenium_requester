@@ -614,3 +614,102 @@ TEST(ManualUi, FailedBrowserOpenIsReported) {
     ASSERT_TRUE(clickLink(page, QStringLiteral("b-beta.md")));
     EXPECT_TRUE(status->text().isEmpty());
 }
+
+TEST(ManualUi, OpenBeforeModalDialogStaysUsable) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                                 .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/settings.ini", QSettings::IniFormat);
+    MainWindow window(paths, &settings);
+    window.show();
+    const QString dir = tmp.path() + "/pets";
+    core::Collection collection;
+    collection.name = "Pets API";
+    ASSERT_TRUE(core::addFolder(collection, {}, "Pets").has_value());
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), collection.name).ok);
+    ASSERT_TRUE(mr::storage::saveCollection(pathOf(dir), collection).ok);
+    mr::ui::CollectionSession* session = window.openCollection(dir);
+    ASSERT_NE(session, nullptr);
+
+    // The manual is open first, on the long scripting reference.
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+
+    auto dialog =
+        std::make_unique<mr::ui::PropertiesDialog>(session, mr::core::ItemPath{"pets"}, &window);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->show();
+    ASSERT_EQ(QApplication::activeModalWidget(), dialog.get());
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
+
+    // No F1: keys reach the manual through the window system, as real presses.
+    FIND(search, QLineEdit, *manual, "manualSearch");
+    FIND(results, QListWidget, *manual, "manualResults");
+    FIND(page, QTextBrowser, *manual, "manualPage");
+    page->verticalScrollBar()->setValue(0);
+    page->setFocus();
+    QTest::keyClick(manual->windowHandle(), Qt::Key_PageDown);
+    EXPECT_GT(page->verticalScrollBar()->value(), 0);
+    search->setFocus();
+    for (const char c : std::string("host function")) {
+        QTest::keyClick(manual->windowHandle(), c);
+    }
+    EXPECT_EQ(search->text(), QStringLiteral("host function"));
+    EXPECT_TRUE(waitFor([&] { return results->isVisible() && results->count() > 0; },
+                        [&] { return QString::number(results->count()); }));
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("reference/scripting-api.md"));
+
+    // When the dialog closes the manual goes back where it was, still shown.
+    dialog->reject();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+    EXPECT_TRUE(manual->isVisible());
+    dialog.reset();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
+}
+
+TEST(ManualUi, RefusedImageShowsAltTextWithoutQt68) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    ASSERT_TRUE(QDir(tmp.path()).mkpath("manual/images"));
+    QFile index(tmp.path() + "/manual/index.md");
+    ASSERT_TRUE(index.open(QIODevice::WriteOnly));
+    index.write(
+        "# Images\n\n"
+        "![remote picture](https://example.com/a.png) and ![](https://example.com/b.png)\n\n"
+        "`![not an image](c.png)` then ![the \\[escaped\\] one](images/none.png)\n\n"
+        "[![linked picture](https://example.com/d.png)](https://example.com/)\n");
+    index.close();
+
+    // As on Qt 6.5 to 6.7: the text format carries no alt text.
+    mr::ui::detail::setImageAltFromFormat(false);
+    const ManualLibrary library(tmp.path() + "/manual");
+    ManualWindow window(library);
+    window.show();
+    window.showPage(QStringLiteral("index.md"));
+    mr::ui::detail::setImageAltFromFormat(true);
+    FIND(page, QTextBrowser, window, "manualPage");
+    const QString text = page->toPlainText();
+    // Qt does not render an image without alt text at all.
+    EXPECT_TRUE(text.contains(QStringLiteral("remote picture and \n"))) << text.toStdString();
+    EXPECT_FALSE(text.contains(QStringLiteral("[image]"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("then the [escaped] one"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("linked picture"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("![not an image](c.png)"))) << text.toStdString();
+
+    // With the alt text Qt 6.8 keeps, an alt text in pieces reads the same.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    ManualWindow current(library);
+    current.show();
+    current.showPage(QStringLiteral("index.md"));
+    FIND(currentPage, QTextBrowser, current, "manualPage");
+    EXPECT_EQ(currentPage->toPlainText(), text);
+#endif
+}
