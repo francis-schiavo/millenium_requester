@@ -52,7 +52,12 @@ target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_openapi mr_test_su
 target_include_directories(mr_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/src)
 target_compile_definitions(mr_ui_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}" MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures"
     MR_MANUAL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/ui/manual_fixture")
-gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60)
+# The UI-stall tests measure the longest pause of the UI thread; under a parallel ctest other tests
+# take the CPU and the pause grows, so they run alone too (RUN_SERIAL).
+set(MR_UI_SERIAL_TESTS "ResponseView.*DoesNotStall")
+gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "-${MR_UI_SERIAL_TESTS}")
+gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "${MR_UI_SERIAL_TESTS}"
+    TEST_LIST mr_ui_serial_tests PROPERTIES RUN_SERIAL TRUE)
 add_executable(mr_app_tests app/cli_test.cpp)
 target_link_libraries(mr_app_tests PRIVATE mr_app_cli GTest::gtest_main)
 target_compile_definitions(mr_app_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}")
