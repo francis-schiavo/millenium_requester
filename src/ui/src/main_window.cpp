@@ -646,6 +646,8 @@ void MainWindow::askOpenSampleCollection() {
             error = detail::copySamples(dir, &cancelSampleCopy_);
         } catch (const std::exception& e) { // nothing may escape the thread
             error = QString("Could not copy the samples: ") + QString::fromUtf8(e.what());
+        } catch (...) {
+            error = QString("Could not copy the samples: unknown error");
         }
         emit sampleCopyFinished(dir, error.value_or(QString()), error.has_value()); // queued
     });

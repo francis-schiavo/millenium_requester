@@ -1003,3 +1003,40 @@ TEST_F(OAuth2Ui, RunnerShowsTokenNote) {
     EXPECT_EQ(results->topLevelItem(0)->toolTip(0).toStdString(), "Fetched a new access token");
     EXPECT_EQ(endpoint.hits.load(), 1);
 }
+
+TEST_F(OAuth2Ui, RunnerTokenNoteStaysOnItsRow) {
+    core::ItemPath second;
+    open(core::noAuth(), oauth2(clientCredentials()), [&](core::Collection& c) {
+        core::Request request;
+        request.url = server.url("/api");
+        const auto path = core::addRequest(c, pets, "b", request);
+        ASSERT_TRUE(path.has_value());
+        second = *path;
+    });
+    endpoint.delayMs = 300; // "b" is removed while "a" fetches its token
+    auto* tree = window->findChild<mr::ui::CollectionTree*>("collectionTree");
+    ASSERT_NE(tree, nullptr);
+    emit tree->runRequested(session, pets);
+    mr::ui::RunnerWindow* runner = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            for (QWidget* w : QApplication::topLevelWidgets()) {
+                if (auto* r = qobject_cast<mr::ui::RunnerWindow*>(w)) {
+                    runner = r;
+                }
+            }
+            return runner != nullptr;
+        },
+        [] { return QString("no runner"); }));
+    ASSERT_TRUE(waitFor([&] { return endpoint.hits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    ASSERT_TRUE(session->removeItem(second));
+    ASSERT_TRUE(waitFor([&] { return !runner->isRunning(); },
+                        [] { return QString("still running"); }, 15000));
+    auto* results = runner->findChild<QTreeWidget*>("runResults");
+    ASSERT_NE(results, nullptr);
+    ASSERT_EQ(results->topLevelItemCount(), 2);
+    EXPECT_EQ(results->topLevelItem(0)->toolTip(0).toStdString(), "Fetched a new access token");
+    EXPECT_EQ(results->topLevelItem(1)->text(4).toStdString(), "The request no longer exists");
+    EXPECT_EQ(results->topLevelItem(1)->toolTip(0).toStdString(), "");
+}

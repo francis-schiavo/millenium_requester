@@ -205,6 +205,10 @@ void RunnerWindow::step() {
     QTreeWidgetItem* row = rows_[index_];
     states_[index_] = RowState::Running;
     row->setText(ColStatus, "Running");
+    // What the previous request left must not land on this row, even one that does not run.
+    tests_.clear();
+    console_.clear();
+    tokenNote_.clear();
     const core::RequestItem* item = core::findRequest(session_->collection(), plan_[index_]);
     if (item == nullptr) {
         finishRow("Error", kDash, "The request no longer exists");
@@ -212,9 +216,6 @@ void RunnerWindow::step() {
         settle(RowState::Done);
         return;
     }
-    tests_.clear();
-    console_.clear();
-    tokenNote_.clear();
     SendContext context = provider_(plan_[index_], *item, env_);
     storeCookies_ = context.storeCookies;
     controller_.send(item->request, context);
