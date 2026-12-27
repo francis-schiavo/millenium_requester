@@ -8,6 +8,9 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QObject>
+#include <QSessionManager>
 #include <QSettings>
 #include <QStringList>
 #include <utility>
@@ -49,6 +52,9 @@ int main(int argc, char* argv[]) {
     QSettings settings;
     mr::ui::applyAppearance(app, settings, skins);
     mr::ui::MainWindow window(paths, &settings);
+    // Logout and shutdown: save everything, as Qt may not close the window first.
+    QObject::connect(&app, &QGuiApplication::commitDataRequest, &window,
+                     &mr::ui::MainWindow::commitData, Qt::DirectConnection);
     window.setSkins(std::move(skins), warnings);
     window.show();
     return QApplication::exec();

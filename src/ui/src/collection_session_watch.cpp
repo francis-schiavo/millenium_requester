@@ -353,12 +353,14 @@ void CollectionSession::markGone() {
 }
 
 void CollectionSession::reportGone() {
+    const QString message =
+        QString("Collection folder %1 is no longer available").arg(QDir::toNativeSeparators(dir_));
+    lastSaveError_ = message;
     if (goneReported_) {
         return;
     }
     goneReported_ = true;
-    emit problem(
-        QString("Collection folder %1 is no longer available").arg(QDir::toNativeSeparators(dir_)));
+    emit problem(message);
 }
 
 void CollectionSession::watchForReturn() {

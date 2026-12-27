@@ -1,3 +1,4 @@
+#include "collection_wiring.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
@@ -468,4 +469,19 @@ TEST_F(AppStateTest, MissingCollectionCanBeForgotten) {
     FIND(message, QLabel, *window, "statusMessage");
     EXPECT_EQ(message->text(), "Ready");
     EXPECT_TRUE(recentEntries(recentMenu(*window)).isEmpty());
+}
+
+/// On Windows a collection on an unreachable share keeps its `//server/share/...` key: the walk
+/// up stops at the share root (it never reaches `/`, which Qt resolves against the current drive)
+/// and looks at nothing above it, as each look at a dead share can wait for the network.
+TEST(AppState, UncKeyStopsAtTheShare) {
+#ifdef _WIN32
+    const QString dir = "//mr-unreachable.invalid/share/x";
+    const int before = mr::ui::CollectionWiring::keyStatsForTest();
+    EXPECT_EQ(mr::ui::CollectionWiring::key(dir).toStdString(), dir.toStdString());
+    // `x`, then the share root: nothing past it.
+    EXPECT_LE(mr::ui::CollectionWiring::keyStatsForTest() - before, 2);
+#else
+    GTEST_SKIP() << "UNC paths are Windows only";
+#endif
 }

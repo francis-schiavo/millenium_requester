@@ -11,6 +11,7 @@
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ class QActionGroup;
 class QComboBox;
 class QMenu;
 class QLabel;
+class QSessionManager;
 class QSettings;
 class QShowEvent;
 class QToolBar;
@@ -92,10 +94,24 @@ class MainWindow : public QMainWindow {
     /// was edited but could not be put back). Close and quit show these in a warning.
     QStringList unsavedEditsReport(CollectionSession* only = nullptr);
 
+    /// Saves everything at the end of the desktop session (logout, shutdown; `main` connects
+    /// `QGuiApplication::commitDataRequest` here): the pending edits of every collection, the
+    /// open collections and tabs (`AppState`), the cookie jars and the history. A send still
+    /// running is left alone, so this never waits for one. A collection that cannot be saved
+    /// shows "Could not save <collection name>: <error>" with Quit Anyway and Cancel (which
+    /// cancels the logout) when `manager` allows interaction; otherwise each failure goes to
+    /// `qWarning`.
+    void commitData(QSessionManager& manager);
+
+    /// Test only: `commitData` with a session manager that allows interaction when @p mayAsk.
+    /// False when the user chose Cancel.
+    bool commitDataForTest(bool mayAsk);
+
   protected:
-    /// Saves pending edits of every collection before the window closes. Edits that cannot be
-    /// saved (see `unsavedEditsReport`) are listed in a warning offering "Quit anyway" or
-    /// "Cancel"; Cancel keeps the window open.
+    /// Saves pending edits of every collection before the window closes. A collection whose save
+    /// fails shows "Could not save <collection name>: <error>" (one line each) with Quit Anyway
+    /// and Cancel. Otherwise, edits that still cannot be saved (see `unsavedEditsReport`) are
+    /// listed in a warning offering "Quit anyway" or "Cancel". Cancel keeps the window open.
     void closeEvent(QCloseEvent* event) override;
 
     /// Shows the skin loading warnings, once.
@@ -149,6 +165,14 @@ class MainWindow : public QMainWindow {
     void closeCurrentCollection();
     void askCloseCollection(CollectionSession* session);
     bool confirmLosingEdits(CollectionSession* only, const QString& proceed);
+    /// Flushes every collection; "Could not save <collection name>: <error>" for each one whose
+    /// pending edits could not be written.
+    QStringList saveAllSessions();
+    /// Shows @p failures in a box offering Quit Anyway and Cancel; true for Quit Anyway.
+    bool askQuitDespite(const QStringList& failures);
+    /// `commitData`: saves everything; with failures, asks when @p mayAsk says so (true: quit
+    /// anyway) and otherwise logs them. False when the user chose Cancel.
+    bool endSession(const std::function<bool()>& mayAsk);
     void saveCollections();
     QStringList collectionsToRemember();
     void saveState();

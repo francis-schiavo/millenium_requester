@@ -548,6 +548,7 @@ bool CollectionSession::save(Sync sync) {
             return false;
         }
         const QString message = QString::fromStdString(result.error);
+        lastSaveError_ = message;
         // The same message is not repeated while the retries below keep failing.
         if (!reportedFolderProblems_.contains(message)) {
             reportedFolderProblems_.insert(message);
@@ -565,6 +566,7 @@ bool CollectionSession::save(Sync sync) {
     }
     onDisk_ = model_;
     rememberFolderNames(model_);
+    lastSaveError_.clear();
     reportedFolderProblems_.clear();
     pending_.clear();
     dirty_ = false;

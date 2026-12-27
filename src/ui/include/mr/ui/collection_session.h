@@ -134,6 +134,9 @@ class CollectionSession : public QObject {
     [[nodiscard]] const std::shared_ptr<detail::TokenBroker>& tokens() const { return tokens_; }
     /// True while edits are not yet on disk.
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
+    /// Why the last save failed (the message `problem` gave, e.g. "Collection folder <dir> is no
+    /// longer available"); empty after a save that worked.
+    [[nodiscard]] QString lastSaveError() const { return lastSaveError_; }
     /// Names of the requests whose edits are not on disk yet (sorted).
     [[nodiscard]] QStringList unsavedRequestNames() const;
     /// Test only: how many times the session loaded the whole collection from disk (reloads).
@@ -404,6 +407,8 @@ class CollectionSession : public QObject {
     /// recreated folder its name back.
     std::map<core::ItemPath, std::string> folderNames_;
     QString lastLoadError_;
+    /// See `lastSaveError`.
+    QString lastSaveError_;
     std::shared_ptr<detail::TokenBroker> tokens_;
     QTimer autosaveTimer_;
     QTimer reloadTimer_;

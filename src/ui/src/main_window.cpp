@@ -28,6 +28,7 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -40,6 +41,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSessionManager>
 #include <QSettings>
 #include <QShowEvent>
 #include <QSplitter>
@@ -311,6 +313,60 @@ QStringList MainWindow::unsavedEditsReport(CollectionSession* only) {
     return wiring_->unsavedEdits(only);
 }
 
+QStringList MainWindow::saveAllSessions() {
+    QStringList failures;
+    for (CollectionSession* session : wiring_->sessions()) {
+        // A collection whose folder is gone with nothing pending has nothing to lose.
+        if (!session->flush() && session->hasPendingSave()) {
+            failures << QString("Could not save %1: %2")
+                            .arg(QString::fromStdString(session->collection().name),
+                                 session->lastSaveError());
+        }
+    }
+    return failures;
+}
+
+bool MainWindow::askQuitDespite(const QStringList& failures) {
+    QMessageBox box(QMessageBox::Warning, "Could not save", failures.join('\n'),
+                    QMessageBox::NoButton, this);
+    box.setObjectName("saveFailedDialog");
+    QPushButton* quit = box.addButton("Quit Anyway", QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == quit;
+}
+
+bool MainWindow::endSession(const std::function<bool()>& mayAsk) {
+    const QStringList failures = saveAllSessions();
+    saveState();
+    cookieJars_->flush();
+    history_->flush();
+    if (failures.isEmpty()) {
+        return true;
+    }
+    if (mayAsk()) {
+        return askQuitDespite(failures);
+    }
+    for (const QString& failure : failures) {
+        qWarning().noquote() << failure;
+    }
+    return true;
+}
+
+void MainWindow::commitData(QSessionManager& manager) {
+    // Sends still running are left alone: the session may go on (a cancelled logout), and the
+    // process may be ended at any moment after this returns.
+    if (!endSession([&manager] { return manager.allowsInteraction(); })) {
+        manager.cancel();
+    }
+    manager.release();
+}
+
+bool MainWindow::commitDataForTest(bool mayAsk) {
+    return endSession([mayAsk] { return mayAsk; });
+}
+
 bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proceed) {
     const QStringList names = unsavedEditsReport(only);
     if (names.isEmpty()) {
@@ -400,7 +456,14 @@ void MainWindow::reapplyAppearance() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (!confirmLosingEdits(nullptr, "Quit anyway")) {
+    // Every collection is saved first, while a failure can still be shown (`~MainWindow` saves
+    // again, but has nowhere left to report to).
+    if (const QStringList failures = saveAllSessions(); !failures.isEmpty()) {
+        if (!askQuitDespite(failures)) {
+            event->ignore();
+            return;
+        }
+    } else if (!confirmLosingEdits(nullptr, "Quit anyway")) {
         event->ignore();
         return;
     }
