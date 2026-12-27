@@ -6,7 +6,9 @@
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QRegion>
 #include <QStyle>
+#include <cmath>
 
 namespace mr::ui::detail {
 
@@ -50,15 +52,12 @@ std::pair<qsizetype, qsizetype> methodSpan(const QString& text, const QString& m
     return abbreviated.first >= 0 && abbreviated.first < full.first ? abbreviated : full;
 }
 
-void drawMethodText(QPainter* painter, const QRect& rect, int flags, const QString& text,
-                    std::pair<qsizetype, qsizetype> span, const QColor& normal,
-                    const QColor& method) {
-    const QFontMetricsF fm(painter->font());
+MethodWordPlace placeMethodWord(const QFontMetricsF& fm, const QRect& rect, int flags,
+                                const QString& text, std::pair<qsizetype, qsizetype> span) {
     const QString before = text.left(span.first);
     const QString word = text.mid(span.first, span.second);
-    const QString after = text.mid(span.first + span.second);
     const qreal beforeWidth = fm.horizontalAdvance(before);
-    const qreal wordEnd = fm.horizontalAdvance(before + word);
+    const qreal wordWidth = fm.horizontalAdvance(before + word) - beforeWidth;
     const qreal total = fm.horizontalAdvance(text);
 
     qreal x = rect.left();
@@ -73,15 +72,22 @@ void drawMethodText(QPainter* painter, const QRect& rect, int flags, const QStri
     } else if ((flags & Qt::AlignVCenter) != 0) {
         y = rect.top() + ((rect.height() - fm.height()) / 2);
     }
-    const qreal baseline = y + fm.ascent();
+    MethodWordPlace place;
+    place.word = word;
+    place.baseline = QPointF(x + beforeWidth, y + fm.ascent());
+    place.box = QRect(
+        QPoint(static_cast<int>(std::floor(x + beforeWidth)), static_cast<int>(std::floor(y))),
+        QPoint(static_cast<int>(std::ceil(x + beforeWidth + wordWidth)),
+               static_cast<int>(std::ceil(y + fm.height()))));
+    return place;
+}
 
-    const QPen saved = painter->pen();
-    painter->setPen(normal);
-    painter->drawText(QPointF(x, baseline), before);
-    painter->drawText(QPointF(x + wordEnd, baseline), after);
+void drawMethodWord(QPainter* painter, const MethodWordPlace& place, const QColor& method) {
+    painter->save();
+    painter->setClipRect(place.box, Qt::IntersectClip);
     painter->setPen(method);
-    painter->drawText(QPointF(x + beforeWidth, baseline), word);
-    painter->setPen(saved);
+    painter->drawText(place.baseline, place.word);
+    painter->restore();
 }
 
 MethodDelegate::MethodDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
@@ -101,35 +107,35 @@ void MethodDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option
     const QWidget* widget = opt.widget;
     const QStyle* style = widget != nullptr ? widget->style() : QApplication::style();
 
-    // The style draws everything (background, icon, focus) without the text (so a style sheet
-    // colour cannot draw it a second time); the text is drawn over it in pieces.
-    const QString text = opt.text;
-    QStyleOptionViewItem hidden = opt;
-    hidden.text.clear();
-    style->drawControl(QStyle::CE_ItemViewItem, &hidden, painter, widget);
-
     const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, widget) + 1;
     const QRect textRect = style->subElementRect(QStyle::SE_ItemViewItemText, &opt, widget)
                                .adjusted(margin, 0, -margin, 0);
     const QString shown =
-        QFontMetrics(opt.font).elidedText(text, opt.textElideMode, textRect.width());
-    const QPalette::ColorGroup group =
-        (opt.state & QStyle::State_Enabled) == 0
-            ? QPalette::Disabled
-            : ((opt.state & QStyle::State_Active) != 0 ? QPalette::Normal : QPalette::Inactive);
-    const QColor normal = opt.palette.color(group, QPalette::Text);
-
-    painter->save();
-    painter->setFont(opt.font);
-    painter->setClipRect(textRect);
+        QFontMetrics(opt.font).elidedText(opt.text, opt.textElideMode, textRect.width());
     const auto span = methodSpan(shown, methodData.toString());
     if (span.first < 0) {
-        painter->setPen(normal);
-        painter->drawText(textRect, static_cast<int>(opt.displayAlignment), shown);
-    } else {
-        drawMethodText(painter, textRect, static_cast<int>(opt.displayAlignment), shown, span,
-                       normal, colour);
+        QStyledItemDelegate::paint(painter, option, index);
+        return;
     }
+    const MethodWordPlace place = placeMethodWord(
+        QFontMetricsF(opt.font), textRect, static_cast<int>(opt.displayAlignment), shown, span);
+
+    // The style draws the whole row, its text in the style's own colour (a style sheet `color`
+    // rule included), everywhere but in the method word's box; then it draws the box without text
+    // (the two clips do not overlap, so nothing is drawn twice) and the word goes on top.
+    painter->save();
+    painter->setClipRegion(QRegion(opt.rect) - QRegion(place.box), Qt::IntersectClip);
+    style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
+    painter->restore();
+    QStyleOptionViewItem hidden = opt;
+    hidden.text.clear();
+    painter->save();
+    painter->setClipRect(place.box, Qt::IntersectClip);
+    style->drawControl(QStyle::CE_ItemViewItem, &hidden, painter, widget);
+    painter->restore();
+    painter->save();
+    painter->setFont(opt.font);
+    drawMethodWord(painter, place, colour);
     painter->restore();
 }
 

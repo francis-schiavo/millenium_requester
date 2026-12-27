@@ -212,8 +212,11 @@ void RequestTabs::refreshTitle(RequestEditor* editor) {
         return;
     }
     const core::RequestItem item = editor->item();
-    const QString title =
+    QString title =
         QString::fromStdString(item.request.method) + " " + QString::fromStdString(item.name);
+    // A `&` is a mnemonic marker to a tab bar (it is not drawn and not counted in the tab's
+    // width); `&&` shows one.
+    title.replace(QLatin1Char('&'), QStringLiteral("&&"));
     setTabText(index, (it->modified ? "• " : "") + title);
 }
 

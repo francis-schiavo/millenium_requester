@@ -4,20 +4,17 @@
 #include "method_delegate.h"
 
 #include <QApplication>
-#include <QMouseEvent>
 #include <QPainter>
+#include <QProxyStyle>
 #include <QRegion>
-#include <QStyle>
+#include <QStyleFactory>
 #include <QStyleOptionTab>
-#include <QTimer>
-#include <QToolButton>
 
 namespace mr::ui::detail {
 
 namespace {
 
 const QString kModifiedMarker = QStringLiteral("\u2022 ");
-constexpr int kSettleMarginMs = 50;
 
 /// The span of the method word in a tab title: the first word after an optional `• `.
 std::pair<qsizetype, qsizetype> titleMethodSpan(const QString& title) {
@@ -32,107 +29,79 @@ bool horizontal(QTabBar::Shape shape) {
            shape == QTabBar::TriangularNorth || shape == QTabBar::TriangularSouth;
 }
 
-/// The colour of the method in a tab drawn with `option`; invalid when the title is not coloured
-/// (no colour, disabled tab, right-to-left).
-QColor titleColour(const QStyleOptionTab& option) {
-    if ((option.state & QStyle::State_Enabled) == 0 || option.direction == Qt::RightToLeft) {
-        return {};
+/// Draws the tab label as the wrapped style does, except for the method word.
+class TitleStyle : public QProxyStyle {
+  public:
+    /// Wraps `base` (owned by the proxy).
+    explicit TitleStyle(QStyle* base) : QProxyStyle(base) {}
+
+    /// Draws the whole label with the method word's box left out, then the word in its colour.
+    void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter,
+                     const QWidget* widget) const override {
+        const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option);
+        if (element != CE_TabBarTabLabel || tab == nullptr || !horizontal(tab->shape) ||
+            (tab->state & State_Enabled) == 0 || tab->direction == Qt::RightToLeft) {
+            QProxyStyle::drawControl(element, option, painter, widget);
+            return;
+        }
+        // `QTabBar` hands over its text already elided, with `&&` for a literal `&`.
+        QString text = tab->text;
+        text.replace(QStringLiteral("&&"), QStringLiteral("&"));
+        const auto span = titleMethodSpan(text);
+        const QColor colour =
+            span.second > 0 ? methodColor(text.mid(span.first, span.second)) : QColor();
+        if (!colour.isValid()) {
+            QProxyStyle::drawControl(element, option, painter, widget);
+            return;
+        }
+        const QRect textRect = subElementRect(SE_TabBarTabText, tab, widget);
+        const MethodWordPlace place =
+            placeMethodWord(QFontMetricsF(painter->font()), textRect, Qt::AlignCenter, text, span);
+        painter->save();
+        painter->setClipRegion(QRegion(tab->rect) - QRegion(place.box), Qt::IntersectClip);
+        QProxyStyle::drawControl(element, option, painter, widget);
+        painter->restore();
+        drawMethodWord(painter, place, colour);
     }
-    const auto span = titleMethodSpan(option.text);
-    return span.second > 0 ? methodColor(option.text.mid(span.first, span.second)) : QColor();
-}
+};
 
 } // namespace
 
-RequestTabBar::RequestTabBar(QWidget* parent) : QTabBar(parent) {}
+RequestTabBar::RequestTabBar(QWidget* parent) : QTabBar(parent) { syncStyle(); }
 
-bool RequestTabBar::colouring() const {
-    return !dragging_ && horizontal(shape()) &&
-           (!settling_.isValid() || settling_.elapsed() >= settleMs_);
-}
-
-void RequestTabBar::initStyleOption(QStyleOptionTab* option, int tabIndex) const {
-    QTabBar::initStyleOption(option, tabIndex);
-    if (painting_ && titleColour(*option).isValid()) {
-        option->text.clear();
+void RequestTabBar::syncStyle() {
+    if (syncing_) {
+        return; // `setStyle` below sends a StyleChange
     }
-}
-
-void RequestTabBar::paintEvent(QPaintEvent* event) {
-    const bool colour = colouring();
-    painting_ = colour;
-    QTabBar::paintEvent(event);
-    painting_ = false;
-    if (!colour) {
+    const QString wanted = QApplication::style()->name();
+    // A bar with a style of its own is wrapped in the style sheet style only when the style is
+    // set, so a style sheet that came or went since needs a new wrap.
+    const bool sheetWanted = !qApp->styleSheet().isEmpty();
+    const bool sheetWrapped = style()->inherits("QStyleSheetStyle");
+    if (proxy_ != nullptr && proxy_->baseStyle()->name() == wanted && sheetWanted == sheetWrapped) {
         return;
     }
-    QPainter painter(this);
-    painter.setFont(font());
-    // Titles never run under the scroll buttons, as with `QTabBar`.
-    QRegion clip(rect());
-    for (const QToolButton* button : findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
-        if (button->isVisible()) {
-            clip -= button->geometry();
-        }
+    QStyle* base = QStyleFactory::create(wanted);
+    if (base == nullptr) {
+        base = QStyleFactory::create(QStringLiteral("Fusion"));
     }
-    painter.setClipRegion(clip);
-    for (int i = 0; i < count(); ++i) {
-        if (!isTabVisible(i)) {
-            continue;
-        }
-        QStyleOptionTab option;
-        initStyleOption(&option, i);
-        const QColor method = titleColour(option);
-        if (!method.isValid()) {
-            continue;
-        }
-        const QRect textRect = style()->subElementRect(QStyle::SE_TabBarTabText, &option, this);
-        // `option.text` is already elided by `QTabBar` (when an elide mode is set);
-        // `drawMethodText` does not elide again.
-        drawMethodText(&painter, textRect, Qt::AlignCenter, option.text,
-                       titleMethodSpan(option.text), option.palette.color(QPalette::WindowText),
-                       method);
-    }
+    auto* fresh = new TitleStyle(base);
+    fresh->setParent(this);
+    QProxyStyle* old = proxy_;
+    proxy_ = fresh;
+    syncing_ = true;
+    setStyle(fresh);
+    syncing_ = false;
+    delete old;
 }
 
-void RequestTabBar::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
-        pressed_ = true;
-        dragging_ = false; // a release that never arrived must not keep the titles uncoloured
-        pressPos_ = event->position().toPoint();
-    }
-    QTabBar::mousePressEvent(event);
-}
-
-void RequestTabBar::mouseMoveEvent(QMouseEvent* event) {
-    if ((event->buttons() & Qt::LeftButton) == 0 && (pressed_ || dragging_)) {
-        pressed_ = false; // the release was lost (for example to a popup)
-        if (dragging_) {
-            dragging_ = false;
-            update();
-        }
-    }
-    if (pressed_ && !dragging_ && isMovable() &&
-        (event->position().toPoint() - pressPos_).manhattanLength() >=
-            QApplication::startDragDistance()) {
-        dragging_ = true;
-        update();
-    }
-    QTabBar::mouseMoveEvent(event);
-}
-
-void RequestTabBar::mouseReleaseEvent(QMouseEvent* event) {
-    QTabBar::mouseReleaseEvent(event);
-    if (event->button() != Qt::LeftButton) {
-        return;
-    }
-    pressed_ = false;
-    if (dragging_) {
-        dragging_ = false;
-        settleMs_ = style()->styleHint(QStyle::SH_Widget_Animation_Duration, nullptr, this) +
-                    kSettleMarginMs;
-        settling_.start();
-        QTimer::singleShot(settleMs_, this, qOverload<>(&QWidget::update));
+void RequestTabBar::changeEvent(QEvent* event) {
+    QTabBar::changeEvent(event);
+    // A new skin arrives as a style, palette and font change; a style sheet change follows them
+    // as a palette and font change on the widgets that have a style of their own.
+    if (event->type() == QEvent::StyleChange || event->type() == QEvent::PaletteChange ||
+        event->type() == QEvent::FontChange) {
+        syncStyle();
     }
 }
 

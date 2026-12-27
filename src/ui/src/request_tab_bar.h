@@ -2,19 +2,20 @@
 /// Internal: the request tab bar, which paints the method word of each title in colour.
 #pragma once
 
-#include <QElapsedTimer>
-#include <QPoint>
 #include <QTabBar>
+
+class QProxyStyle;
 
 namespace mr::ui::detail {
 
 /// The tab bar of `RequestTabs`. Each title (`• GET name` or `GET name`) is painted with the
 /// method word, the first word after an optional `• `, in the active skin's colour for that
-/// method; the `• ` and the name keep the normal colour. The bar has no style of its own: `QTabBar`
-/// draws every tab with the application's style and style sheet, leaving out the text of titles
-/// with a coloured method, which the bar then draws itself. While a tab is dragged (and while the
-/// tabs settle afterwards) `QTabBar` draws all titles, uncoloured. Tab texts, sizes, elision, close
-/// buttons and drag-to-move are those of `QTabBar`.
+/// method; the `• ` and the name are drawn by the style as for any tab, so a style sheet `color`
+/// rule on `QTabBar::tab` reaches them. The bar wraps the application's style in a proxy that
+/// draws the title label: the whole title with the method word's box clipped out, then the word
+/// in its colour. The proxy follows a change of the application's style. Tab texts, sizes,
+/// elision, close buttons and drag-to-move (the moving tab's image included) are those of
+/// `QTabBar`. A `&` in a title must be written `&&`, as in any `QTabBar` text.
 class RequestTabBar : public QTabBar {
     Q_OBJECT
 
@@ -23,27 +24,15 @@ class RequestTabBar : public QTabBar {
     explicit RequestTabBar(QWidget* parent = nullptr);
 
   protected:
-    /// Lets `QTabBar` paint, then draws the coloured titles.
-    void paintEvent(QPaintEvent* event) override;
-    /// Leaves out the text of a coloured title while `QTabBar` paints.
-    void initStyleOption(QStyleOptionTab* option, int tabIndex) const override;
-    /// Remembers where a possible drag starts.
-    void mousePressEvent(QMouseEvent* event) override;
-    /// Notices a drag.
-    void mouseMoveEvent(QMouseEvent* event) override;
-    /// Ends a drag; titles are coloured again once the tabs have settled.
-    void mouseReleaseEvent(QMouseEvent* event) override;
+    /// Follows a change of the application's style.
+    void changeEvent(QEvent* event) override;
 
   private:
-    /// True unless a tab is being dragged or the tabs are still settling after a drag.
-    [[nodiscard]] bool colouring() const;
+    /// Wraps the application's current style when the proxy wraps another one.
+    void syncStyle();
 
-    bool painting_ = false;
-    bool pressed_ = false;
-    bool dragging_ = false;
-    QPoint pressPos_;
-    QElapsedTimer settling_;
-    int settleMs_ = 0;
+    QProxyStyle* proxy_ = nullptr;
+    bool syncing_ = false;
 };
 
 } // namespace mr::ui::detail

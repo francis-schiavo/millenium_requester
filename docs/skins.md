@@ -150,11 +150,9 @@ Things to know before you use a stylesheet from someone else:
   `url(img/a.png)`). Quoted or not, a value that is absolute, has `..` that leaves the folder, is a
   `file:` or other URL, starts with `:/`, contains a backslash, or reaches outside through a link
   removes its whole rule, with the warning above.
-- In the collection tree, the History list and the request tabs, a row or tab whose method has a
-  colour draws its own text: the method word in the method colour, the rest in the palette's `Text`
-  (tree and History rows) or `WindowText` (tabs); a selected row is drawn by the style in
-  `HighlightedText`, without method colour. A stylesheet `color` rule on `QTabBar::tab`,
-  `QTreeView::item` or `QListView::item` does not reach that text. A skin that colours its text
-  with such rules should set those palette roles too, or set `"methods": {}` to keep its old look.
+- In the collection tree, the History list and the request tabs, the method word of a row or tab
+  is drawn in the skin's method colour and the rest of the text by the style, so a `color` rule on
+  `QTabBar::tab`, `QTreeView::item` or `QListView::item` reaches it. A selected row is drawn by the
+  style in `HighlightedText`, without method colour.
 - A stylesheet with more than 2,000 rules (top-level `{ }` blocks) is not applied: many rules make
   every repaint slow. The 1 MB cap applies too.
