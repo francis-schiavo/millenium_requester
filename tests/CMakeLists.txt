@@ -4,6 +4,10 @@ add_library(mr_test_support INTERFACE)
 target_include_directories(mr_test_support INTERFACE support)
 target_link_libraries(mr_test_support INTERFACE httplib::httplib)
 
+# qt_wait.h includes <QTest> and <gtest/gtest.h>: a target that uses it links this one.
+add_library(mr_qt_test_support INTERFACE)
+target_link_libraries(mr_qt_test_support INTERFACE mr_test_support GTest::gtest Qt6::Test)
+
 add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp core/environment_test.cpp core/json_format_test.cpp core/url_test.cpp
                          core/curl_export_test.cpp core/inherit_test.cpp core/cookies_test.cpp core/oauth2_test.cpp core/digest_test.cpp core/functions_test.cpp)
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
@@ -48,7 +52,7 @@ add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/appearance_test.cpp u
     ui/collection_session_test.cpp ui/session_environment_test.cpp ui/collection_tree_test.cpp ui/collection_tree_move_test.cpp ui/app_state_test.cpp
     ui/request_controller_test.cpp ui/request_editor_tabs_test.cpp
     ui/auth_options_test.cpp ui/body_rows_test.cpp ui/response_view_test.cpp ui/environment_send_test.cpp ui/environment_editor_test.cpp ui/variable_highlight_test.cpp ui/variable_completer_test.cpp ui/variable_fields_test.cpp ui/cookies_dialog_test.cpp ui/history_dock_test.cpp ui/script_send_test.cpp ui/script_ui_test.cpp ui/runner_test.cpp ui/oauth2_send_test.cpp ui/oauth2_ui_test.cpp ui/openapi_ui_test.cpp ui/perf_test.cpp ui/manual_library_test.cpp ui/manual_ui_test.cpp ui/script_examples_test.cpp ui/manual_examples_test.cpp ui/manual_shortcuts_test.cpp ui/mock_ui_test.cpp ui/samples_test.cpp ui/method_colours_test.cpp ui/manual_screenshots_test.cpp)
-target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_openapi mr_test_support GTest::gtest Qt6::Test)
+target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_openapi mr_qt_test_support)
 target_include_directories(mr_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/src)
 target_compile_definitions(mr_ui_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}" MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures"
     MR_MANUAL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/ui/manual_fixture"
