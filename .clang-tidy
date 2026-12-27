@@ -1,11 +1,14 @@
 Checks: >
   bugprone-*,
+  misc-include-cleaner,
   modernize-*,
   performance-*,
   readability-identifier-naming,
   -modernize-use-trailing-return-type
 HeaderFilterRegex: 'src/.*/include/.*'
 CheckOptions:
+  - key: misc-include-cleaner.IgnoreHeaders
+    value: '.*/(qstringliteral|qtmetamacros|qnamespace|qtypes|qglobal|qtconfigmacros|qcontainerfwd|qtcoreexports|qttypetraits|qtversionchecks|qlogging|qminmax|qnumeric|qcontainertools|qtdeprecationdefinitions|qtresource|qtpreprocessorsupport|qtconcurrentrun|qalgorithms|qassert|qoverload|qversiontagging|qtversion|qtcoreglobal|qstringconverter_base)\.h;.*_p\.h;bits/.*;.*/bits/.*;asm-generic/.*;.*/asm-generic/.*;.*/QtConcurrent/QtConcurrent;arpa/inet\.h;sys/poll\.h;yaml-cpp/.*;nlohmann/json_fwd\.hpp;curl/(system|easy|multi|urlapi|curlver|options|header|websockets|mprintf)\.h'
   - { key: readability-identifier-naming.ClassCase, value: CamelCase }
   - { key: readability-identifier-naming.FunctionCase, value: camelBack }
   - { key: readability-identifier-naming.VariableCase, value: camelBack }
