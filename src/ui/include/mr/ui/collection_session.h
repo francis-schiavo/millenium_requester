@@ -49,8 +49,10 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// are watched (re-armed after every save and reload, as editors replace files by renaming). On
 /// Windows one recursive watch on the collection directory (`detail::TreeWatcher`) stands in for
 /// the per-directory watches, which would keep other programs from renaming or deleting the
-/// folders; only reports of the paths listed above are passed on, and a report of lost changes
-/// makes a full reload.
+/// folders; only reports of the paths listed above are passed on (git's `.git` and below are
+/// dropped before they leave its thread), and a report of lost changes makes a full reload. A
+/// root whose tree watch is refused is watched per directory and tried as a tree again at the
+/// next re-arm; refused twice in a row, it stays per directory until the collection is reopened.
 /// Events are coalesced for `kReloadDelay`, then the collection is reloaded and compared with
 /// the model as last known on disk, so our own writes cause nothing. Every save (autosave,
 /// `flush`, structural changes, the destructor) first reloads synchronously, so a change on disk

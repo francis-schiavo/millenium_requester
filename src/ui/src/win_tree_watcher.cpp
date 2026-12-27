@@ -58,7 +58,8 @@ TreeChange changeOf(DWORD action) {
     }
 }
 
-/// Says once, in the log, that @p root is not watched as a tree (the caller watches per folder).
+/// Says, in the log, that @p root is not watched as a tree any more (the caller watches per folder
+/// until the collection is reopened); once per root, when `TreeWatchRetries` gives up on it.
 void warnRefused(const std::filesystem::path& root) {
     qWarning().noquote() << QString("Cannot watch the folder tree of %1; changes are watched per "
                                     "folder instead")
@@ -82,16 +83,18 @@ bool TreeWatcher::watch(const std::filesystem::path& root) {
     if (watching() && !ended_.load() && root == root_) {
         return true;
     }
-    // A watch of this root that ended before it ever delivered a change: the file system does not
-    // support it. Never try that root again (it would spin in reloads); the caller falls back to
-    // per-path watches.
-    if (watching() && ended_.load() && !delivered_.load()) {
-        refused_ = root_;
-        warnRefused(refused_);
+    // The watch ending now: one that delivered changes shows the root can be watched; one that
+    // ended before it delivered any counts as refused (see `TreeWatchRetries`).
+    if (watching()) {
+        if (delivered_.load()) {
+            retries_.delivered(root_);
+        } else if (ended_.load() && retries_.refused(root_)) {
+            warnRefused(root_);
+        }
     }
     stop();
-    if (!refused_.empty() && root == refused_) {
-        return false;
+    if (!retries_.mayTry(root)) {
+        return false; // the caller falls back to per-path watches
     }
     HANDLE dir = ::CreateFileW(
         root.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -108,8 +111,9 @@ bool TreeWatcher::watch(const std::filesystem::path& root) {
     if (stopEvent_ == nullptr || io_->overlapped.hEvent == nullptr ||
         !issueRead(dir, io_->buffer, io_->overlapped)) {
         release();
-        refused_ = root;
-        warnRefused(refused_);
+        if (retries_.refused(root)) {
+            warnRefused(root);
+        }
         return false;
     }
     root_ = root;
@@ -187,15 +191,19 @@ void TreeWatcher::run() {
                 const QString name = QString::fromWCharArray(
                     info->FileName, static_cast<qsizetype>(info->FileNameLength / sizeof(WCHAR)));
                 const TreeChange change = changeOf(info->Action);
+                // git's own files (`.git` and below): never the collection's, not passed on.
+                const bool git = isGitPath(name);
                 bool isDirectory = false;
-                if (change == TreeChange::Modified) {
+                if (!git && change == TreeChange::Modified) {
                     const std::filesystem::path full = root_ / name.toStdWString();
                     const DWORD attributes = ::GetFileAttributesW(full.c_str());
                     isDirectory = attributes != INVALID_FILE_ATTRIBUTES &&
                                   (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
                 }
-                for (const TreeReport& report : treeReports(root, name, change, isDirectory)) {
-                    emit changed(report.path, report.directory);
+                if (!git) {
+                    for (const TreeReport& report : treeReports(root, name, change, isDirectory)) {
+                        emit changed(report.path, report.directory);
+                    }
                 }
                 if (info->NextEntryOffset == 0) {
                     break;

@@ -1739,3 +1739,52 @@ TEST(TreeWatch, ChangesMapToWatcherReports) {
         (std::vector<TreeReport>{{.path = "C:/work/coll", .directory = true},
                                  {.path = "C:/work/coll/collection.yaml", .directory = false}}));
 }
+
+TEST(TreeWatch, GitNamesAreSkipped) {
+    using mr::ui::detail::TreeChange;
+    using mr::ui::detail::treeReports;
+    const QString root = "C:/work/coll";
+    for (const TreeChange change : {TreeChange::Added, TreeChange::Removed, TreeChange::Modified,
+                                    TreeChange::RenamedOld, TreeChange::RenamedNew}) {
+        // The repository's own directory, below the root or in a submodule (whose `.git` may be a
+        // file), with either separator and as Windows may spell it.
+        for (const QString name : {".git", ".git\\HEAD", ".git/objects/ab/cd", "sub\\.git",
+                                   "sub\\.git\\x", "sub/.git/x", ".GIT\\index"}) {
+            EXPECT_TRUE(treeReports(root, name, change, false).empty())
+                << name.toStdString() << " reported";
+        }
+        // Names that only look like it are the collection's.
+        for (const QString name : {".gitignore", "a.git.yaml", "sub\\.gitignore", "x.git"}) {
+            EXPECT_FALSE(treeReports(root, name, change, false).empty())
+                << name.toStdString() << " not reported";
+        }
+    }
+}
+
+TEST(TreeWatch, RefusedRootIsRetriedOnce) {
+    using mr::ui::detail::TreeWatchRetries;
+    const std::filesystem::path root = "C:/work/coll";
+    // Refused once (a share blip): the next rearm tries the tree watch again; refused a second
+    // time, the root is watched per folder until the collection is reopened.
+    TreeWatchRetries refused;
+    EXPECT_TRUE(refused.mayTry(root));
+    EXPECT_FALSE(refused.refused(root)) << "gave up after one refusal";
+    EXPECT_TRUE(refused.mayTry(root));
+    EXPECT_TRUE(refused.refused(root)) << "did not give up after two refusals";
+    for (int rearm = 0; rearm < 3; ++rearm) {
+        EXPECT_FALSE(refused.mayTry(root));
+    }
+    EXPECT_TRUE(refused.mayTry("C:/work/other")) << "another root is not refused";
+
+    // A root whose watch delivered changes and was lost later is retried at every rearm.
+    TreeWatchRetries lost;
+    for (int rearm = 0; rearm < 5; ++rearm) {
+        EXPECT_TRUE(lost.mayTry(root));
+        lost.delivered(root);
+    }
+    // A refusal followed by a watch that worked is forgotten: one more refusal is retried.
+    EXPECT_FALSE(lost.refused(root));
+    lost.delivered(root);
+    EXPECT_FALSE(lost.refused(root));
+    EXPECT_TRUE(lost.mayTry(root));
+}
