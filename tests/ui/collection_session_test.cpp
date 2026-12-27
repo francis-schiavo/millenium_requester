@@ -804,7 +804,7 @@ TEST_F(CollectionSession, MissingFolderYamlReportedAgainAfterARestore) {
     }
 }
 
-TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
+TEST_F(CollectionSession, UnreadableFileIsReportedByName) {
 #ifndef __linux__
     GTEST_SKIP() << "relies on inotify refusing to watch a file the user cannot read";
 #else
@@ -816,8 +816,10 @@ TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
         GTEST_SKIP() << "the file stays readable (running as root?)";
     }
     // The new file is an outside change: the reload keeps it as unreadable and watches it, which
-    // inotify refuses while the file exists.
-    const QString expected = "Too many files to watch; changes made outside the app may be missed";
+    // inotify refuses while the file exists. That is no watch limit: the file is named.
+    const QString expected =
+        "Cannot watch locked.request.yaml; changes made outside the app may be missed";
+    const QString limit = "Too many files to watch; changes made outside the app may be missed";
     const bool reported =
         static_cast<bool>(waitFor([this, &expected] { return problems.contains(expected); },
                                   [this] { return problems.join('\n'); }));
@@ -829,6 +831,29 @@ TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
     ASSERT_TRUE(reported);
     EXPECT_TRUE(removed) << problems.join('\n').toStdString();
     EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
+    EXPECT_FALSE(problems.contains(limit)) << problems.join('\n').toStdString();
+#endif
+}
+
+/// A readable file the watcher refuses is the watch limit (inotify's `max_user_watches`), worded
+/// as such, once.
+TEST_F(CollectionSession, RefusedReadableFileReportsTheWatchLimit) {
+#ifdef _WIN32
+    GTEST_SKIP() << "the tree watch on the collection folder adds no per-file watches";
+#else
+    const QString added = file("added.request.yaml");
+    session->refuseWatchForTest(added);
+    // An outside change: the reload re-arms the watcher, which refuses the new, readable file.
+    writeText(added, "name: Added\nurl: http://127.0.0.1/a\n");
+    const QString expected = "Too many files to watch; changes made outside the app may be missed";
+    ASSERT_TRUE(waitFor([this, &expected] { return problems.contains(expected); },
+                        [this] { return problems.join('\n'); }));
+    const auto spare = session->addRequest({}, "Spare");
+    ASSERT_TRUE(spare.has_value());
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(session->removeItem(*spare));
+    EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
+    EXPECT_FALSE(problems.join('\n').contains("Cannot watch")) << problems.join('\n').toStdString();
 #endif
 }
 

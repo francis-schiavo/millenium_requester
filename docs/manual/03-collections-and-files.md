@@ -62,7 +62,10 @@ at once when you close a tab or a collection or quit, and when you log out or sh
 collection cannot be saved when you quit, a box says `Could not save <collection name>: <error>`:
 **Cancel** keeps the window open, **Quit Anyway** quits without those edits. If another program
 changes the files (an editor, `git pull`), the app picks up the change; open tabs you have not
-edited show the new version.
+edited show the new version. A file the app may not read cannot be watched: the status bar says
+`Cannot watch <file>; changes made outside the app may be missed`. When the system's limit on
+watched files is reached, it says `Too many files to watch; changes made outside the app may be
+missed` (on Linux, raise `fs.inotify.max_user_watches`).
 
 The app is careful with your files: it never deletes or overwrites a file it did not write, and a
 file it cannot read is kept as it is and named in a warning.

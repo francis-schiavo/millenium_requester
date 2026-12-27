@@ -6,6 +6,7 @@
 #include "mr/core/environment.h"
 #include "mr/storage/store.h"
 
+#include <QDir>
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QSet>
@@ -56,8 +57,10 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// Events are coalesced for `kReloadDelay`, then the collection is reloaded and compared with
 /// the model as last known on disk, so our own writes cause nothing. Every save (autosave,
 /// `flush`, structural changes, the destructor) first reloads synchronously, so a change on disk
-/// the watcher has not reported yet is never overwritten by a stale model. If the watcher cannot
-/// watch every file, `problem("Too many files to watch; changes made outside the app may be
+/// the watcher has not reported yet is never overwritten by a stale model. If the watcher refuses
+/// a file the app may not read, `problem("Cannot watch <file>; changes made outside the app may
+/// be missed")` names it (relative to the collection folder), once per file; if it refuses
+/// others (its limit), `problem("Too many files to watch; changes made outside the app may be
 /// missed")` is emitted once. A request changed on disk
 /// is taken from disk (`requestChangedOnDisk`) unless it has unsaved local edits, which win
 /// (`problem("<name> changed on disk; your edits were kept")`) and are written on the next
@@ -152,6 +155,9 @@ class CollectionSession : public QObject {
     /// Test only: handles a watcher report of @p path (a directory when @p directory), as if the
     /// file watcher had sent it.
     void reportForTest(const QString& path, bool directory) { onWatcherEvent(path, directory); }
+    /// Test only: from now on the file watcher refuses to watch @p path (absolute, `/`
+    /// separators), as it does at its limit, though the file can be read.
+    void refuseWatchForTest(const QString& path) { refusedForTest_.insert(QDir::cleanPath(path)); }
     /// Test only: how many times watcher reports were the app's own writes, so no reload ran.
     [[nodiscard]] int ownWritesAbsorbed() const { return ownWritesAbsorbed_; }
     /// Test only: how many files the last save read from disk
@@ -357,6 +363,10 @@ class CollectionSession : public QObject {
     void reportGone();
     void rememberFolderNames(const core::Collection& from);
     void rearmWatcher();
+    /// Reports the paths of @p failed (refused by the file watcher) that exist and are still not
+    /// watched: "Cannot watch <path>; ..." once per path that cannot be read, "Too many files to
+    /// watch; ..." once for the rest.
+    void reportRefusedWatches(const QStringList& failed);
     /// After a save: watches the files of `written` (relative to the collection) again, as each
     /// is a new inode now; re-arms everything when there are many or one is in a directory not
     /// watched yet.
@@ -401,6 +411,11 @@ class CollectionSession : public QObject {
     bool gone_ = false;
     bool saving_ = false;
     bool watchLimitReported_ = false;
+    /// The files and directories (relative to `root_`, `/` separators) already named in
+    /// "Cannot watch <file>; ..." (they could not be read): each is named once.
+    QSet<QString> unwatchableReported_;
+    /// See `refuseWatchForTest`.
+    QSet<QString> refusedForTest_;
     bool goneReported_ = false;
     bool gitignoreReported_ = false;
     /// Save failures already shown (a folder without `folder.yaml`), until the next good save.
