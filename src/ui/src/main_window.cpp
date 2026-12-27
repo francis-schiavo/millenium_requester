@@ -93,14 +93,14 @@ QString joinPath(const core::ItemPath& path) {
 }
 
 /// What this `commitDataRequest` is for. Windows (`WM_QUERYENDSESSION`) and macOS send it only
-/// when the session ends. X11's session protocol also sends it at a checkpoint, and Qt keeps the
-/// flag that tells them apart to itself: there every call is worded as a checkpoint (its Continue
-/// also reads right at a logout, and Cancel still cancels one).
+/// when the session ends. Every other platform (X11's session protocol, on Linux and the BSDs)
+/// also sends it at a checkpoint, and Qt keeps the flag that tells them apart to itself: there
+/// every call may be either.
 SessionSave sessionSaveKind() {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     return SessionSave::Ending;
 #else
-    return SessionSave::Checkpoint;
+    return SessionSave::MaybeCheckpoint;
 #endif
 }
 } // namespace
@@ -348,12 +348,17 @@ bool MainWindow::askQuitDespite(const QStringList& failures, SessionSave kind) {
     QMessageBox box(QMessageBox::Warning, "Could not save", failures.join('\n'),
                     QMessageBox::NoButton, this);
     box.setObjectName("saveFailedDialog");
-    // At a checkpoint nothing quits: going on loses nothing yet (the edits stay pending).
-    QPushButton* proceed = kind == SessionSave::Checkpoint
-                               ? box.addButton("Continue", QMessageBox::AcceptRole)
-                               : box.addButton("Quit Anyway", QMessageBox::DestructiveRole);
-    box.addButton(QMessageBox::Cancel);
-    box.setDefaultButton(QMessageBox::Cancel);
+    // Where a checkpoint cannot be told from a logout, the button must not sound mild: at a
+    // logout it loses the edits.
+    const bool maybeCheckpoint = kind == SessionSave::MaybeCheckpoint;
+    QPushButton* proceed = box.addButton(
+        maybeCheckpoint ? "Continue Without Saving" : "Quit Anyway", QMessageBox::DestructiveRole);
+    if (maybeCheckpoint) {
+        box.setInformativeText("If you are logging out, the app quits without these edits.");
+    }
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
     box.exec();
     return box.clickedButton() == proceed;
 }
@@ -414,14 +419,6 @@ void MainWindow::commitData(QSessionManager& manager) {
 
 bool MainWindow::commitDataForTest(SessionSave kind, bool mayAsk) {
     return endSession(kind, [mayAsk] { return mayAsk; });
-}
-
-bool MainWindow::sessionQuitForTest() {
-    // As `QGuiApplication` handles the quit: the filter sees it, then the windows close. (Sending
-    // a real `QEvent::Quit` would also stop every event loop the tests start later.)
-    QEvent quit(QEvent::Quit);
-    eventFilter(qApp, &quit);
-    return close();
 }
 
 bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proceed) {
