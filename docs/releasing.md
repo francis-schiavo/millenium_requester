@@ -28,9 +28,19 @@ release, delete the tag (locally and on GitHub), fix the problem on `main` and t
 | Job | Runs on | Does |
 |---|---|---|
 | `check-version` | ubuntu-latest | Reads `project(VERSION)`; on a tag, fails unless the tag is `v<version>`. |
-| `linux` | ubuntu-22.04, GCC 12, Qt 6.8 (aqt) | `release` preset build with KSyntaxHighlighting from source, `ctest`, `packaging/linux/build-appimage.sh`, smoke tests of the AppImage and the tar.gz. |
+| `linux` | ubuntu-22.04, GCC 12, Qt 6.8 (aqt) | `packaging/linux/build-libcurl.sh` (libcurl `CURL_VERSION`, cached), `release` preset build with KSyntaxHighlighting from source, `ctest`, `packaging/linux/build-appimage.sh`, `packaging/linux/check-bundled-libcurl.sh` on the AppImage and the tar.gz, smoke tests of both. |
 | `windows` | windows-latest, MSVC, Qt 6.8, vcpkg curl | `release` preset build, `ctest`, `packaging/windows/build-zip.ps1`, Inno Setup installer (`packaging/windows/installer.iss`), smoke tests of the zip and of a silent install and uninstall. |
 | `publish` | ubuntu-latest | Only for a pushed `v*` tag: writes `SHA256SUMS` over all packages and creates the GitHub release with them. |
+
+The Linux packages bundle a libcurl that the job builds from the curl.se release tarball
+(`packaging/linux/build-libcurl.sh`) with Ubuntu 22.04's OpenSSL 3 and nghttp2, not the
+distribution's libcurl 7.81. Its version and the tarball's SHA-256 are the `CURL_VERSION` and
+`CURL_SHA256` env values at the top of `release.yml`. To bump them, take the newest
+`curl-X.Y.Z.tar.xz` from [curl.se/download](https://curl.se/download.html), check its PGP
+signature (`.asc`, Daniel Stenberg's key), put its `sha256sum` and the version in `release.yml`
+in the same commit, and let the PR's release dry run pass: the cache key changes with them, and
+`check-bundled-libcurl.sh` fails unless the packages hold that version with their own OpenSSL 3
+and nghttp2 (no host TLS library). The release notes name the version.
 
 The smoke tests (`packaging/linux/smoke-test.sh`, `packaging/windows/smoke-test.ps1`) run the
 packaged binary with the Qt development paths removed from the environment. `--version` must print
@@ -82,10 +92,12 @@ and compare the hash with the line for that file in `SHA256SUMS`.
 
 Only needed to debug packaging. Configure and build with the `release` preset (warnings as errors;
 add `-DMR_FETCH_KSYNTAXHIGHLIGHTING=ON` to match the workflow, which passes it on Linux and
-Windows), then:
+Windows; on Linux, also `-DCMAKE_PREFIX_PATH=<prefix>` with a libcurl from
+`packaging/linux/build-libcurl.sh <version> <sha256> <prefix>`), then:
 
 ```sh
-packaging/linux/build-appimage.sh build/release dist
+LD_LIBRARY_PATH=<prefix>/lib packaging/linux/build-appimage.sh build/release dist
+packaging/linux/check-bundled-libcurl.sh build/release/AppDir <version>
 packaging/linux/smoke-test.sh X.Y.Z dist/Millenium_Requester-X.Y.Z-x86_64.AppImage \
     --appimage-extract-and-run
 ```

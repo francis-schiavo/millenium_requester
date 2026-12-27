@@ -22,6 +22,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The libcurl the Linux packages bundle: the curl.se release tarball, checked against its
+  # SHA-256 (docs/releasing.md says how to bump both together). The release notes name it.
+  CURL_VERSION: 8.24.0
+  CURL_SHA256: fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+
 jobs:
   check-version:
     runs-on: ubuntu-latest
@@ -58,7 +64,9 @@ jobs:
         run: |
           sudo apt-get update
           # libxcb*/libxkbcommon-x11: what Qt's xcb platform plugin links to, so linuxdeploy can bundle it.
-          sudo apt-get install -y --no-install-recommends ninja-build g++-12 libcurl4-openssl-dev \
+          # libssl-dev ... libidn2-dev: what packaging/linux/build-libcurl.sh builds libcurl with.
+          sudo apt-get install -y --no-install-recommends ninja-build g++-12 libssl-dev \
+            libnghttp2-dev zlib1g-dev libbrotli-dev libzstd-dev libidn2-dev \
             libgl1-mesa-dev libegl1 libopengl0 libglx0 libfontconfig1 libfreetype6 libdbus-1-3 \
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
@@ -68,14 +76,37 @@ jobs:
         with:
           version: 6.8.*
           cache: true
+      - name: Cache libcurl
+        id: cache-curl
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/curl
+          key: curl-${{ env.CURL_VERSION }}-${{ env.CURL_SHA256 }}-ubuntu-22.04
+      - name: Build libcurl
+        if: steps.cache-curl.outputs.cache-hit != 'true'
+        run: packaging/linux/build-libcurl.sh "$CURL_VERSION" "$CURL_SHA256" "$RUNNER_TEMP/curl"
       - name: Configure
-        run: cmake --preset release -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+        run: >
+          cmake --preset release -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+          -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/curl"
       - name: Build
         run: cmake --build --preset release
       - name: Test
-        run: ctest --preset release
+        run: LD_LIBRARY_PATH="$RUNNER_TEMP/curl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ctest --preset release
       - name: Package
-        run: packaging/linux/build-appimage.sh build/release dist
+        # linuxdeploy finds the built libcurl through LD_LIBRARY_PATH (before the Qt that
+        # install-qt-action put there) and bundles it.
+        run: LD_LIBRARY_PATH="$RUNNER_TEMP/curl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" packaging/linux/build-appimage.sh build/release dist
+      - name: Check the bundled libcurl
+        run: |
+          check="$RUNNER_TEMP/check-libcurl"
+          rm -rf "$check" && mkdir -p "$check/tar"
+          appimage="$PWD/dist/Millenium_Requester-$VERSION-x86_64.AppImage"
+          (cd "$check" && "$appimage" --appimage-extract > /dev/null)
+          packaging/linux/check-bundled-libcurl.sh "$check/squashfs-root" "$CURL_VERSION"
+          tar -xzf "dist/millenium-requester-$VERSION-linux-x86_64.tar.gz" -C "$check/tar"
+          packaging/linux/check-bundled-libcurl.sh \
+            "$check/tar/millenium-requester-$VERSION-linux-x86_64" "$CURL_VERSION"
       - name: Smoke-test the AppImage
         timeout-minutes: 5
         run: packaging/linux/smoke-test.sh "$VERSION" "dist/Millenium_Requester-$VERSION-x86_64.AppImage" --appimage-extract-and-run
@@ -178,4 +209,6 @@ jobs:
         working-directory: dist
         run: >
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY"
-          --title "Millenium Requester $VERSION" --generate-notes *
+          --title "Millenium Requester $VERSION"
+          --notes "The Linux packages bundle libcurl $CURL_VERSION (curl.se release)."
+          --generate-notes *

@@ -43,9 +43,9 @@ extract it with --appimage-extract, replace the files under
 squashfs-root/usr/lib and usr/plugins, and run squashfs-root/AppRun). The Qt
 source code is available from https://download.qt.io/ and
 https://code.qt.io/; the Qt version in use is shown in Help > About (it is
-the 6.8 series from the Qt online installer for the release packages). If you need the Qt source used for a release and
-cannot get it from these sites, open an issue on the project's GitHub page and
-it will be provided.
+the 6.8 series from the Qt online installer for the release packages). If you
+need the Qt source used for a release and cannot get it from these sites, open
+an issue on the project's GitHub page and it will be provided.
 
 Qt itself contains third-party code (for example HarfBuzz, FreeType, libpng,
 PCRE2, double-conversion); their notices are listed at
@@ -171,12 +171,13 @@ in this Software without prior written authorization of the copyright holder.
 
 https://curl.se/
 
-On Linux the AppImage and tar.gz bundle system libraries from Ubuntu 22.04,
-the build system: libcurl 7.81 and the libraries it links to (OpenSSL 3,
-nghttp2, libssh, libidn2, libpsl, brotli, zstd, Kerberos, OpenLDAP, ...), the
-X11/xcb and xkbcommon libraries Qt's platform plugin needs, and others. The
-Debian/Ubuntu copyright files of those packages, with their licences, are
-under usr/share/doc/ in the package.
+On Linux the AppImage and tar.gz bundle a libcurl built from the curl.se
+release named in the release notes (8.x) with OpenSSL 3 and nghttp2 from
+Ubuntu 22.04 (and its libidn2, libunistring, brotli and zstd; zlib comes from
+the host). They also bundle system libraries from Ubuntu 22.04, the build
+system: the X11/xcb and xkbcommon libraries Qt's platform plugin needs, and
+others. The Debian/Ubuntu copyright files of those packages, with their
+licences, are under usr/share/doc/ in the package.
 
 
 ------------------------------------------------------------------------------
