@@ -1,10 +1,17 @@
 #include "cookies.h"
 
+#include "mr/core/cookies.h"
+
 #include <charconv>
+#include <cstdint>
 #include <ctime>
+#include <curl/curl.h>
 #include <memory>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 namespace mr::http::detail {
 namespace {

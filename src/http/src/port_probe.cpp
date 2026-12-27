@@ -1,5 +1,7 @@
 #include "port_probe.h"
 
+#include <cstdint>
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX

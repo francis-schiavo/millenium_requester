@@ -2,6 +2,7 @@
 
 #include "callback_loop.h"
 #include "mr/core/url.h"
+#include "mr/http/client.h"
 #include "mr/http/oauth2.h"
 #include "port_probe.h"
 #include "text.h"
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
