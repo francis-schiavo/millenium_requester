@@ -383,6 +383,18 @@ design, listed so they can be picked up when someone asks.
 - **Done when:** a failing F1 case leaks nothing and the pictures show a filled Params grid.
   `good first issue`
 
+### A cancelled logout can skip the next quit's save warning
+
+- **What happens:** at logout (`commitDataRequest`) with no interaction allowed, failed saves are
+  only logged and `quitAnyway_` is set. If another program then cancels the logout, the next
+  ordinary quit skips the `Could not save <collection name>: <error>` box once; if the same save
+  fails again there, edits are lost with no warning. It needs three rare events in a row.
+- **Where:** `src/ui/src/main_window.cpp` (`quitAnyway_`, `closeEvent`, the commit-data slot).
+- **Fix:** honour the flag only while the session is ending (`qApp->isSavingSession()`), or only
+  when `closeEvent` sees the same list of failures the logout saw.
+- **Done when:** a test cancels a logout after a failed save, quits normally with the save still
+  failing, and sees the box.
+
 ## Samples and the mock server (`mr_http`, `mr_ui`)
 
 ### Sample descriptions live only in the test scripts
