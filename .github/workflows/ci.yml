@@ -44,8 +44,9 @@ jobs:
         run: find src -name '*.cpp' | xargs clang-tidy -p build/ci --warnings-as-errors='*'
 
   linux-release:
-    # Builds the release preset (Release, -O3, warnings as errors) so a Release-only warning fails
-    # a normal PR. No tests: the warnings are the point.
+    # Builds the release preset (-O3, MSVC /O2, warnings as errors). The ci preset already defines
+    # NDEBUG, so this catches warnings that appear only at the release optimisation level. No
+    # tests: the warnings are the point.
     runs-on: ubuntu-latest
     container: debian:trixie
     steps:
