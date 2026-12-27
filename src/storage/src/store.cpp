@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono> // IWYU pragma: keep (used under _WIN32)
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +21,7 @@
 #include <span>
 #include <string>
 #include <system_error>
+#include <thread> // IWYU pragma: keep (used under _WIN32)
 #include <utility>
 #include <vector>
 

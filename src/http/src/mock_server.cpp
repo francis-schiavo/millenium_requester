@@ -17,7 +17,6 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <sys/socket.h>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -35,6 +34,9 @@
 #endif
 #endif
 #include <httplib.h>
+#ifndef _WIN32
+#include <sys/socket.h> // setsockopt, SOL_SOCKET, SO_REUSEADDR (POSIX only; Winsock comes via httplib)
+#endif
 
 namespace mr::http {
 

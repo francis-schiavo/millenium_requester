@@ -8,7 +8,7 @@
 #include <random>
 #include <string>
 #include <string_view>
-#include <time.h> // NOLINT(modernize-deprecated-headers): timegm is POSIX, not in <ctime>
+#include <time.h> // NOLINT(modernize-deprecated-headers): timegm is not in <ctime>
 #include <utility>
 #include <variant>
 #include <vector>
