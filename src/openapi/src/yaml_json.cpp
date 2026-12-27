@@ -1,15 +1,19 @@
 #include "yaml_json.h"
 
 #include "ascii.h"
+#include "mr/openapi/spec.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <new>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
