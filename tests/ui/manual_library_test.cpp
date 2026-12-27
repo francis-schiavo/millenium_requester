@@ -376,4 +376,14 @@ TEST(ManualLibrary, PhraseAcrossSectionsIsNotFound) {
     EXPECT_TRUE(library.search(QStringLiteral("on Last")).empty());
 }
 
+TEST(ManualLibrary, PhraseAcrossAnEmptyHeadingIsNotFound) {
+    const QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    // An empty heading renders no text block but still starts a new section.
+    ASSERT_TRUE(writeIndex(dir, "# Page\n\nalpha end\n\n##\n\nbeta start\n"));
+    const ManualLibrary library(dir.path());
+    ASSERT_EQ(library.search(QStringLiteral("alpha end")).size(), 1U);
+    EXPECT_TRUE(library.search(QStringLiteral("end beta")).empty());
+}
+
 } // namespace

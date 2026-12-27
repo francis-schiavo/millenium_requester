@@ -67,3 +67,9 @@ Preferences. Elsewhere it opens the start page, like **Help › User Manual**.
 **Help › Scripting Reference** opens the scripting reference. A web link in the manual opens in
 your browser when you click it; if no browser can be started, the manual says
 `Could not open the browser`.
+
+The manual stays usable while a dialog is open. When a dialog opens while the manual is shown,
+the manual moves beside it so the dialog stays fully visible: to the side with more room, made
+narrower (down to 360 pixels) if needed, or above or below the dialog. If there is no room for it
+anywhere on the screen, the manual stays behind and cannot be used until the dialog is closed (or
+you press `F1` in the dialog). When the dialog closes, the manual goes back to where it was.

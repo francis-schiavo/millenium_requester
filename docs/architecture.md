@@ -244,7 +244,11 @@ section, never into a heading). `ManualWindow` is the one non-modal manual windo
 and a message line. It is owned by the root window above the widget that asked, never by a popup
 menu, a modal dialog or a window deleted on close such as the runner; when a modal dialog opens
 while it is shown (an application event filter on the dialog's show event) it moves under it once
-so it is not blocked, and back when the dialog goes. `installHelpKey`
+so it is not blocked, and back to its owner and geometry when the dialog goes. Owned windows stay
+above their owner, so the manual first steps aside (`detail::placeAside`: beside the dialog, at
+least 360 px wide, else above or below it, at least 240 px high) so it does not cover the dialog;
+with no room it does not follow and stays blocked behind it (F1 in the dialog, an explicit ask,
+still moves it under the dialog). `installHelpKey`
 (called by `MainWindow`) installs an app-wide event filter for F1: from the focused widget up its
 parents, the first help topic set with `setHelpTopic` (the script editors: the scripting tutorial;
 the Auth tab: the auth chapter; the environment editor: chapter 04; the import wizard and the

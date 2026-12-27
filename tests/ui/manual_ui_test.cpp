@@ -124,6 +124,31 @@ QString describe(const ManualWindow* window) {
            (window->isVisible() ? QStringLiteral(" (shown)") : QStringLiteral(" (hidden)"));
 }
 
+/// Sets the screen area the manual is placed in beside a modal dialog, for the life of the object.
+struct ScreenArea {
+    explicit ScreenArea(const QRect& area) { mr::ui::detail::setScreenAreaForTesting(area); }
+    ~ScreenArea() { mr::ui::detail::setScreenAreaForTesting(std::nullopt); }
+    ScreenArea(const ScreenArea&) = delete;
+    ScreenArea& operator=(const ScreenArea&) = delete;
+    ScreenArea(ScreenArea&&) = delete;
+    ScreenArea& operator=(ScreenArea&&) = delete;
+};
+
+/// Counts the show events of the object it watches.
+class ShowCounter : public QObject {
+  public:
+    using QObject::QObject;
+    int shows = 0; ///< Show events seen.
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show) {
+            ++shows;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
 } // namespace
 
 TEST(ManualUi, MenuOpensIndexAndReference) {
@@ -566,7 +591,8 @@ TEST(ManualUi, ModalWithoutParentDoesNotTakeTheManualAlong) {
         EXPECT_EQ(shown->parentWidget(), modal.get());
         modal->hide();
         ASSERT_FALSE(shown.isNull());
-        EXPECT_EQ(shown->parentWidget(), nullptr);
+        // Back under the window that owned it before the modal widget.
+        EXPECT_EQ(shown->parentWidget(), &window);
         EXPECT_TRUE(shown->isVisible());
     }
     ASSERT_FALSE(shown.isNull());
@@ -652,6 +678,8 @@ TEST(ManualUi, OpenBeforeModalDialogStaysUsable) {
     ASSERT_NE(manual, nullptr);
     ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
     const QWidget* ownerBefore = manual->parentWidget();
+    // A screen with room beside the dialog for the manual.
+    const ScreenArea area(QRect(0, 0, 2400, 1400));
 
     auto dialog =
         std::make_unique<mr::ui::PropertiesDialog>(session, mr::core::ItemPath{"pets"}, &window);
@@ -799,4 +827,141 @@ TEST(ManualUi, F1OpensChapterFrom) {
             [&] { return describe(ManualWindow::current()); }));
         delete widget.data();
     }
+}
+
+namespace {
+
+/// A main window with the collection "Pets API" (one folder, `pets`) open from `tmp`.
+struct PetsWindow {
+    explicit PetsWindow(const QTemporaryDir& tmp)
+        : paths{.configDir = pathOf(tmp.path() + "/config"),
+                .dataDir = pathOf(tmp.path() + "/data")},
+          settings(tmp.path() + "/settings.ini", QSettings::IniFormat), window(paths, &settings) {
+        window.show();
+        const QString dir = tmp.path() + "/pets";
+        core::Collection collection;
+        collection.name = "Pets API";
+        if (core::addFolder(collection, {}, "Pets").has_value() &&
+            mr::storage::createCollection(pathOf(dir), collection.name).ok &&
+            mr::storage::saveCollection(pathOf(dir), collection).ok) {
+            session = window.openCollection(dir);
+        }
+    }
+    mr::ui::AppPaths paths;
+    QSettings settings;
+    MainWindow window;
+    mr::ui::CollectionSession* session = nullptr;
+};
+
+} // namespace
+
+TEST(ManualUi, FollowedModalStaysUncovered) {
+    const ScreenArea area(QRect(0, 0, 2800, 1400));
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PetsWindow pets(tmp);
+    ASSERT_NE(pets.session, nullptr);
+    FIND(reference, QAction, pets.window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    manual->setGeometry(500, 300, 960, 680);
+    const QRect before = manual->geometry();
+
+    auto dialog = std::make_unique<mr::ui::PropertiesDialog>(
+        pets.session, mr::core::ItemPath{"pets"}, &pets.window);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setGeometry(700, 400, 500, 400); // under the middle of the manual
+    ShowCounter counter;
+    manual->installEventFilter(&counter);
+    dialog->show();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_EQ(manual->parentWidget(), dialog.get());
+    EXPECT_TRUE(manual->isVisible());
+    EXPECT_EQ(counter.shows, 1); // moved once, no flicker
+    EXPECT_FALSE(manual->frameGeometry().intersects(dialog->frameGeometry()))
+        << manual->frameGeometry().x() << "," << manual->frameGeometry().width();
+    // Beside the dialog on the side with more room (right: over 1,200 px against 700), full size.
+    EXPECT_EQ(manual->frameGeometry().left(), dialog->frameGeometry().right() + 1);
+    EXPECT_EQ(manual->width(), 960);
+    EXPECT_TRUE(QRect(0, 0, 2800, 1400).contains(manual->frameGeometry()));
+    // Still usable without F1.
+    FIND(search, QLineEdit, *manual, "manualSearch");
+    search->setFocus();
+    for (const char c : std::string("host")) {
+        QTest::keyClick(manual->windowHandle(), c);
+    }
+    EXPECT_EQ(search->text(), QStringLiteral("host"));
+    manual->removeEventFilter(&counter);
+    // Back where it was when the dialog goes.
+    dialog->reject();
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+    EXPECT_EQ(manual->geometry(), before);
+}
+
+TEST(ManualUi, FollowedModalNarrowsOrStaysBehind) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PetsWindow pets(tmp);
+    ASSERT_NE(pets.session, nullptr);
+    FIND(reference, QAction, pets.window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    {
+        // 450 px left of the dialog: too narrow for the whole manual, wide enough for 360.
+        const ScreenArea area(QRect(0, 0, 1400, 900));
+        manual->setGeometry(100, 100, 960, 680);
+        auto dialog = std::make_unique<mr::ui::PropertiesDialog>(
+            pets.session, mr::core::ItemPath{"pets"}, &pets.window);
+        dialog->setWindowModality(Qt::ApplicationModal);
+        dialog->setGeometry(450, 100, 900, 600);
+        dialog->show();
+        EXPECT_EQ(manual->parentWidget(), dialog.get());
+        EXPECT_FALSE(manual->frameGeometry().intersects(dialog->frameGeometry()));
+        // Narrowed to the room left of the dialog (less its frame, when it is not mapped yet).
+        EXPECT_GE(manual->frameGeometry().width(), mr::ui::detail::kMinAsideWidth);
+        EXPECT_LE(manual->frameGeometry().width(), 450);
+        dialog->reject();
+    }
+    {
+        // No room on any side: the manual stays where it was (blocked) and leaves the dialog on
+        // top.
+        const ScreenArea area(QRect(0, 0, 1000, 700));
+        manual->setGeometry(20, 20, 960, 680);
+        auto dialog = std::make_unique<mr::ui::PropertiesDialog>(
+            pets.session, mr::core::ItemPath{"pets"}, &pets.window);
+        dialog->setWindowModality(Qt::ApplicationModal);
+        dialog->setGeometry(100, 100, 800, 500);
+        dialog->show();
+        EXPECT_EQ(manual->parentWidget(), ownerBefore);
+        EXPECT_TRUE(manual->isVisible());
+        dialog->reject();
+    }
+}
+
+TEST(ManualUi, PlaceAsideRules) {
+    using mr::ui::detail::placeAside;
+    const QRect screen(0, 0, 2000, 1000);
+    // No overlap: unchanged.
+    EXPECT_EQ(placeAside(QRect(0, 0, 400, 300), QRect(500, 500, 200, 200), screen),
+              QRect(0, 0, 400, 300));
+    // Right has more room.
+    EXPECT_EQ(placeAside(QRect(300, 100, 900, 600), QRect(400, 200, 400, 300), screen),
+              QRect(800, 100, 900, 600));
+    // Left has more room.
+    EXPECT_EQ(placeAside(QRect(1000, 100, 900, 600), QRect(1200, 200, 400, 300), screen),
+              QRect(300, 100, 900, 600));
+    // Neither side fits the width: narrowed to the larger room.
+    EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(500, 0, 1000, 500), screen),
+              QRect(0, 0, 500, 600));
+    // Sides narrower than 360 px: the band below the dialog.
+    EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(300, 0, 1400, 500), screen),
+              QRect(0, 500, 900, 500));
+    // No room anywhere.
+    EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(300, 200, 1400, 700), screen), std::nullopt);
 }

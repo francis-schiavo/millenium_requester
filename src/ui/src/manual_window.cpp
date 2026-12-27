@@ -12,6 +12,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPointer>
+#include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
@@ -23,6 +24,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -101,6 +103,12 @@ class ManualDocument : public QTextDocument {
   private:
     detail::ManualBrowser* browser_;
 };
+
+/// See `detail::setScreenAreaForTesting`.
+std::optional<QRect>& screenAreaForTesting() {
+    static std::optional<QRect> area;
+    return area;
+}
 
 /// See `detail::setImageAltFromFormat`.
 bool& imageAltFromFormat() {
@@ -279,6 +287,35 @@ const std::vector<QUrl>& ManualBrowser::resourceRequests() const { return reques
 
 void setImageAltFromFormat(bool use) { imageAltFromFormat() = use; }
 
+std::optional<QRect> placeAside(const QRect& manual, const QRect& modal, const QRect& screen) {
+    if (!manual.intersects(modal)) {
+        return manual;
+    }
+    // Beside: the band left or right of the dialog, full screen height.
+    const int leftRoom = modal.left() - screen.left();
+    const int rightRoom = screen.right() - modal.right();
+    const bool right = rightRoom > leftRoom;
+    const int width = std::min(manual.width(), right ? rightRoom : leftRoom);
+    if (width >= std::min(manual.width(), kMinAsideWidth)) {
+        const int height = std::min(manual.height(), screen.height());
+        const int top = std::clamp(manual.top(), screen.top(), screen.bottom() - height + 1);
+        return QRect(right ? modal.right() + 1 : modal.left() - width, top, width, height);
+    }
+    // Else the band above or below it, full screen width.
+    const int topRoom = modal.top() - screen.top();
+    const int bottomRoom = screen.bottom() - modal.bottom();
+    const bool below = bottomRoom > topRoom;
+    const int height = std::min(manual.height(), below ? bottomRoom : topRoom);
+    if (height >= std::min(manual.height(), kMinAsideHeight)) {
+        const int bandWidth = std::min(manual.width(), screen.width());
+        const int left = std::clamp(manual.left(), screen.left(), screen.right() - bandWidth + 1);
+        return QRect(left, below ? modal.bottom() + 1 : modal.top() - height, bandWidth, height);
+    }
+    return std::nullopt;
+}
+
+void setScreenAreaForTesting(std::optional<QRect> area) { screenAreaForTesting() = area; }
+
 } // namespace detail
 
 ManualWindow::ManualWindow(const detail::ManualLibrary& library, QWidget* parent)
@@ -388,7 +425,7 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
     }
     if (modal != nullptr && modal != instance && instance->parentWidget() != modal &&
         !ownedBy(modal, instance)) {
-        instance->moveUnder(modal);
+        instance->followModal(modal, true);
     }
     // Shown first, so the page is laid out at its real size before it scrolls to the anchor.
     instance->QWidget::show();
@@ -400,7 +437,57 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
 
 ManualWindow* ManualWindow::current() { return manualInstance(); }
 
+QMargins ManualWindow::frameMargins() const {
+    const QRect frame = frameGeometry();
+    const QRect inner = geometry();
+    return {inner.left() - frame.left(), inner.top() - frame.top(), frame.right() - inner.right(),
+            frame.bottom() - inner.bottom()};
+}
+
+std::optional<QRect> ManualWindow::asideFrame(const QWidget* modal) const {
+    QRect modalFrame = modal->frameGeometry();
+    if (modalFrame == modal->geometry()) {
+        // Not mapped yet, so its frame is not known: take it to be as wide as the manual's.
+        modalFrame = modalFrame.marginsAdded(frameMargins());
+    }
+    QRect screen;
+    if (const std::optional<QRect>& area = screenAreaForTesting(); area.has_value()) {
+        screen = *area;
+    } else if (const QScreen* on = modal->screen(); on != nullptr) {
+        screen = on->availableGeometry();
+    }
+    return detail::placeAside(frameGeometry(), modalFrame, screen);
+}
+
+void ManualWindow::followModal(QWidget* modal, bool asked) {
+    const std::optional<QRect> frame = asideFrame(modal);
+    if (!frame.has_value() && !asked) {
+        return; // No room beside it: stay behind (blocked) rather than cover the dialog.
+    }
+    moveUnder(modal);
+    if (frame.has_value()) {
+        stepAside(*frame);
+    }
+}
+
+void ManualWindow::stepAside(const QRect& frame) {
+    if (frame == frameGeometry()) {
+        return;
+    }
+    if (!asideFrom_.has_value()) {
+        asideFrom_ = geometry();
+    }
+    setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+    setGeometry(frame.marginsRemoved(frameMargins()));
+}
+
 void ManualWindow::moveUnder(QWidget* owner) {
+    const bool modal = owner != nullptr && owner->windowModality() != Qt::NonModal;
+    if (modal && modalOwner_ == nullptr) {
+        // Leaving the window that owns it for the first modal widget: come back here later.
+        home_ = parentWidget();
+        homeIsNone_ = parentWidget() == nullptr;
+    }
     const QRect geometry = this->geometry();
     const Qt::WindowStates state = windowState();
     const bool visible = isVisible();
@@ -420,7 +507,7 @@ void ManualWindow::moveUnder(QWidget* owner) {
     }
     // Back out when the modal widget is hidden (a dialog finishing) or destroyed, so the manual
     // outlives it.
-    if (owner != nullptr && owner->windowModality() != Qt::NonModal) {
+    if (modal) {
         modalOwner_ = owner;
         owner->installEventFilter(this);
         ownerDestroyed_ = connect(owner, &QObject::destroyed, this, [this] { returnFromOwner(); });
@@ -432,10 +519,27 @@ void ManualWindow::returnFromOwner() {
     if (owner == nullptr || owner != modalOwner_) {
         return;
     }
-    // Under the next modal widget up when there is one (nested dialogs), else the root window.
+    // Under the next modal widget up when there is one (nested dialogs), beside it if it would
+    // cover it; else back under the window that owned it before the first modal widget, where it
+    // was.
     QWidget* above = owner->parentWidget() != nullptr ? owner->parentWidget()->window() : nullptr;
-    moveUnder(above != nullptr && above->windowModality() != Qt::NonModal ? above
-                                                                          : rootOwner(above));
+    if (above != nullptr && above->windowModality() != Qt::NonModal) {
+        const std::optional<QRect> frame = asideFrame(above);
+        moveUnder(above);
+        if (frame.has_value()) {
+            stepAside(*frame);
+        }
+        return;
+    }
+    QWidget* home = nullptr;
+    if (!homeIsNone_) {
+        home = home_ != nullptr ? home_.data() : rootOwner(above);
+    }
+    moveUnder(home);
+    if (asideFrom_.has_value()) {
+        setGeometry(*asideFrom_);
+        asideFrom_.reset();
+    }
 }
 
 bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
@@ -446,7 +550,7 @@ bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
         if (widget->isWindow() && widget->windowModality() != Qt::NonModal &&
             widget->windowType() != Qt::Popup && parentWidget() != widget &&
             !ownedBy(widget, this)) {
-            moveUnder(widget);
+            followModal(widget, false);
         }
         return QWidget::eventFilter(watched, event);
     }
