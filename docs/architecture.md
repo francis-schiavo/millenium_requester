@@ -292,7 +292,9 @@ look at what is there (the bytes the save cache saw for a file the load reads, t
 saw for a directory, including a plain one that is not watched). When that look fails for a file,
 the save cache forgets the file. "Now" is the earlier of the client's clock and the time of the
 file the session wrote last (the file system's own clock), so a file server whose clock runs
-behind or ahead of the client's still has racy stamps.
+behind or ahead of the client's still has racy stamps. On a local disk that time is the session's
+last save, so a file changed outside after it stays racy until the next save: the first save after
+an outside edit always looks at the bytes, and reloads.
 
 Paths are normalised (`storage::pathKey`) only where they come from outside: the collection
 directory at open and each path the watcher reports. Every other path (the save's, the

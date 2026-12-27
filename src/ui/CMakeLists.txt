@@ -17,6 +17,7 @@ add_library(mr_ui STATIC
     src/send_pipeline.h
     src/token_broker.cpp
     src/token_broker.h
+    src/tree_watch_reports.h
     src/oauth2_login.cpp
     src/oauth2_login.h
     src/request_editor.cpp

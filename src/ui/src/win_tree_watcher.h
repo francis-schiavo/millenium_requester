@@ -6,6 +6,7 @@
 #include <QString>
 #include <atomic>
 #include <filesystem>
+#include <memory>
 #include <thread>
 
 namespace mr::ui::detail {
@@ -15,14 +16,24 @@ namespace mr::ui::detail {
 /// (Explorer, git) can rename or delete the collection's folders while it is open, which
 /// `QFileSystemWatcher` (one change-notification handle per directory) prevents on Windows.
 ///
-/// A worker thread waits for changes and emits the signals there: connect them with a queued
-/// connection (and do not use `blockSignals`, which is not safe against that thread). Reports, as
-/// absolute paths with `/` separators:
-/// - an entry added, removed or renamed: `changed(<its directory>, true)`;
+/// `watch` issues the first read of changes itself (so nothing made after it returns is missed,
+/// and a file system that refuses the watch makes it return false: the caller falls back); a
+/// worker thread then waits for changes and emits the signals there: connect them with a queued
+/// connection (and do not use `blockSignals`, which is not safe against that thread). Reports are
+/// those of `treeReports`, as absolute paths with `/` separators:
+/// - an entry added, removed or renamed: `changed(<its directory>, true)` and
+///   `changed(<the entry>, false)`;
 /// - a file written: `changed(<the file>, false)` (writes to directories are not reported).
 ///
 /// When the system drops changes (its buffer overflowed) or the root can no longer be watched
-/// (it was removed or renamed), `overflowed` is emitted: anything may have changed.
+/// (it went away, or the wait failed), `overflowed` is emitted: anything may have changed. A root
+/// whose first read was refused, or whose watch ended so before it ever delivered a change, is not
+/// watched again by this watcher (`watch` returns false).
+///
+/// Known limits: the handle follows a renamed root, so renaming the collection folder itself is
+/// not reported (the session notices at its next look at the disk). Names come as the system
+/// reports them; in rare cases that is an 8.3 short name, which matches no watched path and is
+/// dropped.
 class TreeWatcher : public QObject {
     Q_OBJECT
   public:
@@ -37,7 +48,7 @@ class TreeWatcher : public QObject {
     TreeWatcher& operator=(TreeWatcher&&) = delete;
 
     /// Watches the tree below @p root (stopping any earlier watch, unless it is of @p root and
-    /// still running). False when @p root cannot be opened.
+    /// still running). False when @p root cannot be opened or watched (see the class comment).
     bool watch(const std::filesystem::path& root);
     /// Stops watching (waits for the worker thread) and closes the handle on the root.
     void stop();
@@ -55,15 +66,27 @@ class TreeWatcher : public QObject {
     void overflowed();
 
   private:
+    /// The buffer and the overlapped read (Windows types, defined in the source file).
+    struct Io;
+
     void run();
+    /// Closes every handle (the worker has ended).
+    void release();
 
     std::filesystem::path root_;
     /// The handle on the root (a `HANDLE`, opened for overlapped reads).
     void* dir_ = nullptr;
     /// Set (a `HANDLE` to a manual-reset event) to make the worker stop.
     void* stopEvent_ = nullptr;
+    /// The read in flight; set by `watch`, used by the worker.
+    std::unique_ptr<Io> io_;
     /// Set by the worker when it ended on its own (the root went away).
     std::atomic<bool> ended_{false};
+    /// Set once the worker delivered a batch of changes.
+    std::atomic<bool> delivered_{false};
+    /// A root whose watch the file system refused (or that ended before it delivered anything);
+    /// `watch` returns false for it from then on.
+    std::filesystem::path refused_;
     std::thread worker_;
 };
 

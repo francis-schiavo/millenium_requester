@@ -594,7 +594,10 @@ bool CollectionSession::save(Sync sync) {
     }
     if (!result.written.empty()) {
         std::error_code ec;
-        lastWrittenTime_ = fs::last_write_time(lastWritten_, ec);
+        const fs::file_time_type written = fs::last_write_time(lastWritten_, ec);
+        if (!ec) {
+            lastWrittenTime_ = written; // on failure the previous time stands
+        }
     }
     rewatchWritten(result.written);
     emit saved();

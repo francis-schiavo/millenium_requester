@@ -3,6 +3,7 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "tree_watch_reports.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -24,6 +25,7 @@
 #include <mr/storage/store.h>
 #include <qt_wait.h>
 #include <thread>
+#include <vector>
 #ifndef Q_OS_WIN
 #include <unistd.h>
 #endif
@@ -1658,4 +1660,31 @@ TEST_F(CollectionSession, WatchedSubfolderCanBeRenamed) {
 #else
     GTEST_SKIP() << "Windows only: other systems let a watched directory be renamed";
 #endif
+}
+
+TEST(TreeWatch, ChangesMapToWatcherReports) {
+    using mr::ui::detail::TreeChange;
+    using mr::ui::detail::TreeReport;
+    using mr::ui::detail::treeReports;
+    const QString root = "C:/work/coll";
+    // A file written: the file only.
+    EXPECT_EQ(
+        treeReports(root, "folder\\get.yaml", TreeChange::Modified, false),
+        (std::vector<TreeReport>{{.path = "C:/work/coll/folder/get.yaml", .directory = false}}));
+    // A directory's own write time: nothing.
+    EXPECT_TRUE(treeReports(root, "folder", TreeChange::Modified, true).empty());
+    // A file replaced by a rename (an editor's save): its directory and the file itself, so a
+    // watched file in a directory that is not watched (left out of the model) is still seen.
+    const std::vector<TreeReport> both{
+        {.path = "C:/work/coll/broken", .directory = true},
+        {.path = "C:/work/coll/broken/folder.yaml", .directory = false}};
+    for (const TreeChange change :
+         {TreeChange::Added, TreeChange::Removed, TreeChange::RenamedOld, TreeChange::RenamedNew}) {
+        EXPECT_EQ(treeReports(root, "broken\\folder.yaml", change, false), both);
+    }
+    // At the root, with `/` separators.
+    EXPECT_EQ(
+        treeReports(root, "collection.yaml", TreeChange::RenamedNew, false),
+        (std::vector<TreeReport>{{.path = "C:/work/coll", .directory = true},
+                                 {.path = "C:/work/coll/collection.yaml", .directory = false}}));
 }
