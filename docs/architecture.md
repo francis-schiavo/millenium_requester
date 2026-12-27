@@ -113,11 +113,14 @@ See [oauth2.md](oauth2.md) for the user-facing rules.
 version, the headers, and the body in one of four modes: Pretty (JSON), Raw, Hex (the first 64 KiB)
 and Image. The default is chosen from the content: images by `Content-Type: image/*`, binary
 (NUL or invalid UTF-8 in the first 64 KiB) as Hex, JSON as Pretty. Work that can be heavy never
-runs on the UI thread by default: image decoding and the pretty-printing of a body the user forced
-past 2 MB run on a worker thread; the hex view only formats 64 KiB; at most 8 MiB of text enter the
-editor. Above 2 MB (`core::kMaxPrettyPrintBytes`) a body is shown raw and unhighlighted until the
-user presses **Highlight anyway**, which highlights it (highlighting itself runs on the UI thread,
-so it can take seconds on a multi-megabyte body).
+runs on the UI thread by default: image decoding and the pretty-printing of a body above 256 KB
+(`detail::kPrettyOnUiThreadBytes`) run on a worker thread, which also builds the text document
+(`PreparedDocument`), so only attaching it runs on the UI thread; the hex view only formats 64 KiB;
+at most 8 MiB of text enter the editor, cut at a character boundary. Above 256 KB
+(`detail::kWrapLongLinesBytes`) lines longer than 16,384 characters are broken for display, in Raw
+and Pretty. Above the highlight limit (2 MB by default) a body is shown raw and unhighlighted until
+the user presses **Highlight anyway**. Highlighting works on the editor's document, so it runs on
+the UI thread and can take seconds on a multi-megabyte body: the button asks first.
 
 ## Collections
 

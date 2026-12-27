@@ -8,11 +8,15 @@
 #include <QMimeData>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPlainTextDocumentLayout>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextDocument>
+#include <QThread>
 #include <algorithm>
 #include <mr/ui/appearance.h>
 #include <mr/ui/code_editor.h>
+#include <utility>
 
 namespace mr::ui {
 
@@ -24,6 +28,24 @@ KSyntaxHighlighting::Repository& repository() {
 }
 
 } // namespace
+
+PreparedDocument::PreparedDocument(const QString& text, QThread* target)
+    : document_(new QTextDocument), bytes_(static_cast<std::size_t>(text.toUtf8().size())) {
+    QTextDocument* document = document_.load();
+    document->setUndoRedoEnabled(false);
+    document->setPlainText(text);
+    document->moveToThread(target);
+}
+
+PreparedDocument::~PreparedDocument() {
+    if (QTextDocument* document = take(); document != nullptr) {
+        document->deleteLater(); // on its target thread, whichever thread drops this
+    }
+}
+
+QTextDocument* PreparedDocument::take() { return document_.exchange(nullptr); }
+
+std::size_t PreparedDocument::utf8Bytes() const { return bytes_; }
 
 /// Narrow widget left of the text that paints the line numbers on behalf of the editor.
 class CodeEditor::LineNumberArea : public QWidget {
@@ -62,13 +84,34 @@ void CodeEditor::setLanguage(const QString& definitionName) {
     applyHighlighting(!tooLarge_);
 }
 
-void CodeEditor::setContent(const QString& text, bool forceHighlight) {
+void CodeEditor::startContent(std::size_t utf8Bytes, bool forceHighlight) {
     // Detach first so a huge document is never highlighted while loading.
-    tooLarge_ = !forceHighlight && static_cast<std::size_t>(text.toUtf8().size()) >
-                                       (hasLimit_ ? limit_ : currentHighlightLimit());
+    tooLarge_ = !forceHighlight && utf8Bytes > (hasLimit_ ? limit_ : currentHighlightLimit());
     continuationBlocks_.clear();
     applyHighlighting(false);
+}
+
+void CodeEditor::setContent(const QString& text, bool forceHighlight) {
+    startContent(static_cast<std::size_t>(text.toUtf8().size()), forceHighlight);
     setPlainText(text);
+    applyHighlighting(!tooLarge_);
+}
+
+void CodeEditor::setPreparedContent(PreparedDocument& prepared, bool forceHighlight) {
+    QTextDocument* document = prepared.take();
+    if (document == nullptr) {
+        return;
+    }
+    startContent(prepared.utf8Bytes(), forceHighlight);
+    // Font and text options before the layout exists: nothing is laid out twice.
+    document->setDefaultFont(font());
+    document->setDefaultTextOption(this->document()->defaultTextOption());
+    document->setDocumentLayout(new QPlainTextDocumentLayout(document));
+    document->setParent(this);
+    QTextDocument* previous = std::exchange(prepared_, document);
+    setDocument(document);
+    delete previous; // the editor's own first document stays (its control owns it)
+    updateGutterWidth();
     applyHighlighting(!tooLarge_);
 }
 
