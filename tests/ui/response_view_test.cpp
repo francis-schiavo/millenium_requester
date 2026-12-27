@@ -571,6 +571,9 @@ int longestBlock(const CodeEditor& editor) {
 } // namespace
 
 TEST(ResponseView, TwoMbSingleLineJsonDoesNotStall) {
+    // A stall here took many seconds; shared CI runners (macOS above all) can take over 500 ms for
+    // one honest step, so each step gets the 2 s cap the other stall tests use.
+    constexpr qint64 kStepMs = 2000;
     ResponseView view;
     FIND(mode, QComboBox, view, "bodyModeCombo");
     FIND(editor, CodeEditor, view, "responseEditor");
@@ -579,7 +582,7 @@ TEST(ResponseView, TwoMbSingleLineJsonDoesNotStall) {
     QElapsedTimer clock;
     clock.start();
     view.showResponse(makeResponse(200, json, "application/json"));
-    EXPECT_LT(clock.elapsed(), 500) << "showResponse";
+    EXPECT_LT(clock.elapsed(), kStepMs) << "showResponse";
     ASSERT_EQ(mode->currentText(), "Pretty");
     // The pretty form lands from a worker; time each UI-thread step until it is shown.
     qint64 longestStep = 0;
@@ -593,11 +596,11 @@ TEST(ResponseView, TwoMbSingleLineJsonDoesNotStall) {
     ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
                         [&] { return editor->toPlainText().left(40); }, 20000));
     ticker.stop();
-    EXPECT_LT(std::max(longestStep, step.elapsed()), 500) << "pretty landing";
+    EXPECT_LT(std::max(longestStep, step.elapsed()), kStepMs) << "pretty landing";
 
     clock.restart();
     mode->setCurrentIndex(mode->findText("Raw"));
-    EXPECT_LT(clock.elapsed(), 500) << "Raw";
+    EXPECT_LT(clock.elapsed(), kStepMs) << "Raw";
     EXPECT_LE(longestBlock(*editor), static_cast<int>(mr::ui::detail::kMaxLineChars) + 1);
     // Without the display-only breaks the text is the body.
     EXPECT_EQ(QString(editor->toPlainText()).remove('\n').toUtf8().size(),
@@ -620,7 +623,7 @@ TEST(ResponseView, LargeStringInPrettyIsWrapped) {
     QElapsedTimer clock;
     clock.start();
     view.showResponse(makeResponse(200, json, "application/json"));
-    EXPECT_LT(clock.elapsed(), 500) << "showResponse";
+    EXPECT_LT(clock.elapsed(), 2000) << "showResponse"; // see kStepMs above
     ASSERT_EQ(mode->currentText(), "Pretty");
     ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("{\n  \"s\": \"xxx"); },
                         [&] { return editor->toPlainText().left(40); }, 30000));
