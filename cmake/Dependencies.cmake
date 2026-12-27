@@ -56,6 +56,8 @@ set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
+# yaml-cpp reads its own cached option, not BUILD_SHARED_LIBS: force it off too.
+set(YAML_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(_mr_saved_shared "${BUILD_SHARED_LIBS}")
 set(BUILD_SHARED_LIBS OFF)
 # yaml-cpp 0.8.0 declares cmake_minimum_required(3.4), which CMake 4.x rejects; scoped to this call.

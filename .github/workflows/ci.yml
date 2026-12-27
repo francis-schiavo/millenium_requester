@@ -43,6 +43,25 @@ jobs:
       - name: clang-tidy
         run: find src -name '*.cpp' | xargs clang-tidy -p build/ci --warnings-as-errors='*'
 
+  linux-release:
+    # Builds the release preset (-O3, MSVC /O2, warnings as errors). The ci preset already defines
+    # NDEBUG, so this catches warnings that appear only at the release optimisation level. No
+    # tests: the warnings are the point.
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates g++ cmake git ninja-build \
+            qt6-base-dev libkf6syntaxhighlighting-dev libcurl4-openssl-dev \
+            libgl1-mesa-dev
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake --preset release
+      - name: Build
+        run: cmake --build --preset release
+
   windows:
     runs-on: windows-latest
     steps:
