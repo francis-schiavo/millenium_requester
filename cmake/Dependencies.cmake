@@ -72,6 +72,9 @@ set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 # changing either makes existing build trees patch their source again.
 set(MR_QJS_INTERRUPT_COUNTER 100)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/patch_quickjs.cmake" MR_QJS_PATCH_HASH)
+# A change to the patch script alone must also re-run the configure step that hashes it.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_LIST_DIR}/patch_quickjs.cmake")
 FetchContent_Declare(quickjs_ng
     GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
     GIT_TAG v0.18.0

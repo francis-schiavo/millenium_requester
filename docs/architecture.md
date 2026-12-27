@@ -210,8 +210,10 @@ load); the wall-time limit and Cancel then hold to within a few dozen long built
 The allocator also checks time and Cancel at every 64th allocation and refuses that one allocation
 when either has run out, but only while the compiled script runs: never while the engine starts,
 the API is set up or QuickJS compiles (the script itself, `eval`, the Function constructors). The
-patch adds `JS_IsCompiling` for that, because QuickJS-ng's compiler does not survive a refused
-allocation (it reads past truncated byte code).
+patch adds `JS_IsCompiling` for that. Unpatched, QuickJS-ng's compiler does not survive a refused
+allocation (it reads and patches byte code it could not write); the patch also makes a compile
+that runs out of memory (the memory limit can still be hit while compiling) fail cleanly with the
+usual out-of-memory error.
 Every script run gets a fresh runtime and context with a memory limit enforced by the allocator
 (QuickJS's own limit is off); what the API makes the host keep (variables, coalesced edits, the
 request, test results) is charged against the same limit, and host functions turn C++

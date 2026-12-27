@@ -50,8 +50,8 @@ struct RunState {
     /// The run's runtime, for `JS_IsCompiling` (patched in by cmake/patch_quickjs.cmake).
     JSRuntime* runtime = nullptr;
     /// Set once the compiled script starts to run. Only then, and never while QuickJS compiles
-    /// (`eval`, the Function constructors), may the allocator refuse for time or cancel: QuickJS's
-    /// compiler does not survive a refused allocation.
+    /// (`eval`, the Function constructors), may the allocator refuse for time or cancel: unpatched,
+    /// QuickJS's compiler does not survive a refused allocation (cmake/patch_quickjs.cmake).
     bool running = false;
     /// Headroom was granted after the memory limit was hit (so the interrupt error can be built).
     bool headroomGiven = false;

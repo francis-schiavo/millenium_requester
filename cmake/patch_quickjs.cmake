@@ -1,12 +1,21 @@
 # Run by FetchContent's PATCH_COMMAND:
 #   cmake -DQJS_SOURCE=<dir> -DQJS_INTERRUPT_COUNTER=<n> -P patch_quickjs.cmake
-# Two changes to QuickJS-ng, both idempotent (a source patched before is patched again correctly):
+# Three changes to QuickJS-ng, all idempotent (a source patched before is patched again correctly):
 # 1. It checks its interrupt handler every QJS_INTERRUPT_COUNTER operations instead of 10,000, so
 #    the wall time limit and Cancel hold even when each loop iteration is one long built-in call
 #    (such as `indexOf` over a string of megabytes). An earlier value is rewritten.
 # 2. `JS_IsCompiling(rt)` is true while QuickJS compiles source (JS_Eval, eval, the Function
 #    constructors), not while the compiled code runs. The app's allocator then never refuses an
-#    allocation for time or Cancel: QuickJS-ng's compiler does not survive a refused allocation.
+#    allocation for time or Cancel. Unpatched, QuickJS-ng's compiler does not survive a refused
+#    allocation; 3 makes it fail cleanly, and this keeps time and Cancel out of the compiler anyway.
+# 3. A compile that runs out of memory fails cleanly with "out of memory". QuickJS-ng's parser and
+#    code generator ignore some failed allocations (a DynBuf write, a constant pool slot, a label,
+#    a closure variable) and go on; the later passes then read and patch byte code that was cut
+#    short. Now a failed DynBuf stays failed (no later write lands after the gap), the parse fails
+#    when an allocation failed during it, js_create_function stops before each pass that would
+#    read a failed buffer, resolve_labels stops at the first failed write and keeps what it copied
+#    (it owns those atoms), resolve_scope_var never indexes a closure variable it could not add,
+#    and three parser patches of the byte code are skipped when the buffer failed.
 # Fails when a line it changes is not found, so a QuickJS upgrade notices.
 # Dependencies.cmake only checks a FETCHCONTENT_SOURCE_DIR_QUICKJS_NG tree.
 if(NOT QJS_INTERRUPT_COUNTER MATCHES "^[0-9]+$")
@@ -97,6 +106,164 @@ _mr_patch_once(_text "compile end" "mr patch: running, not compiling"
         ctx->rt->mr_compiling = saved;
 ")
 
+set(_cutils "${QJS_SOURCE}/cutils.h")
+file(READ "${_cutils}" _ctext)
+set(_old_ctext "${_ctext}")
+# A failed DynBuf stays failed: no write lands after the gap (QuickJS also sets the error by hand,
+# and the parser cuts the size back, so the fast paths must test it too).
+_mr_patch_once(_ctext "sticky DynBuf error (claim)" "mr patch: a failed DynBuf stays failed"
+"static inline int dbuf_claim(DynBuf *s, size_t len)
+{
+    size_t new_size, size, new_allocated_size;
+    uint8_t *new_buf;
+"
+"static inline int dbuf_claim(DynBuf *s, size_t len)
+{
+    size_t new_size, size, new_allocated_size;
+    uint8_t *new_buf;
+    if (s->error)
+        return -1; /* mr patch: a failed DynBuf stays failed */
+")
+foreach(_n 1 2 4 8)
+    _mr_patch_once(_ctext "sticky DynBuf error (${_n} bytes)" "s->error || (s->allocated_size - s->size) < ${_n})"
+"    if (unlikely((s->allocated_size - s->size) < ${_n}))"
+"    if (unlikely(s->error || (s->allocated_size - s->size) < ${_n}))")
+endforeach()
+foreach(_f "dbuf_put(DynBuf *s, const void *data, size_t len)"
+           "dbuf_put_self(DynBuf *s, size_t offset, size_t len)")
+    _mr_patch_once(_ctext "sticky DynBuf error (${_f})" "${_f}
+{
+    if (unlikely(s->error ||"
+"${_f}
+{
+    if (unlikely((s->size + len) > s->allocated_size)) {"
+"${_f}
+{
+    if (unlikely(s->error || (s->size + len) > s->allocated_size)) {")
+endforeach()
+
+_mr_patch_once(_text "parse fails after an ignored allocation failure" "mr patch: an allocation failed"
+"    err = js_parse_program(s);
+    if (err) {"
+"    err = js_parse_program(s);
+    if (!err && JS_HasException(ctx))
+        err = -1; /* mr patch: an allocation failed during the parse and it went on */
+    if (err) {")
+
+_mr_patch_once(_text "js_create_function entry check" "mr patch: never read a failed buffer"
+"    int closure_var_offset, vardefs_offset;
+
+    /* recompute scope linkage */"
+"    int closure_var_offset, vardefs_offset;
+
+    /* mr patch: never read a failed buffer or go on after a failed allocation */
+    if (dbuf_error(&fd->byte_code))
+        JS_ThrowOutOfMemory(ctx);
+    if (JS_HasException(ctx))
+        goto fail;
+
+    /* recompute scope linkage */")
+
+_mr_patch_once(_text "add_eval_variables check" "mr patch: add_eval_variables"
+"        add_eval_variables(ctx, fd);
+"
+"        add_eval_variables(ctx, fd);
+    if (JS_HasException(ctx))
+        goto fail; /* mr patch: add_eval_variables ran out of memory */
+")
+
+_mr_patch_once(_text "resolve_variables check" "mr patch: resolve_variables"
+"    if (resolve_variables(ctx, fd))
+        goto fail;
+"
+"    if (resolve_variables(ctx, fd) || JS_HasException(ctx))
+        goto fail; /* mr patch: resolve_variables may ignore a failed allocation */
+")
+
+_mr_patch_once(_text "resolve_labels check" "mr patch: resolve_labels"
+"    if (resolve_labels(ctx, fd))
+        goto fail;
+"
+"    if (resolve_labels(ctx, fd) || JS_HasException(ctx))
+        goto fail; /* mr patch: resolve_labels may ignore a failed allocation */
+    if (dbuf_error(&fd->pc2line)) {
+        JS_ThrowOutOfMemory(ctx);
+        goto fail;
+    }
+")
+
+_mr_patch_once(_text "resolve_labels loop check" "mr patch: stop at the first failed write"
+"    for (pos = 0; pos < bc_len; pos = pos_next) {
+        int val;
+        op = bc_buf[pos];"
+"    for (pos = 0; pos < bc_len; pos = pos_next) {
+        int val;
+        if (dbuf_error(&bc_out))
+            goto fail; /* mr patch: stop at the first failed write */
+        op = bc_buf[pos];")
+
+_mr_patch_once(_text "resolve_labels check after the loop" "mr patch: no jump patching after a failed write"
+"    /* check that there were no missing labels */
+    for(i = 0; i < s->label_count; i++) {"
+"    if (dbuf_error(&bc_out))
+        goto fail; /* mr patch: no jump patching after a failed write */
+    /* check that there were no missing labels */
+    for(i = 0; i < s->label_count; i++) {")
+
+_mr_patch_once(_text "resolve_labels fail path" "mr patch: keep what was copied"
+" fail:
+    /* XXX: not safe */
+    dbuf_free(&bc_out);
+    return -1;"
+" fail:
+    /* mr patch: keep what was copied: it owns the atoms it holds, and some atoms of the input
+       were already freed. The relocations left are freed here. */
+    for (i = 0; i < s->label_count; i++) {
+        for (re = label_slots[i].first_reloc; re != NULL; re = re_next) {
+            re_next = re->next;
+            js_free(ctx, re);
+        }
+        label_slots[i].first_reloc = NULL;
+    }
+    dbuf_free(&s->byte_code);
+    s->byte_code = bc_out;
+    s->use_short_opcodes = true;
+    return -1;")
+
+_mr_patch_once(_text "direct eval closure variable" "mr patch: get_closure_var ran out of memory"
+"                                          cv->is_lexical, cv->var_kind);
+                } else {
+                    idx = idx1;
+                }
+                goto has_idx;"
+"                                          cv->is_lexical, cv->var_kind);
+                } else {
+                    idx = idx1;
+                }
+                if (idx < 0)
+                    goto done; /* mr patch: get_closure_var ran out of memory */
+                goto has_idx;")
+
+_mr_patch_once(_text "switch default label patch" "mr patch: skip on a failed buffer (default)"
+"            if (default_label_pos >= 0) {
+                /* Ugly patch for the `default` label, shameful and risky */"
+"            if (default_label_pos >= 0 && label_case >= 0 &&
+                !dbuf_error(&s->cur_func->byte_code)) { /* mr patch: skip on a failed buffer (default) */
+                /* Ugly patch for the `default` label, shameful and risky */")
+
+_mr_patch_once(_text "class constructor index patch" "mr patch: skip on a failed buffer (ctor)"
+"    put_u32(fd->byte_code.buf + ctor_cpool_offset, ctor_fd->parent_cpool_idx);"
+"    if (!dbuf_error(&fd->byte_code)) /* mr patch: skip on a failed buffer (ctor) */
+        put_u32(fd->byte_code.buf + ctor_cpool_offset, ctor_fd->parent_cpool_idx);")
+
+_mr_patch_once(_text "class brand patch" "mr patch: skip on a failed buffer (brand)"
+"            cf->fields_init_fd->byte_code.buf[cf->brand_push_pos] = OP_push_true;"
+"            if (!dbuf_error(&cf->fields_init_fd->byte_code)) /* mr patch: skip on a failed buffer (brand) */
+                cf->fields_init_fd->byte_code.buf[cf->brand_push_pos] = OP_push_true;")
+
+if(NOT _ctext STREQUAL _old_ctext)
+    file(WRITE "${_cutils}" "${_ctext}")
+endif()
 if(NOT _text STREQUAL _old_text)
     file(WRITE "${_file}" "${_text}")
 endif()

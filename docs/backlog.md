@@ -150,24 +150,6 @@ at the time each entry was written.
   move the test into the namespace and reset the flag with a small RAII guard.
 - **Done when:** the three are done and the OpenAPI tests pass. `good first issue`
 
-## Scripting (`mr_scripting`)
-
-### Memory limit hit while QuickJS compiles can read past the byte code
-
-- **What happens:** QuickJS-ng 0.18's compiler does not survive a refused allocation: it goes on
-  with truncated byte code and reads past the buffer (`resolve_variables`, `resolve_labels`). Time
-  and Cancel no longer refuse during a compile (`JS_IsCompiling`, `cmake/patch_quickjs.cmake`), but
-  the memory limit still does. A script that compiles large code near its memory limit (for
-  example `keep.push(eval(src))` in a loop, with an 8 MB limit) can hit it: under ASan 4 of 31
-  ballast sizes gave a heap-buffer-overflow in `resolve_variables` → `dbuf_put`. Without a
-  sanitizer the overread is usually harmless, but it is undefined behaviour and may crash.
-- **Where:** `src/scripting/src/script.cpp` (`admit`), QuickJS-ng `quickjs.c`
-  (`js_create_function` does not check `dbuf_error(&fd->byte_code)`).
-- **Fix:** fix the compiler's out-of-memory paths upstream (one `dbuf_error` check is not enough:
-  `resolve_labels` and `free_bytecode_atoms` fail too) and take the release; letting a compile
-  overshoot the limit is not bounded and was not done.
-- **Done when:** a sweep of the ballast size with eval near the limit is clean under ASan.
-
 ## Request editor, send pipeline and response view (`mr_ui`)
 
 ### Request editor and send pipeline small cleanups
