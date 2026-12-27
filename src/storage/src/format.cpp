@@ -1,9 +1,16 @@
 #include "format_internal.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/model.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <mr/storage/format.h>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace mr::storage {

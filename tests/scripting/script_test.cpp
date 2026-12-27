@@ -262,6 +262,50 @@ TEST(Script, SmallAllocationsReportOutOfMemory) {
     }
 }
 
+TEST(Script, CompileRunningOutOfMemoryFailsCleanly) {
+    // The memory limit may be hit at any allocation of a compile (eval, new Function): the
+    // ballast moves that point. QuickJS must fail the compile cleanly, never read or patch byte
+    // code it could not write (cmake/patch_quickjs.cmake).
+    std::string body;
+    for (int i = 0; i < 150; ++i) {
+        const std::string n = std::to_string(i);
+        body += "{ let v" + n + " = [" + n + ", 'a', {k: x, ['c' + " + n + "]: x?.y?.[0]}];\n";
+        body += "  class C" + n + " extends Object { #p = " + n +
+                "; static s = 1; constructor() { super(); this.q = `t${x}`; } "
+                "get g() { return this.#p; } }\n";
+        body +=
+            "  for (const [a, b] of Object.entries({a: " + n + "})) { if (a === 'z') break; }\n";
+        body += "  try { if (v" + n + ".length > 9) throw new Error('e'); } catch { v" + n +
+                " = null; } finally { x = x ?? 1; }\n";
+        body += "  const f" + n + " = async function* (...r) { yield* r; await null; };\n";
+        body += "  switch (x) { case " + n + ": x++; break; default: x = (x | 0) + 1; }\n}\n";
+    }
+    std::string literal; // body as a single-quoted JavaScript string
+    for (const char c : body) {
+        if (c == '\\' || c == '\'') {
+            literal += '\\';
+            literal += c;
+        } else if (c == '\n') {
+            literal += "\\n";
+        } else {
+            literal += c;
+        }
+    }
+    const ScriptLimits limits{20s, std::size_t{2} * 1024 * 1024};
+    for (int kb = 0; kb <= 1900; kb += 10) {
+        const std::string code = "const body = '" + literal +
+                                 "';\nconst src = '(function (x) {' + body + '})';\n"
+                                 "const ballast = 'x'.repeat(" +
+                                 std::to_string(kb) +
+                                 " * 1024);\nconst keep = [];\n"
+                                 "for (;;) { keep.push(eval(src)); keep.push(new Function('x', "
+                                 "body)); }\n";
+        const auto r = run(code, limits);
+        ASSERT_TRUE(r.error) << kb;
+        EXPECT_EQ(r.error->message, "Script ran out of memory (2 MB limit)") << kb;
+    }
+}
+
 TEST(Script, CaughtOutOfMemoryStillStops) {
     const auto r = run("try { let a=[]; for(;;) a.push({}); } catch (e) {} console.log('after');",
                        {5s, std::size_t{8} * 1024 * 1024});

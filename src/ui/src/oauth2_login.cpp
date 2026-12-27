@@ -1,19 +1,31 @@
 #include "oauth2_login.h"
 
+#include "mr/core/model.h"
 #include "mr/core/url.h"
+#include "mr/http/callback_listener.h"
+#include "mr/http/client.h"
+#include "mr/http/oauth2.h"
 #include "token_broker.h"
 
+#include <QByteArray>
 #include <QDesktopServices>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QString>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>

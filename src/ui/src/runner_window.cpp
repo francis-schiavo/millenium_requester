@@ -1,7 +1,14 @@
 #include "mr/ui/runner_window.h"
 
 #include "manual_window.h"
+#include "mr/core/collection.h"
+#include "mr/core/cookies.h"
+#include "mr/core/environment.h"
+#include "mr/core/model.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/request_controller.h"
 #include "run_plan.h"
 
 #include <QCloseEvent>
@@ -9,15 +16,18 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QString>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

@@ -1,4 +1,6 @@
+#include "ascii.h"
 #include "import_internal.h"
+#include "mr/openapi/spec.h"
 
 #include <algorithm>
 #include <cstddef>

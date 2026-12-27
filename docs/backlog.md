@@ -1,14 +1,24 @@
 # Backlog
 
-Known bugs, gaps and costs left after v0.1.0. Each entry is ready to become a GitHub issue: copy
-the title, the text and the labels. Entries marked `good first issue` are small and need no deep
-knowledge of the code. Remove an entry in the PR that fixes it.
+Known bugs, gaps and costs left after the three bug sweeps of December 2026. Each entry is ready to
+become a GitHub issue: copy the title, the text and the labels. Entries marked `good first issue`
+are small and need no deep knowledge of the code. Remove an entry in the PR that fixes it.
+
+What is left, and why:
+
+- **Features, kept for later on purpose:** the OAuth 2.0 Password, Implicit and Device Code
+  grants, extra token and authorization parameters, a retry after a 401, and a description
+  field for requests.
+- **Work that needs something the project does not have yet:** signed Windows binaries and a
+  signed `SHA256SUMS` (a code-signing certificate), the Windows exe icon (in progress
+  separately), packages for distributions older than glibc 2.35 (a different build base), and
+  mutual TLS with Schannel (a TLS test server on Windows CI).
+- **Small cleanups and test gaps** found by the reviews of the sweeps. None of them loses data
+  or breaks a rule in `AGENTS.md`.
 
 Sources: the deferred lists of PRs #2 to #6, the review notes of Plan 7 and the reviews of the
-wave 1 and wave 2 bug sweeps (entries from those cite their code). Each entry was checked
-against the code of v0.1.0, some by running code; items already fixed are not listed. File and
-line references are to that version; those of the wave 2 entries are to the code after that
-sweep.
+three bug sweeps (entries from those cite their code). File and line references are to the code
+at the time each entry was written.
 
 ## Packaging and releases
 
@@ -24,25 +34,6 @@ sweep.
   `QApplication::setWindowIcon` with the SVG from Qt resources.
 - **Done when:** Explorer, the installer, the Start menu and the title bar show the app icon.
   `good first issue`
-
-### Linux packages ship libcurl 7.81
-
-- **What happens:** the AppImage and tar.gz are built on Ubuntu 22.04 and bundle its libcurl 7.81.
-  Redirects follow 7.81's rules, and 7.81 lacks the fixes and options of later versions (the client
-  falls back from `CURLOPT_PROTOCOLS_STR` to the older bit masks).
-- **Where:** `.github/workflows/release.yml` (`linux` job), `src/http/src/client.cpp:377-382`.
-- **Fix:** build a current libcurl (with OpenSSL and nghttp2) in the release job and bundle it, or
-  move the build to a newer base once glibc 2.35 is no longer the target.
-- **Done when:** the `libcurl.so` inside the AppImage is 8.x and the smoke test passes.
-
-### Linux packages bundle only the xcb and offscreen platform plugins
-
-- **What happens:** on a Wayland desktop the app runs through XWayland. There is no native Wayland
-  window (no fractional scaling from the compositor, blurrier text on HiDPI).
-- **Where:** `packaging/linux/build-appimage.sh` (`EXTRA_PLATFORM_PLUGINS=libqoffscreen.so`).
-- **Fix:** add `libqwayland-generic.so` (and the Wayland client libraries) to the AppImage; keep xcb
-  as the default and let `QT_QPA_PLATFORM=wayland` pick Wayland.
-- **Done when:** `QT_QPA_PLATFORM=wayland ./Millenium_Requester-*.AppImage` opens a native window.
 
 ### AppImage needs glibc 2.35 or newer
 
@@ -62,21 +53,19 @@ sweep.
   open-source projects) and publish a signature for `SHA256SUMS` (GPG or Sigstore).
 - **Done when:** the release has signed Windows binaries and a verifiable checksum signature.
 
-### CI never builds the `release` preset
+### Linux package small cleanups
 
-- **What happens:** CI builds the `ci` preset (RelWithDebInfo) only. The `release` preset (Release,
-  `-O3` with GCC, MSVC `/O2`, warnings as errors) is built only by the release workflow, which runs
-  on a tag or on PRs that touch packaging paths. A warning that appears only in Release breaks the
-  release, not CI.
-- **Where:** `.github/workflows/ci.yml`, `.github/workflows/release.yml` (`pull_request.paths`).
-- **Fix:** let one CI job build the `release` preset, or add `src/**` to the release dry-run paths.
-- **Done when:** a Release-only warning fails a normal PR. `good first issue`
-
-### Long line in THIRD_PARTY_NOTICES.txt
-
-- **What happens:** line 46 is 119 characters; the rest of the file wraps at about 80.
-- **Where:** `THIRD_PARTY_NOTICES.txt:46`.
-- **Done when:** every line fits in 80 columns. `good first issue`
+- **What happens:**
+  - The tar.gz gets no Wayland smoke run; only the AppImage does. Both use the same `AppRun`
+    hook.
+  - Some copyright years in the "libraries from Ubuntu 22.04" section of
+    `THIRD_PARTY_NOTICES.txt` come from newer Debian or upstream releases, not the exact
+    Ubuntu 22.04 versions.
+- **Where:** `.github/workflows/release.yml` (`linux` job), `THIRD_PARTY_NOTICES.txt`.
+- **Fix:** run the Wayland smoke step on the extracted tar.gz too; take the years from each
+  library's `usr/share/doc/<pkg>/copyright` on the runner.
+- **Done when:** both packages pass the Wayland run and the years match Ubuntu 22.04.
+  `good first issue`
 
 ## HTTP client and listeners (`mr_http`)
 
@@ -107,44 +96,6 @@ sweep.
 
 ## Collections on disk (`mr_storage`, `mr_ui`)
 
-### Windows tree watch reports every `.git` change
-
-- **What happens:** the recursive watch of a collection root reports everything below it. A
-  collection that is also a git repository sends every `.git` change across threads, only for the
-  UI thread to drop it. A large `git` operation can overflow the 64 KB change buffer, which clears
-  the save cache and reloads the whole collection: safe, but wasteful.
-- **Where:** `src/ui/src/win_tree_watcher.cpp` (`run`, the `FILE_NOTIFY_INFORMATION` loop).
-- **Fix:** in the worker, skip names that are `.git` or start with `.git\` before emitting.
-- **Done when:** on Windows, a `git commit` inside an open collection emits no report and causes
-  no reload. Windows only; Linux CI cannot show it.
-
-### Windows tree watch never retries a refused root
-
-- **What happens:** a root whose recursive watch fails once (a share blip before the first change,
-  a passing refusal of the first read, a root removed and recreated within the reload delay) is
-  watched per folder until the collection is reopened. The per-folder handles bring back the
-  original bug: folders cannot be renamed from outside while they are open. The app now logs
-  `Cannot watch the folder tree of <folder>; changes are watched per folder instead`, but it never
-  tries again.
-- **Where:** `src/ui/src/win_tree_watcher.cpp` (`watch`, `refused_`),
-  `src/ui/src/collection_session_watch.cpp` (`rearmWatcher`).
-- **Fix:** record a refusal only when the first read in `watch` is refused, and let one later
-  rearm retry the tree watch before falling back for good.
-- **Done when:** a root that refused once is watched as a tree after the next rearm that succeeds.
-
-### A file the app may not read is reported as "Too many files to watch"
-
-- **What happens:** when adding a watch fails because the file cannot be read (a permission
-  refusal), the status bar says `Too many files to watch; changes made outside the app may be
-  missed`. That text is right for the inotify limit only. The Task 16 test
-  `UnwatchableFileReportsTheWatchLimitOnce` triggers it with a permission refusal.
-- **Where:** `src/ui/src/collection_session_watch.cpp:660-703`,
-  `src/ui/include/mr/ui/collection_session.h:58`.
-- **Fix:** tell the two causes apart (check the file is readable when `addPaths` refuses it) and
-  word the second one, for example `Cannot watch <file>; changes made outside the app may be
-  missed`; update the docs that quote the message.
-- **Done when:** the test above sees the new wording and a real limit still gets the old one.
-
 ### Save cache small cleanups
 
 - **What happens:**
@@ -160,6 +111,27 @@ sweep.
   through a helper that does not bump the read counter the tests check.
 - **Done when:** a hook test on a large request sees its hook, and a debug build asserts on a
   non-normal `dir`. `good first issue`
+
+### Watch messages and Windows tree watch small cleanups
+
+- **What happens:**
+  - When `addPaths` refuses a file, the app checks whether it can read it. A permission change
+    between the two gives `Too many files to watch` instead of `Cannot watch <file>`, and that
+    message is shown once per session, so a later real limit is not reported.
+  - A file the limit refused that later becomes unreadable is reported as `Cannot watch <file>`.
+  - Each unreadable file is reported once per session: fixed, then broken again, it is not
+    reported again.
+  - Windows: an overflow (`ERROR_NOTIFY_ENUM_DIR`) does not count as a delivered change, so a
+    watch that overflowed and then ended counts as a refusal. The rule that a watch ending
+    before any change counts as a refusal lives in `watch()`, outside the tested
+    `TreeWatchRetries` helper. `isGitPath` runs twice per name (worker and `treeReports`).
+- **Where:** `src/ui/src/collection_session_watch.cpp` (the readability probe,
+  `unwatchableReported_`), `src/ui/src/win_tree_watcher.cpp` (`run`, `watch`),
+  `src/ui/src/tree_watch_reports.h`.
+- **Fix:** probe once and keep the result with the refusal; reset a file's report when it is
+  watched again; set the delivered flag on overflow; move the ended-before-delivering decision
+  into the helper; check `.git` names in one place.
+- **Done when:** each case above has a test (the Windows ones through the platform-free helper).
 
 ## OpenAPI (`mr_openapi`)
 
@@ -217,17 +189,6 @@ sweep.
 
 ## Skins and method colours (`mr_ui`)
 
-### One stylesheet rule with a huge selector list bypasses the rule cap
-
-- **What happens:** the cap of 2,000 rules counts top-level blocks. One rule with a huge
-  comma-separated selector list (up to the 1 MB stylesheet cap) still costs Qt as many selectors,
-  so selector cost stays unbounded.
-- **Where:** `src/ui/src/skin.cpp` (`checkedStyleSheet`).
-- **Fix:** also count top-level commas in selectors against the cap (or a separate selector cap),
-  with a warning, the docs and a test.
-- **Done when:** a skin with one rule of 100,000 selectors is refused with a warning and the app
-  starts.
-
 ### Skin small cleanups
 
 - **What happens:**
@@ -239,6 +200,18 @@ sweep.
 - **Fix:** add a test that `QFrame { background-image: \75rl(/etc/x.png) }` is dropped or never
   loads (or a comment stating the assumption); make the two globals atomic.
 - **Done when:** the test passes and the globals are `std::atomic`. `good first issue`
+
+### Selector cap small cleanups
+
+- **What happens:**
+  - Loose text before a rule (for example `@import url(a,b);`) is counted with the next rule's
+    selectors, so its commas count toward the 2,000-selector cap. Rare, and it errs toward
+    refusing the skin.
+  - No test pins the counting to linear time on a 1 MB stylesheet.
+- **Where:** `src/ui/src/skin.cpp` (`splitRules`, `selectorCount`).
+- **Fix:** skip at-rules and text that ends in `;` before counting; add a timed test on the
+  1 MB case.
+- **Done when:** `@import url(a,b);` before one rule counts as one selector. `good first issue`
 
 ### Method colour small cleanups
 
@@ -331,14 +304,19 @@ design, listed so they can be picked up when someone asks.
   assert can return; merge the namespaces.
 - **Done when:** the four are done and the UI tests pass. `good first issue`
 
-### A session checkpoint can ask "Quit Anyway"
+### X11 session-end small cleanups
 
-- **What happens:** X11 and KDE may send `commitDataRequest` for a session checkpoint, not only
-  at logout. A failing save then shows **Quit Anyway** and **Cancel** although nothing quits.
-- **Where:** `src/ui/src/main_window.cpp` (`commitData`, `askQuitDespite`).
-- **Fix:** when a checkpoint can be told apart (`QSessionManager::isPhase2()` or the platform's
-  checkpoint flag), word the buttons **Continue** and **Cancel**.
-- **Done when:** a checkpoint with a failing save does not offer to quit.
+- **What happens:**
+  - The code treats every platform other than Windows and macOS as X11 (the BSDs too); the
+    manual says "On Linux".
+  - After a logout the user agreed to (Continue Without Saving) is cancelled, an outside
+    `QEvent::Quit` with no new `commitDataRequest` (for example an XSMP `Die` without a
+    SaveYourself) still skips the save box. The app's own Exit always asks.
+- **Where:** `src/ui/src/main_window.cpp` (`commitData`, the quit filter),
+  `docs/manual/` (saving at quit).
+- **Fix:** say "On Linux and other X11 systems"; drop the agreement when the session manager
+  reports the shutdown was cancelled, where the platform tells.
+- **Done when:** the manual names the platforms the code means.
 
 ### Sample copy small cleanups
 
@@ -383,18 +361,6 @@ design, listed so they can be picked up when someone asks.
 - **Done when:** a failing F1 case leaks nothing and the pictures show a filled Params grid.
   `good first issue`
 
-### A cancelled logout can skip the next quit's save warning
-
-- **What happens:** at logout (`commitDataRequest`) with no interaction allowed, failed saves are
-  only logged and `quitAnyway_` is set. If another program then cancels the logout, the next
-  ordinary quit skips the `Could not save <collection name>: <error>` box once; if the same save
-  fails again there, edits are lost with no warning. It needs three rare events in a row.
-- **Where:** `src/ui/src/main_window.cpp` (`quitAnyway_`, `closeEvent`, the commit-data slot).
-- **Fix:** honour the flag only while the session is ending (`qApp->isSavingSession()`), or only
-  when `closeEvent` sees the same list of failures the logout saw.
-- **Done when:** a test cancels a logout after a failed save, quits normally with the save still
-  failing, and sees the box.
-
 ## Samples and the mock server (`mr_http`, `mr_ui`)
 
 ### Sample descriptions live only in the test scripts
@@ -410,14 +376,6 @@ design, listed so they can be picked up when someone asks.
 
 ## Tests and build
 
-### `qt_wait.h` needs gtest and Qt6::Test from its users
-
-- **What happens:** `mr_test_support` links only httplib, but `qt_wait.h` includes `<QTest>` and
-  `<gtest/gtest.h>`; every target that includes it must link both itself.
-- **Where:** `tests/CMakeLists.txt:3-5`, `tests/support/qt_wait.h`.
-- **Fix:** add a `mr_qt_test_support` interface target that links `GTest::gtest` and `Qt6::Test`.
-- **Done when:** `mr_ui_tests` gets them through that target. `good first issue`
-
 ### Test support small cleanups
 
 - **What happens:**
@@ -431,42 +389,32 @@ design, listed so they can be picked up when someone asks.
   report) when unmounting fails; quote the paths or run the commands without a shell.
 - **Done when:** a malformed `Content-Length` fails one test, not the process. `good first issue`
 
-### yaml-cpp could build as a shared library
+### Include check and CI small cleanups
 
-- **What happens:** the build sets `BUILD_SHARED_LIBS OFF` around yaml-cpp, but yaml-cpp reads its
-  own cached option `YAML_BUILD_SHARED_LIBS`. A user who sets it to ON gets a shared yaml-cpp that
-  the packages do not install.
-- **Where:** `cmake/Dependencies.cmake:38-48`.
-- **Fix:** `set(YAML_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)`.
-- **Done when:** `-DYAML_BUILD_SHARED_LIBS=ON` still gives a static yaml-cpp. `good first issue`
+- **What happens:**
+  - `.clang-tidy` ignores every `yaml-cpp/` header for the include check, `yaml.h` included, so a
+    missing `yaml.h` shows only as a compile error.
+  - The include check runs on `src/` only; `tests/` has about 766 reports.
+  - The `linux-release` job compiles the project and its fetched dependencies from scratch on
+    every run (no cache), and MSVC Release (`/O2`) warnings are still built only by the
+    release workflow.
+- **Where:** `.clang-tidy`, `.github/workflows/ci.yml`.
+- **Fix:** ignore yaml-cpp's internal headers only; fix the `tests/` reports and add `tests/` to
+  the CI step; cache the fetched dependencies; build the `release` preset in the Windows job.
+- **Done when:** CI checks includes in `tests/` with warnings as errors.
 
-### No include checking
+### Sanitizer findings and QuickJS patch upkeep
 
-- **What happens:** missing includes that compile by accident on one standard library break on
-  another (they were found by hand in earlier reviews). `.clang-tidy` has no include check.
-- **Where:** `.clang-tidy`.
-- **Fix:** enable `misc-include-cleaner` and fix what it reports.
-- **Done when:** CI runs it with warnings as errors.
-
-## Docs
-
-### Lines over the wrap width
-
-- **What happens:** many Markdown lines are longer than 100 characters, for example
-  `docs/architecture.md:32`, `docs/file-format.md:279`, `src/http/README.md:4`,
-  `src/openapi/README.md:7` and `README.md:27`.
-- **Done when:** no Markdown line outside tables, code and links is over 100 characters.
-  `good first issue`
-
-### Racy stamps cost a read on every save
-
-- **What happens:** a stamp less than 2 s before "now" (the earlier of the client's clock and the
-  time of the session's last write), or after it, is racy and makes a save look at the bytes. On
-  a file server whose clock runs ahead of the client's, every stamp stays racy for good, so every
-  autosave reads about the whole collection. On a local disk the files of the last save stay racy
-  until the next one: one extra read per save. This is correct, but `docs/architecture.md` does
-  not state these read costs.
-- **Where:** `src/ui/src/collection_session_watch.cpp:126-136` (`racyFrom`),
-  `docs/architecture.md` (the racy-stamp paragraph).
-- **Fix:** add one sentence on these costs to that paragraph.
-- **Done when:** the paragraph names both costs. `good first issue`
+- **What happens:**
+  - UBSan reports `viewport()` calls on a widget that is being destroyed, in
+    `src/ui/src/variable_completer.cpp:525` and `src/ui/src/variable_highlight.cpp:356`.
+  - LeakSanitizer found a 66-byte leak, allocated in QuickJS's `js_parse_string`, in 2 of 3,000
+    runs that refuse allocations at random while a script compiles.
+  - `cmake/patch_quickjs.cmake` now carries about 20 edits to QuickJS-ng (the time and Cancel
+    compile guard and the out-of-memory compile fixes). Each QuickJS upgrade must redo them.
+  - No CI job builds with sanitizers, so these were found only by hand.
+- **Where:** the files above, `cmake/patch_quickjs.cmake`, `.github/workflows/ci.yml`.
+- **Fix:** stop the completer and highlighter from touching the viewport once destruction has
+  begun; report the out-of-memory compile bugs upstream and drop each edit once QuickJS-ng has
+  it; add a Linux ASan+UBSan job that runs `mr_scripting_tests` and the `Runner.*` tests.
+- **Done when:** a sanitizer job runs in CI with no reports.

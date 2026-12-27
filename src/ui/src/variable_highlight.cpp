@@ -1,19 +1,33 @@
 #include "variable_highlight.h"
 
+#include "method_colors.h"
+#include "mr/core/environment.h"
 #include "mr/core/functions.h"
 #include "mr/core/variables.h"
 #include "mr/ui/appearance.h"
 #include "send_pipeline.h"
 
 #include <QCoreApplication>
+#include <QEvent>
+#include <QFontMetrics>
 #include <QHelpEvent>
 #include <QInputMethodEvent>
+#include <QLatin1Char>
 #include <QLineEdit>
+#include <QList>
+#include <QObject>
 #include <QPlainTextEdit>
 #include <QTextCharFormat>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolTip>
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 

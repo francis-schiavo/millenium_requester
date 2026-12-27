@@ -3,9 +3,12 @@
 #include "collection_wiring_scripts.h"
 #include "manual_window.h"
 #include "mock_controller.h"
+#include "mr/http/mock_server.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/appearance.h"
 
 #include <QApplication>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontComboBox>
 #include <QFormLayout>
@@ -13,6 +16,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>

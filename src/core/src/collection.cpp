@@ -1,9 +1,16 @@
+#include "mr/core/model.h"
+
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <mr/core/collection.h>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace mr::core {
 

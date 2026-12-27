@@ -1,4 +1,7 @@
+#include "ascii.h"
 #include "import_internal.h"
+#include "mr/core/variables.h"
+#include "mr/openapi/spec.h"
 #include "yaml_json.h"
 
 #include <algorithm>

@@ -1,11 +1,13 @@
 #include "mr/ui/environment_editor.h"
 
 #include "manual_window.h"
+#include "mr/core/environment.h"
 #include "mr/core/variables.h"
 #include "mr/ui/collection_session.h"
 #include "variable_table.h"
 
 #include <QCheckBox>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -17,8 +19,13 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <map>
+#include <optional>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

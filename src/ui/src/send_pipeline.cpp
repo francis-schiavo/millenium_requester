@@ -1,5 +1,13 @@
 #include "send_pipeline.h"
 
+#include "mr/core/environment.h"
+#include "mr/core/functions.h"
+#include "mr/core/inherit.h"
+#include "mr/core/model.h"
+#include "mr/core/variables.h"
+#include "mr/http/client.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/request_controller.h"
 #include "send_prepare.h"
 #include "token_broker.h"
@@ -10,7 +18,12 @@
 #include <cctype>
 #include <chrono>
 #include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mr::ui::detail {
 

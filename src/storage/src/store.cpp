@@ -1,13 +1,17 @@
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "store_internal.h"
 #include "variable_names.h"
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
+#include <chrono> // IWYU pragma: keep (used under _WIN32)
+#include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
-#include <iterator>
+#include <ios>
 #include <map>
 #include <mr/storage/format.h>
 #include <mr/storage/store.h>
@@ -15,8 +19,11 @@
 #include <random>
 #include <ranges>
 #include <span>
+#include <string>
 #include <system_error>
-#include <thread>
+#include <thread> // IWYU pragma: keep (used under _WIN32)
+#include <utility>
+#include <vector>
 
 namespace mr::storage {
 using namespace detail;

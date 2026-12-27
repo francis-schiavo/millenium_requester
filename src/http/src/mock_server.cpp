@@ -9,11 +9,13 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <exception>
 #include <memory>
 #include <mutex>
-#include <nlohmann/json.hpp>
+#include <nlohmann/json.hpp> // IWYU pragma: keep (json_fwd is ignored by the include check)
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -33,6 +35,9 @@
 #endif
 #endif
 #include <httplib.h>
+#ifndef _WIN32
+#include <sys/socket.h> // setsockopt, SOL_SOCKET, SO_REUSEADDR (POSIX only; Winsock comes via httplib)
+#endif
 
 namespace mr::http {
 

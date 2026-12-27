@@ -749,6 +749,91 @@ TEST(Skin, TooManyRulesIsNotApplied) {
                              "not applied"});
 }
 
+TEST(Skin, HugeSelectorListIsNotApplied) {
+    SkinsFixture f;
+    // One rule whose selector list is 100,000 selectors long: one rule, but Qt matches each.
+    std::string huge;
+    for (int i = 0; i < 100000; ++i) {
+        huge += i == 0 ? "QLabel" : ",QLabel"; // 700 KB: under the 1 MB cap
+    }
+    huge += " { color: red; }\n";
+    std::vector<Skin> skins;
+    QStringList w;
+    const Skin* skin = loadSheetSkin(f, huge, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+    EXPECT_EQ(w, QStringList{"Skin \"sheet\": the stylesheet has more than 2,000 selectors; it "
+                             "was not applied"});
+
+    // At the cap: 1,000 rules of two selectors each, commas in strings, comments and
+    // declarations not counted.
+    std::string atCap;
+    for (int i = 0; i < 1000; ++i) {
+        atCap += "QLabel[text=\"a,b\"] /* x, y */, QPushButton { font-family: \"A\", B; }\n";
+    }
+    w.clear();
+    skin = loadSheetSkin(f, atCap, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(w.isEmpty()) << w.join('|').toStdString();
+    EXPECT_FALSE(skin->styleSheet.isEmpty());
+    // One more selector is over it.
+    atCap += "QFrame { color: red; }\n";
+    w.clear();
+    skin = loadSheetSkin(f, atCap, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+    EXPECT_EQ(w, QStringList{"Skin \"sheet\": the stylesheet has more than 2,000 selectors; it "
+                             "was not applied"});
+}
+
+/// Commas inside `( )` and `[ ]` separate no selectors; a bracket left open (hostile input) does
+/// not hide the commas after it, nor does a closer with nothing open.
+TEST(Skin, SelectorCountSkipsBracketsAndSurvivesUnbalancedOnes) {
+    SkinsFixture f;
+    std::vector<Skin> skins;
+    QStringList w;
+    const auto selectorWarning = [&w] { return w.filter("more than 2,000 selectors").size(); };
+    // 1,000 rules of two selectors each: at the cap only if the bracketed commas do not count.
+    std::string bracketed;
+    for (int i = 0; i < 1000; ++i) {
+        bracketed += "QPushButton[flat=x,y], QLabel:not(a, b) { color: red; }\n";
+    }
+    ASSERT_NE(loadSheetSkin(f, bracketed, skins, w), nullptr);
+    EXPECT_EQ(selectorWarning(), 0) << w.join('|').toStdString();
+
+    // 2,000 top-level selectors in one rule pass; 2,001 do not.
+    std::string list = "QLabel";
+    for (int i = 1; i < 2000; ++i) {
+        list += ",QLabel";
+    }
+    const Skin* skin = loadSheetSkin(f, list + " { color: red; }\n", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(selectorWarning(), 0) << w.join('|').toStdString();
+    skin = loadSheetSkin(f, list + ",QLabel { color: red; }\n", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(selectorWarning(), 1) << w.join('|').toStdString();
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+
+    // An unbalanced `(` before a huge list: the list still counts.
+    std::string open = "QLabel:not(a";
+    for (int i = 0; i < 100000; ++i) {
+        open += ",QLabel";
+    }
+    skin = loadSheetSkin(f, open + " { color: red; }\n", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(selectorWarning(), 1) << w.join('|').toStdString();
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+
+    // Closers with nothing open do not push the depth below zero: the commas after them count.
+    skin = loadSheetSkin(f, "))]]" + list + ",QLabel { color: red; }\n", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(selectorWarning(), 1) << w.join('|').toStdString();
+    // A closed group's commas are forgotten, the ones after it count.
+    skin = loadSheetSkin(f, "QLabel:not(a, b)," + list + " { color: red; }\n", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(selectorWarning(), 1) << w.join('|').toStdString();
+}
+
 TEST(Skin, BuiltInManifestWarningsFailTheTest) {
     QStringList w;
     const auto skins = mr::ui::builtInSkins(&w);

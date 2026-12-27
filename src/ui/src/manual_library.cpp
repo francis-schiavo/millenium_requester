@@ -4,13 +4,17 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QIODevice>
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QTextImageFormat>
+#include <QUrl>
 #include <algorithm>
+#include <cstddef>
 #include <utility>
+#include <vector>
 
 namespace mr::ui::detail {
 

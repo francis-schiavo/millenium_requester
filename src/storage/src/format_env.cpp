@@ -1,6 +1,10 @@
 #include "format_internal.h"
+#include "mr/core/environment.h"
 
-#include <mr/storage/format.h>
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace mr::storage::detail {
 

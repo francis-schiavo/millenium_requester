@@ -1,4 +1,5 @@
 #include "api_internal.h"
+#include "host_guard.h"
 #include "mr/core/functions.h"
 
 #include <array>

@@ -1,5 +1,9 @@
+#include <cstddef>
 #include <mr/core/json_format.h>
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace mr::core {
 

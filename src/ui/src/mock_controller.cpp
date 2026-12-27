@@ -1,8 +1,13 @@
 #include "mock_controller.h"
 
+#include "mr/http/mock_server.h"
+
+#include <QObject>
 #include <QSettings>
+#include <QString>
 #include <QVariant>
 #include <algorithm>
+#include <cstdint>
 
 namespace mr::ui::detail {
 

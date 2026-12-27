@@ -1,7 +1,10 @@
 #include "body_tab.h"
+#include "inherit_info.h"
+#include "mr/core/model.h"
 #include "options_editor.h"
 #include "send_prepare.h"
 #include "variable_completer.h"
+#include "variable_highlight.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -11,8 +14,15 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
+#include <QString>
+#include <array>
+#include <cstddef>
+#include <functional>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 

@@ -1,11 +1,17 @@
+#include "mr/core/history.h"
+
+#include "mr/core/model.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <ios>
 #include <iterator>
 #include <mr/core/json_format.h>
 #include <mr/core/variables.h>

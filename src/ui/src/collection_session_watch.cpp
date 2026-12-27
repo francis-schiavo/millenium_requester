@@ -1,5 +1,12 @@
 #include "collection_session_util.h"
+#include "mr/core/collection.h"
 #include "mr/ui/collection_session.h"
+
+#include <cstddef>
+#include <filesystem>
+#include <ios>
+#include <system_error>
+#include <vector>
 #ifdef _WIN32
 #include "win_tree_watcher.h"
 #endif
@@ -666,6 +673,19 @@ void CollectionSession::rearmWatcher() {
     const QStringList kept = watcher_.files();
     files.removeIf([&](const QString& f) { return kept.contains(f); });
     QStringList failed;
+    // Test only (`refuseWatchForTest`): these are refused as the watcher would at its limit.
+    const auto refuseForTest = [this, &failed](QStringList& paths) {
+        if (!refusedForTest_.isEmpty()) {
+            paths.removeIf([&](const QString& p) {
+                const bool refused = refusedForTest_.contains(p);
+                if (refused) {
+                    failed << p;
+                }
+                return refused;
+            });
+        }
+    };
+    refuseForTest(files);
     if (!files.isEmpty()) {
         failed += watcher_.addPaths(files);
     }
@@ -687,16 +707,36 @@ void CollectionSession::rearmWatcher() {
             newDirs << d;
         }
     }
+    refuseForTest(newDirs);
     if (!newDirs.isEmpty()) {
         failed += watcher_.addPaths(newDirs);
     }
-    // A path that vanished meanwhile is not a watch limit, nor one the watcher already has; one
-    // that still exists and is not watched is.
+    reportRefusedWatches(failed);
+}
+
+void CollectionSession::reportRefusedWatches(const QStringList& failed) {
+    // A path that vanished meanwhile is not a problem, nor one the watcher already has. One that
+    // still exists and is not watched was refused: because the app may not read it (named, once
+    // per path) or, when it can be read, because the watch limit was hit (said once).
     const QStringList watchedFiles = watcher_.files();
     const QStringList watchedNow = watcher_.directories();
-    const bool limitHit = std::ranges::any_of(failed, [&](const QString& p) {
-        return QFileInfo::exists(p) && !watchedFiles.contains(p) && !watchedNow.contains(p);
-    });
+    bool limitHit = false;
+    for (const QString& p : failed) {
+        const QFileInfo info(p);
+        if (!info.exists() || watchedFiles.contains(p) || watchedNow.contains(p)) {
+            continue;
+        }
+        if (info.isReadable()) {
+            limitHit = true;
+            continue;
+        }
+        const QString rel = QDir(watchPath(root_)).relativeFilePath(p);
+        if (!unwatchableReported_.contains(rel)) {
+            unwatchableReported_.insert(rel);
+            emit problem(
+                QString("Cannot watch %1; changes made outside the app may be missed").arg(rel));
+        }
+    }
     if (limitHit && !watchLimitReported_) {
         watchLimitReported_ = true;
         emit problem("Too many files to watch; changes made outside the app may be missed");

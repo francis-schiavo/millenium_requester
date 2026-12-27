@@ -2,6 +2,8 @@
 /// Internal, Windows only: watches a whole directory tree through one handle on its root.
 #pragma once
 
+#include "tree_watch_reports.h"
+
 #include <QObject>
 #include <QString>
 #include <atomic>
@@ -20,20 +22,24 @@ namespace mr::ui::detail {
 /// and a file system that refuses the watch makes it return false: the caller falls back); a
 /// worker thread then waits for changes and emits the signals there: connect them with a queued
 /// connection (and do not use `blockSignals`, which is not safe against that thread). Reports are
-/// those of `treeReports`, as absolute paths with `/` separators:
+/// those of `treeReports`, as absolute paths with `/` separators (nothing for `.git` and below,
+/// skipped on the worker thread):
 /// - an entry added, removed or renamed: `changed(<its directory>, true)` and
 ///   `changed(<the entry>, false)`;
 /// - a file written: `changed(<the file>, false)` (writes to directories are not reported).
 ///
 /// When the system drops changes (its buffer overflowed) or the root can no longer be watched
 /// (it went away, or the wait failed), `overflowed` is emitted: anything may have changed. A root
-/// whose first read was refused, or whose watch ended so before it ever delivered a change, is not
-/// watched again by this watcher (`watch` returns false).
+/// whose first read was refused, or whose watch ended before it ever delivered a change, is tried
+/// again at the next `watch`; refused twice in a row, it is not watched again by this watcher
+/// (`watch` returns false; `TreeWatchRetries`). A root whose watch delivered changes and ended
+/// later is tried again at every `watch`.
 ///
 /// Known limits: the handle follows a renamed root, so renaming the collection folder itself is
 /// not reported (the session notices at its next look at the disk). Names come as the system
 /// reports them; in rare cases that is an 8.3 short name, which matches no watched path and is
-/// dropped.
+/// dropped. A folder of the collection named `.git` (with a `folder.yaml`) is taken for git's and
+/// not reported.
 class TreeWatcher : public QObject {
     Q_OBJECT
   public:
@@ -84,9 +90,8 @@ class TreeWatcher : public QObject {
     std::atomic<bool> ended_{false};
     /// Set once the worker delivered a batch of changes.
     std::atomic<bool> delivered_{false};
-    /// A root whose watch the file system refused (or that ended before it delivered anything);
-    /// `watch` returns false for it from then on.
-    std::filesystem::path refused_;
+    /// The refusals of the root's tree watch: whether `watch` tries it again.
+    TreeWatchRetries retries_;
     std::thread worker_;
 };
 

@@ -1,10 +1,15 @@
 #include "format_internal.h"
+#include "mr/core/model.h"
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace mr::storage::detail {
 namespace {

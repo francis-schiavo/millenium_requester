@@ -1,12 +1,18 @@
+#include "mr/core/environment.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/environment_editor.h"
 #include "variable_table.h"
 
 #include <QCheckBox>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QWidget>
+#include <filesystem>
+#include <functional>
+#include <string>
 #include <utility>
 
 namespace mr::ui {

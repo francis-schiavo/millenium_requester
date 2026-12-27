@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QBoxLayout>
 #include <QMenu>
+#include <QObject>
 #include <QTextCursor>
 #include <QToolButton>
 #include <QVBoxLayout>

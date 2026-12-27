@@ -1,10 +1,13 @@
 #include <QApplication>
 #include <QFont>
 #include <QSettings>
+#include <QString>
 #include <algorithm>
+#include <cstddef>
 #include <mr/core/json_format.h>
 #include <mr/ui/appearance.h>
 #include <mr/ui/skin.h>
+#include <vector>
 
 namespace mr::ui {
 

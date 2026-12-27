@@ -4,7 +4,11 @@
 #include "elided_label.h"
 #include "manual_window.h"
 #include "mock_controller.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/history.h"
 #include "mr/storage/app_data.h"
+#include "mr/ui/app_paths.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/appearance.h"
 #include "mr/ui/collection_session.h"
@@ -19,6 +23,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/response_view.h"
+#include "mr/ui/skin.h"
 #include "sample_copy.h"
 #include "send_pipeline.h"
 
@@ -31,14 +36,18 @@
 #include <QDebug>
 #include <QDialog>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QLabel>
+#include <QLatin1String>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QObject>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSessionManager>
@@ -53,9 +62,12 @@
 #include <QWidget>
 #include <algorithm>
 #include <exception>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 
@@ -91,6 +103,17 @@ QString joinPath(const core::ItemPath& path) {
     return parts.join('/');
 }
 
+/// What this `commitDataRequest` is for. Windows (`WM_QUERYENDSESSION`) and macOS send it only
+/// when the session ends. Every other platform (X11's session protocol, on Linux and the BSDs)
+/// also sends it at a checkpoint, and Qt keeps the flag that tells them apart to itself: there
+/// every call may be either.
+SessionSave sessionSaveKind() {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    return SessionSave::Ending;
+#else
+    return SessionSave::MaybeCheckpoint;
+#endif
+}
 } // namespace
 
 MainWindow::MainWindow(QSettings* settings, QWidget* parent)
@@ -332,15 +355,23 @@ QStringList MainWindow::saveAllSessions() {
     return failures;
 }
 
-bool MainWindow::askQuitDespite(const QStringList& failures) {
+bool MainWindow::askQuitDespite(const QStringList& failures, SessionSave kind) {
     QMessageBox box(QMessageBox::Warning, "Could not save", failures.join('\n'),
                     QMessageBox::NoButton, this);
     box.setObjectName("saveFailedDialog");
-    QPushButton* quit = box.addButton("Quit Anyway", QMessageBox::DestructiveRole);
-    box.addButton(QMessageBox::Cancel);
-    box.setDefaultButton(QMessageBox::Cancel);
+    // Where a checkpoint cannot be told from a logout, the button must not sound mild: at a
+    // logout it loses the edits.
+    const bool maybeCheckpoint = kind == SessionSave::MaybeCheckpoint;
+    QPushButton* proceed = box.addButton(
+        maybeCheckpoint ? "Continue Without Saving" : "Quit Anyway", QMessageBox::DestructiveRole);
+    if (maybeCheckpoint) {
+        box.setInformativeText("If you are logging out, the app quits without these edits.");
+    }
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
     box.exec();
-    return box.clickedButton() == quit;
+    return box.clickedButton() == proceed;
 }
 
 void MainWindow::flushAppData() {
@@ -349,35 +380,56 @@ void MainWindow::flushAppData() {
     history_->flush();
 }
 
-bool MainWindow::endSession(const std::function<bool()>& mayAsk) {
+bool MainWindow::endSession(SessionSave kind, const std::function<bool()>& mayAsk) {
     const QStringList failures = saveAllSessions();
     flushAppData();
-    quitAnyway_ = false;
+    setQuitAnyway(false);
     if (failures.isEmpty()) {
         return true;
     }
+    bool proceed = true;
     if (mayAsk()) {
-        quitAnyway_ = askQuitDespite(failures);
-        return quitAnyway_;
+        proceed = askQuitDespite(failures, kind);
+    } else {
+        for (const QString& failure : failures) {
+            qWarning().noquote() << failure;
+        }
     }
-    for (const QString& failure : failures) {
-        qWarning().noquote() << failure;
+    // Kept for the quit that ends the session, if one follows (see `closeEvent`); a checkpoint
+    // may be a logout where the platform cannot tell (`sessionSaveKind`).
+    setQuitAnyway(proceed);
+    return proceed;
+}
+
+void MainWindow::setQuitAnyway(bool agreed) {
+    quitAnyway_ = agreed;
+    sessionQuitting_ = false;
+    // The quit that ends the session is seen only while an agreement waits for it.
+    if (agreed) {
+        qApp->installEventFilter(this);
+    } else {
+        qApp->removeEventFilter(this);
     }
-    quitAnyway_ = true;
-    return true;
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == qApp && event->type() == QEvent::Quit) {
+        sessionQuitting_ = true; // the windows close next, in this same call
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::commitData(QSessionManager& manager) {
     // Sends still running are left alone: the session may go on (a cancelled logout), and the
     // process may be ended at any moment after this returns.
-    if (!endSession([&manager] { return manager.allowsInteraction(); })) {
+    if (!endSession(sessionSaveKind(), [&manager] { return manager.allowsInteraction(); })) {
         manager.cancel();
     }
     manager.release();
 }
 
-bool MainWindow::commitDataForTest(bool mayAsk) {
-    return endSession([mayAsk] { return mayAsk; });
+bool MainWindow::commitDataForTest(SessionSave kind, bool mayAsk) {
+    return endSession(kind, [mayAsk] { return mayAsk; });
 }
 
 bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proceed) {
@@ -471,11 +523,12 @@ void MainWindow::reapplyAppearance() {
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Every collection is saved first, while a failure can still be shown (`~MainWindow` saves
     // again, but has nowhere left to report to). After Quit Anyway at the end of the desktop
-    // session (Qt may close the windows right after `commitData`), the failures are not asked
-    // about again.
-    const bool agreed = std::exchange(quitAnyway_, false);
+    // session, the failures are not asked about again when the quit that ends it closes the
+    // window; any other close (the logout was cancelled, or it was a checkpoint) asks.
+    const bool agreed = quitAnyway_ && (sessionQuitting_ || qApp->isSavingSession());
+    setQuitAnyway(false);
     if (const QStringList failures = saveAllSessions(); !failures.isEmpty()) {
-        if (!agreed && !askQuitDespite(failures)) {
+        if (!agreed && !askQuitDespite(failures, SessionSave::Ending)) {
             event->ignore();
             return;
         }

@@ -12,8 +12,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QHelpEvent>
 #include <QLabel>
@@ -351,7 +353,7 @@ TEST(MainWindow, CommitDataSavesPendingEdits) {
     end.editUrl(server.url("/edited"));
     ASSERT_TRUE(end.session->hasPendingSave());
 
-    EXPECT_TRUE(end.window->commitDataForTest(true));
+    EXPECT_TRUE(end.window->commitDataForTest(mr::ui::SessionSave::Ending, true));
 
     EXPECT_TRUE(readFile(end.dir + "/one.request.yaml").contains("/edited"));
     EXPECT_FALSE(end.session->hasPendingSave());
@@ -383,7 +385,7 @@ TEST(MainWindow, CommitDataDuringASendStillSaves) {
     end.editUrl(server.url("/edited"));
     QElapsedTimer timer;
     timer.start();
-    EXPECT_TRUE(end.window->commitDataForTest(true));
+    EXPECT_TRUE(end.window->commitDataForTest(mr::ui::SessionSave::Ending, true));
     EXPECT_LT(timer.elapsed(), 3000);
     EXPECT_TRUE(readFile(end.dir + "/one.request.yaml").contains("/edited"));
 }
@@ -445,9 +447,38 @@ TEST(MainWindow, FailedSaveAtCloseAsks) {
 #endif
 }
 
+namespace {
+
+/// Keeps `QEvent::Quit` from reaching the application object, where it would stop every event
+/// loop the tests start later. Installed before the window's own filter, it runs after it
+/// (filters run newest first), so the window still sees the quit.
+class SwallowQuit : public QObject {
+  public:
+    SwallowQuit() { qApp->installEventFilter(this); }
+    ~SwallowQuit() override { qApp->removeEventFilter(this); }
+    SwallowQuit(const SwallowQuit&) = delete;
+    SwallowQuit& operator=(const SwallowQuit&) = delete;
+    SwallowQuit(SwallowQuit&&) = delete;
+    SwallowQuit& operator=(SwallowQuit&&) = delete;
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        return watched == qApp && event->type() == QEvent::Quit;
+    }
+
+    /// What ends the desktop session after `commitData` agreed: the application's quit, through
+    /// its event filters, then the window closes (as `QGuiApplication` closes every window).
+    static bool quit(MainWindow& window) {
+        QEvent event(QEvent::Quit);
+        QCoreApplication::sendEvent(qApp, &event);
+        return window.close();
+    }
+};
+
+} // namespace
+
 /// After Quit Anyway at the end of the desktop session (or failures logged without asking), the
-/// window closing next (Qt quits the app after commitData on Windows, maybe on macOS) does not
-/// show "Could not save" a second time.
+/// window closed by the quit that ends it (Qt quits the app after commitData) does not show
+/// "Could not save" a second time.
 TEST(MainWindow, NoSecondSaveFailedBoxAfterQuitAnywayAtLogout) {
 #ifdef _WIN32
     GTEST_SKIP() << "symlinks need privileges";
@@ -481,12 +512,134 @@ TEST(MainWindow, NoSecondSaveFailedBoxAfterQuitAnywayAtLogout) {
         });
         timer->start();
 
-        EXPECT_TRUE(end.window->commitDataForTest(mayAsk));
+        const SwallowQuit swallow; // before `commitData` installs the window's filter
+        EXPECT_TRUE(end.window->commitDataForTest(mr::ui::SessionSave::Ending, mayAsk));
         EXPECT_EQ(shown, mayAsk ? 1 : 0);
-        EXPECT_TRUE(end.window->close());
+        EXPECT_TRUE(SwallowQuit::quit(*end.window));
         EXPECT_EQ(shown, mayAsk ? 1 : 0);
         EXPECT_FALSE(end.window->isVisible());
         timer->stop();
+    }
+#endif
+}
+
+namespace {
+
+/// A collection of `EndOfSession` whose save fails (collection.yaml is a link, which the app never
+/// writes through), with every "Could not save" box answered by the button labelled `answer`; the
+/// boxes shown are recorded.
+class FailingSave {
+  public:
+    FailingSave() {
+        if (end.session == nullptr) {
+            return;
+        }
+        const QString yaml = end.dir + "/collection.yaml";
+        const QString outside = end.tmp.path() + "/outside.yaml";
+        EXPECT_TRUE(QFile::rename(yaml, outside));
+        EXPECT_TRUE(QFile::link(outside, yaml));
+        EXPECT_TRUE(end.session->addRequest({}, "Two").has_value());
+        auto* timer = new QTimer(end.window.get());
+        timer->setInterval(20);
+        QObject::connect(timer, &QTimer::timeout, [this] {
+            auto* box = end.window->findChild<QMessageBox*>("saveFailedDialog");
+            if (box == nullptr || !box->isVisible() || box->property("answered").toBool()) {
+                return;
+            }
+            box->setProperty("answered", true);
+            texts << box->text();
+            informative << box->informativeText();
+            defaults << (box->defaultButton() != nullptr ? box->defaultButton()->text() : "");
+            escapes << (box->escapeButton() != nullptr ? box->escapeButton()->text() : "");
+            QStringList labels;
+            QAbstractButton* chosen = nullptr;
+            for (QAbstractButton* b : box->buttons()) {
+                labels << b->text();
+                if (b->text() == answer) {
+                    chosen = b;
+                }
+            }
+            labels.sort();
+            buttons << labels.join(',');
+            if (chosen != nullptr) {
+                chosen->click();
+            } else {
+                box->reject();
+            }
+        });
+        timer->start();
+    }
+
+    EndOfSession end{"http://127.0.0.1:1/one"};
+    /// The button each box is answered with.
+    QString answer = "Cancel";
+    /// The text and the button labels (sorted, joined with commas) of each box shown.
+    QStringList texts;
+    QStringList buttons;
+    /// The informative text, default button and Escape button of each box shown.
+    QStringList informative;
+    QStringList defaults;
+    QStringList escapes;
+    const QString expected =
+        "Could not save Pets: Refusing to write through a symbolic link: collection.yaml";
+};
+
+} // namespace
+
+/// Where a session checkpoint (the desktop saves its session, nothing quits) cannot be told from a
+/// logout (X11), a failing save offers Continue Without Saving (with a line on logging out) and
+/// Cancel, the default and Escape button, never Quit Anyway; going on keeps the app running, and
+/// the next quit asks again with Quit Anyway.
+TEST(MainWindow, CheckpointWithFailingSaveOffersContinue) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    FailingSave failing;
+    ASSERT_NE(failing.end.session, nullptr);
+    failing.answer = "Continue Without Saving";
+    EXPECT_TRUE(failing.end.window->commitDataForTest(mr::ui::SessionSave::MaybeCheckpoint, true));
+    ASSERT_EQ(failing.texts.size(), 1);
+    EXPECT_EQ(failing.texts.front().toStdString(), failing.expected.toStdString());
+    EXPECT_EQ(failing.buttons.front().toStdString(), "Cancel,Continue Without Saving");
+    EXPECT_EQ(failing.informative.front().toStdString(),
+              "If you are logging out, the app quits without these edits.");
+    EXPECT_EQ(failing.defaults.front().toStdString(), "Cancel");
+    EXPECT_EQ(failing.escapes.front().toStdString(), "Cancel");
+    EXPECT_TRUE(failing.end.window->isVisible());
+
+    failing.answer = "Cancel";
+    EXPECT_FALSE(failing.end.window->close());
+    ASSERT_EQ(failing.texts.size(), 2) << "the quit after a checkpoint did not ask";
+    EXPECT_EQ(failing.texts.back().toStdString(), failing.expected.toStdString());
+    EXPECT_EQ(failing.buttons.back().toStdString(), "Cancel,Quit Anyway");
+    EXPECT_TRUE(failing.informative.back().isEmpty());
+    EXPECT_EQ(failing.defaults.back().toStdString(), "Cancel");
+    EXPECT_EQ(failing.escapes.back().toStdString(), "Cancel");
+    EXPECT_TRUE(failing.end.window->isVisible());
+#endif
+}
+
+/// A logout agrees to quit despite a failed save (logged without asking, or Quit Anyway); when
+/// another program then cancels the logout, the next ordinary quit with the save still failing
+/// shows the box.
+TEST(MainWindow, CancelledLogoutStillWarnsAtNextQuit) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    for (const bool mayAsk : {false, true}) {
+        SCOPED_TRACE(mayAsk ? "asked" : "logged");
+        FailingSave failing;
+        ASSERT_NE(failing.end.session, nullptr);
+        failing.answer = "Quit Anyway";
+        EXPECT_TRUE(failing.end.window->commitDataForTest(mr::ui::SessionSave::Ending, mayAsk));
+        const qsizetype asked = mayAsk ? 1 : 0;
+        ASSERT_EQ(failing.texts.size(), asked);
+        // The logout was cancelled: no quit follows. The user quits later.
+        failing.answer = "Cancel";
+        EXPECT_FALSE(failing.end.window->close());
+        ASSERT_EQ(failing.texts.size(), asked + 1) << "the next quit did not warn";
+        EXPECT_EQ(failing.texts.back().toStdString(), failing.expected.toStdString());
+        EXPECT_TRUE(failing.end.window->isVisible());
     }
 #endif
 }
