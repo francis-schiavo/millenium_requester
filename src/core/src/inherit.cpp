@@ -1,9 +1,15 @@
+#include "mr/core/collection.h"
+#include "mr/core/digest.h"
+#include "mr/core/model.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <mr/core/inherit.h>
 #include <mr/core/oauth2.h>
 #include <mr/core/url.h>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 namespace mr::core {

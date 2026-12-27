@@ -1,11 +1,16 @@
+#include "mr/core/variables.h"
+
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
-#include <ranges>
+#include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mr::core {
 

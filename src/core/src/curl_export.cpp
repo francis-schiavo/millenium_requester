@@ -1,5 +1,8 @@
+#include "mr/core/model.h"
+
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <mr/core/curl_export.h>
 #include <mr/core/url.h>
 #include <string>
