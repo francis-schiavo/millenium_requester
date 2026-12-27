@@ -1,10 +1,19 @@
+#include "collection_wiring.h"
+#include "mr/core/collection.h"
+#include "mr/ui/app_paths.h"
+#include "mr/ui/app_state.h"
 #include "mr/ui/code_editor.h"
+#include "mr/ui/collection_session.h"
+#include "mr/ui/history_store.h"
 #include "mr/ui/main_window.h"
+#include "mr/ui/request_editor.h"
+#include "mr/ui/request_tabs.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHelpEvent>
 #include <QLabel>
@@ -13,14 +22,19 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolTip>
 #include <atomic>
 #include <gtest/gtest.h>
+#include <memory>
 #include <mutex>
 #include <qt_wait.h>
+#include <string>
 #include <test_server.h>
+#include <ui_helpers.h>
 
 namespace {
 
@@ -76,8 +90,8 @@ TEST(MainWindow, ShowsErrorWhenServerUnreachable) {
 }
 
 TEST(MainWindow, RefusesToSendWithUnresolvedVariable) {
-    TestServer server;
     std::atomic<int> received{0};
+    TestServer server;
     server.server().Get("/pets", [&received](const httplib::Request&, httplib::Response& res) {
         ++received;
         res.set_content("x", "text/plain");
@@ -135,10 +149,10 @@ TEST(MainWindow, ShowsBinaryBodyAsHex) {
 }
 
 TEST(MainWindow, PostsJsonBody) {
-    TestServer server;
     std::mutex mutex;
     std::string body;
     std::string contentType;
+    TestServer server;
     server.server().Post("/echo", [&](const httplib::Request& req, httplib::Response& res) {
         {
             std::scoped_lock lock(mutex);
@@ -177,21 +191,16 @@ TEST(MainWindow, SendActionTextFollowsBusyState) {
     window.show();
     FIND(url, QLineEdit, window, "urlEdit");
     FIND(send, QPushButton, window, "sendButton");
-    QAction* sendAction = nullptr;
-    for (QAction* action : window.findChildren<QAction*>()) {
-        if (action->shortcut() == QKeySequence("Ctrl+Return")) {
-            sendAction = action;
-        }
-    }
-    ASSERT_NE(sendAction, nullptr);
-    EXPECT_EQ(sendAction->text(), "&Send");
+    QAction* action = sendAction(window);
+    ASSERT_NE(action, nullptr);
+    EXPECT_EQ(action->text(), "&Send");
     url->setText(QString::fromStdString(server.url("/slow")));
     clickSend(send);
-    ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Cancel"; },
-                        [&] { return sendAction->text(); }));
+    ASSERT_TRUE(
+        waitFor([&] { return action->text() == "&Cancel"; }, [&] { return action->text(); }));
     clickSend(send);
-    ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Send"; },
-                        [&] { return sendAction->text(); }, 1000));
+    ASSERT_TRUE(
+        waitFor([&] { return action->text() == "&Send"; }, [&] { return action->text(); }, 1000));
 }
 
 TEST(MainWindow, ThirdPartyNoticesNextToBinaryThenInShareDoc) {
@@ -257,4 +266,227 @@ TEST(MainWindow, LongStatusMessageDoesNotWidenWindow) {
     EXPECT_TRUE(QToolTip::isVisible());
     EXPECT_EQ(QToolTip::text(), longText);
     QToolTip::hideText();
+}
+
+namespace {
+
+namespace core = mr::core;
+
+QByteArray readFile(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/// A window over app files and settings in a temp folder, with the collection "Pets" open and
+/// its request "One" in a tab.
+class EndOfSession {
+  public:
+    explicit EndOfSession(const std::string& url) {
+        EXPECT_TRUE(tmp.isValid());
+        paths = {.configDir = std::filesystem::path((tmp.path() + "/config").toStdU16String()),
+                 .dataDir = std::filesystem::path((tmp.path() + "/data").toStdU16String())};
+        iniPath = tmp.path() + "/settings.ini";
+        dir = tmp.path() + "/pets";
+        settings = std::make_unique<QSettings>(iniPath, QSettings::IniFormat);
+        window = std::make_unique<MainWindow>(paths, settings.get());
+        window->show();
+        session = window->createCollection(dir, "Pets");
+        EXPECT_NE(session, nullptr);
+        if (session == nullptr) {
+            return;
+        }
+        const auto path = session->addRequest({}, "One");
+        EXPECT_TRUE(path.has_value());
+        one = path.value_or(core::ItemPath{});
+        core::RequestItem item = *core::findRequest(session->collection(), one);
+        item.request.url = url;
+        session->updateRequest(one, item);
+        EXPECT_TRUE(session->flush());
+        auto* tabs = window->findChild<mr::ui::RequestTabs*>("requestTabs");
+        editor = tabs->openItem(mr::ui::CollectionWiring::key(dir), one,
+                                *core::findRequest(session->collection(), one));
+        EXPECT_NE(editor, nullptr);
+    }
+
+    /// Changes the URL of "One" in the session (an edit not saved yet).
+    void editUrl(const std::string& url) const {
+        core::RequestItem item = *core::findRequest(session->collection(), one);
+        item.request.url = url;
+        session->updateRequest(one, item);
+    }
+
+    [[nodiscard]] QPushButton* sendButton() const {
+        return editor->findChild<QPushButton*>("sendButton");
+    }
+
+    QTemporaryDir tmp;
+    mr::ui::AppPaths paths;
+    QString iniPath;
+    QString dir;
+    std::unique_ptr<QSettings> settings;
+    std::unique_ptr<MainWindow> window;
+    mr::ui::CollectionSession* session = nullptr;
+    mr::ui::RequestEditor* editor = nullptr;
+    core::ItemPath one;
+};
+
+} // namespace
+
+/// At the end of the desktop session (logout, shutdown) everything is written at once, without the
+/// event loop running again: pending edits, the cookie jars, the history and the open tabs.
+TEST(MainWindow, CommitDataSavesPendingEdits) {
+    TestServer server;
+    server.server().Get("/c", [](const httplib::Request&, httplib::Response& res) {
+        res.set_header("Set-Cookie", "jar=1; Max-Age=3600; Path=/");
+        res.set_content("ok", "text/plain");
+    });
+    EndOfSession end(server.url("/c"));
+    ASSERT_NE(end.editor, nullptr);
+    QPushButton* send = end.sendButton();
+    clickSend(send);
+    auto* status = end.editor->findChild<QLabel*>("statusLabel");
+    ASSERT_NE(status, nullptr);
+    ASSERT_TRUE(waitForContains([&] { return status->text(); }, "200"));
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }));
+    end.editUrl(server.url("/edited"));
+    ASSERT_TRUE(end.session->hasPendingSave());
+
+    EXPECT_TRUE(end.window->commitDataForTest(true));
+
+    EXPECT_TRUE(readFile(end.dir + "/one.request.yaml").contains("/edited"));
+    EXPECT_FALSE(end.session->hasPendingSave());
+    const QStringList jars = QDir(end.tmp.path() + "/data/cookies").entryList(QDir::Files);
+    EXPECT_FALSE(jars.isEmpty());
+    const auto* history = end.window->findChild<mr::ui::HistoryStore*>();
+    ASSERT_NE(history, nullptr);
+    EXPECT_TRUE(readFile(QString::fromStdU16String(history->file().u16string())).contains("/c"));
+    QSettings again(end.iniPath, QSettings::IniFormat);
+    const mr::ui::SavedState state = mr::ui::AppState(again).load();
+    EXPECT_EQ(state.collections.size(), 1);
+    ASSERT_EQ(state.tabs.size(), 1);
+    EXPECT_EQ(state.tabs.front().itemPath, "one");
+}
+
+/// A send still running does not hold up the end of the desktop session, and the edits made
+/// meanwhile are written.
+TEST(MainWindow, CommitDataDuringASendStillSaves) {
+    TestServer server;
+    server.server().Get("/slow", [&server](const httplib::Request&, httplib::Response& res) {
+        server.sleepInterruptibly(std::chrono::seconds(10));
+        res.set_content("late", "text/plain");
+    });
+    EndOfSession end(server.url("/slow"));
+    ASSERT_NE(end.editor, nullptr);
+    QPushButton* send = end.sendButton();
+    clickSend(send);
+    ASSERT_TRUE(waitFor([&] { return send->text() == "Cancel"; }, [&] { return send->text(); }));
+    end.editUrl(server.url("/edited"));
+    QElapsedTimer timer;
+    timer.start();
+    EXPECT_TRUE(end.window->commitDataForTest(true));
+    EXPECT_LT(timer.elapsed(), 3000);
+    EXPECT_TRUE(readFile(end.dir + "/one.request.yaml").contains("/edited"));
+}
+
+/// A save that fails at close is shown while the window can still say so: Cancel keeps the
+/// window open, Quit Anyway closes it.
+TEST(MainWindow, FailedSaveAtCloseAsks) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    EndOfSession end("http://127.0.0.1:1/one");
+    ASSERT_NE(end.session, nullptr);
+    // collection.yaml becomes a link to a copy outside the collection: it loads, but the app never
+    // writes through it.
+    const QString yaml = end.dir + "/collection.yaml";
+    const QString outside = end.tmp.path() + "/outside.yaml";
+    ASSERT_TRUE(QFile::rename(yaml, outside));
+    ASSERT_TRUE(QFile::link(outside, yaml));
+    // A new request changes the collection's order, which lives in collection.yaml.
+    ASSERT_TRUE(end.session->addRequest({}, "Two").has_value());
+    ASSERT_TRUE(end.session->hasPendingSave());
+    const QString expected =
+        "Could not save Pets: Refusing to write through a symbolic link: collection.yaml";
+
+    // Answers the box with the button labelled `button` once it shows; records its text.
+    QString shown;
+    const auto answer = [&](const QString& button) {
+        auto* timer = new QTimer(end.window.get());
+        timer->setInterval(20);
+        QObject::connect(timer, &QTimer::timeout, [&shown, button, timer, &end] {
+            auto* box = end.window->findChild<QMessageBox*>("saveFailedDialog");
+            if (box == nullptr || !box->isVisible()) {
+                return;
+            }
+            timer->stop();
+            timer->deleteLater();
+            shown = box->text();
+            for (QAbstractButton* b : box->buttons()) {
+                if (b->text() == button) {
+                    b->click();
+                    return;
+                }
+            }
+            box->reject();
+        });
+        timer->start();
+    };
+
+    answer("Cancel");
+    EXPECT_FALSE(end.window->close());
+    EXPECT_EQ(shown.toStdString(), expected.toStdString());
+    EXPECT_TRUE(end.window->isVisible());
+
+    shown.clear();
+    answer("Quit Anyway");
+    EXPECT_TRUE(end.window->close());
+    EXPECT_EQ(shown.toStdString(), expected.toStdString());
+    EXPECT_FALSE(end.window->isVisible());
+#endif
+}
+
+/// After Quit Anyway at the end of the desktop session (or failures logged without asking), the
+/// window closing next (Qt quits the app after commitData on Windows, maybe on macOS) does not
+/// show "Could not save" a second time.
+TEST(MainWindow, NoSecondSaveFailedBoxAfterQuitAnywayAtLogout) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    for (const bool mayAsk : {true, false}) {
+        SCOPED_TRACE(mayAsk ? "asked" : "logged");
+        EndOfSession end("http://127.0.0.1:1/one");
+        ASSERT_NE(end.session, nullptr);
+        const QString yaml = end.dir + "/collection.yaml";
+        const QString outside = end.tmp.path() + "/outside.yaml";
+        ASSERT_TRUE(QFile::rename(yaml, outside));
+        ASSERT_TRUE(QFile::link(outside, yaml));
+        ASSERT_TRUE(end.session->addRequest({}, "Two").has_value());
+
+        // Counts every box shown and answers it with Quit Anyway, so a failure cannot hang.
+        int shown = 0;
+        auto* timer = new QTimer(end.window.get());
+        timer->setInterval(20);
+        QObject::connect(timer, &QTimer::timeout, [&shown, &end] {
+            auto* box = end.window->findChild<QMessageBox*>("saveFailedDialog");
+            if (box == nullptr || !box->isVisible()) {
+                return;
+            }
+            ++shown;
+            for (QAbstractButton* b : box->buttons()) {
+                if (b->text() == "Quit Anyway") {
+                    b->click();
+                    return;
+                }
+            }
+        });
+        timer->start();
+
+        EXPECT_TRUE(end.window->commitDataForTest(mayAsk));
+        EXPECT_EQ(shown, mayAsk ? 1 : 0);
+        EXPECT_TRUE(end.window->close());
+        EXPECT_EQ(shown, mayAsk ? 1 : 0);
+        EXPECT_FALSE(end.window->isVisible());
+        timer->stop();
+    }
+#endif
 }

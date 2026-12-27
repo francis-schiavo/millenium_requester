@@ -243,8 +243,8 @@ class OAuth2Send : public ::testing::Test {
 
     [[nodiscard]] QString tokensFile() const { return dir + "/tokens.local.yaml"; }
 
-    TestServer server;
     Endpoints endpoints;
+    TestServer server;
     QTemporaryDir tmp;
     AppPaths paths;
     std::unique_ptr<QSettings> settings;
@@ -619,8 +619,8 @@ class TokenBrokerThreads : public ::testing::Test {
                             QString::fromStdString("accessToken: " + access)));
     }
 
-    TestServer server;
     Endpoints endpoints;
+    TestServer server;
     QTemporaryDir tmp;
     std::shared_ptr<mr::ui::detail::TokenBroker> broker;
     mr::ui::detail::TokenBroker::Need need;

@@ -42,6 +42,9 @@ Each request is one row: `METHOD  name`, the **Status** (`Waiting`, `Running`, t
 is a child row with `✓` or `✗` and its failure message; a request with a failed test is expanded,
 so failures are easy to spot.
 
+When a request with OAuth 2.0 auth needed a new access token, hovering over its row says so:
+`Fetched a new access token` or `Refreshed the access token`.
+
 A request that cannot be sent (a server that cannot be reached, an unresolved variable, a
 pre-request script error) shows `Error` and the message. Errors do not stop the run: the next
 request goes on.

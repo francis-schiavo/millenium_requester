@@ -11,6 +11,7 @@
 #include "mr/scripting/script.h"
 
 #include <QString>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -63,6 +64,9 @@ struct PipelineInput {
     std::string authOwnerLabel;
     /// The environment active when Send was pressed (`""` for none).
     std::string environmentSlug;
+    /// Test seam: called on the worker with the response the test scripts read, just before
+    /// they run. Unset in the app.
+    std::function<void(const core::Response&)> onTestsStart;
 };
 
 /// What a send produced.

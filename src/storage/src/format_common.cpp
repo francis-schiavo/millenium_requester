@@ -73,6 +73,9 @@ bool isCleanUtf8(std::string_view text) {
 
 /// Double-quoted scalar with escapes. Represents valid UTF-8 `text` exactly; each byte that is
 /// not part of a valid UTF-8 sequence is written as U+FFFD, so the output is always valid UTF-8.
+/// The replacement is per byte (a truncated `\xE2\x80` gives two U+FFFD, an overlong `\xC0\xAF`
+/// two, a surrogate `\xED\xA0\x80` three), not Unicode's "maximal subpart" practice: decided to
+/// keep it, as `docs/file-format.md` documents.
 std::string doubleQuoted(const std::string& text) {
     std::string out = "\"";
     static constexpr std::string_view kHex = "0123456789ABCDEF";

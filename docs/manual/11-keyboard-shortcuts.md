@@ -15,13 +15,12 @@ On macOS, `Ctrl` on this page means `Cmd`, with the exceptions noted in each sec
 | `Ctrl+E` | Open the environment editor (**Environment › Manage Environments…**). |
 | `Ctrl+Tab` | Go to the next request tab. |
 | `Ctrl+Shift+Tab` | Go to the previous request tab. |
-| `F1` | Open the manual: the scripting tutorial from a script editor, the Auth chapter from an Auth tab, else the start page (**Help › User Manual**). Works in dialogs too. |
+| `F1` | Open the manual at the chapter about where you are: the scripting tutorial from a script editor, the Auth chapter from an Auth tab, the variables chapter from the environment editor, the OpenAPI chapter from the import wizard or the export dialog, the runner chapter from the runner, the history and cookies chapter from the history list or the cookies dialog, the skins and preferences chapter from Preferences; else the start page (**Help › User Manual**). Works in dialogs too. |
 
 Enter in the address field sends the request, like `Ctrl+Return`.
 
-On macOS, `Ctrl+Tab` and `Ctrl+Shift+Tab` become `Cmd+Tab` and `Cmd+Shift+Tab`, which the system
-takes to switch between apps, so switching request tabs by keyboard does not work there: click the
-tab instead.
+On macOS, `Ctrl+Tab` and `Ctrl+Shift+Tab` are pressed with the Control key, not `Cmd`: the system
+takes `Cmd+Tab` to switch between apps.
 
 ## Collection tree
 

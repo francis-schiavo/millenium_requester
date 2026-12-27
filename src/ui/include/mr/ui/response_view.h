@@ -8,8 +8,10 @@
 
 #include <QFutureWatcher>
 #include <QImage>
+#include <QList>
 #include <QWidget>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,6 +27,7 @@ class QTabWidget;
 namespace mr::ui {
 
 class CodeEditor;
+class PreparedDocument;
 class ConsoleView;
 class TestResultsView;
 
@@ -35,9 +38,10 @@ class TestResultsView;
 ///
 /// The body is shown as Pretty (JSON), Raw, Hex (the first 64 KiB) or Image (`image/*`),
 /// chosen in `bodyModeCombo`; JSON starts as Pretty, binary as Hex, images as Image. A body above
-/// `core::kMaxPrettyPrintBytes` is shown raw and unhighlighted until the user presses
-/// `forceHighlightButton`. At most 8 MiB of text go into the editor. Decoding images and
-/// pretty-printing a forced large body run on a worker thread.
+/// the highlight limit is shown raw and unhighlighted until the user presses
+/// `forceHighlightButton` and answers its question with yes. At most 8 MiB of text go into the
+/// editor, cut at a character boundary; lines are wrapped for display above 256 KB. Decoding
+/// images and pretty-printing a body above 256 KB run on a worker thread.
 class ResponseView : public QWidget {
     Q_OBJECT
   public:
@@ -73,12 +77,29 @@ class ResponseView : public QWidget {
     /// it) in `tokenNoteLabel`, left of the status. Cleared by `showError` and `clear`.
     void showTokenNote(const QString& note);
 
+    /// Replaces the question Highlight anyway asks before it highlights a body above the limit
+    /// (`Highlighting <size> may pause the app for a few seconds. Highlight anyway?`): `ask`
+    /// gets the question and returns true for yes. Without a call, a `QMessageBox::question`
+    /// asks. A test seam.
+    void setHighlightConfirmation(std::function<bool(const QString& question)> ask);
+
   signals:
     /// A message for the status bar ("Response truncated at 200 MB").
     void statusMessage(QString message);
 
   private:
     enum class Mode : std::uint8_t { Pretty, Raw, Hex, Image };
+
+    /// The pretty form made on a worker, ready for the editor.
+    struct PrettyText {
+        /// False when the body could not be formatted (too large or not JSON).
+        bool formatted = false;
+        /// The pretty text, long lines wrapped for display, as a document built where the text
+        /// was formatted.
+        std::shared_ptr<PreparedDocument> document;
+        /// Blocks that start at a display-only newline.
+        QList<int> continuationBlocks;
+    };
 
     void buildModes();
     void render();
@@ -89,12 +110,14 @@ class ResponseView : public QWidget {
     void onImageDecoded();
     void onPrettyDone();
     void showRawBody(QStringList& notes);
+    void showPretty(const PrettyText& pretty);
     void fillHeaders(const std::vector<core::Header>& headers);
     void resetLabels();
     [[nodiscard]] Mode currentMode() const;
     [[nodiscard]] bool prettyAvailable() const;
 
     std::shared_ptr<const core::Response> response_;
+    std::function<bool(const QString&)> confirmHighlight_;
     bool binary_ = false;
     bool json_ = false;
     bool image_ = false;
@@ -118,7 +141,7 @@ class ResponseView : public QWidget {
     TestResultsView* testsView_;
     ConsoleView* consoleView_;
     QFutureWatcher<QImage> imageWatcher_;
-    QFutureWatcher<std::optional<std::string>> prettyWatcher_;
+    QFutureWatcher<PrettyText> prettyWatcher_;
 };
 
 } // namespace mr::ui

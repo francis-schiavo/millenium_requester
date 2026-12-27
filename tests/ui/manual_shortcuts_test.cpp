@@ -25,6 +25,7 @@
 #include <QStringList>
 #include <QTreeWidget>
 #include <QWidget>
+#include <algorithm>
 #include <array>
 #include <gtest/gtest.h>
 #include <qt_wait.h>
@@ -47,6 +48,19 @@ constexpr std::array kStandardKeys = {
     StandardKeyText{.key = QKeySequence::Forward, .text = "Alt+Right"},
 };
 
+#ifdef Q_OS_MACOS
+/// Keys the app binds differently on macOS, with the text the chapter gives them: the request tabs
+/// cycle with the Control key (`Qt::META` there), since the system takes Cmd+Tab.
+struct MacKeyText {
+    QKeyCombination key;
+    const char* text;
+};
+const std::array kMacKeys = {
+    MacKeyText{.key = Qt::META | Qt::Key_Tab, .text = "Ctrl+Tab"},
+    MacKeyText{.key = Qt::META | Qt::SHIFT | Qt::Key_Tab, .text = "Ctrl+Shift+Tab"},
+};
+#endif
+
 /// Keys the app handles in a key event handler rather than with an action or a shortcut, so they
 /// cannot be collected from the widgets; the test presses each one.
 constexpr std::array<const char*, 2> kHandledKeys = {
@@ -68,6 +82,14 @@ QStringList textsOf(const QList<QKeySequence>& keys) {
     }
     QStringList texts;
     for (const QKeySequence& key : keys) {
+#ifdef Q_OS_MACOS
+        const auto mac = std::ranges::find_if(
+            kMacKeys, [&](const MacKeyText& entry) { return key == QKeySequence(entry.key); });
+        if (mac != kMacKeys.end()) {
+            texts << QString::fromLatin1(mac->text);
+            continue;
+        }
+#endif
         texts << portable(key);
     }
     return texts;

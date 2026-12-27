@@ -1,5 +1,6 @@
 #include "mr/ui/import_wizard.h"
 
+#include "manual_window.h"
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
 #include "mr/core/model.h"
@@ -270,6 +271,7 @@ ImportWizard::ImportWizard(CollectionSession* openSession, QWidget* parent)
       file_(new QLineEdit), status_(new QLabel), error_(new QLabel), title_(new QLabel),
       summary_(new QLabel), warnings_(new QListWidget), newCollection_(new QRadioButton),
       intoOpen_(new QRadioButton), destination_(new QLineEdit), writing_(new QLabel) {
+    setHelpTopic(this, QStringLiteral("08-openapi.md"));
     setObjectName("importWizard");
     setWindowTitle("Import OpenAPI");
     setWizardStyle(QWizard::ClassicStyle); // the Windows 2000 look
@@ -534,7 +536,11 @@ void ImportWizard::finishWriting() {
             showError(QString::fromStdString(saved.error)); // refused: nothing was written
             return;
         }
-        QString text = "Could not write the collection: " + QString::fromStdString(saved.error);
+        QString error = QString::fromStdString(saved.error);
+        if (error.endsWith('.')) {
+            error.chop(1); // the message adds its own full stop
+        }
+        QString text = "Could not write the collection: " + error;
         text += saved.written.empty() ? QString(". Nothing was left in the folder.") : QString(".");
         showError(text);
         return;
@@ -610,8 +616,7 @@ QStringList ImportWizard::intoOpenNotes() const {
         for (const auto& [from, to] : plan.renames) {
             renamed << QString::fromStdString(from) + " to " + QString::fromStdString(to);
         }
-        notes << "Renamed credential variables the collection already uses: " + renamed.join(", ") +
-                     ".";
+        notes << "Renamed auth variables the collection already uses: " + renamed.join(", ") + ".";
     }
     if (!imported.environments.empty()) {
         notes << "The spec's servers are not added as environments; use Import as a new "

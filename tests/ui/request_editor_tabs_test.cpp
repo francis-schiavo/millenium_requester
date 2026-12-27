@@ -1,16 +1,19 @@
 #include "body_tab.h"
 #include "field_table.h"
+#include "mr/storage/format.h"
 #include "mr/ui/request_editor.h"
 
 #include <QComboBox>
 #include <QDir>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalSpy>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 #include <gtest/gtest.h>
 #include <qt_wait.h>
 
@@ -346,4 +349,120 @@ TEST(RequestEditorTabs, SwitchingRawToJsonDropsRawContentType) {
     item.request.body.contentType = "application/vnd.api+json";
     editor.setItem(item);
     EXPECT_EQ(editor.item().request.body.contentType, "application/vnd.api+json");
+}
+
+namespace {
+
+/// A request with a raw body of `text`, shown in `editor`.
+void showRawBody(RequestEditor& editor, const std::string& text) {
+    core::RequestItem item = makeItem("http://h");
+    item.request.method = "POST";
+    item.request.body.kind = core::BodyKind::Raw;
+    item.request.body.text = text;
+    editor.setItem(item);
+}
+
+/// The body as saved: the editor's item written to YAML and read back.
+std::string savedBodyText(const RequestEditor& editor) {
+    const auto parsed =
+        mr::storage::parseRequestYaml(mr::storage::writeRequestYaml(editor.item()), "r");
+    EXPECT_TRUE(parsed.value.has_value()) << parsed.error;
+    return parsed.value ? parsed.value->request.body.text : std::string();
+}
+
+} // namespace
+
+TEST(BodyTab, CrLfBodySurvivesAnEditElsewhere) {
+    RequestEditor editor;
+    showRawBody(editor, "a\r\nb\r\n");
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setFocus();
+    url->end(false);
+    QTest::keyClicks(url, "/x");
+    EXPECT_EQ(editor.item().request.url, "http://h/x");
+    EXPECT_EQ(editor.item().request.body.text, "a\r\nb\r\n");
+    EXPECT_EQ(savedBodyText(editor), "a\r\nb\r\n");
+}
+
+TEST(BodyTab, MixedLineEndsSurviveWhenUntouched) {
+    RequestEditor editor;
+    showRawBody(editor, "a\r\nb\nc\r");
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setFocus();
+    url->end(false);
+    QTest::keyClicks(url, "/x");
+    EXPECT_EQ(editor.item().request.body.text, "a\r\nb\nc\r");
+    EXPECT_EQ(savedBodyText(editor), "a\r\nb\nc\r");
+}
+
+TEST(BodyTab, EditedCrLfBodyKeepsCrLf) {
+    RequestEditor editor;
+    // Two CR LF line ends and one lone LF: CR LF is the style most line ends use.
+    showRawBody(editor, "a\r\nb\nc\r\n");
+    FIND(body, QPlainTextEdit, editor, "bodyEditor");
+    body->setFocus();
+    body->moveCursor(QTextCursor::End);
+    QTest::keyClicks(body, "d");
+    QTest::keyClick(body, Qt::Key_Return);
+    QTest::keyClicks(body, "e");
+    const std::string text = editor.item().request.body.text;
+    EXPECT_EQ(text, "a\r\nb\r\nc\r\nd\r\ne");
+}
+
+TEST(BodyTab, SwitchingKindKeepsUndo) {
+    RequestEditor editor;
+    core::RequestItem item = makeItem("http://h");
+    item.request.body.kind = core::BodyKind::Json;
+    item.request.body.text = "{}";
+    editor.setItem(item);
+    FIND(body, QPlainTextEdit, editor, "bodyEditor");
+    body->setFocus();
+    body->moveCursor(QTextCursor::End);
+    QTest::keyClicks(body, "x");
+    EXPECT_EQ(body->toPlainText(), "{}x");
+    FIND(raw, QRadioButton, editor, "bodyKindRaw");
+    raw->setChecked(true);
+    EXPECT_EQ(editor.item().request.body.kind, core::BodyKind::Raw);
+    body->undo();
+    EXPECT_EQ(body->toPlainText(), "{}");
+    EXPECT_EQ(editor.item().request.body.text, "{}");
+}
+
+TEST(RequestEditorTabs, DisabledAndEmptyValuedHeadersRoundTrip) {
+    RequestEditor editor;
+    core::RequestItem item = makeItem("http://h");
+    item.request.headers = {{"X-Empty", "", true},
+                            {"X-Off", "1", false},
+                            {"X-Off-Empty", "", false},
+                            {"X-On", "2", true}};
+    editor.setItem(item);
+    EXPECT_EQ(editor.item().request.headers, item.request.headers);
+    EXPECT_EQ(editor.item().request, item.request);
+}
+
+TEST(RequestEditorTabs, SwitchingBodyKindAwayAndBackKeepsFormRows) {
+    RequestEditor editor;
+    core::RequestItem item = makeItem("http://h");
+    item.request.body.kind = core::BodyKind::Form;
+    item.request.body.fields.resize(2);
+    item.request.body.fields[0].name = "a";
+    item.request.body.fields[0].value = "1";
+    item.request.body.fields[1].name = "b";
+    item.request.body.fields[1].value = "";
+    item.request.body.fields[1].enabled = false;
+    editor.setItem(item);
+    FIND(table, FieldTable, editor, "formTable");
+    setCell(table, 2, 0, "typed"); // a row the user adds before switching
+    const std::vector<core::FormField> before = editor.item().request.body.fields;
+    ASSERT_EQ(before.size(), 3U);
+    FIND(form, QRadioButton, editor, "bodyKindForm");
+    for (const char* other :
+         {"bodyKindJson", "bodyKindMultipart", "bodyKindRaw", "bodyKindFile", "bodyKindNone"}) {
+        FIND(away, QRadioButton, editor, other);
+        away->setChecked(true);
+        ASSERT_NE(editor.item().request.body.kind, core::BodyKind::Form) << other;
+        form->setChecked(true);
+        ASSERT_EQ(editor.item().request.body.kind, core::BodyKind::Form) << other;
+        EXPECT_EQ(editor.item().request.body.fields, before) << other;
+    }
 }

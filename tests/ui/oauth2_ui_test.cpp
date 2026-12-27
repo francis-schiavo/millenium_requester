@@ -10,11 +10,13 @@
 #include "mr/storage/tokens.h"
 #include "mr/ui/app_paths.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/collection_tree.h"
 #include "mr/ui/main_window.h"
 #include "mr/ui/properties_dialog.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/runner_window.h"
 #include "oauth2_login.h"
 #include "token_broker.h"
 #include "variable_highlight.h"
@@ -277,8 +279,8 @@ class OAuth2Ui : public ::testing::Test {
 
     [[nodiscard]] QString tokensFile() const { return dir + "/tokens.local.yaml"; }
 
-    TestServer server;
     Endpoint endpoint;
+    TestServer server;
     QTemporaryDir tmp;
     AppPaths paths;
     std::unique_ptr<QSettings> settings;
@@ -624,7 +626,8 @@ TEST_F(OAuth2Ui, PropertiesDialogUsesCurrentValues) {
     EXPECT_EQ(token->clientId, "edited");
     // The request that inherits it uses the stored settings until the dialog is applied: the
     // token (fetched with the edited client ID) does not match them yet.
-    QTest::qWait(400);
+    // A wait that must time out: the line keeps saying so.
+    EXPECT_FALSE(waitFor([&] { return status() != "No token"; }, [&] { return status(); }, 400));
     EXPECT_EQ(status(), "No token");
     dialog.accept();
     EXPECT_TRUE(statusBecomes("Expires in 60 min"));
@@ -680,7 +683,13 @@ TEST_F(OAuth2Ui, CancelSlowClientCredentials) {
     QTest::mouseClick(get, Qt::LeftButton);
     EXPECT_EQ(get->text(), "Get New Access Token");
     EXPECT_EQ(status(), "No token");
-    QTest::qWait(300);
+    // A wait that must time out: no token arrives after the cancel.
+    EXPECT_FALSE(waitFor(
+        [&] {
+            return session->tokens()->stored(core::ownerKey(requestPath), "").has_value() ||
+                   status() != "No token";
+        },
+        [&] { return status(); }, 300));
     EXPECT_FALSE(session->tokens()->stored(core::ownerKey(requestPath), "").has_value());
     EXPECT_EQ(status(), "No token");
 }
@@ -900,4 +909,134 @@ TEST_F(OAuth2Ui, FunctionInCallbackUrlIsRefused) {
     QTest::mouseClick(button("oauth2GetToken"), Qt::LeftButton);
     EXPECT_TRUE(statusBecomes("OAuth 2.0 fields cannot use functions: {{Timestamp(\"unix\")}}"));
     EXPECT_EQ(endpoint.hits.load(), 0);
+}
+
+namespace {
+/// What a send asks the broker for: Client Credentials against `server`'s `/token`.
+mr::ui::detail::TokenBroker::Need clientCredentialsNeed(const TestServer& server) {
+    mr::ui::detail::TokenBroker::Need need;
+    need.owner = "pets";
+    need.ownerLabel = "folder \"Pets\"";
+    need.resolved.grant = core::OAuth2Grant::ClientCredentials;
+    need.resolved.tokenUrl = server.url("/token");
+    need.resolved.clientId = "app";
+    need.resolved.clientSecret = "s3cret";
+    return need;
+}
+} // namespace
+
+/// A token fetched on a worker whose broker loses its last reference there, with no event loop
+/// left to run the queued save (as at quit), is still written.
+TEST(TokenBroker, SaveLandsWhenReleasedAfterTheLoop) {
+    Endpoint endpoint;
+    TestServer server;
+    endpoint.attach(server);
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    auto broker = mr::ui::detail::makeTokenBroker(pathOf(tmp.path()));
+    const auto need = clientCredentialsNeed(server);
+    QString note;
+    std::thread worker([&note, need, owned = std::move(broker)]() mutable {
+        const http::CancelToken never;
+        note = owned->obtain(need, never).note;
+        owned.reset(); // the last reference drops here, on the worker
+    });
+    worker.join();
+    EXPECT_EQ(note, "Fetched a new access token");
+    // No event loop ran since: the save cannot have come from the queued write.
+    EXPECT_TRUE(readAll(tmp.path() + "/tokens.local.yaml").contains("accessToken: T1"));
+}
+
+/// An allocation failure while a fetch lands neither deadlocks that thread nor leaves the flight
+/// open: the next send for the same token fetches again.
+TEST(TokenBroker, BadAllocDoesNotDeadlock) {
+    Endpoint endpoint;
+    TestServer server;
+    endpoint.attach(server);
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const auto broker = mr::ui::detail::makeTokenBroker(pathOf(tmp.path()));
+    const auto need = clientCredentialsNeed(server);
+    broker->failNextLandingForTest();
+    auto threw = std::make_shared<std::atomic<bool>>(false);
+    auto ended = std::make_shared<std::atomic<bool>>(false);
+    std::thread([broker, need, threw, ended] {
+        const http::CancelToken never;
+        try {
+            (void)broker->obtain(need, never);
+        } catch (const std::bad_alloc&) {
+            threw->store(true);
+        }
+        ended->store(true);
+    }).detach(); // a deadlocked thread must not hang the test run
+    ASSERT_TRUE(waitFor([&] { return ended->load(); }, [] { return QString("deadlocked"); }));
+    EXPECT_TRUE(threw->load());
+    const http::CancelToken never;
+    const auto again = broker->obtain(need, never);
+    ASSERT_TRUE(again.token.has_value()) << again.error.toStdString();
+    EXPECT_EQ(again.token->accessToken, "T1");
+    EXPECT_EQ(endpoint.hits.load(), 2);
+}
+
+/// Run Folder says when a request needed a new token: the row's tooltip carries the note.
+TEST_F(OAuth2Ui, RunnerShowsTokenNote) {
+    open(core::noAuth(), oauth2(clientCredentials()));
+    auto* tree = window->findChild<mr::ui::CollectionTree*>("collectionTree");
+    ASSERT_NE(tree, nullptr);
+    emit tree->runRequested(session, pets);
+    mr::ui::RunnerWindow* runner = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            for (QWidget* w : QApplication::topLevelWidgets()) {
+                if (auto* r = qobject_cast<mr::ui::RunnerWindow*>(w)) {
+                    runner = r;
+                }
+            }
+            return runner != nullptr;
+        },
+        [] { return QString("no runner"); }));
+    ASSERT_TRUE(waitFor([&] { return !runner->isRunning(); },
+                        [] { return QString("still running"); }, 15000));
+    auto* results = runner->findChild<QTreeWidget*>("runResults");
+    ASSERT_NE(results, nullptr);
+    ASSERT_EQ(results->topLevelItemCount(), 1);
+    EXPECT_EQ(results->topLevelItem(0)->toolTip(0).toStdString(), "Fetched a new access token");
+    EXPECT_EQ(endpoint.hits.load(), 1);
+}
+
+TEST_F(OAuth2Ui, RunnerTokenNoteStaysOnItsRow) {
+    core::ItemPath second;
+    open(core::noAuth(), oauth2(clientCredentials()), [&](core::Collection& c) {
+        core::Request request;
+        request.url = server.url("/api");
+        const auto path = core::addRequest(c, pets, "b", request);
+        ASSERT_TRUE(path.has_value());
+        second = *path;
+    });
+    endpoint.delayMs = 300; // "b" is removed while "a" fetches its token
+    auto* tree = window->findChild<mr::ui::CollectionTree*>("collectionTree");
+    ASSERT_NE(tree, nullptr);
+    emit tree->runRequested(session, pets);
+    mr::ui::RunnerWindow* runner = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            for (QWidget* w : QApplication::topLevelWidgets()) {
+                if (auto* r = qobject_cast<mr::ui::RunnerWindow*>(w)) {
+                    runner = r;
+                }
+            }
+            return runner != nullptr;
+        },
+        [] { return QString("no runner"); }));
+    ASSERT_TRUE(waitFor([&] { return endpoint.hits.load() == 1; },
+                        [] { return QString("no token request"); }));
+    ASSERT_TRUE(session->removeItem(second));
+    ASSERT_TRUE(waitFor([&] { return !runner->isRunning(); },
+                        [] { return QString("still running"); }, 15000));
+    auto* results = runner->findChild<QTreeWidget*>("runResults");
+    ASSERT_NE(results, nullptr);
+    ASSERT_EQ(results->topLevelItemCount(), 2);
+    EXPECT_EQ(results->topLevelItem(0)->toolTip(0).toStdString(), "Fetched a new access token");
+    EXPECT_EQ(results->topLevelItem(1)->text(4).toStdString(), "The request no longer exists");
+    EXPECT_EQ(results->topLevelItem(1)->toolTip(0).toStdString(), "");
 }

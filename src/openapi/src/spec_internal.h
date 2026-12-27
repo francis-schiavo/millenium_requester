@@ -10,4 +10,9 @@ namespace mr::openapi::detail {
 /// again zero in `resolve`. Never read by production code.
 inline std::atomic<std::size_t> safeKeyCalls{0};
 
+/// Test only: when true, file keys are ASCII case-folded as on Windows (where they always are),
+/// so the folding can be tested on every platform. Set only while no load runs; never set by
+/// production code.
+inline std::atomic<bool> foldCaseForTesting{false};
+
 } // namespace mr::openapi::detail

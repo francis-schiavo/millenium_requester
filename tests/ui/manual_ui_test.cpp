@@ -7,15 +7,26 @@
 #include "mr/ui/app_paths.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/cookie_jars.h"
+#include "mr/ui/cookies_dialog.h"
+#include "mr/ui/environment_editor.h"
+#include "mr/ui/export_dialog.h"
+#include "mr/ui/history_dock.h"
+#include "mr/ui/history_store.h"
+#include "mr/ui/import_wizard.h"
 #include "mr/ui/main_window.h"
+#include "mr/ui/preferences_dialog.h"
 #include "mr/ui/properties_dialog.h"
+#include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/runner_window.h"
 #include "oauth2_login.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -39,9 +50,12 @@
 #include <QWindow>
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <qt_wait.h>
+#include <string>
 #include <vector>
 
 namespace {
@@ -110,6 +124,31 @@ QString describe(const ManualWindow* window) {
     return window->currentPage() + QLatin1Char('#') + window->currentAnchor() +
            (window->isVisible() ? QStringLiteral(" (shown)") : QStringLiteral(" (hidden)"));
 }
+
+/// Sets the screen area the manual is placed in beside a modal dialog, for the life of the object.
+struct ScreenArea {
+    explicit ScreenArea(const QRect& area) { mr::ui::detail::setScreenAreaForTesting(area); }
+    ~ScreenArea() { mr::ui::detail::setScreenAreaForTesting(std::nullopt); }
+    ScreenArea(const ScreenArea&) = delete;
+    ScreenArea& operator=(const ScreenArea&) = delete;
+    ScreenArea(ScreenArea&&) = delete;
+    ScreenArea& operator=(ScreenArea&&) = delete;
+};
+
+/// Counts the show events of the object it watches.
+class ShowCounter : public QObject {
+  public:
+    using QObject::QObject;
+    int shows = 0; ///< Show events seen.
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Show) {
+            ++shows;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
 
 } // namespace
 
@@ -553,7 +592,8 @@ TEST(ManualUi, ModalWithoutParentDoesNotTakeTheManualAlong) {
         EXPECT_EQ(shown->parentWidget(), modal.get());
         modal->hide();
         ASSERT_FALSE(shown.isNull());
-        EXPECT_EQ(shown->parentWidget(), nullptr);
+        // Back under the window that owned it before the modal widget.
+        EXPECT_EQ(shown->parentWidget(), &window);
         EXPECT_TRUE(shown->isVisible());
     }
     ASSERT_FALSE(shown.isNull());
@@ -613,4 +653,463 @@ TEST(ManualUi, FailedBrowserOpenIsReported) {
     // A page link clears the message.
     ASSERT_TRUE(clickLink(page, QStringLiteral("b-beta.md")));
     EXPECT_TRUE(status->text().isEmpty());
+}
+
+TEST(ManualUi, OpenBeforeModalDialogStaysUsable) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                                 .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/settings.ini", QSettings::IniFormat);
+    MainWindow window(paths, &settings);
+    window.show();
+    const QString dir = tmp.path() + "/pets";
+    core::Collection collection;
+    collection.name = "Pets API";
+    ASSERT_TRUE(core::addFolder(collection, {}, "Pets").has_value());
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), collection.name).ok);
+    ASSERT_TRUE(mr::storage::saveCollection(pathOf(dir), collection).ok);
+    mr::ui::CollectionSession* session = window.openCollection(dir);
+    ASSERT_NE(session, nullptr);
+
+    // The manual is open first, on the long scripting reference.
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    // A screen with room beside the dialog for the manual.
+    const ScreenArea area(QRect(0, 0, 2400, 1400));
+
+    auto dialog =
+        std::make_unique<mr::ui::PropertiesDialog>(session, mr::core::ItemPath{"pets"}, &window);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->show();
+    ASSERT_EQ(QApplication::activeModalWidget(), dialog.get());
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
+
+    // No F1: keys reach the manual through the window system, as real presses.
+    FIND(search, QLineEdit, *manual, "manualSearch");
+    FIND(results, QListWidget, *manual, "manualResults");
+    FIND(page, QTextBrowser, *manual, "manualPage");
+    page->verticalScrollBar()->setValue(0);
+    page->setFocus();
+    QTest::keyClick(manual->windowHandle(), Qt::Key_PageDown);
+    EXPECT_GT(page->verticalScrollBar()->value(), 0);
+    search->setFocus();
+    for (const char c : std::string("host function")) {
+        QTest::keyClick(manual->windowHandle(), c);
+    }
+    EXPECT_EQ(search->text(), QStringLiteral("host function"));
+    EXPECT_TRUE(waitFor([&] { return results->isVisible() && results->count() > 0; },
+                        [&] { return QString::number(results->count()); }));
+    EXPECT_EQ(manual->currentPage(), QStringLiteral("reference/scripting-api.md"));
+
+    // When the dialog closes the manual goes back where it was, still shown.
+    dialog->reject();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+    EXPECT_TRUE(manual->isVisible());
+    dialog.reset();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_TRUE(manual->isVisible());
+}
+
+TEST(ManualUi, RefusedImageShowsAltTextWithoutQt68) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    ASSERT_TRUE(QDir(tmp.path()).mkpath("manual/images"));
+    QFile index(tmp.path() + "/manual/index.md");
+    ASSERT_TRUE(index.open(QIODevice::WriteOnly));
+    index.write(
+        "# Images\n\n"
+        "![remote picture](https://example.com/a.png) and ![](https://example.com/b.png)\n\n"
+        "`![not an image](c.png)` then ![the \\[escaped\\] one](images/none.png)\n\n"
+        "[![linked picture](https://example.com/d.png)](https://example.com/)\n");
+    index.close();
+
+    // As on Qt 6.5 to 6.7: the text format carries no alt text.
+    mr::ui::detail::setImageAltFromFormat(false);
+    const ManualLibrary library(tmp.path() + "/manual");
+    ManualWindow window(library);
+    window.show();
+    window.showPage(QStringLiteral("index.md"));
+    mr::ui::detail::setImageAltFromFormat(true);
+    FIND(page, QTextBrowser, window, "manualPage");
+    const QString text = page->toPlainText();
+    // Qt does not render an image without alt text at all.
+    EXPECT_TRUE(text.contains(QStringLiteral("remote picture and \n"))) << text.toStdString();
+    EXPECT_FALSE(text.contains(QStringLiteral("[image]"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("then the [escaped] one"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("linked picture"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("![not an image](c.png)"))) << text.toStdString();
+
+    // With the alt text Qt 6.8 keeps, an alt text in pieces reads the same.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    ManualWindow current(library);
+    current.show();
+    current.showPage(QStringLiteral("index.md"));
+    FIND(currentPage, QTextBrowser, current, "manualPage");
+    EXPECT_EQ(currentPage->toPlainText(), text);
+#endif
+}
+
+TEST(ManualUi, F1OpensChapterFrom) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                                 .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/settings.ini", QSettings::IniFormat);
+    MainWindow window(paths, &settings);
+    window.show();
+    const QString dir = tmp.path() + "/pets";
+    core::Collection collection;
+    collection.name = "Pets API";
+    ASSERT_TRUE(core::addFolder(collection, {}, "Pets").has_value());
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), collection.name).ok);
+    ASSERT_TRUE(mr::storage::saveCollection(pathOf(dir), collection).ok);
+    mr::ui::CollectionSession* session = window.openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    mr::ui::CookieJars jars(pathOf(tmp.path() + "/cookies"));
+    mr::ui::HistoryStore history(pathOf(tmp.path() + "/history"));
+
+    /// A widget that F1 is pressed in, and the chapter it must open.
+    struct Case {
+        const char* name;
+        std::function<QWidget*()> make; ///< A new top-level widget (or dock) under `window`.
+        QString chapter;
+    };
+    const std::vector<Case> cases = {
+        {"environment editor", [&] { return new mr::ui::EnvironmentEditor(session, &window); },
+         "04-variables-and-environments.md"},
+        {"import wizard", [&] { return new mr::ui::ImportWizard(session, &window); },
+         "08-openapi.md"},
+        {"export dialog", [&] { return new mr::ui::ExportDialog(session, {}, &window); },
+         "08-openapi.md"},
+        {"runner",
+         [&] {
+             return new mr::ui::RunnerWindow(
+                 session, {},
+                 [](const core::ItemPath&, const core::RequestItem&,
+                    const std::optional<std::string>&) { return mr::ui::SendContext{}; },
+                 &window);
+         },
+         "07-run-folder.md"},
+        {"cookies",
+         [&] { return new mr::ui::CookiesDialog(&jars, {}, {}, "No collection", &window); },
+         "09-history-and-cookies.md"},
+        {"history", [&] { return new mr::ui::HistoryDock(&history, &window); },
+         "09-history-and-cookies.md"},
+        {"preferences", [&] { return new mr::ui::PreferencesDialog(&settings, &window); },
+         "10-skins-and-preferences.md"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        // Start each case on the start page, so a chapter left by the case before cannot pass.
+        if (ManualWindow* manual = ManualWindow::current()) {
+            manual->showPage(QStringLiteral("index.md"));
+            ASSERT_EQ(manual->currentPage(), QStringLiteral("index.md"));
+        }
+        QPointer<QWidget> widget = c.make();
+        if (widget.isNull()) {
+            ADD_FAILURE() << "could not make the widget";
+            continue;
+        }
+        widget->show();
+        // The first child that takes the focus, as a user would press F1 in it.
+        QWidget* target = widget;
+        for (QWidget* child : widget->findChildren<QWidget*>()) {
+            if (child->isVisible() && child->focusPolicy() != Qt::NoFocus) {
+                target = child;
+                break;
+            }
+        }
+        target->setFocus();
+        QTest::keyClick(target, Qt::Key_F1);
+        EXPECT_TRUE(waitFor(
+            [&] {
+                return ManualWindow::current() != nullptr &&
+                       ManualWindow::current()->currentPage() == c.chapter;
+            },
+            [&] { return describe(ManualWindow::current()); }));
+        delete widget.data();
+    }
+}
+
+namespace {
+
+/// A main window with the collection "Pets API" (one folder, `pets`) open from `tmp`.
+struct PetsWindow {
+    explicit PetsWindow(const QTemporaryDir& tmp)
+        : paths{.configDir = pathOf(tmp.path() + "/config"),
+                .dataDir = pathOf(tmp.path() + "/data")},
+          settings(tmp.path() + "/settings.ini", QSettings::IniFormat), window(paths, &settings) {
+        window.show();
+        const QString dir = tmp.path() + "/pets";
+        core::Collection collection;
+        collection.name = "Pets API";
+        if (core::addFolder(collection, {}, "Pets").has_value() &&
+            mr::storage::createCollection(pathOf(dir), collection.name).ok &&
+            mr::storage::saveCollection(pathOf(dir), collection).ok) {
+            session = window.openCollection(dir);
+        }
+    }
+    mr::ui::AppPaths paths;
+    QSettings settings;
+    MainWindow window;
+    mr::ui::CollectionSession* session = nullptr;
+};
+
+} // namespace
+
+TEST(ManualUi, FollowedModalStaysUncovered) {
+    const ScreenArea area(QRect(0, 0, 2800, 1400));
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PetsWindow pets(tmp);
+    ASSERT_NE(pets.session, nullptr);
+    FIND(reference, QAction, pets.window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    manual->setGeometry(500, 300, 960, 680);
+    const QRect before = manual->geometry();
+
+    auto dialog = std::make_unique<mr::ui::PropertiesDialog>(
+        pets.session, mr::core::ItemPath{"pets"}, &pets.window);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setGeometry(700, 400, 500, 400); // under the middle of the manual
+    ShowCounter counter;
+    manual->installEventFilter(&counter);
+    dialog->show();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_EQ(manual->parentWidget(), dialog.get());
+    EXPECT_TRUE(manual->isVisible());
+    EXPECT_EQ(counter.shows, 1); // moved once, no flicker
+    EXPECT_FALSE(manual->frameGeometry().intersects(dialog->frameGeometry()))
+        << manual->frameGeometry().x() << "," << manual->frameGeometry().width();
+    // Beside the dialog on the side with more room (right: over 1,200 px against 700), full size.
+    EXPECT_EQ(manual->frameGeometry().left(), dialog->frameGeometry().right() + 1);
+    EXPECT_EQ(manual->width(), 960);
+    EXPECT_TRUE(QRect(0, 0, 2800, 1400).contains(manual->frameGeometry()));
+    // Still usable without F1.
+    FIND(search, QLineEdit, *manual, "manualSearch");
+    search->setFocus();
+    for (const char c : std::string("host")) {
+        QTest::keyClick(manual->windowHandle(), c);
+    }
+    EXPECT_EQ(search->text(), QStringLiteral("host"));
+    manual->removeEventFilter(&counter);
+    // Back where it was when the dialog goes.
+    dialog->reject();
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+    EXPECT_EQ(manual->geometry(), before);
+}
+
+TEST(ManualUi, FollowedModalNarrowsOrStaysBehind) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    PetsWindow pets(tmp);
+    ASSERT_NE(pets.session, nullptr);
+    FIND(reference, QAction, pets.window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    {
+        // 450 px left of the dialog: too narrow for the whole manual, wide enough for 360.
+        const ScreenArea area(QRect(0, 0, 1400, 900));
+        manual->setGeometry(100, 100, 960, 680);
+        auto dialog = std::make_unique<mr::ui::PropertiesDialog>(
+            pets.session, mr::core::ItemPath{"pets"}, &pets.window);
+        dialog->setWindowModality(Qt::ApplicationModal);
+        dialog->setGeometry(450, 100, 900, 600);
+        dialog->show();
+        EXPECT_EQ(manual->parentWidget(), dialog.get());
+        EXPECT_FALSE(manual->frameGeometry().intersects(dialog->frameGeometry()));
+        // Narrowed to the room left of the dialog (less its frame, when it is not mapped yet).
+        EXPECT_GE(manual->frameGeometry().width(), mr::ui::detail::kMinAsideWidth);
+        EXPECT_LE(manual->frameGeometry().width(), 450);
+        dialog->reject();
+    }
+    {
+        // No room on any side: the manual stays where it was (blocked) and leaves the dialog on
+        // top.
+        const ScreenArea area(QRect(0, 0, 1000, 700));
+        manual->setGeometry(20, 20, 960, 680);
+        auto dialog = std::make_unique<mr::ui::PropertiesDialog>(
+            pets.session, mr::core::ItemPath{"pets"}, &pets.window);
+        dialog->setWindowModality(Qt::ApplicationModal);
+        dialog->setGeometry(100, 100, 800, 500);
+        dialog->show();
+        EXPECT_EQ(manual->parentWidget(), ownerBefore);
+        EXPECT_TRUE(manual->isVisible());
+        dialog->reject();
+    }
+}
+
+TEST(ManualUi, PlaceAsideRules) {
+    using mr::ui::detail::placeAside;
+    const QRect screen(0, 0, 2000, 1000);
+    // No overlap: unchanged.
+    EXPECT_EQ(placeAside(QRect(0, 0, 400, 300), QRect(500, 500, 200, 200), screen),
+              QRect(0, 0, 400, 300));
+    // Right has more room.
+    EXPECT_EQ(placeAside(QRect(300, 100, 900, 600), QRect(400, 200, 400, 300), screen),
+              QRect(800, 100, 900, 600));
+    // Left has more room.
+    EXPECT_EQ(placeAside(QRect(1000, 100, 900, 600), QRect(1200, 200, 400, 300), screen),
+              QRect(300, 100, 900, 600));
+    // Neither side fits the width: narrowed to the larger room.
+    EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(500, 0, 1000, 500), screen),
+              QRect(0, 0, 500, 600));
+    // Sides narrower than 360 px: the band below the dialog.
+    EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(300, 0, 1400, 500), screen),
+              QRect(0, 500, 900, 500));
+    // No room anywhere.
+    EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(300, 200, 1400, 700), screen), std::nullopt);
+}
+
+TEST(ManualUi, InnerModalWithRoomDoesNotLeaveTheManualOverTheOuter) {
+    MainWindow window;
+    window.show();
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    const ScreenArea area(QRect(0, 0, 1000, 700));
+    manual->setGeometry(20, 20, 960, 680);
+    const QRect before = manual->geometry();
+
+    // Outer dialog A: no room beside, above or below it, so the manual stays behind it.
+    QDialog outer(&window);
+    outer.setWindowModality(Qt::ApplicationModal);
+    outer.setGeometry(100, 100, 800, 500);
+    outer.show();
+    ASSERT_EQ(manual->parentWidget(), ownerBefore);
+    // Inner dialog B, small: the manual follows it, beside it.
+    QDialog inner(&outer);
+    inner.setWindowModality(Qt::ApplicationModal);
+    inner.setGeometry(650, 250, 300, 200);
+    inner.show();
+    ASSERT_EQ(manual->parentWidget(), &inner);
+    EXPECT_FALSE(manual->frameGeometry().intersects(inner.frameGeometry()));
+
+    // B closes: A still has no room, so the manual goes home (behind A, blocked) rather than
+    // becoming A's owned window, which would sit above A and cover it.
+    inner.reject();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+    EXPECT_NE(manual->parentWidget(), &outer);
+    EXPECT_EQ(manual->geometry(), before);
+    EXPECT_TRUE(manual->isVisible());
+    outer.reject();
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+}
+
+TEST(ManualUi, MaximizedManualIsMaximizedAgainAfterTheModal) {
+    MainWindow window;
+    window.show();
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const ScreenArea area(QRect(0, 0, 2800, 1400));
+    manual->showMaximized();
+    ASSERT_TRUE(waitFor([&] { return manual->isMaximized(); }, [&] { return describe(manual); }));
+    QDialog dialog(&window);
+    dialog.setWindowModality(Qt::ApplicationModal);
+    dialog.setGeometry(manual->frameGeometry().center().x() - 150,
+                       manual->frameGeometry().center().y() - 100, 300, 200);
+    dialog.show();
+    ASSERT_EQ(manual->parentWidget(), &dialog);
+    EXPECT_FALSE(manual->isMaximized());
+    EXPECT_FALSE(manual->frameGeometry().intersects(dialog.frameGeometry()));
+    dialog.reject();
+    EXPECT_TRUE(waitFor([&] { return manual->isMaximized(); }, [&] { return describe(manual); }));
+}
+
+namespace {
+
+/// Records, in order, the show events of the manual and the z-order changes (raise) and
+/// geometry changes of the windows it watches.
+class OrderRecorder : public QObject {
+  public:
+    using QObject::QObject;
+    QStringList seen; ///< `<objectName>:<Show|Raise|Move|Resize>`, in order.
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const char* what = nullptr;
+        switch (event->type()) {
+        case QEvent::Show:
+            what = "Show";
+            break;
+        case QEvent::ZOrderChange:
+            what = "Raise";
+            break;
+        case QEvent::Move:
+            what = "Move";
+            break;
+        default:
+            break;
+        }
+        if (what != nullptr) {
+            seen << watched->objectName() + QLatin1Char(':') + QLatin1String(what);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+} // namespace
+
+TEST(ManualUi, GoingHomeUnderAnOpenDialogRaisesTheDialog) {
+    MainWindow window;
+    window.show();
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const ScreenArea area(QRect(0, 0, 1000, 700));
+    manual->setGeometry(20, 20, 960, 680);
+    const QRect before = manual->geometry();
+
+    QDialog outer(&window);
+    outer.setObjectName("outer");
+    outer.setWindowModality(Qt::ApplicationModal);
+    outer.setGeometry(100, 100, 800, 500);
+    outer.show(); // no room: the manual stays home, behind it
+    QDialog inner(&outer);
+    inner.setWindowModality(Qt::ApplicationModal);
+    inner.setGeometry(650, 250, 300, 200);
+    inner.show(); // room: the manual follows it, beside it
+    ASSERT_EQ(manual->parentWidget(), &inner);
+
+    OrderRecorder order;
+    manual->installEventFilter(&order);
+    outer.installEventFilter(&order);
+    inner.reject();
+    manual->removeEventFilter(&order);
+    outer.removeEventFilter(&order);
+    const QString all = order.seen.join(QLatin1Char(' '));
+    // The manual went home (re-shown as the main window's window, which the system puts on top)
+    // and the dialog still open was raised after that, so the manual does not cover it.
+    const auto lastShow = order.seen.lastIndexOf(QStringLiteral("manualWindow:Show"));
+    ASSERT_GE(lastShow, 0) << all.toStdString();
+    EXPECT_GT(order.seen.lastIndexOf(QStringLiteral("outer:Raise")), lastShow) << all.toStdString();
+    // Shown at its home place at once: no move after the show.
+    EXPECT_EQ(order.seen.indexOf(QStringLiteral("manualWindow:Move"), lastShow), -1)
+        << all.toStdString();
+    EXPECT_EQ(manual->geometry(), before);
+    EXPECT_EQ(QApplication::activeModalWidget(), &outer);
+    outer.reject();
 }

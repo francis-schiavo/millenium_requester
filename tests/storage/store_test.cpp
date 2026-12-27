@@ -57,6 +57,97 @@ core::RequestItem makeRequest(std::string slug, std::string name) {
     return item;
 }
 
+#ifdef __linux__
+/// Runs `command` through the shell with its output dropped; true when it exits with 0.
+bool quietly(const std::string& command) {
+    return std::system((command + " >/dev/null 2>&1").c_str()) == 0;
+}
+
+/// A case-insensitive directory under `base` on Linux, when one can be made without asking
+/// anybody: a casefold directory (`chattr +F`, ext4 or tmpfs built with casefolding), a ciopfs
+/// (FUSE) mount, or a vfat loop mount (root only). `path()` is empty when none is available.
+class CaseInsensitiveDir {
+  public:
+    explicit CaseInsensitiveDir(const fs::path& base) {
+        fs::create_directories(base);
+        const fs::path folded = base / "casefold";
+        fs::create_directories(folded);
+        if (quietly("chattr +F '" + folded.string() + "'") && caseInsensitive(folded)) {
+            use(folded, "a casefold directory", {});
+            return;
+        }
+        if (quietly("command -v ciopfs") && quietly("command -v fusermount")) {
+            const fs::path backing = base / "ciopfs-backing";
+            const fs::path mount = base / "ciopfs";
+            fs::create_directories(backing);
+            fs::create_directories(mount);
+            if (quietly("ciopfs '" + backing.string() + "' '" + mount.string() + "'")) {
+                use(mount, "a ciopfs mount", "fusermount -u '" + mount.string() + "'");
+                if (caseInsensitive(mount)) {
+                    return;
+                }
+                release();
+            }
+        }
+        if (::geteuid() == 0 && quietly("command -v mkfs.vfat")) {
+            const fs::path image = base / "vfat.img";
+            const fs::path mount = base / "vfat";
+            fs::create_directories(mount);
+            if (quietly("truncate -s 16M '" + image.string() + "'") &&
+                quietly("mkfs.vfat '" + image.string() + "'") &&
+                quietly("mount -o loop '" + image.string() + "' '" + mount.string() + "'")) {
+                use(mount, "a vfat loop mount", "umount '" + mount.string() + "'");
+                if (caseInsensitive(mount)) {
+                    return;
+                }
+                release();
+            }
+        }
+    }
+
+    CaseInsensitiveDir(const CaseInsensitiveDir&) = delete;
+    CaseInsensitiveDir& operator=(const CaseInsensitiveDir&) = delete;
+
+    /// Unmounts what was mounted.
+    ~CaseInsensitiveDir() { release(); }
+
+    /// The case-insensitive directory, or empty.
+    [[nodiscard]] const fs::path& path() const { return path_; }
+
+    /// What `path()` is, for the test log.
+    [[nodiscard]] const std::string& how() const { return how_; }
+
+  private:
+    void use(const fs::path& path, std::string how, std::string unmount) {
+        path_ = path;
+        how_ = std::move(how);
+        unmount_ = std::move(unmount);
+    }
+
+    void release() {
+        if (!unmount_.empty()) {
+            quietly(unmount_);
+        }
+        path_.clear();
+        how_.clear();
+        unmount_.clear();
+    }
+
+    /// Whether a file made as "Probe.txt" in `dir` is found as "probe.txt".
+    static bool caseInsensitive(const fs::path& dir) {
+        spit(dir / "Probe.txt", "x");
+        std::error_code ec;
+        const bool folded = fs::exists(dir / "probe.txt", ec);
+        fs::remove(dir / "Probe.txt", ec);
+        return folded;
+    }
+
+    fs::path path_;
+    std::string how_;
+    std::string unmount_;
+};
+#endif
+
 core::Collection sampleCollection() {
     core::Collection c;
     c.name = "Petstore";
@@ -980,6 +1071,34 @@ TEST_F(Store, DeletingFolderTreatsMixedCaseScriptLikeTheFileSystemDoes) {
     }
 }
 
+// The case-insensitive branch of the test above, on Linux too: Windows and macOS CI take it on
+// their own file systems.
+TEST_F(Store, DeletingFolderOnCaseInsensitiveFileSystemDeletesMixedCaseScript) {
+#ifndef __linux__
+    GTEST_SKIP() << "the native file system covers it (DeletingFolderTreatsMixedCaseScript...)";
+#else
+    const CaseInsensitiveDir folded(dir / "ci");
+    if (folded.path().empty()) {
+        GTEST_SKIP() << "no case-insensitive file system: no casefold support, no ciopfs, and "
+                        "a vfat loop mount needs root";
+    }
+    std::cout << "case-insensitive directory: " << folded.how() << "\n";
+    const fs::path collection = folded.path() / "c";
+    ASSERT_TRUE(storage::createCollection(collection, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(collection, sampleCollection()).ok);
+    const auto script = collection / "pets" / "_Folder.pre.js";
+    spit(script, "mixed case");
+    ASSERT_TRUE(fs::exists(collection / "pets" / "_folder.pre.js"));
+    const auto loaded = storage::loadCollection(collection);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.folders[0].preRequestScript, "mixed case");
+    const auto r = storage::removeItemFiles(collection, {"pets"}, true);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_FALSE(fs::exists(script));
+    EXPECT_FALSE(fs::exists(collection / "pets"));
+#endif
+}
+
 TEST_F(Store, DeletingFolderKeepsMixedCaseScriptLinkedUnderTheExactName) {
 #ifdef _WIN32
     GTEST_SKIP() << "links";
@@ -1474,16 +1593,144 @@ TEST_F(Store, SaveCacheForgetReadsOnlyWhatWasForgotten) {
     ASSERT_TRUE(storage::createCollection(dir, "x").ok);
     storage::SaveCache cache;
     ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
-    cache.forget(dir / "pets" / "." / "list-pets.request.yaml");
+    // The cache takes keys as given: a path from elsewhere (a watcher) goes through `pathKey`.
+    cache.forget(fs::path(storage::pathKey(dir / "pets" / "." / "list-pets.request.yaml")));
     ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
     EXPECT_EQ(cache.filesReadLastSave(), 1U);
     std::size_t inPets = 0;
     for (const auto& e : fs::directory_iterator(dir / "pets")) {
         inPets += e.is_regular_file() ? 1 : 0;
     }
-    cache.forgetIn(dir / "pets" / "");
+    cache.forgetIn(fs::path(storage::pathKey(dir / "pets" / "")));
     ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
     EXPECT_EQ(cache.filesReadLastSave(), inPets);
     ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
     EXPECT_EQ(cache.filesReadLastSave(), 0U);
+}
+
+TEST_F(Store, StampIsTakenBeforeTheRename) {
+    auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    const auto file = dir / "health.request.yaml";
+    model.root.requests[0].request.url = "http://changed";
+    // Another writer changes the file right after our rename. The renamed file is the very file
+    // the temporary one was (same inode), so writing into the temporary file just before the
+    // rename leaves the target exactly as such a writer would: their bytes, their stamp.
+    const std::string theirs = "name: Theirs\nmethod: PUT\nurl: http://theirs.example/longer\n";
+    storage::detail::setBeforeRenameHookForTesting([&](const fs::path& from, const fs::path& to) {
+        if (to.filename() == file.filename()) {
+            std::ofstream out(from, std::ios::binary | std::ios::trunc);
+            out << theirs;
+        }
+    });
+    const auto r = storage::saveCollection(dir, model, &cache);
+    storage::detail::setBeforeRenameHookForTesting({});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(slurp(file), theirs);
+    // The cache recorded our stamp, not theirs: the next save reads the file and sees it is not
+    // what the model says, so it writes the request again.
+    EXPECT_FALSE(cache.holds(file, theirs));
+    const auto again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_GE(cache.filesReadLastSave(), 1U);
+    EXPECT_NE(std::ranges::find(again.written, fs::path("health.request.yaml")),
+              again.written.end());
+    EXPECT_NE(slurp(file), theirs);
+}
+
+TEST_F(Store, SaveCacheCostsLessThanTwiceTheBytes) {
+    auto model = sampleCollection();
+    model.root.requests[0].request.body = {
+        core::BodyKind::Raw, std::string(std::size_t{2} * 1024 * 1024, 'x'), "text/plain", {}, {}};
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    std::uintmax_t onDisk = 0;
+    for (const auto& e : fs::recursive_directory_iterator(dir)) {
+        onDisk += e.is_regular_file() ? e.file_size() : 0;
+    }
+    EXPECT_LT(cache.bytesHeldForTesting(), 2 * onDisk) << onDisk;
+    // A second save (reads nothing) and one after forgetting the big file (reads it again) keep
+    // the bound and still see that nothing changed.
+    auto again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+    cache.forget(dir / "health.request.yaml");
+    again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(cache.filesReadLastSave(), 1U);
+    EXPECT_LT(cache.bytesHeldForTesting(), 2 * onDisk) << onDisk;
+    EXPECT_TRUE(cache.holds(dir / "health.request.yaml", slurp(dir / "health.request.yaml")));
+    // A change is still written.
+    model.root.requests[0].request.body.text += "y";
+    again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_NE(std::ranges::find(again.written, fs::path("health.request.yaml")),
+              again.written.end());
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.requests[0].request.body.text,
+              model.root.requests[0].request.body.text);
+}
+
+TEST_F(Store, NewCollectionRenameReChecksTheTarget) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX rename semantics";
+#else
+    const auto target = dir / "new";
+    storage::detail::setBeforeRenameHookForTesting([&](const fs::path& from, const fs::path& to) {
+        if (to == target && from.filename().string().starts_with(".mr-new-")) {
+            fs::create_directory(target);
+        }
+    });
+    const auto r = storage::writeNewCollection(target, sampleCollection());
+    storage::detail::setBeforeRenameHookForTesting({});
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, storage::kChooseEmptyFolder);
+    EXPECT_TRUE(r.written.empty());
+    ASSERT_TRUE(fs::is_directory(target));
+    EXPECT_TRUE(fs::is_empty(target));
+    EXPECT_EQ(entriesOf(dir), std::vector<std::string>{"new"});
+#endif
+}
+
+TEST_F(Store, LargeScriptIsNotReadAgainWhileUnchanged) {
+    auto model = sampleCollection();
+    model.root.requests[0].preRequestScript = "// " + std::string(std::size_t{100} * 1024, 'x');
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    const auto again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+}
+
+TEST_F(Store, LargeHandFormattedFileIsKeptAfterForget) {
+    auto model = sampleCollection();
+    model.root.requests[0].request.body = {
+        core::BodyKind::Raw, std::string(std::size_t{100} * 1024, 'x'), "text/plain", {}, {}};
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    const auto file = dir / "health.request.yaml";
+    const std::string handFormatted = "# my notes\n" + slurp(file);
+    spit(file, handFormatted);
+    storage::SaveCache cache;
+    for (int round = 0; round < 3; ++round) {
+        if (round == 2) {
+            cache.forget(file); // read again; the canonical form is reused for the same bytes
+        }
+        const auto r = storage::saveCollection(dir, model, &cache);
+        ASSERT_TRUE(r.ok) << r.error;
+        EXPECT_TRUE(r.written.empty()) << round;
+        EXPECT_EQ(slurp(file), handFormatted) << round;
+        if (round == 1) {
+            EXPECT_EQ(cache.filesReadLastSave(), 0U); // the stamps match: nothing is read
+        }
+    }
+    EXPECT_EQ(cache.filesReadLastSave(), 1U);
 }

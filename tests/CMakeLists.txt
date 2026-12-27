@@ -20,7 +20,13 @@ add_executable(mr_openapi_tests openapi/spec_test.cpp openapi/examples_test.cpp 
 target_link_libraries(mr_openapi_tests PRIVATE mr_openapi GTest::gtest_main)
 target_include_directories(mr_openapi_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/openapi/src)
 target_compile_definitions(mr_openapi_tests PRIVATE MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures")
-gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60)
+# The two timing tests run alone (RUN_SERIAL): under a parallel ctest of a Debug build their time
+# limits do not hold. Two discoveries split them from the rest.
+set(MR_OPENAPI_SERIAL_TESTS
+    "Spec.HugeFileOfTinyScalarsIsRefusedQuicklyAndCheaply:Spec.LargeMappingsLoadInLinearTime")
+gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "-${MR_OPENAPI_SERIAL_TESTS}")
+gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "${MR_OPENAPI_SERIAL_TESTS}"
+    TEST_LIST mr_openapi_serial_tests PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp storage/tokens_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
@@ -41,12 +47,18 @@ gtest_discover_tests(mr_http_tests DISCOVERY_TIMEOUT 60)
 add_executable(mr_ui_tests ui/main.cpp ui/skin_test.cpp ui/appearance_test.cpp ui/code_editor_test.cpp ui/main_window_test.cpp ui/request_tabs_test.cpp
     ui/collection_session_test.cpp ui/session_environment_test.cpp ui/collection_tree_test.cpp ui/collection_tree_move_test.cpp ui/app_state_test.cpp
     ui/request_controller_test.cpp ui/request_editor_tabs_test.cpp
-    ui/auth_options_test.cpp ui/body_rows_test.cpp ui/response_view_test.cpp ui/environment_send_test.cpp ui/environment_editor_test.cpp ui/variable_highlight_test.cpp ui/variable_completer_test.cpp ui/variable_fields_test.cpp ui/cookies_dialog_test.cpp ui/history_dock_test.cpp ui/script_send_test.cpp ui/script_ui_test.cpp ui/runner_test.cpp ui/oauth2_send_test.cpp ui/oauth2_ui_test.cpp ui/openapi_ui_test.cpp ui/perf_test.cpp ui/manual_library_test.cpp ui/manual_ui_test.cpp ui/script_examples_test.cpp ui/manual_examples_test.cpp ui/manual_shortcuts_test.cpp ui/mock_ui_test.cpp ui/samples_test.cpp ui/method_colours_test.cpp)
+    ui/auth_options_test.cpp ui/body_rows_test.cpp ui/response_view_test.cpp ui/environment_send_test.cpp ui/environment_editor_test.cpp ui/variable_highlight_test.cpp ui/variable_completer_test.cpp ui/variable_fields_test.cpp ui/cookies_dialog_test.cpp ui/history_dock_test.cpp ui/script_send_test.cpp ui/script_ui_test.cpp ui/runner_test.cpp ui/oauth2_send_test.cpp ui/oauth2_ui_test.cpp ui/openapi_ui_test.cpp ui/perf_test.cpp ui/manual_library_test.cpp ui/manual_ui_test.cpp ui/script_examples_test.cpp ui/manual_examples_test.cpp ui/manual_shortcuts_test.cpp ui/mock_ui_test.cpp ui/samples_test.cpp ui/method_colours_test.cpp ui/manual_screenshots_test.cpp)
 target_link_libraries(mr_ui_tests PRIVATE mr_ui mr_storage mr_openapi mr_test_support GTest::gtest Qt6::Test)
 target_include_directories(mr_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui/src)
 target_compile_definitions(mr_ui_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}" MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures"
-    MR_MANUAL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/ui/manual_fixture")
-gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60)
+    MR_MANUAL_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/ui/manual_fixture"
+    MR_MANUAL_IMAGES="${PROJECT_SOURCE_DIR}/docs/manual/images")
+# The UI-stall tests measure the longest pause of the UI thread; under a parallel ctest other tests
+# take the CPU and the pause grows, so they run alone too (RUN_SERIAL).
+set(MR_UI_SERIAL_TESTS "ResponseView.*DoesNotStall")
+gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "-${MR_UI_SERIAL_TESTS}")
+gtest_discover_tests(mr_ui_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "${MR_UI_SERIAL_TESTS}"
+    TEST_LIST mr_ui_serial_tests PROPERTIES RUN_SERIAL TRUE)
 add_executable(mr_app_tests app/cli_test.cpp)
 target_link_libraries(mr_app_tests PRIVATE mr_app_cli GTest::gtest_main)
 target_compile_definitions(mr_app_tests PRIVATE MR_EXPECTED_VERSION="${PROJECT_VERSION}")

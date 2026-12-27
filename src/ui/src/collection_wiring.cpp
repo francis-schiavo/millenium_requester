@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QStringList>
 #include <algorithm>
+#include <atomic>
 #include <optional>
 #include <utility>
 
@@ -253,17 +254,42 @@ void CollectionWiring::setCookieJars(CookieJars* jars) { cookieJars_ = jars; }
 
 void CollectionWiring::setHistoryStore(HistoryStore* history) { history_ = history; }
 
+namespace {
+/// How many paths `CollectionWiring::key` resolved (`keyStatsForTest`).
+std::atomic<int> keyStats{0};
+
+/// The share root (`//server/share`) of the UNC path @p cleaned (`/` separators), or empty.
+QString uncShareRoot(const QString& cleaned) {
+    if (!cleaned.startsWith("//") || cleaned.size() < 3 || cleaned[2] == '/') {
+        return {};
+    }
+    const qsizetype server = cleaned.indexOf('/', 2);
+    if (server < 0) {
+        return {};
+    }
+    const qsizetype share = cleaned.indexOf('/', server + 1);
+    return share < 0 ? cleaned : cleaned.left(share);
+}
+} // namespace
+
 QString CollectionWiring::key(const QString& dir) {
     QString cleaned = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
     // A folder that is gone keeps the key it had: its nearest existing ancestor is resolved, so
     // a parent reached through a symbolic link (macOS: /var is /private/var) is one spelling.
+    // On a UNC path the walk ends at the share root: above it there is nothing to resolve (`/`
+    // would be the current drive), and each look at a dead server can wait for the network.
+    const QString shareRoot = uncShareRoot(cleaned);
     QString existing = cleaned;
     QStringList missing;
     for (;;) {
+        ++keyStats;
         if (const QString canonical = QFileInfo(existing).canonicalFilePath();
             !canonical.isEmpty()) {
             return missing.isEmpty() ? canonical
                                      : QDir::cleanPath(canonical + '/' + missing.join('/'));
+        }
+        if (!shareRoot.isEmpty() && existing.compare(shareRoot, Qt::CaseInsensitive) == 0) {
+            return cleaned; // an unreachable share
         }
         const QFileInfo info(existing);
         const QString ancestor = info.path();
@@ -274,6 +300,8 @@ QString CollectionWiring::key(const QString& dir) {
         existing = ancestor;
     }
 }
+
+int CollectionWiring::keyStatsForTest() { return keyStats.load(); }
 
 QString CollectionWiring::keyOf(const CollectionSession* session) const {
     if (const auto it = keys_.constFind(session); it != keys_.constEnd()) {

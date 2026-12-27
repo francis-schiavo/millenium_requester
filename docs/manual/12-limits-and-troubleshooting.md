@@ -10,7 +10,8 @@ This chapter lists them, then the messages you are most likely to meet and what 
 | What | Limit |
 |---|---|
 | Body highlighted and pretty-printed | up to the highlight limit: 2 MB by default, 1 to 8 MB in **Tools › Preferences…** (**Highlight bodies up to:**); press **Highlight anyway** for a larger one |
-| Body shown | the first 8 MiB (`Showing the first 8 MiB of <size>`) |
+| Body shown | the first 8 MiB (`Showing the first 8 MiB of <size>`), cut between two characters |
+| Long lines | in a text shown above 256 KB (the body, or its pretty form), broken for display every 16,384 characters (`Long lines are wrapped for display`) |
 | Hex view | the first 64 KiB (`Showing the first 64 KiB of <size>`) |
 | Body received | 200 MB; past it the transfer stops and the response says `Response truncated at 200 MB` |
 | Timeout | 30 s by default; change **Timeout:** in the **Options** tab |
@@ -99,6 +100,7 @@ Every route and its limits are in [Routes](13-samples-and-mock-server.md#routes)
 | `Login timed out after 5 minutes` | Press **Get New Access Token** again and finish the login in the browser sooner. |
 | `Port 8765 is in use; change the Callback URL` | Another program uses the port of your **Callback URL:**. Pick another port, and register the new URL with your provider. |
 | `Port 80 needs administrator rights; change the Callback URL` | Ports below 1024 need administrator rights (a **Callback URL:** without a port means port 80). Give the URL a port of 1024 or above, and register the new URL with your provider. |
+| `Cannot listen for the login reply: <reason>` | The app could not listen on the port of your **Callback URL:** for the reason given (no such address, out of buffers, ...). Try another port, and register the new URL with your provider. |
 | `Token request failed: HTTP 401` | The provider refused the token request: check the **Client ID:**, **Client Secret:** and **Token URL:**. |
 
 Every message is in [Token request errors](../oauth2.md#token-request-errors) and

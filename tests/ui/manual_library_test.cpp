@@ -2,10 +2,12 @@
 #include "manual_library.h"
 
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <algorithm>
 #include <deque>
 #include <gtest/gtest.h>
@@ -278,7 +280,8 @@ TEST(Bundle, LinksAndImagesResolve) {
                 }
             }
         }
-        for (const auto& source : page.images) {
+        for (const auto& image : page.images) {
+            const QString& source = image.source;
             const QString path = library.imagePath(page.path, source);
             EXPECT_TRUE(path.startsWith(QStringLiteral(":/manual/images/")))
                 << page.path.toStdString() << " image " << source.toStdString();
@@ -327,6 +330,60 @@ TEST(Bundle, ImagesOnlyFromImagesFolder) {
     EXPECT_EQ(library.imagePath(QStringLiteral("reference/guide.md"),
                                 QStringLiteral("manual/images/dot.png")),
               kFixture + QStringLiteral("/images/dot.png"));
+}
+
+/// A one-page manual (`index.md` holding `markdown`) in `dir`.
+bool writeIndex(const QTemporaryDir& dir, const QByteArray& markdown) {
+    QFile file(dir.path() + QStringLiteral("/index.md"));
+    return file.open(QIODevice::WriteOnly) && file.write(markdown) == markdown.size();
+}
+
+const QByteArray kSections = "# Page\n\n"
+                             "## Steps\n\n"
+                             "- open the first\n"
+                             "- window and go on\n\n"
+                             "## Next\n\n"
+                             "Last words here\n\n"
+                             "## Heading words\n\n"
+                             "Body.\n";
+
+TEST(ManualLibrary, PhraseAcrossTwoListItemsIsFound) {
+    const QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    ASSERT_TRUE(writeIndex(dir, kSections));
+    const ManualLibrary library(dir.path());
+    const auto hits = library.search(QStringLiteral("the FIRST window"));
+    ASSERT_EQ(hits.size(), 1U);
+    EXPECT_EQ(hits[0].page, QStringLiteral("index.md"));
+    EXPECT_EQ(hits[0].heading, QStringLiteral("Steps"));
+    EXPECT_EQ(hits[0].anchor, QStringLiteral("steps"));
+    EXPECT_TRUE(hits[0].snippet.contains(QStringLiteral("the first window")))
+        << hits[0].snippet.toStdString();
+    // A match inside one item is still found once, not again through the join.
+    EXPECT_EQ(library.search(QStringLiteral("open the")).size(), 1U);
+}
+
+TEST(ManualLibrary, PhraseAcrossSectionsIsNotFound) {
+    const QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    ASSERT_TRUE(writeIndex(dir, kSections));
+    const ManualLibrary library(dir.path());
+    // A list item, then the next section's heading.
+    EXPECT_TRUE(library.search(QStringLiteral("go on Next")).empty());
+    // A paragraph, then the next section's heading.
+    EXPECT_TRUE(library.search(QStringLiteral("here Heading")).empty());
+    // The last item of one section, then the first paragraph of the next.
+    EXPECT_TRUE(library.search(QStringLiteral("on Last")).empty());
+}
+
+TEST(ManualLibrary, PhraseAcrossAnEmptyHeadingIsNotFound) {
+    const QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    // An empty heading renders no text block but still starts a new section.
+    ASSERT_TRUE(writeIndex(dir, "# Page\n\nalpha end\n\n##\n\nbeta start\n"));
+    const ManualLibrary library(dir.path());
+    ASSERT_EQ(library.search(QStringLiteral("alpha end")).size(), 1U);
+    EXPECT_TRUE(library.search(QStringLiteral("end beta")).empty());
 }
 
 } // namespace

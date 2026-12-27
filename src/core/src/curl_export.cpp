@@ -161,7 +161,8 @@ bool curlLeavesOutBody(const Request& resolved) {
 
 std::string toCurl(const Request& resolved) {
     const bool headOnly = resolved.method == "HEAD";
-    const auto body = headOnly ? Body{} : resolved.body;
+    static const Body kNoBody;
+    const Body& body = headOnly ? kNoBody : resolved.body; // a reference: bodies can be large
     const bool hasBody = sendsBody(body);
     std::vector<std::string> lines{(resolved.url.starts_with('-') ? "curl --url " : "curl ") +
                                    quote(resolved.url)};

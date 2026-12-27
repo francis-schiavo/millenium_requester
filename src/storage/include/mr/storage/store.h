@@ -69,21 +69,30 @@ struct SaveResult {
 };
 
 namespace detail {
-/// What a save saw of one file: its size, modification time and contents, and what is known
-/// about them (they parse; their canonical form, as written back by this app). Internal.
+/// Files above this size keep a digest in the save cache instead of their bytes.
+inline constexpr std::uintmax_t kSaveCacheKeepBytesMax = std::uintmax_t{64} * 1024;
+
+/// What a save saw of one file: its size, modification time and bytes (or their digest), and
+/// what is known about them (they parse; their canonical form, as written back by this app).
+/// Internal.
 struct SaveCacheEntry {
     /// File size in bytes when it was read or written.
     std::uintmax_t size = 0;
     /// Modification time when it was read or written.
     std::filesystem::file_time_type mtime;
-    /// The bytes of the file.
-    std::string contents;
-    /// Whether `contents` parses (with the parse check of the save); unknown when empty.
+    /// The bytes of the file when they are at most `kSaveCacheKeepBytesMax`; else empty.
+    std::string contents{};
+    /// The SHA-256 of the bytes when they are not kept in `contents`; else empty.
+    std::string digest{};
+    /// Whether the bytes parse (with the parse check of the save); unknown when empty.
     std::optional<bool> parses{};
-    /// `contents` parsed and written back in this app's form; unknown when empty.
+    /// The bytes parsed and written back in this app's form, when that differs from the bytes;
+    /// unknown when empty (see `canonicalIsContents`).
     std::optional<std::string> canonical{};
-    /// The request whose YAML is `canonical`, so an unchanged request is not written out again
-    /// to be compared; unknown when empty.
+    /// The canonical form is the bytes themselves (`canonical` is then empty).
+    bool canonicalIsContents = false;
+    /// The request whose YAML is the canonical form, so an unchanged request is not written out
+    /// again to be compared; unknown when empty.
     std::optional<core::RequestItem> request{};
     /// Set by `SaveCache::forget`: the next save reads the file again; what is known about the
     /// contents is kept and reused if the bytes read are the same.
@@ -98,17 +107,28 @@ struct SaveCacheAccess;
 /// "a//b", on Windows "a/b" and "a\b") give one key.
 [[nodiscard]] std::filesystem::path::string_type pathKey(const std::filesystem::path& p);
 
+/// Test only: how many times `pathKey` has run in this process (all threads).
+[[nodiscard]] std::size_t pathKeyCallsForTest();
+
 /// What saves saw on disk, per file: size, modification time and contents. A save skips
 /// reading (and parsing) a file whose size and time still match. Not thread-safe; one per
-/// open collection. It holds each file's contents, its canonical form and, for a request, a copy
-/// of the request: about three times the collection's bytes in memory.
+/// open collection.
+///
+/// Paths are keys as given, never normalised here: pass paths in `pathKey` form. The save builds
+/// its paths from its directory, so give `saveCollection` a directory in `pathKey` form (as
+/// `fs::path(pathKey(dir))`) and normalise only paths that come from elsewhere (a file watcher). It
+/// holds each file's bytes (a SHA-256 digest instead for a file above 64 KB), its canonical form
+/// only when that differs from the bytes and, for a request, a copy of the request: about twice
+/// the bytes of the small files plus about once those of the large ones (a large file whose
+/// canonical form differs from its bytes, such as a hand-formatted request file, also keeps that
+/// canonical form).
 class SaveCache {
   public:
     /// Forgets every file (call after a rename, move or delete on disk).
     void clear();
     /// Forgets `file` (call when the file watcher reports a change of that file): the next save
     /// reads it again; if its bytes are unchanged, what was derived from them (parse result,
-    /// canonical form) is reused. Paths are compared after `lexically_normal`.
+    /// canonical form) is reused.
     void forget(const std::filesystem::path& file);
     /// Forgets, as `forget` does, every file directly in `dir` (call when the file watcher reports
     /// a change of that directory: an entry was added, removed or replaced by a rename).
@@ -125,6 +145,9 @@ class SaveCache {
     [[nodiscard]] bool holds(const std::filesystem::path& file, std::string_view bytes) const;
     /// How many files the last save that used this cache read from disk.
     [[nodiscard]] std::size_t filesReadLastSave() const;
+    /// Test only: about how many bytes the cache holds (file bytes, canonical forms, digests and
+    /// the requests it keeps, the latter counted as their YAML and script sizes).
+    [[nodiscard]] std::size_t bytesHeldForTesting() const;
 
   private:
     friend struct detail::SaveCacheAccess;
@@ -156,7 +179,8 @@ class SaveCache {
 /// "Collection folder <dir> is no longer available"); this never creates a collection.
 /// With a `cache` (kept by the caller between saves of one collection), a file whose size and
 /// modification time are those the cache last saw is not read again; an edit that keeps both
-/// is seen only after `SaveCache::clear`.
+/// is seen only after `SaveCache::clear`. With a cache, `dir` must be in `pathKey` form (the cache
+/// keys are the paths built from it).
 SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c,
                           SaveCache* cache = nullptr);
 

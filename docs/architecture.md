@@ -113,11 +113,18 @@ See [oauth2.md](oauth2.md) for the user-facing rules.
 version, the headers, and the body in one of four modes: Pretty (JSON), Raw, Hex (the first 64 KiB)
 and Image. The default is chosen from the content: images by `Content-Type: image/*`, binary
 (NUL or invalid UTF-8 in the first 64 KiB) as Hex, JSON as Pretty. Work that can be heavy never
-runs on the UI thread by default: image decoding and the pretty-printing of a body the user forced
-past 2 MB run on a worker thread; the hex view only formats 64 KiB; at most 8 MiB of text enter the
-editor. Above 2 MB (`core::kMaxPrettyPrintBytes`) a body is shown raw and unhighlighted until the
-user presses **Highlight anyway**, which highlights it (highlighting itself runs on the UI thread,
-so it can take seconds on a multi-megabyte body).
+runs on the UI thread by default: image decoding and the pretty-printing of a body above 256 KB
+(`detail::kPrettyOnUiThreadBytes`) run on a worker thread, which also builds the text document
+(`PreparedDocument`), so only attaching it runs on the UI thread; the hex view only formats 64 KiB;
+at most 8 MiB of text enter the editor, cut at a character boundary. Above 256 KB
+(`detail::kWrapLongLinesBytes`) lines longer than 16,384 characters are broken for display, in Raw
+and Pretty. Above the highlight limit (2 MB by default) a body is shown raw and unhighlighted until
+the user presses **Highlight anyway**, which asks first. Highlighting works on the editor's
+document, so it runs on the UI thread: `CodeEditor` highlights a read-only text above 256 KB in
+slices of 10 to 100 ms queued as posted events (each as long as the rest of the event loop took
+since the last one; `KSyntaxHighlighting::AbstractHighlighter` line by line,
+formats set per block), instead of `QSyntaxHighlighter`'s single pass; new content stops a
+running pass. The display-only breaks do not count toward the highlight limit.
 
 ## Collections
 
@@ -232,18 +239,29 @@ resources (`qt_add_resources(mr_ui manual …)` in `src/ui/CMakeLists.txt`, ever
 `:/manual/<chapter>.md` and `:/manual/reference/<name>.md`. `detail::ManualLibrary` loads them once:
 the pages and their `##` headings with GitHub-style anchors, link resolution (`resolve`: a bundled
 page, an `http`/`https` link, a missing page or a refused link) and a plain-text search (page order,
-at most 5 hits per page and 100 in all). `ManualWindow` is the one non-modal manual window
+at most 5 hits per page and 100 in all; a phrase may run across two adjacent text blocks of one
+section, never into a heading). `ManualWindow` is the one non-modal manual window
 (`ManualWindow::show`): contents, search (250 ms after typing stops), Back and Forward, the page
 and a message line. It is owned by the root window above the widget that asked, never by a popup
-menu, a modal dialog or a window deleted on close such as the runner; while a modal dialog is
-open it moves under it so it is not blocked, and back when the dialog goes. `installHelpKey`
+menu, a modal dialog or a window deleted on close such as the runner; when a modal dialog opens
+while it is shown (an application event filter on the dialog's show event) it moves under it once
+so it is not blocked, and back to its owner and geometry when the dialog goes. Owned windows stay
+above their owner, so the manual first steps aside (`detail::placeAside`: beside the dialog, at
+least 360 px wide, else above or below it, at least 240 px high) so it does not cover the dialog;
+with no room it does not follow and stays blocked behind it (F1 in the dialog, an explicit ask,
+still moves it under the dialog). After a nested dialog closes it follows the outer one only when
+there is room beside it, else it goes home. Wayland ignores client window positions, so there the
+step aside has no effect and the dialog may be covered. `installHelpKey`
 (called by `MainWindow`) installs an app-wide event filter for F1: from the focused widget up its
 parents, the first help topic set with `setHelpTopic` (the script editors: the scripting tutorial;
-the Auth tab: the auth chapter), else `index.md`.
+the Auth tab: the auth chapter; the environment editor: chapter 04; the import wizard and the
+export dialog: chapter 08; the runner: chapter 07; the history dock and the cookies dialog: chapter
+09; Preferences: chapter 10), else `index.md`.
 
 The viewer reads nothing but the bundle: `ManualBrowser::loadResource` answers only with images
 under `:/manual/images/`, its document never falls back to files or `data:` URLs, and foreign
-images are replaced by text before layout. Links are not followed by Qt (`setOpenLinks(false)`):
+images are replaced by their alt text before layout (from the Markdown source before Qt 6.8, whose
+text formats keep none). Links are not followed by Qt (`setOpenLinks(false)`):
 a bundled page opens in the window, an `http`/`https` link opens in the system browser only on a
 click (through `openUrl`; `Could not open the browser` when that fails), and any other link is
 refused. The manual makes no network access of its own.
@@ -276,7 +294,9 @@ Network I/O and scripts never block the UI: they only run inside the send pipeli
 thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
 thread through Qt signals. The mock server answers on its own threads (see
 [Mock server](#mock-server)). `send` is thread-safe (one libcurl handle per call) and cancellation
-is cooperative through `CancelToken`.
+is cooperative through `CancelToken`. File › Open Sample Collection copies the samples on a
+worker thread the main window owns (the menu item is disabled meanwhile); the window stops and
+joins it when it is destroyed, and a stopped copy removes what it wrote.
 
 Collection saves run on the UI thread. A save first reloads the collection (so a change made on
 disk is never overwritten) unless nothing can have changed: no watcher notification arrived since
@@ -284,15 +304,24 @@ the last load, no reload is scheduled, and every file and directory the last loa
 has its size and modification time (a new or removed file changes its directory's time, so an
 outside change the watcher has not reported yet is still caught).
 
-A stamp taken less than 2 s after its time is racy: a change in the same tick of the file system's
-clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a look at what is there
-(the bytes the save cache saw for a file the load reads, the names the load saw for a directory,
-including a plain one that is not watched). When that look fails for a file, the save cache
-forgets the file. On a network file system whose server clock runs more than 2 s behind the
-client's, no stamp is racy and only the watcher catches such a change.
+A stamp whose time is less than 2 s before now, or after now, is racy: a change in the same tick
+of the file system's clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a
+look at what is there (the bytes the save cache saw for a file the load reads, the names the load
+saw for a directory, including a plain one that is not watched). When that look fails for a file,
+the save cache forgets the file. "Now" is the earlier of the client's clock and the time of the
+file the session wrote last (the file system's own clock), so a file server whose clock runs
+behind or ahead of the client's still has racy stamps. On a local disk that time is the session's
+last save, so a file changed outside after it stays racy until the next save: the first save after
+an outside edit always looks at the bytes, and reloads.
+
+Paths are normalised (`storage::pathKey`) only where they come from outside: the collection
+directory at open and each path the watcher reports. Every other path (the save's, the
+snapshot's) is built from the normal directory and used as a key as it is.
 
 The write step keeps a `storage::SaveCache` per open collection: a file is read again only when its
-stamp changed or the watcher reported it or its directory. The watcher reports the app's own writes
+stamp changed or the watcher reported it or its directory. For a file above 64 KB the cache keeps a SHA-256
+digest instead of the bytes, and it keeps a file's canonical form only when that differs from the
+bytes. The watcher reports the app's own writes
 too. Before a reload, the session reads each reported file and compares it with the bytes the cache
 last wrote or read there. It compares each reported directory's names with those of the last load
 plus the files written since, and reads every file in it the cache knows. A file the load reads

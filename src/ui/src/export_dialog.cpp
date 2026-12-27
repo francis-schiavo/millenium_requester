@@ -1,5 +1,6 @@
 #include "mr/ui/export_dialog.h"
 
+#include "manual_window.h"
 #include "mr/openapi/export.h"
 #include "mr/storage/store.h"
 #include "mr/ui/collection_session.h"
@@ -46,6 +47,7 @@ ExportDialog::ExportDialog(CollectionSession* session, core::ItemPath folder, QW
     : QDialog(parent), state_(std::make_unique<State>()), session_(session),
       folder_(std::move(folder)), subject_(new QLabel), format_(new QComboBox),
       exportButton_(new QPushButton("Export…")) {
+    setHelpTopic(this, QStringLiteral("08-openapi.md"));
     setObjectName("exportDialog");
     setWindowTitle("Export OpenAPI");
     QString name;

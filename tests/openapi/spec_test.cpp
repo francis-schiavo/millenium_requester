@@ -389,7 +389,12 @@ TEST(Spec, LargeMappingsLoadInLinearTime) {
         const auto result = mr::openapi::loadSpec(dir.path() / name);
         const auto elapsed = std::chrono::steady_clock::now() - start;
         ASSERT_TRUE(result.spec.has_value()) << result.error;
+#ifdef NDEBUG
         EXPECT_LT(elapsed, std::chrono::seconds(5)) << name;
+#else
+        // A Debug build takes about 4.5 s per file alone on a loaded machine: twice the margin.
+        EXPECT_LT(elapsed, std::chrono::seconds(10)) << name;
+#endif
         const Json& map = result.spec->files.at(name)["x-map"];
         EXPECT_EQ(map.size(), 200000U);
         EXPECT_EQ(map["k199999"], 199999);
@@ -597,10 +602,10 @@ TEST(Spec, AliasAsMappingKey) {
     writeFile(dir.path() / "k.yaml", std::string(kHeader) + "x-k: {&A a: 1, *A : 2}\n");
     const auto result = mr::openapi::loadSpec(dir.path() / "k.yaml");
     ASSERT_TRUE(result.spec.has_value()) << result.error;
-    const Json& k = result.spec->files.at("k.yaml")["x-k"];
+    const Json& k = result.spec->files.at("k.yaml").at("x-k");
     EXPECT_EQ(k.size(), 2U);
-    EXPECT_EQ(k["a"], 1);
-    EXPECT_EQ(k["<complex key 1>"], 2);
+    EXPECT_EQ(k.at("a"), 1);
+    EXPECT_EQ(k.at("<complex key 1>"), 2);
 }
 
 TEST(Spec, EachRefCostsOneSafeKey) {
@@ -638,3 +643,28 @@ TEST(Spec, CaseOnlyDifferentRefsLoadOnce) {
 #endif
 
 } // namespace
+
+TEST(Spec, RefsDifferingInCaseLoadOnceAndWarnAsWritten) {
+    TempDir dir;
+    writeFile(dir.path() / "Parts.yaml", "a: {$ref: \"#/missing\"}\nb: 1\n");
+    writeFile(dir.path() / "main.yaml", std::string(kHeader) + "x-1: {$ref: \"Parts.yaml#/b\"}\n"
+                                                               "x-2: {$ref: \"parts.yaml#/a\"}\n");
+    mr::openapi::detail::foldCaseForTesting = true;
+    const auto result = mr::openapi::loadSpec(dir.path() / "main.yaml");
+    mr::openapi::detail::foldCaseForTesting = false;
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    EXPECT_TRUE(result.warnings.empty());
+    // One file for both spellings, read under the name the first $ref wrote.
+    ASSERT_EQ(result.spec->files.size(), 2U);
+    EXPECT_EQ(mr::openapi::writtenName(*result.spec, "parts.yaml"), "Parts.yaml");
+    const Json& main = result.spec->files.at("main.yaml");
+    std::vector<Problem> warnings;
+    EXPECT_NE(mr::openapi::resolve(*result.spec, main.at("x-1"), "main.yaml", warnings).node,
+              nullptr);
+    EXPECT_TRUE(warnings.empty());
+    // A broken ref inside the file: the warning names it as written, not by its folded key.
+    EXPECT_EQ(mr::openapi::resolve(*result.spec, main.at("x-2"), "main.yaml", warnings).node,
+              nullptr);
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings[0].where, "Parts.yaml");
+}

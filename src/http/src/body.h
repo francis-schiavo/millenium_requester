@@ -20,6 +20,11 @@ std::filesystem::path pathFromUtf8(const std::string& text);
 /// Percent-encodes `text` for `application/x-www-form-urlencoded` (space becomes `%20`).
 std::string formEncode(const std::string& text);
 
+/// "Cannot read <what> <path>: <reason>", the message of every file that cannot be read.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): path, then reason, then the word
+std::string readFailure(const std::string& path, const std::string& reason,
+                        const std::string& what = "file");
+
 /// Checks that `path` names a readable regular file. Returns an empty string when it does, else
 /// "Cannot read file <path>: <reason>" (`what` replaces the word "file", e.g. "client
 /// certificate").

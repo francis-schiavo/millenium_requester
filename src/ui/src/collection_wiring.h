@@ -92,8 +92,11 @@ class CollectionWiring : public QObject {
     /// The key of a collection directory: its canonical path (symbolic links resolved). When
     /// `dir` does not exist, its nearest existing ancestor is resolved and the rest appended, so
     /// a missing folder keeps one key however its parent is spelled; when nothing of it exists,
-    /// `dir` made absolute and clean.
+    /// `dir` made absolute and clean. On a UNC path the walk stops at the share root
+    /// (`//server/share`): an unreachable share gives `dir` made absolute and clean.
     [[nodiscard]] static QString key(const QString& dir);
+    /// Test only: how many paths `key` has resolved (`canonicalFilePath` calls) in this process.
+    [[nodiscard]] static int keyStatsForTest();
 
     /// The key `session` was adopted under (stable even if its directory disappears later); the
     /// tabs of `session` use it as their collection directory.

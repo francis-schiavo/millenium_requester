@@ -13,16 +13,17 @@
 /// Routes are registered through `server()` before the first request.
 class TestServer {
   public:
-    /// Binds a free port and starts serving; returns once the server is listening.
-    TestServer() {
+    /// Binds a free port and starts serving; returns once the server is listening. @p readTimeout
+    /// is how long a connection may wait for the client's next bytes. A test whose client speaks
+    /// the wrong protocol (TLS to this plain server) passes a short one, so the connection is
+    /// dropped quickly. It is set before the listener thread starts (cpp-httplib reads it there).
+    explicit TestServer(std::chrono::milliseconds readTimeout = kDefaultReadTimeout) {
         port_ = server_.bind_to_any_port("127.0.0.1");
         if (port_ < 0) {
             std::fprintf(stderr, "TestServer: cannot bind a port on 127.0.0.1\n");
             std::abort();
         }
-        // Short read timeout so a client that speaks the wrong protocol (TLS to this plain
-        // server) is dropped quickly instead of after httplib's 5 s default.
-        server_.set_read_timeout(0, 200 * 1000);
+        server_.set_read_timeout(readTimeout);
         thread_ = std::thread([this] { server_.listen_after_bind(); });
         server_.wait_until_ready();
     }
@@ -38,6 +39,10 @@ class TestServer {
             thread_.join();
         }
     }
+
+    /// How long a connection may wait for the client's next bytes: long enough that a slow or
+    /// loaded machine pausing a client does not fail a test.
+    static constexpr std::chrono::milliseconds kDefaultReadTimeout{5000};
 
     /// The bound port.
     int port() const { return port_; }

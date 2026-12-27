@@ -53,9 +53,9 @@ TEST(HttpCookies, ServerCookieIsReturned) {
 }
 
 TEST(HttpCookies, JarCookieIsSent) {
-    TestServer s;
     std::mutex mutex;
     std::string seen;
+    TestServer s;
     s.server().Get("/echo", [&](const httplib::Request& req, httplib::Response& res) {
         {
             const std::scoped_lock lock(mutex);
@@ -81,9 +81,9 @@ TEST(HttpCookies, JarCookieIsSent) {
 }
 
 TEST(HttpCookies, RedirectCookiesAreKept) {
-    TestServer s;
     std::mutex mutex;
     std::string seen;
+    TestServer s;
     s.server().Get("/start", [](const httplib::Request&, httplib::Response& res) {
         res.set_header("Set-Cookie", "hop=1; Path=/");
         res.set_redirect("/end");

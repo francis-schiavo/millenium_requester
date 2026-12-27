@@ -11,8 +11,12 @@
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
+#include <atomic>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 class QAction;
@@ -20,6 +24,7 @@ class QActionGroup;
 class QComboBox;
 class QMenu;
 class QLabel;
+class QSessionManager;
 class QSettings;
 class QShowEvent;
 class QToolBar;
@@ -92,10 +97,29 @@ class MainWindow : public QMainWindow {
     /// was edited but could not be put back). Close and quit show these in a warning.
     QStringList unsavedEditsReport(CollectionSession* only = nullptr);
 
+    /// Saves everything at the end of the desktop session (logout, shutdown; `main` connects
+    /// `QGuiApplication::commitDataRequest` here): the pending edits of every collection, the
+    /// open collections and tabs (`AppState`), the cookie jars and the history. A send still
+    /// running is left alone, so this never waits for one. A collection that cannot be saved
+    /// shows "Could not save <collection name>: <error>" with Quit Anyway and Cancel (which
+    /// cancels the logout) when `manager` allows interaction; otherwise each failure goes to
+    /// `qWarning`.
+    void commitData(QSessionManager& manager);
+
+    /// Test only: `commitData` with a session manager that allows interaction when @p mayAsk.
+    /// False when the user chose Cancel.
+    bool commitDataForTest(bool mayAsk);
+
+  signals:
+    /// Internal: the sample copy into `dir` ended (emitted on its worker thread; handled, queued,
+    /// by `sampleCopyDone`), with `error` when `failed`.
+    void sampleCopyFinished(QString dir, QString error, bool failed);
+
   protected:
-    /// Saves pending edits of every collection before the window closes. Edits that cannot be
-    /// saved (see `unsavedEditsReport`) are listed in a warning offering "Quit anyway" or
-    /// "Cancel"; Cancel keeps the window open.
+    /// Saves pending edits of every collection before the window closes. A collection whose save
+    /// fails shows "Could not save <collection name>: <error>" (one line each) with Quit Anyway
+    /// and Cancel. Otherwise, edits that still cannot be saved (see `unsavedEditsReport`) are
+    /// listed in a warning offering "Quit anyway" or "Cancel". Cancel keeps the window open.
     void closeEvent(QCloseEvent* event) override;
 
     /// Shows the skin loading warnings, once.
@@ -140,15 +164,30 @@ class MainWindow : public QMainWindow {
     void askNewCollection();
     void askOpenCollection();
     /// File › Open Sample Collection...: asks for an empty folder, copies the bundled samples
-    /// there (`detail::copySamples`), opens them with the `Mock server` environment active and
-    /// opens the first request. A refusal or failure shows on the status bar and in a warning.
+    /// there (`detail::copySamples`, on a worker thread; the menu item is disabled meanwhile),
+    /// then `sampleCopyDone`.
     void askOpenSampleCollection();
+    /// The sample copy into `dir` ended with `error` (nothing on success): opens the samples with
+    /// the `Mock server` environment active and the first request in a tab. A refusal or failure
+    /// shows on the status bar and in a warning.
+    void sampleCopyDone(const QString& dir, const std::optional<QString>& error);
     /// Shows `text` in a window-modal warning box named `objectName` that does not block and
     /// deletes itself when closed.
     void showWarning(const QString& text, const char* objectName);
     void closeCurrentCollection();
     void askCloseCollection(CollectionSession* session);
     bool confirmLosingEdits(CollectionSession* only, const QString& proceed);
+    /// Flushes every collection; "Could not save <collection name>: <error>" for each one whose
+    /// pending edits could not be written.
+    QStringList saveAllSessions();
+    /// Shows @p failures in a box offering Quit Anyway and Cancel; true for Quit Anyway.
+    bool askQuitDespite(const QStringList& failures);
+    /// `commitData`: saves everything; with failures, asks when @p mayAsk says so (true: quit
+    /// anyway) and otherwise logs them. False when the user chose Cancel.
+    bool endSession(const std::function<bool()>& mayAsk);
+    /// Writes the app-level data: the open collections and tabs (`AppState`), the cookie jars
+    /// and the history. `closeEvent` and `endSession` both end with it.
+    void flushAppData();
     void saveCollections();
     QStringList collectionsToRemember();
     void saveState();
@@ -159,6 +198,9 @@ class MainWindow : public QMainWindow {
     /// App-level variables, read at start (edited by the Globals dialog).
     core::Globals globals_;
     bool restoring_ = false;
+    /// Set by `endSession` when it returned true despite failed saves (Quit Anyway, or logged):
+    /// the next `closeEvent` does not ask about them again, and clears it.
+    bool quitAnyway_ = false;
     /// Saved collections that could not be reopened at start; still remembered.
     QStringList unopened_;
     RequestTabs* tabs_;
@@ -206,6 +248,12 @@ class MainWindow : public QMainWindow {
     /// The per-environment items at the end of the Environment menu.
     QList<QAction*> environmentItems_;
     bool refreshingEnvironments_ = false;
+    /// File › Open Sample Collection...
+    QAction* samplesAction_ = nullptr;
+    /// The sample copy running off the UI thread, if any; `~MainWindow` stops and joins it.
+    std::thread sampleCopy_;
+    /// Set to stop the sample copy (at destruction).
+    std::atomic<bool> cancelSampleCopy_{false};
 };
 
 } // namespace mr::ui

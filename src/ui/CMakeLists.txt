@@ -17,6 +17,7 @@ add_library(mr_ui STATIC
     src/send_pipeline.h
     src/token_broker.cpp
     src/token_broker.h
+    src/tree_watch_reports.h
     src/oauth2_login.cpp
     src/oauth2_login.h
     src/request_editor.cpp
@@ -112,6 +113,10 @@ add_library(mr_ui STATIC
     include/mr/ui/import_wizard.h
     include/mr/ui/export_dialog.h
     include/mr/ui/main_window.h)
+if(WIN32)
+    # One recursive watch per collection instead of a handle per folder (CollectionSession).
+    target_sources(mr_ui PRIVATE src/win_tree_watcher.cpp src/win_tree_watcher.h)
+endif()
 target_include_directories(mr_ui PUBLIC include)
 target_compile_definitions(mr_ui PRIVATE MR_VERSION="${PROJECT_VERSION}")
 target_link_libraries(mr_ui PUBLIC mr_core mr_http mr_scripting Qt6::Widgets Qt6::Concurrent

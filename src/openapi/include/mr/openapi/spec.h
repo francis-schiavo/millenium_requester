@@ -62,7 +62,15 @@ struct Spec {
     /// Accepted file keys of the file `$ref`s met while loading, by (referring file, ref file);
     /// nullopt: refused. Lets `resolve` skip the file system for known refs.
     std::map<std::pair<std::string, std::string>, std::optional<std::string>> refKeys;
+    /// For a key of `files`, the path as the first `$ref` to it wrote it (relative to `folder`,
+    /// `/` separators). It differs from the key only on Windows, where keys are ASCII lower-cased
+    /// so that names differing only in letter case load once; warnings show this name.
+    std::map<std::string, std::string, std::less<>> writtenNames;
 };
+
+/// The name of the file with key @p key as the spec wrote it (`Spec::writtenNames`), or @p key
+/// itself when it has none (the main file, or a key not met while loading).
+const std::string& writtenName(const Spec& spec, const std::string& key);
 
 /// Outcome of `loadSpec`.
 struct LoadResult {

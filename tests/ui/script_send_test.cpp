@@ -8,6 +8,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "send_pipeline.h"
+#include "token_broker.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -19,6 +20,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <atomic>
@@ -31,6 +33,7 @@
 #include <qt_wait.h>
 #include <string>
 #include <test_server.h>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -193,8 +196,8 @@ class ScriptSend : public ::testing::Test {
 } // namespace
 
 TEST_F(ScriptSend, PreRequestScriptSetsHeaderAndVariable) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo?n={{n}}"),
@@ -214,8 +217,8 @@ TEST_F(ScriptSend, PreRequestScriptSetsHeaderAndVariable) {
 }
 
 TEST_F(ScriptSend, TestsSetTokenFromResponse) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo?t={{token}}"),
@@ -231,8 +234,8 @@ TEST_F(ScriptSend, TestsSetTokenFromResponse) {
 }
 
 TEST_F(ScriptSend, ScriptOrderIsCollectionFolderRequest) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"), {.collectionPre = R"(console.log("1");)",
@@ -249,8 +252,8 @@ TEST_F(ScriptSend, ScriptOrderIsCollectionFolderRequest) {
 }
 
 TEST_F(ScriptSend, PreRequestErrorStopsSend) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"),
@@ -264,8 +267,8 @@ TEST_F(ScriptSend, PreRequestErrorStopsSend) {
 }
 
 TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     settings->setValue("scripts/timeLimitMs", 1000);
@@ -293,8 +296,8 @@ TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
 }
 
 TEST_F(ScriptSend, CancelDuringScript) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"),
@@ -344,8 +347,8 @@ TEST_F(ScriptSend, OpeningAndCopyAsCurlRunNoScripts) {
 }
 
 TEST_F(ScriptSend, CollectionScriptChangedOnDiskIsUsedByNextSend) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"), {.collectionPre = R"(console.log("v1");)"});
@@ -364,8 +367,8 @@ TEST_F(ScriptSend, CollectionScriptChangedOnDiskIsUsedByNextSend) {
 }
 
 TEST_F(ScriptSend, GlobalsSetIsSavedToGlobalsFile) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo?n={{g}}"), {.requestPre = R"(globals.set("g", "7");)"});
@@ -379,8 +382,8 @@ TEST_F(ScriptSend, GlobalsSetIsSavedToGlobalsFile) {
 }
 
 TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"), {.requestPre = "while (true) {}"});
@@ -399,4 +402,53 @@ TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker
     EXPECT_EQ(mr::ui::detail::pipelinePool().activeThreadCount(), 0);
     EXPECT_TRUE(mr::ui::detail::pipelinePool().waitForDone(0));
     EXPECT_EQ(echo.count.load(), 0);
+}
+
+TEST_F(ScriptSend, TestRunDoesNotCopyTheBody) {
+    const std::string big(std::size_t{1} << 20U, 'x');
+    TestServer server;
+    server.server().Get("/big", [&big](const httplib::Request&, httplib::Response& res) {
+        res.set_content(big, "text/plain");
+    });
+    mr::ui::detail::PipelineInput input;
+    input.request.url = server.url("/big");
+    input.testScripts = {{"Request tests", "tests.js",
+                          "test('size', () => expect(res.body.length).toBe(1048576));"}};
+    input.tokens = mr::ui::detail::makeTokenBroker({});
+    const char* seen = nullptr;
+    input.onTestsStart = [&seen](const core::Response& response) { seen = response.body.data(); };
+    mr::ui::detail::PipelineResult result;
+    const auto token = std::make_shared<mr::http::CancelToken>();
+    std::unique_ptr<QThread> worker(
+        QThread::create([&] { result = mr::ui::detail::runPipeline(std::move(input), token); }));
+    worker->setStackSize(8U * 1024U * 1024U);
+    worker->start();
+    ASSERT_TRUE(worker->wait(30000));
+    ASSERT_TRUE(result.response.has_value()) << result.error.toStdString();
+    ASSERT_EQ(result.tests.size(), 1U);
+    EXPECT_TRUE(result.tests[0].passed) << result.tests[0].message;
+    EXPECT_EQ(result.response->body.size(), big.size());
+    ASSERT_NE(seen, nullptr);
+    // The buffer the scripts read is the one the result hands on: moved through, not copied.
+    EXPECT_EQ(result.response->body.data(), seen);
+}
+
+/// `~MainWindow` drains the pipeline pool: work there that no tab or runner owns (and so no
+/// controller settles) still ends before the window is gone, so no worker outlives it.
+TEST_F(ScriptSend, ClosingDrainsThePipelinePool) {
+    makeWindow();
+    std::atomic<bool> started{false};
+    std::atomic<bool> finished{false};
+    mr::ui::detail::pipelinePool().start([&] {
+        started = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        finished = true;
+    });
+    ASSERT_TRUE(waitFor([&] { return started.load(); }, [] { return QString("not started"); }));
+    tabs = nullptr;
+    window.reset();
+    const int running = mr::ui::detail::pipelinePool().activeThreadCount();
+    EXPECT_EQ(running, 0);
+    EXPECT_TRUE(finished.load());
+    mr::ui::detail::pipelinePool().waitForDone(); // never leave the task behind the test
 }

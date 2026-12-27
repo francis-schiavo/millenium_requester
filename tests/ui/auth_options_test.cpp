@@ -287,10 +287,10 @@ class AuthWindow : public ::testing::Test {
     mr::ui::CollectionTree* tree = nullptr;
     mr::ui::RequestTabs* tabs = nullptr;
     core::ItemPath request;
-    TestServer server;
     std::mutex mutex;
     std::string seen;
     int hits = 0;
+    TestServer server;
 };
 
 TEST_F(AuthWindow, PropertiesDialogSavesFolderAuth) {
@@ -612,10 +612,10 @@ struct WhoServer {
         const std::scoped_lock lock(mutex);
         return seen;
     }
-    TestServer server;
     std::mutex mutex;
     std::string seen;
     int hits = 0;
+    TestServer server;
 };
 
 bool sendAndWaitFor(RequestEditor* editor, WhoServer& who) {

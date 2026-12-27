@@ -7,6 +7,8 @@ those up step by step. Every detail is in the [Scripting API](../scripting-api.m
 
 ## Where scripts go
 
+![The Tests tab of a request with a test script, and the response it checked below](images/scripting-tests-tab.png)
+
 Each request has two script tabs:
 
 - **Pre-request Script** runs just before the request is sent. It can change the request.

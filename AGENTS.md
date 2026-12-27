@@ -47,10 +47,11 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   only files the watcher reported or whose stamp changed. The watcher reports the app's own writes
   too: when the reported files hold exactly the bytes the save cache saw and the reported
   directories hold the expected names (their `*.local.yaml` files with unchanged, not racy stamps),
-  no reload follows. A stamp less than 2 s old is racy and is trusted only after a look at the
-  bytes or names. The first save after opening, and each reload (an outside change, or the app's
-  own renames, moves, deletes and current-value writes), read the whole collection: about 0.1 s at
-  1,000 requests, a known limit.
+  no reload follows. A stamp less than 2 s old (by the client's clock or by the time of the
+  session's last write), or newer, is racy and is trusted only after a look at the bytes or names.
+  The first save after opening, and each reload (an outside change, or the app's own renames,
+  moves, deletes and current-value writes), read the whole collection: about 0.1 s at 1,000
+  requests, a known limit.
 - Every public class and function has a `///` doc comment.
 - Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.

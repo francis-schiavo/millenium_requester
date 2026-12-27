@@ -9,6 +9,7 @@
 
 #include <QObject>
 #include <QString>
+#include <atomic>
 #include <condition_variable>
 #include <filesystem>
 #include <map>
@@ -26,8 +27,10 @@ namespace mr::ui::detail {
 ///
 /// Thread-safe: `stored` and `obtain` may be called from any thread (sends run on worker
 /// threads); `put`, `clear` and the destructor run on the thread that created the broker (the UI
-/// thread), which also does every write of `tokens.local.yaml` (`storage::saveToken`): `obtain`
+/// thread), which also does the writes of `tokens.local.yaml` (`storage::saveToken`): `obtain`
 /// updates the memory at once and posts the write there (`savesQueued`, a queued connection).
+/// When the last reference drops on another thread, that thread writes what is still queued (the
+/// UI thread's event loop may have ended, at quit); writes never overlap.
 /// Tokens are read from the file once, at construction, and again before every refresh (another
 /// window may have refreshed already).
 ///
@@ -107,6 +110,13 @@ class TokenBroker : public QObject {
     /// Forgets the token of `owner` in `environment` and removes it from the file. UI thread.
     void clear(std::string_view owner, std::string_view environment);
 
+    /// Writes the saves `obtain` queued, now, on the calling thread (any thread).
+    void flushPendingSaves() { writePending(); }
+
+    /// Test only: the next `obtain` that lands a fetch throws `std::bad_alloc` right after it
+    /// takes the lock to land it (as an allocation there could).
+    void failNextLandingForTest() { failLanding_ = true; }
+
   signals:
     /// A token was kept, replaced or forgotten (emitted on the broker's thread).
     void tokensChanged();
@@ -141,10 +151,15 @@ class TokenBroker : public QObject {
     std::condition_variable flightDone_;
     std::map<Key, core::OAuth2Token> tokens_;
     std::map<Key, std::shared_ptr<Flight>> flights_;
+    /// Held for every write of the file and every use of `reported_` (`writePending` may run on
+    /// a worker while the UI thread handles a queued save).
+    std::mutex writeMutex_;
     /// Tokens `obtain` got whose write has not happened yet (guarded by `mutex_`).
     std::vector<core::OAuth2Token> pendingSaves_;
     /// Messages already reported (UI thread only).
     std::vector<std::string> reported_;
+    /// See `failNextLandingForTest`.
+    std::atomic<bool> failLanding_{false};
 };
 
 /// The token record for what the endpoint answered to a request made for `need`: its owner,
@@ -156,7 +171,8 @@ core::OAuth2Token tokenFromResponse(const TokenBroker::Need& need,
                                     const std::string& previousRefresh);
 
 /// A new broker for `collectionDir` (empty: memory only) whose last reference deletes it on the
-/// thread that called this (with `deleteLater` when that is another thread).
+/// thread that called this (with `deleteLater` when that is another thread, which first writes
+/// the saves still queued: `deleteLater` never runs once that thread's event loop has ended).
 std::shared_ptr<TokenBroker> makeTokenBroker(std::filesystem::path collectionDir);
 
 } // namespace mr::ui::detail

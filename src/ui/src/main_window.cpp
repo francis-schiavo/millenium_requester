@@ -28,6 +28,7 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -40,6 +41,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSessionManager>
 #include <QSettings>
 #include <QShowEvent>
 #include <QSplitter>
@@ -50,6 +52,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <exception>
 #include <optional>
 #include <string>
 #include <utility>
@@ -242,6 +245,11 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // A sample copy still running stops and removes what it wrote (its result is never shown).
+    cancelSampleCopy_ = true;
+    if (sampleCopy_.joinable()) {
+        sampleCopy_.join();
+    }
     // Teardown order matters. First every send still running (tab or runner) is cancelled, waited
     // for and its variable edits applied, while the wiring and its sessions still exist, so tabs
     // and runners treat their edits alike. Then the pipeline pool is drained (which also ends its
@@ -309,6 +317,67 @@ QStringList MainWindow::unsavedEditsReport(CollectionSession* only) {
         wiring_->flushAll();
     }
     return wiring_->unsavedEdits(only);
+}
+
+QStringList MainWindow::saveAllSessions() {
+    QStringList failures;
+    for (CollectionSession* session : wiring_->sessions()) {
+        // A collection whose folder is gone with nothing pending has nothing to lose.
+        if (!session->flush() && session->hasPendingSave()) {
+            failures << QString("Could not save %1: %2")
+                            .arg(QString::fromStdString(session->collection().name),
+                                 session->lastSaveError());
+        }
+    }
+    return failures;
+}
+
+bool MainWindow::askQuitDespite(const QStringList& failures) {
+    QMessageBox box(QMessageBox::Warning, "Could not save", failures.join('\n'),
+                    QMessageBox::NoButton, this);
+    box.setObjectName("saveFailedDialog");
+    QPushButton* quit = box.addButton("Quit Anyway", QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    return box.clickedButton() == quit;
+}
+
+void MainWindow::flushAppData() {
+    saveState();
+    cookieJars_->flush();
+    history_->flush();
+}
+
+bool MainWindow::endSession(const std::function<bool()>& mayAsk) {
+    const QStringList failures = saveAllSessions();
+    flushAppData();
+    quitAnyway_ = false;
+    if (failures.isEmpty()) {
+        return true;
+    }
+    if (mayAsk()) {
+        quitAnyway_ = askQuitDespite(failures);
+        return quitAnyway_;
+    }
+    for (const QString& failure : failures) {
+        qWarning().noquote() << failure;
+    }
+    quitAnyway_ = true;
+    return true;
+}
+
+void MainWindow::commitData(QSessionManager& manager) {
+    // Sends still running are left alone: the session may go on (a cancelled logout), and the
+    // process may be ended at any moment after this returns.
+    if (!endSession([&manager] { return manager.allowsInteraction(); })) {
+        manager.cancel();
+    }
+    manager.release();
+}
+
+bool MainWindow::commitDataForTest(bool mayAsk) {
+    return endSession([mayAsk] { return mayAsk; });
 }
 
 bool MainWindow::confirmLosingEdits(CollectionSession* only, const QString& proceed) {
@@ -400,15 +469,23 @@ void MainWindow::reapplyAppearance() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
-    if (!confirmLosingEdits(nullptr, "Quit anyway")) {
+    // Every collection is saved first, while a failure can still be shown (`~MainWindow` saves
+    // again, but has nowhere left to report to). After Quit Anyway at the end of the desktop
+    // session (Qt may close the windows right after `commitData`), the failures are not asked
+    // about again.
+    const bool agreed = std::exchange(quitAnyway_, false);
+    if (const QStringList failures = saveAllSessions(); !failures.isEmpty()) {
+        if (!agreed && !askQuitDespite(failures)) {
+            event->ignore();
+            return;
+        }
+    } else if (!confirmLosingEdits(nullptr, "Quit anyway")) {
         event->ignore();
         return;
     }
     wiring_->closeRunners(); // before the flushes: a run writes local values and cookies
     mock_->stop();
-    saveState();
-    cookieJars_->flush();
-    history_->flush();
+    flushAppData();
     QMainWindow::closeEvent(event);
 }
 
@@ -560,11 +637,36 @@ void MainWindow::askOpenCollection() {
 }
 
 void MainWindow::askOpenSampleCollection() {
+    if (sampleCopy_.joinable()) {
+        return; // one copy at a time (the menu item is disabled meanwhile)
+    }
     const QString dir = detail::chooseSampleFolder(this);
     if (dir.isEmpty()) {
         return;
     }
-    if (const auto error = detail::copySamples(dir)) {
+    // About 60 small files: quick on a local disk, maybe not on a network share, so off the UI
+    // thread. The result comes back queued; `~MainWindow` stops and joins a copy still running.
+    samplesAction_->setEnabled(false);
+    cancelSampleCopy_ = false;
+    sampleCopy_ = std::thread([this, dir] {
+        std::optional<QString> error;
+        try {
+            error = detail::copySamples(dir, &cancelSampleCopy_);
+        } catch (const std::exception& e) { // nothing may escape the thread
+            error = QString("Could not copy the samples: ") + QString::fromUtf8(e.what());
+        } catch (...) {
+            error = QString("Could not copy the samples: unknown error");
+        }
+        emit sampleCopyFinished(dir, error.value_or(QString()), error.has_value()); // queued
+    });
+}
+
+void MainWindow::sampleCopyDone(const QString& dir, const std::optional<QString>& error) {
+    if (sampleCopy_.joinable()) {
+        sampleCopy_.join(); // it has just posted this: nothing is left for it to do
+    }
+    samplesAction_->setEnabled(true);
+    if (error) {
         statusMessage_->setText(*error);
         showWarning(*error, "sampleCopyError");
         return;
@@ -681,6 +783,13 @@ void MainWindow::buildMenus() {
     samples->setObjectName("actionOpenSampleCollection");
     samples->setToolTip("Copies the sample requests into an empty folder and opens them");
     connect(samples, &QAction::triggered, this, [this] { askOpenSampleCollection(); });
+    samplesAction_ = samples;
+    connect(
+        this, &MainWindow::sampleCopyFinished, this,
+        [this](const QString& dir, const QString& error, bool failed) {
+            sampleCopyDone(dir, failed ? std::optional<QString>(error) : std::nullopt);
+        },
+        Qt::QueuedConnection);
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
     buildRecentMenu(file);

@@ -32,12 +32,12 @@ int onSeek(void* user, curl_off_t offset, int origin) {
 
 void onFree(void* /*user*/) {}
 
+} // namespace
+
 std::string readFailure(const std::string& path, const std::string& reason,
                         const std::string& what) {
     return "Cannot read " + what + " " + path + ": " + reason;
 }
-
-} // namespace
 
 fs::path pathFromUtf8(const std::string& text) { return {std::u8string(text.begin(), text.end())}; }
 

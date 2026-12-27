@@ -5,10 +5,10 @@ the title, the text and the labels. Entries marked `good first issue` are small 
 knowledge of the code. Remove an entry in the PR that fixes it.
 
 Sources: the deferred lists of PRs #2 to #6, the review notes of Plan 7 and the reviews of the
-wave 1 bug sweep (entries from those cite its code). Each entry was checked
-against the code of v0.1.0, some by running code; items already fixed are not listed. Two
-Windows-only entries could not be checked here and need a Windows run: "The file watcher holds
-directory handles on Windows" and "Collection keys of unreachable UNC paths". File and line references are to that version.
+wave 1 and wave 2 bug sweeps (entries from those cite their code). Each entry was checked
+against the code of v0.1.0, some by running code; items already fixed are not listed. File and
+line references are to that version; those of the wave 2 entries are to the code after that
+sweep.
 
 ## Packaging and releases
 
@@ -78,358 +78,185 @@ directory handles on Windows" and "Collection keys of unreachable UNC paths". Fi
 - **Where:** `THIRD_PARTY_NOTICES.txt:46`.
 - **Done when:** every line fits in 80 columns. `good first issue`
 
-## Scripting (`mr_scripting`, send pipeline)
-
-### The response is copied for tests
-
-- **What happens:** the send pipeline copies the whole response into the test script's input, so
-  memory use near the 200 MB body cap can reach about twice the body size.
-- **Where:** `src/ui/src/send_pipeline.cpp:114` (`tests.response = *sent.response`).
-- **Fix:** move the response into the test input and back into the result after the run, or share
-  it through a `std::shared_ptr<const core::Response>`.
-- **Done when:** a test checks that the body buffer is the same before and after the test run (no
-  copy).
-
-### Small scripting cleanups
-
-- **What happens:**
-  - `src/scripting/src/api_vars.cpp:32`: the `st.stored == nullptr` branch of `storedMapOf` can no
-    longer be reached from the script entry points, which refuse first; it only guards other uses
-    of `ApiState`.
-  - `src/scripting/src/api_run.cpp`: the constant for the missing-snapshot refusal has no `///`
-    comment and is a `const char*`.
-  - A run refused for a missing stored snapshot in the tests path leaves `results` empty, with no
-    row saying why (the refusal is reported, but the Test Results tab shows nothing).
-- **Fix:** comment or remove the branch; add the `///` comment and make it a `std::string_view`;
-  decide whether a refused tests run shows one error row.
-- **Done when:** each item is gone or decided. `good first issue`
-
-## UI: request editor and Copy as curl (`mr_ui`, `mr_core`)
-
-### CR LF in a body becomes LF
-
-- **What happens:** the body editor is a `QPlainTextEdit`; `setPlainText` and `toPlainText` turn
-  `\r\n` and a lone `\r` into `\n` (checked with Qt 6). Opening and editing a request whose raw body
-  has CR LF line ends saves it with LF.
-- **Where:** `src/ui/src/body_tab.cpp:239-266`.
-- **Fix:** remember the line-end style when loading and restore it in `body()`, or keep the
-  original text while the user has not edited it.
-- **Done when:** a raw body with CR LF survives open, edit elsewhere in the request, and save.
-
-### Switching the body kind clears undo
-
-- **What happens:** changing the body kind calls `setContent(toPlainText())`, which calls
-  `setPlainText` and empties the editor's undo history.
-- **Where:** `src/ui/src/body_tab.cpp:184-188` (`showKind`).
-- **Fix:** change only the highlighting language; do not reset the text.
-- **Done when:** a test types, switches JSON → Raw, and `undo()` still works. `good first issue`
-
-### Copy as curl leaves out the default 30 s timeout
-
-- **What happens:** Send uses a 30 s timeout when none is set (`send_prepare.cpp:65`). Copy as curl
-  fills in the defaults for redirects and TLS but not for the timeout, so the command has no
-  `--max-time`.
-- **Where:** `src/ui/src/request_editor.cpp:412-414`, `src/core/src/curl_export.cpp:216`.
-- **Fix:** also set `timeoutMs = value_or(30000)` before `toCurl`.
-- **Done when:** Copy as curl of a request without options contains `--max-time 30`.
-  `good first issue`
-
-### Copy as curl: small cleanups
-
-- **What happens:**
-  - `src/core/src/curl_export.cpp:164`: `const auto body = headOnly ? Body{} : resolved.body;`
-    copies the whole body on every Copy as curl, also for large raw bodies of other methods.
-  - `tests/core/curl_export_test.cpp`: the HEAD test does not check that no `Content-Type` header
-    is exported for a HEAD request with a JSON body.
-  - `tests/core/environment_test.cpp`: the new variables test goes through `listVariables`, so it
-    covers `entriesOf` only indirectly.
-- **Fix:** bind a reference to a `static const Body` for HEAD; add the `Content-Type` assertion;
-  add a direct `entriesOf` case.
-- **Done when:** each item is gone. `good first issue`
-
-## UI: response view (`mr_ui`)
-
-### Large single-line bodies stall the UI briefly
-
-- **What happens:** Qt's layout of one long line costs about 0.3 s per MB. Long lines are wrapped
-  for display only above 2 MB (`kWrapLongLinesBytes`), so a 1–2 MB single-line body stalls the UI
-  for about 0.3–0.6 s. A forced highlight of an 8 MB body runs on the UI thread, with no warning.
-  A forced highlight of display-wrapped JSON can colour strings oddly across the inserted breaks.
-  Pretty mode never wraps: only `showRawBody` does. With the highlight limit raised in Preferences
-  (up to 8 MB), a 2–8 MB JSON body whose pretty form holds one multi-MB string is shown highlighted
-  and unwrapped on the UI thread, without Highlight anyway; the default 2 MB limit is not affected.
-- **Where:** `src/ui/src/response_format.h:22`, `src/ui/src/response_view.cpp:295-310` (Pretty),
-  `src/ui/src/response_view.cpp:362-395` (`onPrettyDone`, `showRawBody`),
-  `src/ui/src/code_editor.cpp`.
-- **Fix:** wrap long lines from a lower size (for example 256 KB), in Pretty as in Raw; warn before
-  a forced highlight above the limit.
-- **Done when:** a 2 MB single-line JSON body, and with the limit at 8 MB a 4 MB JSON body holding
-  one 3 MB string, show in Raw and Pretty without a stall over 100 ms.
-
-### The 8 MB display cut can split a character; invalid UTF-8 is replaced silently
-
-- **What happens:** the Raw view decodes the first 8 MB with `QString::fromUtf8`. A multi-byte
-  character cut at that point, and any invalid UTF-8 in a body shown as Raw, become U+FFFD without a
-  note (checked with Qt 6).
-- **Where:** `src/ui/src/response_view.cpp:379-382` (`showRawBody`).
-- **Fix:** move the cut back to a character boundary; add the note "Invalid UTF-8 shown as �" when
-  the decoded text contains replacements the body did not.
-- **Done when:** tests cover a cut inside a character and a body with an invalid byte.
-  `good first issue`
-
-### Response view test gaps
-
-- **What happens:** `wrapLongLines` never splits a CR LF pair (`response_format.cpp:41`), but no
-  test has a `\r` at the wrap column. `LargeJsonAboveTwoMbStillFormatsOffTheUiThread` starts its
-  clock after `showResponse` returns, so it cannot catch work done on the UI thread inside the call.
-- **Where:** `tests/ui/response_view_test.cpp`, `tests/ui/appearance_test.cpp:236-252`.
-- **Done when:** a CR LF test exists and the clock starts before `showResponse`. `good first issue`
-
-## UI: skins (`mr_ui`)
-
-### A stylesheet with syntax errors is accepted silently
-
-- **What happens:** Qt drops broken rules without a message, so a skin author gets no hint.
-- **Where:** `src/ui/src/skin.cpp` (`loadOne`).
-- **Fix:** check the stylesheet by applying it to a hidden widget and catching Qt's "Could not parse
-  stylesheet" message (`qInstallMessageHandler`), then add a warning.
-- **Done when:** a skin whose `.qss` has a syntax error loads with a warning in the status bar.
-
-### Stylesheet `url()` reads local images; selector cost is unbounded
-
-- **What happens:** a user skin's stylesheet can point `url(...)` at any image file the app can
-  read, and a stylesheet with very many rules can make every repaint slow. Documented in
-  [skins.md](skins.md); only the 1 MB size cap applies.
-- **Where:** `src/ui/src/skin.cpp`.
-- **Fix:** reject `url(` values outside the skin's folder, and cap the number of rules.
-- **Done when:** a stylesheet with `url(/etc/...)` loads with a warning and without that rule.
-
-### Skin warnings: late non-UTF-8 folders and built-in warnings are dropped
-
-- **What happens:** the loader stops at the 64th loaded user skin, so a non-UTF-8 folder name that
-  sorts after it is never reported. `builtInSkins` loads with `warnings == nullptr`, so a warning in
-  a built-in manifest (an unknown palette role, a bad colour) is dropped. A built-in that fails to
-  load already fails `BuiltInSkinsLoad`.
-- **Where:** `src/ui/src/skin.cpp:233-245`, `:272-282`; `tests/ui/skin_test.cpp:88`.
-- **Fix:** collect the built-ins' warnings in the test; keep listing folders after the cap to report
-  bad names.
-- **Done when:** a warning from a built-in manifest fails `ctest`. `good first issue`
-
-### Stylesheet colours do not reach the text around a coloured method
-
-- **What happens:** in the collection tree, the History list and the request tabs, a row or tab
-  whose method has a colour draws its own text, the rest of it in the palette's `Text` or
-  `WindowText`. A stylesheet `color` rule on `QTabBar::tab`, `QTreeView::item` or
-  `QListView::item` is ignored there, so a qss-only dark skin can show dark names on a dark tab.
-  `docs/skins.md` documents it (set the palette roles, or `"methods": {}`).
-- **Where:** `src/ui/src/method_delegate.cpp` (`MethodDelegate::paint`),
-  `src/ui/src/request_tab_bar.cpp` (`RequestTabBar::paintEvent`).
-- **Fix:** let the style draw the whole text with a clip that leaves out the method word's
-  rectangle, then draw only the method word in its colour.
-- **Done when:** a test skin with `QTabBar::tab { color: #eeeeee }` and
-  `QTreeView::item { color: #eeeeee }` shows the names in `#eeeeee` and the method in its colour.
-
-### Method colours: small tab-title gaps
-
-- **What happens:**
-  - While a tab is dragged, and until the tabs have settled, every title is drawn uncoloured
-    (the slide offsets are private to `QTabBar`).
-  - A title with `&` is drawn with the `&`, but `QTabBar` sizes the tab as if it were a mnemonic,
-    so such a tab is about one character tight.
-- **Where:** `src/ui/src/request_tab_bar.cpp`.
-- **Fix:** escape `&` as `&&` in `RequestTabs::refreshTitle` and draw one `&` (keeping
-  `tabText()` callers in mind); for the drag, track the slide offsets or draw the coloured
-  titles in the moving-tab image.
-- **Done when:** a test shows a `&` title as wide as its text, and the colours stay during a drag.
-
-## Storage (`mr_storage`)
-
-### Save cache: the stamp is taken after the rename
-
-- **What happens:** `rememberWritten` (`src/storage/src/store_common.cpp`) stats a file after
-  renaming it into place. A program that writes the file between the rename and the stat gets its
-  stamp recorded with the app's contents; only a watcher report or a later stamp change corrects
-  it. The window is a few microseconds.
-- **Where:** `src/storage/src/store_common.cpp` (`rememberWritten`, `writeIfChanged`).
-- **Fix:** stat the temporary file before the rename (the rename keeps the time), or say in a
-  comment why the window is accepted.
-- **Done when:** the stamp cannot belong to another writer's contents, or the comment says why it
-  may.
-
-### Save cache keeps about three times the collection in memory
-
-- **What happens:** each open collection's `storage::SaveCache` holds every file's contents, its
-  canonical form and a copy of each request: about three times the collection's bytes (a 2 MB
-  body costs about 6 MB). `store.h` states it; nothing bounds it.
-- **Where:** `src/storage/include/mr/storage/store.h` (`SaveCache`), `src/storage/src/store.cpp`
-  (`saveFolder`).
-- **Fix:** keep a digest instead of the contents for large files, or drop the canonical form when
-  it equals the contents.
-- **Done when:** a collection with a 2 MB body costs less than twice its bytes in the cache.
-
-### Small storage cleanups
-
-- **What happens:**
-  - `src/storage/src/format_common.cpp` (`doubleQuoted`): each invalid UTF-8 **byte** becomes
-    U+FFFD (a truncated `\xE2\x80` gives two), where Unicode's "maximal subpart" practice gives
-    one. `docs/file-format.md` says "bytes that are not valid UTF-8 are written as U+FFFD", which
-    matches the code.
-  - `tests/storage/format_test.cpp`: the UTF-8 oracle repeats the production decoder; it has no
-    overlong (`\xC0\xAF`) or surrogate (`\xED\xA0\x80`) vector.
-  - The before-compare and before-rename test hooks (`store_common.cpp`) are read by every
-    production save, also on the token-save thread. Setting one while a save runs is a data race;
-    no comment says to set them only while no save runs.
-  - `renameAllOrUndo` (`src/storage/src/store_internal.h:57`) returns `bool`, and both callers
-    ignore it.
-  - `store.cpp` (`saveFolder`): `existsButUnreadable(ctx, pre)` is evaluated twice per request
-    script (cached, so cheap).
-  - `writeNewCollection` (POSIX): `rename()` of the temporary folder replaces an *empty* directory
-    created at the target after the existence check. Nothing is lost, but a re-check just before
-    the rename would rule it out.
-- **Fix:** keep per-byte replacement or switch to maximal subparts (and the doc with it); add the
-  two vectors; add the thread comment to both hooks; mark `renameAllOrUndo` `[[nodiscard]]` or
-  make it `void`; evaluate the check once; re-check the target before the rename.
-- **Done when:** each item is gone or decided. `good first issue`
-
-## UI: collections, sessions and shutdown (`mr_ui`)
-
-### Racy stamps are missed when the file server's clock runs behind
-
-- **What happens:** a stamp less than 2 s old is racy and is checked by its bytes or names
-  (`kRacyStampWindow`, `src/ui/src/collection_session_watch.cpp`). The age is measured with the
-  client's clock. On a network file system whose server clock runs more than 2 s behind the
-  client, no stamp is ever racy, so a change made in a stamp's clock tick is caught only by the
-  watcher.
-- **Where:** `src/ui/src/collection_session_watch.cpp` (`stampNow`, `kRacyStampWindow`).
-- **Fix:** measure "recent" against a time from the same file system (as git compares with the
-  index file's time), for example the time of a file the session writes, or treat stamps newer
-  than the client's clock as racy too.
-- **Done when:** a test with stamps set 10 s in the future and in the past still finds a
-  same-tick change.
-
-### Session: watcher paths are normalised on every lookup
-
-- **What happens:** `storage::pathKey` builds a `lexically_normal` path for every save-cache and
-  snapshot lookup (about a thousand per save of a 1,000-request collection). It costs little at
-  these sizes but is repeated work.
-- **Where:** `src/storage/src/store_common.cpp` (`pathKey`, `lookupIn`),
-  `src/ui/src/collection_session_watch.cpp`.
-- **Fix:** keep keys normal from where they are built (`root_ / rel`) and normalise only watcher
-  paths.
-- **Done when:** a save normalises only the paths the watcher reported.
-
-### Logout does not save state
-
-- **What happens:** the app never handles `QGuiApplication::commitDataRequest`, so when the session
-  ends (logout, shutdown) pending edits, open tabs and cookie jars are saved only if Qt closes the
-  main window normally first.
-- **Where:** `src/ui/src/main_window.cpp`, `src/app/main.cpp`.
-- **Fix:** connect `commitDataRequest` to flush every session, the cookie jars, history and
-  `AppState`.
-- **Done when:** a test emits `commitDataRequest` and finds the pending edit on disk.
-
-### The file watcher holds directory handles on Windows
-
-- **What happens:** `QFileSystemWatcher` watches every collection directory. On Windows it keeps a
-  change-notification handle open per directory, which can stop other programs (Explorer, git)
-  from renaming or deleting those directories while the collection is open. This is Qt's Windows
-  behaviour and cannot be checked from this code or on Linux.
-- **Where:** `src/ui/src/collection_session_watch.cpp:87`, `:325`, `:346` (`watcher_.addPaths`).
-- **Fix:** on Windows, watch only the collection root with `ReadDirectoryChangesW` (recursive), or
-  release the watcher while the app is in the background.
-- **Done when:** on Windows, a watched sub-folder can be renamed in Explorer while the collection is
-  open.
-
-### Pipeline drain test cannot fail
-
-- **What happens:** `ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker` still passes
-  with `detail::pipelinePool().waitForDone()` removed from `~MainWindow` (checked). It guards the
-  prompt close, not the drain.
-- **Where:** `tests/ui/script_send_test.cpp:379`, `src/ui/src/main_window.cpp:231`.
-- **Done when:** removing the drain makes a test fail.
-
-### Collection keys of unreachable UNC paths
-
-- **What happens:** on Windows, for a collection at `//server/share/x` whose server is down,
-  `CollectionWiring::key()` walks up one ancestor at a time and calls `canonicalFilePath` on each;
-  on a dead SMB share each call can block for the network timeout. The walk can also reach `/`,
-  which Qt resolves against the current drive, so the key becomes `C:/server/share/x`. Keys only
-  merge the recent and open lists, so the effect is at worst a missed merge or a slow rebuild of
-  the Recent menu (it runs on the UI thread). Found by reading; not reproduced on Windows.
-- **Where:** `src/ui/src/collection_wiring.cpp:200-220` (`key`), called from
-  `src/ui/src/app_state.cpp:76-99`, `src/ui/src/main_window_recent.cpp:63-67`,
-  `src/ui/src/main_window.cpp:401`.
-- **Fix:** stop the walk at a UNC `//server/share` root (return the cleaned path), and do not stat
-  past it.
-- **Done when:** a Windows test gives `//server/share/x` (no drive letter) for an unreachable share
-  and the walk stats at most the share root.
-
-### A save failing at quit shows no error
-
-- **What happens:** at quit `~MainWindow` settles every running send, so script edits land, and
-  then destroys the sessions, which save what is pending. A save that fails then (for example
-  `Refusing to write through a symbolic link: …` for a symlinked `collection.yaml` whose content
-  changed) has no status bar or dialog left to report to, so the user never learns the edit was
-  not saved. The pattern predates Plan 7; the symlink refusal makes it reachable.
-- **Where:** `src/ui/src/main_window.cpp:222-240` (`~MainWindow`), the session save path in
-  `src/ui/src/collection_session.cpp`.
-- **Fix:** save the sessions in `closeEvent` before the window goes, and show failures there (keep
-  the window open, or log them to a file in `AppPaths` when there is no way to show them).
-- **Done when:** a test that makes a save fail at close sees the error reported.
-
 ## HTTP client and listeners (`mr_http`)
 
-### Port probe reads other bind errors as "in use"
+### Windows: mutual TLS with Schannel is untested
 
-- **What happens:** on POSIX the port probe maps every bind error other than `EACCES` to `InUse`
-  (`src/http/src/port_probe.cpp:65`). `EADDRNOTAVAIL` or `ENOBUFS` then shows `Port <port> is in
-  use; ...` for the mock server and the OAuth 2.0 callback listener, where the real bind used to
-  give `Cannot start the mock server: <reason>`.
-- **Where:** `src/http/src/port_probe.cpp`, `src/http/src/mock_server.cpp`,
-  `src/http/src/callback_listener.cpp`.
-- **Fix:** return `Free` for errors other than `EADDRINUSE` and `EACCES` (the "cannot tell" rule
-  the probe already uses when it cannot create a socket) and let the real bind report them.
-- **Done when:** a probe failing with `EADDRNOTAVAIL` leads to the real bind's message.
+- **What happens:** `client.cpp` passes the client certificate and key to libcurl as blobs. A real
+  mutual-TLS handshake on Windows (Schannel) has never run, and the "TLS backend refuses the
+  blob" fallback is practically dead: libcurl stores blobs for any backend, and Schannel would
+  fail at the handshake instead. The test suite has no TLS test server with a client CA.
+- **Where:** `src/http/src/client.cpp`, `tests/http/`, `tests/support/test_server.h`.
+- **Fix:** add a TLS test server (127.0.0.1, a generated server certificate and client CA) to
+  the test support, and a test that sends a request with a client certificate on every platform.
+- **Done when:** a mutual-TLS request passes on Windows CI with Schannel.
 
-### Windows and macOS: checks still open
+### Small `mr_http` test gaps
 
-- **What happens:** these were reasoned about but never run on the platform:
-  - Mutual TLS with Schannel: `client.cpp` passes the client certificate and key as blobs; a real
-    handshake on Windows is untested, and the "TLS backend refuses the blob" fallback is
-    practically dead (libcurl stores blobs for any backend; Schannel fails at the handshake).
-  - Restarting the mock server or the callback listener on the same port on Windows, where the
-    probe runs against the old server's `TIME_WAIT` sockets and httplib may use
-    `SO_EXCLUSIVEADDRUSE` (`RestartOnSamePortAfterUseWorks`).
-  - `PortHeldOnWildcardIsInUse` on macOS (BSD `SO_REUSEADDR` rules).
-- **Where:** `src/http/src/client.cpp`, `src/http/src/port_probe.cpp`, `tests/http/`.
-- **Fix:** run those tests on Windows and macOS CI and a real mTLS handshake against a test
-  server with a client CA on Windows; fix what fails.
-- **Done when:** each check has passed on its platform, or has an issue of its own.
+- **What happens:** two checks are weaker than the code they cover. No test drives a real bind
+  error to `Cannot listen for the login reply: <reason>`; only `PortProbe.OtherBindErrorsAreFree`
+  pins the mapping (an `EADDRNOTAVAIL` on 127.0.0.1 is hard to provoke).
+  `SeventeenthConnectionClosesTheOldestIdle` checks that no other idle connection closed only at
+  the moment the oldest one ends, so a wrong close that comes later is missed.
+- **Where:** `src/http/src/callback_listener.cpp:533-540`, `tests/http/callback_listener_test.cpp`,
+  `tests/http/port_probe_test.cpp`.
+- **Fix:** add a bind-error seam (or a test-only address) that makes the real bind fail with
+  another error; in the eviction test, check the other 15 connections again after a short wait.
+- **Done when:** a listener test sees `Cannot listen for the login reply:`, and the eviction test
+  fails when a second idle connection is closed later.
 
-### Small HTTP cleanups
+## Collections on disk (`mr_storage`, `mr_ui`)
+
+### Windows tree watch reports every `.git` change
+
+- **What happens:** the recursive watch of a collection root reports everything below it. A
+  collection that is also a git repository sends every `.git` change across threads, only for the
+  UI thread to drop it. A large `git` operation can overflow the 64 KB change buffer, which clears
+  the save cache and reloads the whole collection: safe, but wasteful.
+- **Where:** `src/ui/src/win_tree_watcher.cpp` (`run`, the `FILE_NOTIFY_INFORMATION` loop).
+- **Fix:** in the worker, skip names that are `.git` or start with `.git\` before emitting.
+- **Done when:** on Windows, a `git commit` inside an open collection emits no report and causes
+  no reload. Windows only; Linux CI cannot show it.
+
+### Windows tree watch never retries a refused root
+
+- **What happens:** a root whose recursive watch fails once (a share blip before the first change,
+  a passing refusal of the first read, a root removed and recreated within the reload delay) is
+  watched per folder until the collection is reopened. The per-folder handles bring back the
+  original bug: folders cannot be renamed from outside while they are open. The app now logs
+  `Cannot watch the folder tree of <folder>; changes are watched per folder instead`, but it never
+  tries again.
+- **Where:** `src/ui/src/win_tree_watcher.cpp` (`watch`, `refused_`),
+  `src/ui/src/collection_session_watch.cpp` (`rearmWatcher`).
+- **Fix:** record a refusal only when the first read in `watch` is refused, and let one later
+  rearm retry the tree watch before falling back for good.
+- **Done when:** a root that refused once is watched as a tree after the next rearm that succeeds.
+
+### A file the app may not read is reported as "Too many files to watch"
+
+- **What happens:** when adding a watch fails because the file cannot be read (a permission
+  refusal), the status bar says `Too many files to watch; changes made outside the app may be
+  missed`. That text is right for the inotify limit only. The Task 16 test
+  `UnwatchableFileReportsTheWatchLimitOnce` triggers it with a permission refusal.
+- **Where:** `src/ui/src/collection_session_watch.cpp:660-703`,
+  `src/ui/include/mr/ui/collection_session.h:58`.
+- **Fix:** tell the two causes apart (check the file is readable when `addPaths` refuses it) and
+  word the second one, for example `Cannot watch <file>; changes made outside the app may be
+  missed`; update the docs that quote the message.
+- **Done when:** the test above sees the new wording and a real limit still gets the old one.
+
+### Save cache small cleanups
 
 - **What happens:**
-  - `src/http/src/client.cpp:339-367`: the comment on the blob fallback promises more than the
-    code gives (see above).
-  - `client.cpp:326`: `readWholeFile` sits outside `#ifdef MR_HTTP_CERT_BLOBS` with
-    `[[maybe_unused]]`, though only the blob code uses it.
-  - `client.cpp:351`: the `Cannot read ...: cannot be read` message is built by hand instead of
-    with `readFailure` (`body.cpp`), so the two formats can drift.
-  - `tests/http/client_test.cpp`: `GTEST_FLAG_SET(death_test_style, "threadsafe")` is never
-    restored; `QuitDuringALoginLeavesNoCrash` also passes without its fix on Linux.
-  - `tests/http/socket_test_helpers.h`: `socket_test::Socket` duplicates the raw-socket helpers in
-    `callback_listener_test.cpp` and `mock_raw_test.cpp`; its `::send`/`::recv` casts to `int`
-    would warn under `-Wsign-conversion`.
-  - `tests/http/callback_listener_test.cpp`: the connection-eviction test does not check that the
-    closed connection is an idle (or the oldest) one, and has an unneeded 200 ms sleep;
-    `CancelAfterTheOutcomeKeepsTheOutcome` may pass without a cancel during the drain on a slow
-    machine.
-  - `src/http/src/callback_listener.cpp:291`: `kPollSlice` only aliases
-    `detail::kCallbackPollSlice`.
-- **Fix:** reword the comment; move the function into the `#ifdef`; use `readFailure`; restore
-  the flag; move the older tests to the shared helpers and fix the casts; strengthen the two
-  tests; use the detail constant.
-- **Done when:** each item is gone. `good first issue`
+  - The large-request shortcut in `saveFolder` skips `writeIfChanged`, so the before-compare test
+    hook does not fire for that file. Harmless today; a future race test on a large file would
+    silently not run its hook.
+  - `saveCollection(dir, c, cache)` relies on `dir` being in `pathKey` form and nothing checks it.
+    A future caller with a non-normal `dir` would key the cache differently from the watcher, so
+    every save would reload.
+- **Where:** `src/storage/src/store.cpp` (`saveFolder`, `saveCollection`),
+  `src/storage/src/store_common.cpp:350-370`, `src/storage/include/mr/storage/store.h:182-185`.
+- **Fix:** call the hook on the shortcut too; add a debug `assert(dir.native() == pathKey(dir))`
+  through a helper that does not bump the read counter the tests check.
+- **Done when:** a hook test on a large request sees its hook, and a debug build asserts on a
+  non-normal `dir`. `good first issue`
+
+## OpenAPI (`mr_openapi`)
+
+### OpenAPI small cleanups
+
+- **What happens:**
+  - `loadSpec` adds a `writtenNames` entry for every file whose written name equals its key
+    (always on Linux): redundant, harmless.
+  - `anyStringContains` recurses without a bound; it is safe only because document depth is
+    limited at load, and nothing says so.
+  - The case-folding test in `spec_test.cpp` sits after the closing `} // namespace`, and
+    `foldCaseForTesting` is reset by hand, so a throw in `loadSpec` would leave it set.
+- **Where:** `src/openapi/src/spec.cpp:397`, `src/openapi/src/yaml_json.cpp:396`,
+  `src/openapi/src/spec_internal.h:16`, `tests/openapi/spec_test.cpp:652`.
+- **Fix:** skip the `emplace` when the name equals the key; add a comment on the recursion bound;
+  move the test into the namespace and reset the flag with a small RAII guard.
+- **Done when:** the three are done and the OpenAPI tests pass. `good first issue`
+
+## Request editor, send pipeline and response view (`mr_ui`)
+
+### Request editor and send pipeline small cleanups
+
+- **What happens:**
+  - No test edits a body whose dominant line ending is a lone CR, and none asserts that
+    `changed()` stays silent on load.
+  - `loadedText_` is a second copy of a body that can be large, and `body()` compares the whole
+    text on each call; no comment says what that costs.
+  - The pipeline test covers only the success path: no pipeline-level check that a script error
+    or a refused run still returns the full response.
+  - If `scripting::runTests` threw, the response moved into it would be lost; nothing restores it.
+  - `ClosingDrainsThePipelinePool` compares `seen` as a raw pointer after the worker ends,
+    without a comment that it is never dereferenced.
+- **Where:** `tests/ui/request_editor_tabs_test.cpp`, `src/ui/src/body_tab.h:90`,
+  `src/ui/src/send_pipeline.cpp:296-307`, `tests/ui/script_send_test.cpp:418-450`.
+- **Fix:** add the two editor tests and the error-path pipeline test; a cost comment on
+  `loadedText_`; an RAII restore (or a comment) around `runTests`; a comment on the compare.
+- **Done when:** the new tests pass and the comments are in. `good first issue`
+
+### Response view and code editor small cleanups
+
+- **What happens:**
+  - `SliceHighlighter` keeps a `QTextBlock` across slices. That is safe only because sliced
+    content is read-only and every change goes through `startContent`; a direct `setPlainText` on
+    a read-only `CodeEditor` above 256 KB would leave it stale. No comment says so.
+  - The `CodeEditor` class doc still says highlighting stops above `kMaxPrettyPrintBytes`; the
+    limit is the Preferences value.
+  - The 6 MB Raw and Large Pretty stall tests assert 500 ms with about 150-200 ms to spare in a
+    local Debug build, and they add about 35 s to `mr_ui_tests`.
+- **Where:** `src/ui/src/code_editor.cpp` (`SliceHighlighter`),
+  `src/ui/include/mr/ui/code_editor.h:50-88`, `tests/ui/response_view_test.cpp:500-570`.
+- **Fix:** add the class comment and fix the doc. If a macOS or Windows runner flakes, raise the
+  two asserts to 1000 ms rather than shrinking the bodies.
+- **Done when:** the comments match the code and the stall tests pass on every CI runner.
+  `good first issue`
+
+## Skins and method colours (`mr_ui`)
+
+### One stylesheet rule with a huge selector list bypasses the rule cap
+
+- **What happens:** the cap of 2,000 rules counts top-level blocks. One rule with a huge
+  comma-separated selector list (up to the 1 MB stylesheet cap) still costs Qt as many selectors,
+  so selector cost stays unbounded.
+- **Where:** `src/ui/src/skin.cpp` (`checkedStyleSheet`).
+- **Fix:** also count top-level commas in selectors against the cap (or a separate selector cap),
+  with a warning, the docs and a test.
+- **Done when:** a skin with one rule of 100,000 selectors is refused with a warning and the app
+  starts.
+
+### Skin small cleanups
+
+- **What happens:**
+  - `checkUrls` matches the `url` keyword literally (any case); a CSS-escaped keyword (`\75rl(`)
+    is not detected. Whether Qt's scanner turns it into a URI token is unverified.
+  - `gParseFailed` and `gPreviousHandler` are plain globals written from the message handler,
+    which other threads may call during the probe.
+- **Where:** `src/ui/src/skin.cpp:333` (`checkUrls`), `src/ui/src/skin.cpp:391-396`.
+- **Fix:** add a test that `QFrame { background-image: \75rl(/etc/x.png) }` is dropped or never
+  loads (or a comment stating the assumption); make the two globals atomic.
+- **Done when:** the test passes and the globals are `std::atomic`. `good first issue`
+
+### Method colour small cleanups
+
+- **What happens:**
+  - A skin switch that keeps the palette and font but changes the base style may not re-wrap the
+    tab bar's proxy style (it waits for `PaletteChange`/`FontChange`).
+  - `&&` is turned into `&` after Qt elided the title; a cut inside a pair leaves a lone `&`.
+  - The clip around the label is `rect.adjusted(-4, -4, 4, 4)`, a guess; a style drawing further
+    out would be clipped.
+  - `method_colours_test.cpp` takes the first `findChild<QProxyStyle*>()`; until `deleteLater`
+    runs, that may be the old proxy.
+  - Windows 11 and macOS native styles are assumed to draw tab labels through
+    `proxy()->drawItemText`; only their CI can show it.
+- **Where:** `src/ui/src/request_tab_bar.cpp:39-105`, `tests/ui/method_colours_test.cpp:353`.
+- **Fix:** re-wrap on a base style change too; un-escape before eliding; derive the margin from
+  the style or comment it; take the last `findChildren` match; watch Windows and macOS CI.
+- **Done when:** a test switches between two skins with the same palette and font and sees the
+  colours, and the method colour tests pass on every CI runner.
 
 ## OAuth 2.0 (`mr_http`, `mr_storage`, `mr_ui`)
 
@@ -465,34 +292,108 @@ design, listed so they can be picked up when someone asks.
   resend (scripts must not run twice).
 - **Done when:** a test server that refuses the first token gets one retry with a new one.
 
-### Token broker: lost save at quit, exception safety, runner note
+### OAuth 2.0 small cleanups
 
 - **What happens:**
-  - A broker whose last reference drops on a worker after the event loop has ended is never
-    deleted: its queued save is lost (the token is fetched again next run).
-  - A `bad_alloc` between `lock.lock()` and `landing.landed = true` makes `~Landing` lock the
-    mutex the same thread holds (self-deadlock).
-  - Run Folder shows no `Fetched a new access token` or `Refreshed the access token` note.
-- **Where:** `src/ui/src/token_broker.cpp` (`Landing`, `obtain`), `src/ui/src/runner_window.cpp`.
-- **Fix:** flush pending saves from the worker path or at teardown; declare `landing` before the
-  `unique_lock` (or unlock in `~Landing` only when not held); add a note column or tooltip to the
-  runner.
-- **Done when:** a test sees the token saved when the broker is released after the event loop, and
-  the runner shows the note.
+  - `BadAllocDoesNotDeadlock` passed before its fix (the `~Landing` guard existed): it is a
+    regression guard, not a red/green test, and should say so.
+  - In that test the detached thread holds a broker copy that can become the last reference.
+  - The Debug-only 10 s limit in `tests/openapi/spec_test.cpp:303-306` is a workaround for a
+    loaded machine (Release stays at 5 s).
+  - The runner's token note is set with `setToolTip` on every column of the row, replacing any
+    other tooltip.
+  - At quit, a broker torn down on a thread with no event loop posts a `deleteLater` that never
+    runs, so it leaks (the data is saved; this predates wave 2).
+- **Where:** `tests/ui/oauth2_ui_test.cpp:952`, `src/ui/src/oauth2_login.cpp:161`,
+  `src/ui/src/runner_window.cpp:233`, `src/ui/src/token_broker.cpp`.
+- **Fix:** a comment on the test; join the thread (or drop the copy before `ended` is set); a
+  comment on the margin; append the note to any existing tooltip; delete the broker directly when
+  its thread has no event loop.
+- **Done when:** the test joins its thread and no broker is left at quit. `good first issue`
 
-### Small OAuth 2.0 cleanups
+## Main window, shutdown and manual (`mr_ui`)
+
+### Shutdown small cleanups
 
 - **What happens:**
-  - `src/ui/src/collection_wiring.cpp:416`: clang-format split a trailing comment across the call
-    (`*item); // a new tab ...`).
-  - `tests/ui/oauth2_ui_test.cpp:625` and `:681` use fixed `QTest::qWait` before negative
-    assertions (`PropertiesDialogUsesCurrentValues`, `CancelSlowClientCredentials`).
-  - Clang Debug builds under `ctest -j8` sometimes fail the timing tests
-    `Spec.HugeFileOfTinyScalarsIsRefusedQuicklyAndCheaply` and
-    `Spec.LargeMappingsLoadInLinearTime`; they pass alone.
-- **Fix:** put the comment on its own line; wait for a signal or a short `waitFor` that must time
-  out; give the timing tests a margin or mark them `RUN_SERIAL`.
-- **Done when:** each item is gone. `good first issue`
+  - `askQuitDespite` shows its box on the offscreen platform too, unlike `confirmLosingEdits`; a
+    future test that closes a window with a failing save hangs instead of failing.
+  - For a collection that is gone with edits pending, the box says `Could not save <name>: ...`
+    but no longer lists the unsaved request names.
+  - `ClosingDrainsThePipelinePool` returns on a failed `ASSERT_TRUE(waitFor(started))` while the
+    pool task still points at stack atomics.
+  - `collection_wiring.cpp` has more than one anonymous namespace; the middle one belongs in the
+    first.
+- **Where:** `src/ui/src/main_window.cpp` (`askQuitDespite`, `confirmLosingEdits`),
+  `tests/ui/script_send_test.cpp:438-450`, `src/ui/src/collection_wiring.cpp:199-260`.
+- **Fix:** document the offscreen behaviour beside the check (or skip the box there unless a test
+  turns it on); append `wiring_->unsavedEdits(session)` to the line; drain the pool before an
+  assert can return; merge the namespaces.
+- **Done when:** the four are done and the UI tests pass. `good first issue`
+
+### A session checkpoint can ask "Quit Anyway"
+
+- **What happens:** X11 and KDE may send `commitDataRequest` for a session checkpoint, not only
+  at logout. A failing save then shows **Quit Anyway** and **Cancel** although nothing quits.
+- **Where:** `src/ui/src/main_window.cpp` (`commitData`, `askQuitDespite`).
+- **Fix:** when a checkpoint can be told apart (`QSessionManager::isPhase2()` or the platform's
+  checkpoint flag), word the buttons **Continue** and **Cancel**.
+- **Done when:** a checkpoint with a failing save does not offer to quit.
+
+### Sample copy small cleanups
+
+- **What happens:**
+  - The internal signal `sampleCopyFinished` is public in `main_window.h`, which also includes
+    `<thread>`, `<atomic>` and `<optional>` for the copy's state.
+  - No test cancels the copy in its move phase or before it.
+  - Nothing in the UI shows that a copy is running beyond the disabled menu item.
+- **Where:** `src/ui/include/mr/ui/main_window.h:116`, `src/ui/src/main_window.cpp`,
+  `tests/ui/samples_test.cpp:742`.
+- **Fix:** make the signal private (or move the state behind a pimpl); add the two cancel tests;
+  show a status message while copying.
+- **Done when:** the header has no thread includes and the cancel tests pass.
+
+### Manual window edge cases
+
+- **What happens:**
+  - Modal B opened on the main window while modal A is open returns the manual to the main
+    window when B closes, where A blocks it until F1 or another modal.
+  - `![a](x.png)![b](x.png)` gives one image run with alt `a`; `b` goes to the next run with that
+    source.
+  - `PhraseAcrossSectionsIsNotFound` has no case with an empty heading, the only case where the
+    `next.heading == block.heading` check matters.
+  - No test checks that the manual moves once per modal.
+  - Reference-style images still show `[image]` before Qt 6.8 (the manual uses none).
+- **Where:** `src/ui/src/manual_window.cpp:119-127, 516-530`,
+  `src/ui/src/manual_library.cpp:188`, `tests/ui/manual_library_test.cpp:366`.
+- **Fix:** track the open modals and return to the newest one still open; keep each image's own
+  alt; add the empty-heading case and a test counting the manual's `Show` events for one modal;
+  handle reference-style images or say they are not supported.
+- **Done when:** each case has a test that passes.
+
+### Manual tests and screenshots small cleanups
+
+- **What happens:** the F1 loop in `manual_ui_test.cpp` returns on a failed `ASSERT_NE(widget,
+  nullptr)` and leaks the remaining widgets. The screenshots `main-window.png` and
+  `request-and-response.png` show an empty Params grid with a lone checkbox row.
+- **Where:** `tests/ui/manual_ui_test.cpp`, `tests/ui/manual_screenshots_test.cpp`,
+  `docs/manual/images/`.
+- **Fix:** own the widgets with `std::unique_ptr` (or use `EXPECT` and continue); take the
+  screenshots on a sample request with params.
+- **Done when:** a failing F1 case leaks nothing and the pictures show a filled Params grid.
+  `good first issue`
+
+### A cancelled logout can skip the next quit's save warning
+
+- **What happens:** at logout (`commitDataRequest`) with no interaction allowed, failed saves are
+  only logged and `quitAnyway_` is set. If another program then cancels the logout, the next
+  ordinary quit skips the `Could not save <collection name>: <error>` box once; if the same save
+  fails again there, edits are lost with no warning. It needs three rare events in a row.
+- **Where:** `src/ui/src/main_window.cpp` (`quitAnyway_`, `closeEvent`, the commit-data slot).
+- **Fix:** honour the flag only while the session is ending (`qApp->isSavingSession()`), or only
+  when `closeEvent` sees the same list of failures the logout saw.
+- **Done when:** a test cancels a logout after a failed save, quits normally with the save still
+  failing, and sees the box.
 
 ## Samples and the mock server (`mr_http`, `mr_ui`)
 
@@ -507,121 +408,7 @@ design, listed so they can be picked up when someone asks.
 - **Done when:** each sample shows its description without opening a script, and the file format
   doc lists the field.
 
-### The sample copy runs on the UI thread
-
-- **What happens:** **File › Open Sample Collection...** copies about 60 small files and moves them
-  into place on the UI thread (a refused move is retried every 50 ms, for at most 1 s per copy).
-  That is quick on a local disk but could pause the window on a slow network share.
-- **Where:** `src/ui/src/sample_copy.cpp` (`copySamples`), `src/ui/src/main_window.cpp`
-  (`askOpenSampleCollection`).
-- **Fix:** run the copy off the UI thread and open the collection when it finishes.
-- **Done when:** the window repaints during a copy that is slowed down by a test hook.
-
-### Mock delay cap: the message hard-codes the number
-
-- **What happens:** `kMockTooManyDelaysMessage` (`src/http/src/mock_routes.h:35`) says "at most 4"
-  apart from `kMockMaxConcurrentDelays`, which the docs quote too. `mock_server.h` documents the
-  test accessor with the name of the `detail` constant, which no public header shows, and the
-  `std::atomic<int>` delay count is read outside its mutex only by that accessor.
-- **Where:** `src/http/src/mock_routes.h:31-36`, `src/http/include/mr/http/mock_server.h`,
-  `src/http/src/mock_server.cpp`.
-- **Fix:** add `static_assert(kMockMaxConcurrentDelays == 4)` next to the message (or build the
-  text from the constant); say "at most 4" in the public comment.
-- **Done when:** changing the constant without the message fails to compile. `good first issue`
-
-## OpenAPI (`mr_openapi`, import wizard)
-
-### Export copies the whole document to choose a marker
-
-- **What happens:** `toYaml` (`src/openapi/src/yaml_json.cpp`) calls `doc.dump(...)` to build a
-  full JSON copy of the document only to choose the non-character marker, doubling peak memory on
-  a large export. The rewrite after it assumes yaml-cpp never splits a double-quoted scalar across
-  lines; no test pins that.
-- **Where:** `src/openapi/src/yaml_json.cpp` (`toYaml`), `tests/openapi/`
-  (`NonCharacterSurvivesYaml`).
-- **Fix:** choose the marker by walking the strings (or check it inside `emitString`); add a title
-  over 80 characters with a non-character in the middle to `NonCharacterSurvivesYaml`.
-- **Done when:** an export makes no full copy of the document, and the long-title case passes.
-
-### Small OpenAPI cleanups
-
-- **What happens:**
-  - `tests/openapi/spec_test.cpp` (`AliasAsMappingKey`): `operator[]` on a `const Json&` turns a
-    missing key into an assert or undefined behaviour instead of a test failure.
-  - `src/openapi/src/spec.cpp:486-489`: the `resolve` fallback (`safeKey` on a `refKeys` miss)
-    skips the main-file alias added at load; the two paths differ (unreachable for refs collected
-    at load).
-  - `foldCase` is ASCII-only: on Windows, non-ASCII file names that differ only in case load
-    twice. Warning `where` values now show lower-cased file names on Windows.
-  - `examples_internal.h` and `spec_internal.h` are not listed in `add_library(mr_openapi ...)`
-    (`src/openapi/CMakeLists.txt:1`); the `typeOf` `///` comment is in both `examples.cpp` and
-    `examples_internal.h`.
-  - `yaml_json.cpp` includes `import_internal.h` only for `lowerAscii`.
-  - `docs/openapi.md:177`: "The "512 MB" in the message is the limit itself." reads oddly.
-  - `FolderExportUsesGrandparentAuth` does not assert `components.securitySchemes.bearerAuth`.
-  - Import into an open collection: the note `Renamed credential variables the collection already
-    uses:` now also lists non-credentials (`username`, `client_id`), and no test follows a renamed
-    OAuth 2.0 `client_id` or API-key value.
-  - Import wizard (`src/ui/src/import_wizard.cpp`): a storage error ending in `.` would give `..`
-    in `Could not write the collection: <error>.` (none does today); `FailedWriteSaysNothingWasLeft`
-    covers the message, not the cleanup (the storage tests do).
-- **Fix:** use `.at()`; share one `fileKey()` helper; say "ASCII letter case" in `docs/openapi.md`
-  or fold Unicode, and keep the written names for `where`; list the headers and keep the comment
-  on the declaration; move `lowerAscii` to a small shared header; drop the sentence; add the
-  assertion; say "auth variables" (code and docs) and add the OAuth 2.0 and API-key cases; trim a
-  trailing `.` and add a comment to the test.
-- **Done when:** each item is gone or decided. `good first issue`
-
 ## Tests and build
-
-### Test gaps from earlier plans
-
-- **What happens:**
-  - `MissingFolderYamlReportedOnce` says "a later loss is reported again" but never removes
-    `folder.yaml` a second time (`tests/ui/collection_session_test.cpp:734-758`).
-  - Nothing tests the "Too many files to watch" message (`collection_session_watch.cpp:353`).
-  - No test round-trips a disabled header or an empty-valued header through the request editor
-    (`RequestEditor::setItem` then `item()`).
-  - No test switches the body kind away and back and checks that the form rows are kept.
-  - No test sends a body file path with `..` (`send_prepare.cpp:17-29` joins it to the collection
-    folder as is).
-  - No test sends a custom method (for example `PURGE`) and checks what the server receives.
-  - The renaming of an environment's cookie jar has no test for a failed removal of the old file
-    (`cookie_jars.cpp:157-161`).
-  - `SecondRunOfIdleRunnerRetargets` runs the collection twice, so it cannot tell a retarget from a
-    rerun (`tests/ui/runner_test.cpp:371`).
-  - The case-insensitive branch of folder-script deletion only runs on a case-insensitive file
-    system (Windows and macOS CI); Linux skips it (`tests/storage/store_test.cpp:845-890`).
-- **Where:** `tests/`.
-- **Done when:** each point has a test (the last one: a vfat or ciopfs mount on Linux when
-  available). Each point can be its own `good first issue`.
-
-### Test server: atomics declared after the server
-
-- **What happens:** several tests declare `TestServer server;` and then the `std::atomic` counters
-  its handlers write. Locals are destroyed in reverse order, so the counters go before the server
-  thread stops; a late request would write to a destroyed object.
-- **Where:** for example `tests/ui/main_window_test.cpp:76-77`,
-  `tests/ui/request_tabs_test.cpp:136-138`, `tests/ui/request_controller_test.cpp:294`.
-- **Fix:** declare the counters before the server.
-- **Done when:** no test declares state used by a handler after its `TestServer`.
-  `good first issue`
-
-### Test server: 200 ms read timeout
-
-- **What happens:** the test server's read timeout is 200 ms (`tests/support/test_server.h:25`). A
-  slow CI machine that pauses a client for longer can fail a test.
-- **Where:** `tests/support/test_server.h:23-25`.
-- **Fix:** raise it to a few seconds, keeping only the TLS-mismatch test fast with its own timeout.
-- **Done when:** the suite passes under `stress` on a loaded machine. `good first issue`
-
-### Send-shortcut test helper takes the last match
-
-- **What happens:** `MainWindow` tests look for the action with `Ctrl+Return` and keep the last one
-  found, while `request_tabs_test.cpp` stops at the first.
-- **Where:** `tests/ui/main_window_test.cpp:176-181`.
-- **Done when:** both use one helper that fails when more than one action has the shortcut.
-  `good first issue`
 
 ### `qt_wait.h` needs gtest and Qt6::Test from its users
 
@@ -630,6 +417,19 @@ design, listed so they can be picked up when someone asks.
 - **Where:** `tests/CMakeLists.txt:3-5`, `tests/support/qt_wait.h`.
 - **Fix:** add a `mr_qt_test_support` interface target that links `GTest::gtest` and `Qt6::Test`.
 - **Done when:** `mr_ui_tests` gets them through that target. `good first issue`
+
+### Test support small cleanups
+
+- **What happens:**
+  - The raw-socket server thread of the `PURGE` test parses `Content-Length` with `std::stoul`; a
+    malformed value throws inside a `std::thread` and ends the whole test process.
+  - `CaseInsensitiveDir` (`store_test.cpp`) does not handle a failed `fusermount -u`/`umount`
+    (busy mount): the temp folder's recursive cleanup could then run into a live mount. Its
+    `chattr` and mount commands go through `std::system` with unescaped paths.
+- **Where:** `tests/http/client_test.cpp:537`, `tests/storage/store_test.cpp:55-115`.
+- **Fix:** parse with `std::from_chars` and fail the test on a bad value; skip the cleanup (and
+  report) when unmounting fails; quote the paths or run the commands without a shell.
+- **Done when:** a malformed `Content-Length` fails one test, not the process. `good first issue`
 
 ### yaml-cpp could build as a shared library
 
@@ -658,76 +458,15 @@ design, listed so they can be picked up when someone asks.
 - **Done when:** no Markdown line outside tables, code and links is over 100 characters.
   `good first issue`
 
-## Manual
+### Racy stamps cost a read on every save
 
-### Copy as curl's HEAD note is not in the manual
-
-- **What happens:** Copy as curl of a HEAD request with a body says
-  `— HEAD sends no body; body left out` (`src/ui/src/request_editor.cpp:512`), but no manual page
-  mentions it.
-- **Where:** `docs/manual/02-requests-and-responses.md` (Copy as curl).
-- **Fix:** add a sentence that a HEAD request's body is left out, quoting the note.
-- **Done when:** the note is quoted in the manual. `good first issue`
-
-### Manual screenshots
-
-- **What happens:** the manual (`docs/manual/`) has no pictures; chapters describe each window in
-  words only. The viewer already shows bundled images from `:/manual/images/`.
-- **Where:** `docs/manual/`, `docs/manual/images/` (bundled by the glob in
-  `src/ui/CMakeLists.txt`).
-- **Fix:** take screenshots in the Windows 2000 skin, add them under `docs/manual/images/` and
-  link them from the chapters with alt text.
-- **Done when:** chapters 01–03 and 06 have at least one screenshot each, and
-  `Bundle.LinksAndImagesResolve` passes. `good first issue`
-
-### Manual opened before a modal dialog stays blocked
-
-- **What happens:** the manual moves under a modal dialog only when F1 is pressed in that dialog.
-  A manual window that was open before the dialog opened stays blocked behind it (no scrolling,
-  no search) until the user presses F1 in the dialog.
-- **Where:** `src/ui/src/manual_window.cpp` (`ManualWindow::show`).
-- **Fix:** follow `QApplication::focusChanged` or the modal widget's show event and reparent the
-  manual then, without the flicker a plain reparent on every focus change gives.
-- **Done when:** a manual opened before the Properties dialog can be scrolled and searched while
-  the dialog is open, with no F1 press.
-
-### Refused images show `[image]` before Qt 6.8
-
-- **What happens:** an image the viewer refuses (not bundled) is replaced by its alt text, but the
-  alt text is only readable with Qt 6.8 or newer; with Qt 6.5 to 6.7 every refused image shows
-  `[image]`.
-- **Where:** `src/ui/src/manual_window.cpp` (`imageStandIn`).
-- **Fix:** read the alt text from the Markdown source (`ManualPage::images` with its alt) when
-  `QTextFormat::ImageAltText` is not available.
-- **Done when:** a refused image shows its alt text on Qt 6.5.
-
-### Manual search matches within one paragraph only
-
-- **What happens:** search looks at each rendered text block (paragraph, list item, table cell)
-  alone, so a phrase that spans two blocks is not found.
-- **Where:** `src/ui/src/manual_library.cpp` (`ManualLibrary::search`).
-- **Fix:** also match across the boundary of adjacent blocks of one section, joined by a space.
-- **Done when:** a phrase made of the end of one list item and the start of the next is found.
-
-### macOS: request-tab cycling shortcut is taken by the system app switcher
-
-- **What happens:** the request tabs cycle with `Qt::CTRL | Qt::Key_Tab` and
-  `Qt::CTRL | Qt::SHIFT | Qt::Key_Tab`. On macOS `Qt::CTRL` is Cmd, so the keys are Cmd+Tab and
-  Cmd+Shift+Tab, which the system app switcher takes: the app never sees them and tabs cannot be
-  switched by keyboard.
-- **Where:** `src/ui/src/request_tabs.cpp:26-31`; `docs/manual/11-keyboard-shortcuts.md`.
-- **Fix:** on macOS bind `Qt::META | Qt::Key_Tab` (the physical Control key) and its Shift form,
-  or the macOS convention Cmd+Shift+] / Cmd+Shift+[; update the chapter's macOS note and keep
-  `ManualShortcuts.TableMatchesApp` passing on the macOS runner.
-- **Done when:** on macOS the keys in the chapter switch request tabs. `good first issue`
-
-### F1 topics only for script editors and Auth
-
-- **What happens:** F1 opens a matching chapter only from a script editor (the scripting
-  tutorial) and the Auth tab (the Auth chapter); everywhere else it opens the start page.
-- **Where:** `setHelpTopic` calls in `src/ui/src/request_editor.cpp`, `src/ui/src/auth_tab.cpp`,
-  `src/ui/src/properties_dialog.cpp`.
-- **Fix:** add topics for the environment editor (chapter 04), the import wizard and export dialog
-  (chapter 08), the runner window (chapter 07), the cookies dialog and history (chapter 09) and the
-  Preferences dialog (chapter 10).
-- **Done when:** F1 in each of those opens its chapter. `good first issue`
+- **What happens:** a stamp less than 2 s before "now" (the earlier of the client's clock and the
+  time of the session's last write), or after it, is racy and makes a save look at the bytes. On
+  a file server whose clock runs ahead of the client's, every stamp stays racy for good, so every
+  autosave reads about the whole collection. On a local disk the files of the last save stay racy
+  until the next one: one extra read per save. This is correct, but `docs/architecture.md` does
+  not state these read costs.
+- **Where:** `src/ui/src/collection_session_watch.cpp:126-136` (`racyFrom`),
+  `docs/architecture.md` (the racy-stamp paragraph).
+- **Fix:** add one sentence on these costs to that paragraph.
+- **Done when:** the paragraph names both costs. `good first issue`

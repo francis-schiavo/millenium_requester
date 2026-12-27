@@ -49,9 +49,9 @@ TEST(CurlWire, CopyAsCurlMultipartReachesServer) {
         out << "file-content";
     }
 
-    TestServer server;
     std::mutex mutex;
     httplib::Request seen;
+    TestServer server;
     server.server().Post("/m", [&](const httplib::Request& req, httplib::Response& res) {
         const std::lock_guard<std::mutex> lock(mutex);
         seen = req;

@@ -12,6 +12,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPointer>
+#include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
@@ -23,6 +24,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -48,6 +50,18 @@ QWidget* rootOwner(QWidget* from) {
     }
     return root;
 }
+/// True when `widget` is `owner` or has it among its parents, across windows (unlike
+/// `QWidget::isAncestorOf`, which stops at a window).
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the widget, then its would-be owner
+bool ownedBy(const QWidget* widget, const QWidget* owner) {
+    for (const QWidget* w = widget; w != nullptr; w = w->parentWidget()) {
+        if (w == owner) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* const kTopicPage = "mrHelpPage";
 const char* const kTopicAnchor = "mrHelpAnchor";
 constexpr int kPathRole = Qt::UserRole;
@@ -90,23 +104,36 @@ class ManualDocument : public QTextDocument {
     detail::ManualBrowser* browser_;
 };
 
-/// The text shown instead of an image that is not bundled: its alt text, else `[image]`.
-QString imageStandIn(const QTextImageFormat& format) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    QString alt = format.stringProperty(QTextFormat::ImageAltText).trimmed();
-    if (!alt.isEmpty()) {
-        return alt;
+/// See `detail::setScreenAreaForTesting`.
+std::optional<QRect>& screenAreaForTesting() {
+    static std::optional<QRect> area;
+    return area;
+}
+
+/// See `detail::setImageAltFromFormat`.
+bool& imageAltFromFormat() {
+    static bool use = true;
+    return use;
+}
+
+/// The text shown instead of an image that is not bundled: its alt text, else `[image]`. Qt 6.8
+/// and newer keep the alt text in the formats (`formatAlt`); before that it comes from the page's
+/// Markdown (`written`, the `ManualImage::alt` of that image).
+QString imageStandIn(const QString& formatAlt, const QString& written) {
+    QString alt = imageAltFromFormat() ? formatAlt.trimmed() : QString();
+    if (alt.isEmpty()) {
+        alt = written.trimmed();
     }
-#else
-    Q_UNUSED(format);
-#endif
-    return QStringLiteral("[image]");
+    return alt.isEmpty() ? QStringLiteral("[image]") : alt;
 }
 
 /// Replaces every image of `document` that `bundled` refuses by its stand-in text (italic, still
 /// a link when the image was one). Qt's image handler would otherwise read a local file itself
-/// when `loadResource` gives nothing.
-template <class Bundled> void replaceForeignImages(QTextDocument* document, Bundled bundled) {
+/// when `loadResource` gives nothing. `images` are the page's images in order (the library
+/// rendered the same Markdown), for their alt text.
+template <class Bundled>
+void replaceForeignImages(QTextDocument* document, const std::vector<detail::ManualImage>& images,
+                          Bundled bundled) {
     struct Foreign {
         int position;
         int length;
@@ -114,24 +141,22 @@ template <class Bundled> void replaceForeignImages(QTextDocument* document, Bund
         QString text;
     };
     std::vector<Foreign> foreign;
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()) {
-                continue;
-            }
-            const QTextImageFormat image = fragment.charFormat().toImageFormat();
-            if (bundled(image.name())) {
-                continue;
-            }
-            QTextCharFormat plain;
-            plain.setFontItalic(true);
-            if (image.isAnchor()) {
-                plain.setAnchor(true);
-                plain.setAnchorHref(image.anchorHref());
-            }
-            foreign.push_back({fragment.position(), fragment.length(), plain, imageStandIn(image)});
+    const std::vector<detail::ImageRun> runs = detail::imageRuns(*document);
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        const detail::ImageRun& run = runs[i];
+        const QString name = run.format.name();
+        if (bundled(name)) {
+            continue;
         }
+        const QString written =
+            i < images.size() && images[i].source == name ? images[i].alt : QString();
+        QTextCharFormat plain;
+        plain.setFontItalic(true);
+        if (run.format.isAnchor()) {
+            plain.setAnchor(true);
+            plain.setAnchorHref(run.format.anchorHref());
+        }
+        foreign.push_back({run.position, run.length, plain, imageStandIn(run.formatAlt, written)});
     }
     QTextCursor cursor(document);
     for (auto it = foreign.rbegin(); it != foreign.rend(); ++it) {
@@ -260,6 +285,37 @@ QVariant ManualBrowser::loadResource(int type, const QUrl& name) {
 
 const std::vector<QUrl>& ManualBrowser::resourceRequests() const { return requests_; }
 
+void setImageAltFromFormat(bool use) { imageAltFromFormat() = use; }
+
+std::optional<QRect> placeAside(const QRect& manual, const QRect& modal, const QRect& screen) {
+    if (!manual.intersects(modal)) {
+        return manual;
+    }
+    // Beside: the band left or right of the dialog, full screen height.
+    const int leftRoom = modal.left() - screen.left();
+    const int rightRoom = screen.right() - modal.right();
+    const bool right = rightRoom > leftRoom;
+    const int width = std::min(manual.width(), right ? rightRoom : leftRoom);
+    if (width >= std::min(manual.width(), kMinAsideWidth)) {
+        const int height = std::min(manual.height(), screen.height());
+        const int top = std::clamp(manual.top(), screen.top(), screen.bottom() - height + 1);
+        return QRect(right ? modal.right() + 1 : modal.left() - width, top, width, height);
+    }
+    // Else the band above or below it, full screen width.
+    const int topRoom = modal.top() - screen.top();
+    const int bottomRoom = screen.bottom() - modal.bottom();
+    const bool below = bottomRoom > topRoom;
+    const int height = std::min(manual.height(), below ? bottomRoom : topRoom);
+    if (height >= std::min(manual.height(), kMinAsideHeight)) {
+        const int bandWidth = std::min(manual.width(), screen.width());
+        const int left = std::clamp(manual.left(), screen.left(), screen.right() - bandWidth + 1);
+        return QRect(left, below ? modal.bottom() + 1 : modal.top() - height, bandWidth, height);
+    }
+    return std::nullopt;
+}
+
+void setScreenAreaForTesting(std::optional<QRect> area) { screenAreaForTesting() = area; }
+
 } // namespace detail
 
 ManualWindow::ManualWindow(const detail::ManualLibrary& library, QWidget* parent)
@@ -364,10 +420,12 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
         if (owner == nullptr) {
             instance->setAttribute(Qt::WA_DeleteOnClose);
         }
+        // Follow every modal widget shown from now on (see `eventFilter`).
+        qApp->installEventFilter(instance);
     }
     if (modal != nullptr && modal != instance && instance->parentWidget() != modal &&
-        !instance->isAncestorOf(modal)) {
-        instance->moveUnder(modal);
+        !ownedBy(modal, instance)) {
+        instance->followModal(modal, true);
     }
     // Shown first, so the page is laid out at its real size before it scrolls to the anchor.
     instance->QWidget::show();
@@ -379,8 +437,47 @@ ManualWindow* ManualWindow::show(QWidget* from, const QString& path, const QStri
 
 ManualWindow* ManualWindow::current() { return manualInstance(); }
 
-void ManualWindow::moveUnder(QWidget* owner) {
+QMargins ManualWindow::frameMargins() const {
+    const QRect frame = frameGeometry();
+    const QRect inner = geometry();
+    return {inner.left() - frame.left(), inner.top() - frame.top(), frame.right() - inner.right(),
+            frame.bottom() - inner.bottom()};
+}
+
+std::optional<QRect> ManualWindow::asideFrame(const QWidget* modal) const {
+    QRect modalFrame = modal->frameGeometry();
+    if (modalFrame == modal->geometry()) {
+        // Not mapped yet, so its frame is not known: take it to be as wide as the manual's.
+        modalFrame = modalFrame.marginsAdded(frameMargins());
+    }
+    QRect screen;
+    if (const std::optional<QRect>& area = screenAreaForTesting(); area.has_value()) {
+        screen = *area;
+    } else if (const QScreen* on = modal->screen(); on != nullptr) {
+        screen = on->availableGeometry();
+    }
+    return detail::placeAside(frameGeometry(), modalFrame, screen);
+}
+
+void ManualWindow::followModal(QWidget* modal, bool asked) {
+    const std::optional<QRect> frame = asideFrame(modal);
+    if (!frame.has_value() && !asked) {
+        return; // No room beside it: stay behind (blocked) rather than cover the dialog.
+    }
+    moveUnder(modal, frame);
+}
+
+void ManualWindow::moveUnder(QWidget* owner, const std::optional<QRect>& aside,
+                             const std::optional<Placement>& back) {
+    const bool modal = owner != nullptr && owner->windowModality() != Qt::NonModal;
+    if (modal && modalOwner_ == nullptr) {
+        // Leaving the window that owns it for the first modal widget: come back here later.
+        home_ = parentWidget();
+        homeIsNone_ = parentWidget() == nullptr;
+    }
     const QRect geometry = this->geometry();
+    const QMargins margins = frameMargins();
+    const bool stepsAside = aside.has_value() && *aside != frameGeometry();
     const Qt::WindowStates state = windowState();
     const bool visible = isVisible();
     if (modalOwner_ != nullptr) {
@@ -389,8 +486,22 @@ void ManualWindow::moveUnder(QWidget* owner) {
     disconnect(ownerDestroyed_);
     modalOwner_ = nullptr;
     setParent(owner, Qt::Window);
-    setGeometry(geometry);
-    setWindowState(state);
+    if (stepsAside) {
+        // Placed before it is shown again, so it never shows at the old place over the dialog.
+        if (!asideFrom_.has_value()) {
+            asideFrom_ = Placement{.geometry = geometry, .state = state};
+        }
+        setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        setGeometry(aside->marginsRemoved(margins));
+    } else if (back.has_value()) {
+        // Home again: at the place it had before, before it is shown again.
+        setWindowState(back->state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        setGeometry(back->geometry);
+        setWindowState(back->state);
+    } else {
+        setGeometry(geometry);
+        setWindowState(state);
+    }
     if (owner == nullptr) {
         setAttribute(Qt::WA_DeleteOnClose);
     }
@@ -399,7 +510,7 @@ void ManualWindow::moveUnder(QWidget* owner) {
     }
     // Back out when the modal widget is hidden (a dialog finishing) or destroyed, so the manual
     // outlives it.
-    if (owner != nullptr && owner->windowModality() != Qt::NonModal) {
+    if (modal) {
         modalOwner_ = owner;
         owner->installEventFilter(this);
         ownerDestroyed_ = connect(owner, &QObject::destroyed, this, [this] { returnFromOwner(); });
@@ -411,13 +522,44 @@ void ManualWindow::returnFromOwner() {
     if (owner == nullptr || owner != modalOwner_) {
         return;
     }
-    // Under the next modal widget up when there is one (nested dialogs), else the root window.
+    // Under the next modal widget up when there is one (nested dialogs) and there is room beside
+    // it; else back under the window that owned it before the first modal widget, where it was
+    // (blocked behind that dialog rather than covering it).
     QWidget* above = owner->parentWidget() != nullptr ? owner->parentWidget()->window() : nullptr;
-    moveUnder(above != nullptr && above->windowModality() != Qt::NonModal ? above
-                                                                          : rootOwner(above));
+    if (above != nullptr && above->windowModality() != Qt::NonModal) {
+        if (const std::optional<QRect> frame = asideFrame(above); frame.has_value()) {
+            moveUnder(above, frame);
+            return;
+        }
+    }
+    QWidget* home = nullptr;
+    if (!homeIsNone_) {
+        home = home_ != nullptr ? home_.data() : rootOwner(above);
+    }
+    const std::optional<Placement> back = std::exchange(asideFrom_, std::nullopt);
+    moveUnder(home, std::nullopt, back);
+    // Going home re-shows the manual as a window of its own, which Windows and X11 put on top,
+    // above a dialog that is still open (the outer one of nested dialogs): raise that dialog
+    // again so the manual does not cover it.
+    if (QWidget* open = QApplication::activeModalWidget();
+        open != nullptr && open != this && isVisible()) {
+        open->raise();
+        open->activateWindow();
+    }
 }
 
 bool ManualWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Show && watched->isWidgetType() && isVisible()) {
+        // A modal widget opening while the manual is shown: move under it once now, so the
+        // manual is not blocked (no F1 needed and no reparenting on every focus change).
+        auto* widget = static_cast<QWidget*>(watched);
+        if (widget->isWindow() && widget->windowModality() != Qt::NonModal &&
+            widget->windowType() != Qt::Popup && parentWidget() != widget &&
+            !ownedBy(widget, this)) {
+            followModal(widget, false);
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (watched == modalOwner_ && event->type() == QEvent::Hide && !event->spontaneous()) {
         returnFromOwner();
     }
@@ -460,9 +602,11 @@ void ManualWindow::render(const Location& location) {
         page_->setCurrentPage(location.page);
         page_->document()->setMarkdown(manualPage != nullptr ? manualPage->markdown : QString(),
                                        QTextDocument::MarkdownDialectGitHub);
-        replaceForeignImages(page_->document(), [this, &location](const QString& name) {
-            return !library_.imagePath(location.page, name).isEmpty();
-        });
+        static const std::vector<detail::ManualImage> none;
+        replaceForeignImages(page_->document(), manualPage != nullptr ? manualPage->images : none,
+                             [this, &location](const QString& name) {
+                                 return !library_.imagePath(location.page, name).isEmpty();
+                             });
         shownPage_ = location.page;
     }
     scrollToAnchor(location.anchor);
@@ -578,16 +722,17 @@ void ManualWindow::openHit(int row) {
         return;
     }
     const detail::ManualHit hit = hits_[static_cast<std::size_t>(row)];
-    // Which match under that heading it is: the library counts them in the same order.
+    // Which match under that heading it is: the library counts them in the same order. A match
+    // across two blocks is not one the page's find sees.
     int nth = 0;
     for (int i = 0; i < row; ++i) {
         const auto& earlier = hits_[static_cast<std::size_t>(i)];
-        if (earlier.page == hit.page && earlier.anchor == hit.anchor) {
+        if (earlier.page == hit.page && earlier.anchor == hit.anchor && !earlier.acrossBlocks) {
             ++nth;
         }
     }
-    if (!navigate({.page = hit.page, .anchor = hit.anchor})) {
-        return;
+    if (!navigate({.page = hit.page, .anchor = hit.anchor}) || hit.acrossBlocks) {
+        return; // Across two blocks: stay at the heading.
     }
     QTextCursor cursor = page_->textCursor();
     for (int i = 0; i <= nth; ++i) {

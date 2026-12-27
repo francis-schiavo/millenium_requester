@@ -14,9 +14,6 @@
 namespace mr::openapi {
 namespace detail {
 
-/// `type` of schema @p s: the string, the first non-`"null"` entry of a type array, `"null"` for
-/// `type: ["null"]`, `""` for `type: []`; without `type`, `"object"` when it has `properties`,
-/// `"array"` when it has `items`, else `""`.
 std::string typeOf(const Json& s) {
     const auto it = s.find("type");
     if (it != s.end()) {
@@ -320,10 +317,10 @@ class Generator {
         if (current_ != nullptr) {
             if (const auto it = spec_.files.find(currentFile_);
                 it != spec_.files.end() && pointerOf(it->second, current_, pointer)) {
-                return currentFile_ + "#" + pointer;
+                return writtenName(spec_, currentFile_) + "#" + pointer;
             }
         }
-        return currentFile_;
+        return writtenName(spec_, currentFile_);
     }
 
     /// File of the schema being generated (the fallback `where`).

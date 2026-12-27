@@ -9,6 +9,7 @@
 #include <QRandomGenerator>
 #include <QThread>
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <utility>
 
@@ -57,6 +58,12 @@ struct MoveFailure {
 MoveFailure& moveFailure() {
     static MoveFailure failure;
     return failure;
+}
+
+/// `setSampleCopyDelayForTesting`.
+std::atomic<int>& copyDelayMs() {
+    static std::atomic<int> delay{0};
+    return delay;
 }
 
 /// Creates a new directory `<base><random>` with the default permissions (not owner-only like a
@@ -147,6 +154,8 @@ QString leftoverStaging(const QString& dir) {
 
 } // namespace
 
+void setSampleCopyDelayForTesting(int ms) { copyDelayMs() = ms; }
+
 void setSampleMoveFailureForTesting(int nth, std::function<void()> beforeFailing) {
     moveFailure() = {.nth = nth, .beforeFailing = std::move(beforeFailing)};
 }
@@ -162,7 +171,8 @@ QStringList sampleFiles() {
     return files;
 }
 
-std::optional<QString> copySamples(const QString& targetDir) {
+std::optional<QString> copySamples(const QString& targetDir, const std::atomic<bool>* cancel) {
+    const auto cancelled = [cancel] { return cancel != nullptr && cancel->load(); };
     const QString target = QDir::cleanPath(QFileInfo(targetDir).absoluteFilePath());
     const QFileInfo info(target);
     const bool existed = info.exists() || info.isSymLink();
@@ -191,10 +201,21 @@ std::optional<QString> copySamples(const QString& targetDir) {
                        ": cannot create a folder there");
     }
     for (const QString& file : files) {
+        if (const int delay = copyDelayMs().load(); delay > 0) {
+            QThread::msleep(static_cast<unsigned long>(delay));
+        }
+        if (cancelled()) {
+            removeWritten(staging, files, true);
+            return QString::fromLatin1(kSamplesCopyCancelled);
+        }
         if (auto error = copyOne(file, staging)) {
             removeWritten(staging, files, true);
             return error;
         }
+    }
+    if (cancelled()) {
+        removeWritten(staging, files, true);
+        return QString::fromLatin1(kSamplesCopyCancelled);
     }
     QElapsedTimer retrying;
     retrying.start();
@@ -213,12 +234,14 @@ std::optional<QString> copySamples(const QString& targetDir) {
     const QStringList entries = QDir(staging).entryList(
         QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
     for (const QString& entry : entries) {
-        if (!moveWithRetry(staging + "/" + entry, target + "/" + entry, ++moves, retrying)) {
+        const bool stop = cancelled();
+        if (stop ||
+            !moveWithRetry(staging + "/" + entry, target + "/" + entry, ++moves, retrying)) {
             if (!moved.isEmpty()) {
                 removeWritten(target, files, false, moved);
             }
             removeWritten(staging, files, true);
-            return moveFailed();
+            return stop ? QString::fromLatin1(kSamplesCopyCancelled) : moveFailed();
         }
         moved << entry;
     }

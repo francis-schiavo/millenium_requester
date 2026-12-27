@@ -17,6 +17,8 @@ Collections and tabs that were open when you quit come back the next time you st
 
 ## Organise requests
 
+![The Collections tree with the sample collection: folders and their requests, each with its method](images/collection-tree.png)
+
 Right-click a collection, folder or request in the tree (or use the **Collection** menu):
 
 | Command | What it does |
@@ -56,9 +58,11 @@ folder from the outside in, then the request.
 ## Saving is automatic
 
 There is no Save command. Every edit is saved by itself half a second after you stop typing, and
-at once when you close a tab or a collection or quit. If another program changes the files (an
-editor, `git pull`), the app picks up the change; open tabs you have not edited show the new
-version.
+at once when you close a tab or a collection or quit, and when you log out or shut down. If a
+collection cannot be saved when you quit, a box says `Could not save <collection name>: <error>`:
+**Cancel** keeps the window open, **Quit Anyway** quits without those edits. If another program
+changes the files (an editor, `git pull`), the app picks up the change; open tabs you have not
+edited show the new version.
 
 The app is careful with your files: it never deletes or overwrites a file it did not write, and a
 file it cannot read is kept as it is and named in a warning.

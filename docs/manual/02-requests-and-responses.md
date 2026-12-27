@@ -56,9 +56,11 @@ there too.
 
 ## The response
 
-The line above the response shows the HTTP version, the status (coloured: green for success,
-navy for redirects, red for errors), the time and the size. Hold the mouse over the time to see
-its phases (DNS, Connect, TLS, First byte, Total).
+![A GET request tab with its JSON response below it, and the status 200 OK, the time and the size above the response](images/request-and-response.png)
+
+The line above the response shows the status (coloured: green for success, navy for redirects,
+red for errors), the time, the size and the HTTP version, for example `200 OK 0.4 ms 316 B
+HTTP/1.1`. Hold the mouse over the time to see its phases (DNS, Connect, TLS, First byte, Total).
 
 The response has four tabs:
 
@@ -70,15 +72,22 @@ The response has four tabs:
 
 Large bodies stay fast: a body above the highlight limit (2 MB by default; 1 to 8 MB in
 **Tools › Preferences…**, **Highlight bodies up to:**) is shown without highlighting or pretty
-printing until you press **Highlight anyway**. A body above 200 MB is cut, and the response says
-`Response truncated at 200 MB`.
+printing until you press **Highlight anyway**. Highlighting a large body takes a while, so the
+button first asks `Highlighting <size> may pause the app for a few seconds. Highlight anyway?`.
+A large body is highlighted a little at a time, so the app stays responsive while the colours
+fill in. When the text shown (the body, or its pretty form) is above 256 KB, its lines longer than
+16,384 characters are broken for display only, with the note
+`Long lines are wrapped for display`; copying a selection gives the original text. When a body is
+not valid UTF-8, the bad bytes show as � and the note says `Invalid UTF-8 shown as �`. A body above
+200 MB is cut, and the response says `Response truncated at 200 MB`.
 
 ## Copy as curl
 
 **Request › Copy as curl** (`Ctrl+Shift+C`) copies the current request as a `curl` command, with
 its variables filled in as Send would, ready to paste into a terminal (bash or zsh). Scripts do not
 run for Copy as curl. The command holds your secret values and OAuth 2.0 token in plain text, so
-think twice before pasting it into a chat or a ticket.
+think twice before pasting it into a chat or a ticket. A HEAD request sends no body, so its body
+is left out of the command and the status bar adds `— HEAD sends no body; body left out`.
 
 ## History
 

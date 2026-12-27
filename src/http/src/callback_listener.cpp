@@ -287,8 +287,6 @@ Listened listenOnLoopback(int port) {
 constexpr std::size_t kMaxConnections = 16;
 /// Longest wait for a client to close after its response.
 constexpr std::chrono::milliseconds kMaxDrain{1000};
-/// Longest single wait, so cancellation is seen within 100 ms.
-constexpr std::chrono::milliseconds kPollSlice = detail::kCallbackPollSlice;
 
 std::string htmlEscape(std::string_view text) {
     std::string out;
@@ -512,6 +510,16 @@ std::string portProblemMessage(int port, detail::PortProblem problem) {
 
 } // namespace
 
+namespace {
+/// The hook of `setDrainHookForTesting` (empty: none).
+std::function<void()>& drainHook() {
+    static std::function<void()> hook;
+    return hook;
+}
+} // namespace
+
+void detail::setDrainHookForTesting(std::function<void()> hook) { drainHook() = std::move(hook); }
+
 CallbackResult listenForCallback(const CallbackOptions& options, const CancelToken& cancel,
                                  const std::function<void(int port)>& onListening) {
     [[maybe_unused]] const NetworkInit network;
@@ -525,7 +533,10 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
     Listened bound = listenOnLoopback(options.port);
     if (!bound.ok()) {
         CallbackResult failed;
-        failed.message = portProblemMessage(options.port, detail::bindErrorProblem(bound.error));
+        const auto problem = detail::bindErrorProblem(bound.error);
+        failed.message = bound.error != 0 && problem == detail::PortProblem::Free
+                             ? cannotListenMessage(bound.error)
+                             : portProblemMessage(options.port, problem);
         return failed;
     }
     Socket listener = std::move(bound.socket);
@@ -572,8 +583,13 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
         if (outcome && connections.empty()) {
             return *outcome;
         }
+        if (outcome) {
+            if (const auto& hook = drainHook()) {
+                hook();
+            }
+        }
 
-        Clock::time_point wakeAt = now + kPollSlice;
+        Clock::time_point wakeAt = now + detail::kCallbackPollSlice;
         if (!outcome) {
             wakeAt = std::min(wakeAt, giveUpAt);
         }
@@ -590,7 +606,8 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
         }
         const auto waitMs =
             std::chrono::duration_cast<std::chrono::milliseconds>(wakeAt - now).count() + 1;
-        const int waitFor = static_cast<int>(std::clamp<long long>(waitMs, 0, kPollSlice.count()));
+        const int waitFor =
+            static_cast<int>(std::clamp<long long>(waitMs, 0, detail::kCallbackPollSlice.count()));
         if (fds.empty()) {
             // Nothing to watch (accepting paused): WSAPoll refuses an empty set, so just wait.
             std::this_thread::sleep_for(std::chrono::milliseconds(waitFor));
@@ -629,7 +646,7 @@ CallbackResult listenForCallback(const CallbackOptions& options, const CancelTok
                         if (!noPendingConnection()) {
                             // Out of descriptors or similar: skip the listener for one slice
                             // instead of spinning on it while it stays readable.
-                            acceptPausedUntil = now + kPollSlice;
+                            acceptPausedUntil = now + detail::kCallbackPollSlice;
                         }
                         break;
                     }
