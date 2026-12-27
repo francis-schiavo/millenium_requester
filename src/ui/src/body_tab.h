@@ -5,6 +5,7 @@
 
 #include <QWidget>
 #include <functional>
+#include <string>
 
 class QButtonGroup;
 class QComboBox;
@@ -43,7 +44,9 @@ class BodyTab : public QWidget {
 
     /// The body as edited. Only the fields of the chosen kind are filled (the content type of
     /// None, JSON, Form and Multipart is carried through from `setBody`); form and multipart
-    /// rows without a name are dropped.
+    /// rows without a name are dropped. The text is the one `setBody` showed, byte for byte, while
+    /// the editor shows it unchanged; an edited text uses the line end most of that text's line
+    /// ends used (`\n` when it had none, or on a tie).
     [[nodiscard]] core::Body body() const;
 
     /// Uses `absolutePath` (from a file dialog) as the body file.
@@ -64,6 +67,7 @@ class BodyTab : public QWidget {
 
   private:
     void showKind();
+    [[nodiscard]] std::string editorText() const;
     void onKindToggled();
     void onBodyTextChanged();
     void browseBodyFile();
@@ -82,6 +86,11 @@ class BodyTab : public QWidget {
     QLineEdit* filePath_;
     QComboBox* fileContentType_;
     QString lastText_;
+    /// The text `setBody` showed, and how the editor shows it (every line end a `\n`).
+    std::string loadedText_;
+    QString loadedShown_;
+    /// The line end an edited text gets.
+    std::string lineEnd_ = "\n";
     BodyVariableHighlighter* variables_ = nullptr;
     VariableCompleter* completer_ = nullptr;
 };

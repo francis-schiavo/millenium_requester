@@ -17,7 +17,9 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace mr::ui {
 
@@ -83,6 +85,33 @@ std::vector<core::FormField> toFields(const FieldTable& table, bool multipart) {
         fields.push_back(field);
     }
     return fields;
+}
+
+/// The line end most of the line ends of `text` use: `\r\n`, `\n` or a lone `\r`; `\n` when
+/// there is none, or on a tie.
+std::string dominantLineEnd(std::string_view text) {
+    std::size_t crlf = 0;
+    std::size_t lf = 0;
+    std::size_t cr = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\r') {
+            if (i + 1 < text.size() && text[i + 1] == '\n') {
+                ++crlf;
+                ++i;
+            } else {
+                ++cr;
+            }
+        } else if (text[i] == '\n') {
+            ++lf;
+        }
+    }
+    if (crlf > lf && crlf >= cr) {
+        return "\r\n";
+    }
+    if (cr > lf && cr > crlf) {
+        return "\r";
+    }
+    return "\n";
 }
 
 } // namespace
@@ -185,8 +214,8 @@ core::BodyKind BodyTab::kind() const { return static_cast<core::BodyKind>(kinds_
 void BodyTab::showKind() {
     const core::BodyKind current = kind();
     const bool json = current == core::BodyKind::Json;
+    // Only the highlighting changes: resetting the text would empty the undo history.
     editor_->setLanguage(json ? "JSON" : "");
-    editor_->setContent(editor_->toPlainText());
     rawRow_->setVisible(current == core::BodyKind::Raw);
     switch (current) {
     case core::BodyKind::None:
@@ -251,6 +280,10 @@ void BodyTab::setBody(const core::Body& body) {
     showKind();
     editor_->setContent(QString::fromStdString(body.text));
     lastText_ = editor_->toPlainText();
+    // The editor turns every line end into `\n`: keep the text as loaded for an untouched body.
+    loadedText_ = body.text;
+    loadedShown_ = lastText_;
+    lineEnd_ = dominantLineEnd(body.text);
     rawContentType_->setCurrentText(QString::fromStdString(body.contentType));
     fileContentType_->setCurrentText(QString::fromStdString(body.contentType));
     formTable_->setRows(body.kind == core::BodyKind::Form ? toRows(body.fields)
@@ -259,6 +292,27 @@ void BodyTab::setBody(const core::Body& body) {
                                  ? toRows(body.fields)
                                  : std::vector<FieldTable::Row>{});
     filePath_->setText(QString::fromUtf8(body.filePath));
+}
+
+std::string BodyTab::editorText() const {
+    const QString shown = editor_->toPlainText();
+    if (shown == loadedShown_) {
+        return loadedText_;
+    }
+    std::string text = shown.toStdString();
+    if (lineEnd_ == "\n") {
+        return text;
+    }
+    std::string out;
+    out.reserve(text.size() + static_cast<std::size_t>(std::ranges::count(text, '\n')));
+    for (const char c : text) {
+        if (c == '\n') {
+            out += lineEnd_;
+        } else {
+            out += c;
+        }
+    }
+    return out;
 }
 
 core::Body BodyTab::body() const {
@@ -273,10 +327,10 @@ core::Body BodyTab::body() const {
     case core::BodyKind::None:
         break;
     case core::BodyKind::Json:
-        result.text = editor_->toPlainText().toStdString();
+        result.text = editorText();
         break;
     case core::BodyKind::Raw:
-        result.text = editor_->toPlainText().toStdString();
+        result.text = editorText();
         result.contentType = rawContentType_->currentText().trimmed().toStdString();
         break;
     case core::BodyKind::Form:

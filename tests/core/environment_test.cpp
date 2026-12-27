@@ -197,6 +197,36 @@ TEST(Environment, FirstDeclarationWinsEvenWithoutValue) {
     EXPECT_TRUE(found);
 }
 
+TEST(Environment, EntriesOfFirstDeclarationWins) {
+    // `entriesOf` decides what a scope provides; each public caller shows its rule directly.
+    Collection c;
+    c.variables = {{"a", "", true}, {"a", "second", false}, {"b", "b1", false}, {"b", "b2", false}};
+    LocalState local;
+    local.collection["a"] = "mine";  // current value of the first (secret) declaration
+    local.collection["z"] = "extra"; // a name no declaration has: local only
+    const auto values = scopeValues(c, nullptr, local, {});
+    EXPECT_EQ(values.collection.size(), 3U);
+    EXPECT_EQ(values.collection.at("a"), "mine");
+    EXPECT_EQ(values.collection.at("b"), "b1");
+    EXPECT_EQ(values.collection.at("z"), "extra");
+    const auto a = describeVariable("a", c, nullptr, local, {});
+    ASSERT_TRUE(a);
+    EXPECT_TRUE(a->secret);
+    EXPECT_EQ(a->value, "mine");
+    EXPECT_EQ(a->scope, "Collection");
+    const auto z = describeVariable("z", c, nullptr, local, {});
+    ASSERT_TRUE(z);
+    EXPECT_FALSE(z->secret);
+    EXPECT_EQ(z->scope, "Collection (local only)");
+    const auto list = listVariables(c, nullptr, local, {});
+    ASSERT_EQ(list.size(), 3U);
+    EXPECT_EQ(std::ranges::count(list, std::string("a"), &NamedVariable::name), 1);
+    // Without the current value the secret first declaration provides nothing, and the second
+    // declaration does not stand in for it.
+    EXPECT_FALSE(scopeValues(c, nullptr, {}, {}).collection.contains("a"));
+    EXPECT_FALSE(describeVariable("a", c, nullptr, {}, {}));
+}
+
 TEST(Environment, DescribeVariableMarksSecret) {
     Collection c;
     c.variables = {{"s", "", true}};

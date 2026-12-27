@@ -368,6 +368,24 @@ TEST(ResponseView, CopyAsCurlOfHeadWithBodyLeavesBodyOut) {
     EXPECT_EQ(status, QString("Copied as curl \xE2\x80\x94 HEAD sends no body; body left out"));
 }
 
+TEST(ResponseView, CopyAsCurlHasDefaultTimeout) {
+    RequestEditor editor;
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setText("http://example.test/pets");
+    editor.copyAsCurl();
+    QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--max-time 30")) << text.toStdString();
+
+    editor.setSendContextProvider([] {
+        mr::ui::SendContext context;
+        context.options.timeoutMs = 1500;
+        return context;
+    });
+    editor.copyAsCurl();
+    text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--max-time 1.5")) << text.toStdString();
+}
+
 TEST(ResponseView, CopyAsCurlKeepsUnresolvedVariables) {
     RequestEditor editor;
     FIND(url, QLineEdit, editor, "urlEdit");
