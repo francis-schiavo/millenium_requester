@@ -444,3 +444,49 @@ TEST(MainWindow, FailedSaveAtCloseAsks) {
     EXPECT_FALSE(end.window->isVisible());
 #endif
 }
+
+/// After Quit Anyway at the end of the desktop session (or failures logged without asking), the
+/// window closing next (Qt quits the app after commitData on Windows, maybe on macOS) does not
+/// show "Could not save" a second time.
+TEST(MainWindow, NoSecondSaveFailedBoxAfterQuitAnywayAtLogout) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symlinks need privileges";
+#else
+    for (const bool mayAsk : {true, false}) {
+        SCOPED_TRACE(mayAsk ? "asked" : "logged");
+        EndOfSession end("http://127.0.0.1:1/one");
+        ASSERT_NE(end.session, nullptr);
+        const QString yaml = end.dir + "/collection.yaml";
+        const QString outside = end.tmp.path() + "/outside.yaml";
+        ASSERT_TRUE(QFile::rename(yaml, outside));
+        ASSERT_TRUE(QFile::link(outside, yaml));
+        ASSERT_TRUE(end.session->addRequest({}, "Two").has_value());
+
+        // Counts every box shown and answers it with Quit Anyway, so a failure cannot hang.
+        int shown = 0;
+        auto* timer = new QTimer(end.window.get());
+        timer->setInterval(20);
+        QObject::connect(timer, &QTimer::timeout, [&shown, &end] {
+            auto* box = end.window->findChild<QMessageBox*>("saveFailedDialog");
+            if (box == nullptr || !box->isVisible()) {
+                return;
+            }
+            ++shown;
+            for (QAbstractButton* b : box->buttons()) {
+                if (b->text() == "Quit Anyway") {
+                    b->click();
+                    return;
+                }
+            }
+        });
+        timer->start();
+
+        EXPECT_TRUE(end.window->commitDataForTest(mayAsk));
+        EXPECT_EQ(shown, mayAsk ? 1 : 0);
+        EXPECT_TRUE(end.window->close());
+        EXPECT_EQ(shown, mayAsk ? 1 : 0);
+        EXPECT_FALSE(end.window->isVisible());
+        timer->stop();
+    }
+#endif
+}

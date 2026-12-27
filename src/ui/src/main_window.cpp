@@ -343,20 +343,27 @@ bool MainWindow::askQuitDespite(const QStringList& failures) {
     return box.clickedButton() == quit;
 }
 
-bool MainWindow::endSession(const std::function<bool()>& mayAsk) {
-    const QStringList failures = saveAllSessions();
+void MainWindow::flushAppData() {
     saveState();
     cookieJars_->flush();
     history_->flush();
+}
+
+bool MainWindow::endSession(const std::function<bool()>& mayAsk) {
+    const QStringList failures = saveAllSessions();
+    flushAppData();
+    quitAnyway_ = false;
     if (failures.isEmpty()) {
         return true;
     }
     if (mayAsk()) {
-        return askQuitDespite(failures);
+        quitAnyway_ = askQuitDespite(failures);
+        return quitAnyway_;
     }
     for (const QString& failure : failures) {
         qWarning().noquote() << failure;
     }
+    quitAnyway_ = true;
     return true;
 }
 
@@ -463,9 +470,12 @@ void MainWindow::reapplyAppearance() {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Every collection is saved first, while a failure can still be shown (`~MainWindow` saves
-    // again, but has nowhere left to report to).
+    // again, but has nowhere left to report to). After Quit Anyway at the end of the desktop
+    // session (Qt may close the windows right after `commitData`), the failures are not asked
+    // about again.
+    const bool agreed = std::exchange(quitAnyway_, false);
     if (const QStringList failures = saveAllSessions(); !failures.isEmpty()) {
-        if (!askQuitDespite(failures)) {
+        if (!agreed && !askQuitDespite(failures)) {
             event->ignore();
             return;
         }
@@ -475,9 +485,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     wiring_->closeRunners(); // before the flushes: a run writes local values and cookies
     mock_->stop();
-    saveState();
-    cookieJars_->flush();
-    history_->flush();
+    flushAppData();
     QMainWindow::closeEvent(event);
 }
 

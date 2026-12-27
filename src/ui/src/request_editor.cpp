@@ -494,7 +494,8 @@ void RequestEditor::copyAsCurl() {
     // What Send does when an option is unset, so the command behaves like the app.
     prepared.request.options.followRedirects = prepared.options.followRedirects.value_or(true);
     prepared.request.options.verifyTls = prepared.options.verifyTls.value_or(true);
-    prepared.request.options.timeoutMs = prepared.options.timeoutMs.value_or(30000);
+    prepared.request.options.timeoutMs =
+        prepared.options.timeoutMs.value_or(detail::kDefaultTimeoutMs);
     QGuiApplication::clipboard()->setText(QString::fromStdString(core::toCurl(prepared.request)));
     QString message = withoutToken ? QString("No valid access token; copied without Authorization")
                                    : QString("Copied as curl");

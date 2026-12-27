@@ -1,5 +1,6 @@
 #include "body_tab.h"
 #include "options_editor.h"
+#include "send_prepare.h"
 #include "variable_completer.h"
 
 #include <QCheckBox>
@@ -17,7 +18,7 @@ namespace mr::ui {
 
 namespace {
 
-constexpr int kDefaultTimeoutMs = 30000;
+using detail::kDefaultTimeoutMs;
 constexpr int kMaxTimeoutMs = std::numeric_limits<int>::max();
 
 QString sourceText(const QString& source) {

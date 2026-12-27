@@ -63,7 +63,8 @@ SendContext ownSendContext(const core::Request& request) {
 http::SendOptions toSendOptions(const core::Options& options) {
     http::SendOptions out;
     out.followRedirects = options.followRedirects.value_or(true);
-    out.timeout = std::chrono::milliseconds(std::max(0, options.timeoutMs.value_or(30000)));
+    out.timeout =
+        std::chrono::milliseconds(std::max(0, options.timeoutMs.value_or(kDefaultTimeoutMs)));
     out.verifyTls = options.verifyTls.value_or(true);
     out.clientCert = options.clientCert.value_or("");
     out.clientKey = options.clientKey.value_or("");

@@ -17,6 +17,10 @@
 
 namespace mr::ui::detail {
 
+/// The timeout of a request whose options leave it unset, in milliseconds (30 s). Send, Copy as
+/// curl and the Options tab's built-in default all use it.
+inline constexpr int kDefaultTimeoutMs = 30000;
+
 /// Makes every relative file path of `request` (file body, multipart file parts) absolute against
 /// `collectionDir`. Stored paths use '/' and are relative to the collection folder; the result
 /// uses the platform's separators. Absolute paths and empty paths stay as they are, and so does

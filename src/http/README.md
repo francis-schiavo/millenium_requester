@@ -21,11 +21,12 @@ no cookies) and `parseTokenResponse`; the OAuth 2.0 callback listener
 
 **Callback listener:** `listenForCallback` blocks (run it off the UI thread) while it waits for the
 browser's redirect after an Authorization Code login. It uses plain sockets (Winsock, `ws2_32`, on
-Windows) and binds `127.0.0.1` only, on the callback URL's port or a free one (0); a port that
-cannot be bound gives `Port <port> is in use; change the Callback URL` (Windows binds with
+Windows) and binds `127.0.0.1` only, on the callback URL's port or a free one (0); a port in use
+gives `Port <port> is in use; change the Callback URL` (Windows binds with
 `SO_EXCLUSIVEADDRUSE`, POSIX with `SO_REUSEADDR`, which only allows ports with `TIME_WAIT`
 connections, never `SO_REUSEPORT`), and a port the process may not bind (`EACCES`, below 1024 on
-Linux) gives `Port <port> needs administrator rights; change the Callback URL`. Before the real
+Linux) gives `Port <port> needs administrator rights; change the Callback URL`, and any other bind
+error gives `Cannot listen for the login reply: <reason>`. Before the real
 bind, `detail::probeWildcardPort` (`src/port_probe.h`, shared with the mock server) binds a probe
 socket on `0.0.0.0:<port>` without `listen()` and closes it at once (`SO_REUSEADDR` on POSIX, no
 option on Windows), so a program listening on the wildcard address counts as in use on every

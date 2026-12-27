@@ -30,6 +30,9 @@ constexpr size_t kMaxUserSkins = 64;
 constexpr size_t kBuiltInCount = 4;
 constexpr qint64 kMaxStyleSheetBytes = qint64{1024} * 1024;
 constexpr int kMaxStyleSheetRules = 2000;
+// The cap is written out in its warning ("more than 2,000 rules"), in docs/skins.md and in the
+// tests; change all of them together.
+static_assert(kMaxStyleSheetRules == 2000, "change the message, docs/skins.md and the test too");
 constexpr int kMaxMethods = 32;
 constexpr int kMaxVariableEntries = 16;
 constexpr qsizetype kMaxShownKey = 40;

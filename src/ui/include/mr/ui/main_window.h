@@ -185,6 +185,9 @@ class MainWindow : public QMainWindow {
     /// `commitData`: saves everything; with failures, asks when @p mayAsk says so (true: quit
     /// anyway) and otherwise logs them. False when the user chose Cancel.
     bool endSession(const std::function<bool()>& mayAsk);
+    /// Writes the app-level data: the open collections and tabs (`AppState`), the cookie jars
+    /// and the history. `closeEvent` and `endSession` both end with it.
+    void flushAppData();
     void saveCollections();
     QStringList collectionsToRemember();
     void saveState();
@@ -195,6 +198,9 @@ class MainWindow : public QMainWindow {
     /// App-level variables, read at start (edited by the Globals dialog).
     core::Globals globals_;
     bool restoring_ = false;
+    /// Set by `endSession` when it returned true despite failed saves (Quit Anyway, or logged):
+    /// the next `closeEvent` does not ask about them again, and clears it.
+    bool quitAnyway_ = false;
     /// Saved collections that could not be reopened at start; still remembered.
     QStringList unopened_;
     RequestTabs* tabs_;

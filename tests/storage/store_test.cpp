@@ -1728,6 +1728,9 @@ TEST_F(Store, LargeHandFormattedFileIsKeptAfterForget) {
         ASSERT_TRUE(r.ok) << r.error;
         EXPECT_TRUE(r.written.empty()) << round;
         EXPECT_EQ(slurp(file), handFormatted) << round;
+        if (round == 1) {
+            EXPECT_EQ(cache.filesReadLastSave(), 0U); // the stamps match: nothing is read
+        }
     }
     EXPECT_EQ(cache.filesReadLastSave(), 1U);
 }

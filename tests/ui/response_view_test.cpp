@@ -3,6 +3,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/response_view.h"
 #include "response_format.h"
+#include "send_prepare.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -391,7 +392,9 @@ TEST(ResponseView, CopyAsCurlHasDefaultTimeout) {
     url->setText("http://example.test/pets");
     editor.copyAsCurl();
     QString text = QGuiApplication::clipboard()->text();
-    EXPECT_TRUE(text.contains("--max-time 30")) << text.toStdString();
+    const QString defaultTimeout =
+        QString("--max-time %1").arg(mr::ui::detail::kDefaultTimeoutMs / 1000.0);
+    EXPECT_TRUE(text.contains(defaultTimeout)) << text.toStdString();
 
     editor.setSendContextProvider([] {
         mr::ui::SendContext context;

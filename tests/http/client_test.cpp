@@ -359,8 +359,7 @@ TEST(HttpClient, ResolveErrorHasKindResolve) {
 }
 
 TEST(HttpClient, TlsErrorHasKindTls) {
-    TestServer s;
-    s.setReadTimeout(200ms); // the TLS hello gets no answer: drop it soon
+    TestServer s(200ms); // the TLS hello gets no answer: drop it soon
     addHello(s);
     const auto result = mr::http::send(
         get("https://127.0.0.1:" + std::to_string(s.port()) + "/hello"), {}, CancelToken{});

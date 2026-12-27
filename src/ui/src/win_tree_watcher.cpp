@@ -8,7 +8,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <QDebug>
 #include <QDir>
+#include <QString>
 #include <array>
 #include <cstddef>
 #include <string>
@@ -52,6 +54,14 @@ TreeChange changeOf(DWORD action) {
     }
 }
 
+/// Says once, in the log, that @p root is not watched as a tree (the caller watches per folder).
+void warnRefused(const std::filesystem::path& root) {
+    qWarning().noquote() << QString("Cannot watch the folder tree of %1; changes are watched per "
+                                    "folder instead")
+                                .arg(QDir::toNativeSeparators(
+                                    QString::fromStdU16String(root.u16string())));
+}
+
 } // namespace
 
 struct TreeWatcher::Io {
@@ -73,6 +83,7 @@ bool TreeWatcher::watch(const std::filesystem::path& root) {
     // per-path watches.
     if (watching() && ended_.load() && !delivered_.load()) {
         refused_ = root_;
+        warnRefused(refused_);
     }
     stop();
     if (!refused_.empty() && root == refused_) {
@@ -94,6 +105,7 @@ bool TreeWatcher::watch(const std::filesystem::path& root) {
         !issueRead(dir, io_->buffer, io_->overlapped)) {
         release();
         refused_ = root;
+        warnRefused(refused_);
         return false;
     }
     root_ = root;

@@ -127,8 +127,8 @@ in the status bar at start, as `Skin "<id>": <message>`:
 | `unknown placeholder kind "<key>"` | that entry is ignored |
 | `"<value>" is not a colour for <kind>` | that entry is ignored |
 
-In the `methods` and `variables` warnings, keys and values are cleaned (control characters become spaces)
-and cut to 40 characters followed by `...`.
+In the `methods` and `variables` warnings and the `url()` warning, keys and values are cleaned
+(control characters become spaces) and cut to 40 characters followed by `...`.
 
 Two more messages have no skin id: `Skin folder could not be read: <name>` (for example a folder
 name that is not valid UTF-8, also one that sorts after the 64th skin) and
