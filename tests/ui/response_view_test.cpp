@@ -17,12 +17,15 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTimer>
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <gtest/gtest.h>
+#include <memory>
 #include <qt_wait.h>
 #include <test_server.h>
 
@@ -66,6 +69,19 @@ std::string bigJson(std::size_t minBytes) {
     }
     return json + "]";
 }
+
+/// Answers every "Highlight anyway?" question of `view` with yes and counts them.
+struct AlwaysHighlight {
+    int asked = 0;
+    QString last;
+    explicit AlwaysHighlight(ResponseView& view) {
+        view.setHighlightConfirmation([this](const QString& question) {
+            ++asked;
+            last = question;
+            return true;
+        });
+    }
+};
 
 } // namespace
 
@@ -184,6 +200,7 @@ TEST(ResponseView, LargeBodyIsPlainUntilForced) {
     FIND(mode, QComboBox, view, "bodyModeCombo");
     FIND(editor, CodeEditor, view, "responseEditor");
     FIND(force, QPushButton, view, "forceHighlightButton");
+    const AlwaysHighlight yes(view);
     view.show();
     const std::string json = bigJson(3 * 1024 * 1024);
     view.showResponse(makeResponse(200, json, "application/json"));
@@ -368,6 +385,24 @@ TEST(ResponseView, CopyAsCurlOfHeadWithBodyLeavesBodyOut) {
     EXPECT_EQ(status, QString("Copied as curl \xE2\x80\x94 HEAD sends no body; body left out"));
 }
 
+TEST(ResponseView, CopyAsCurlHasDefaultTimeout) {
+    RequestEditor editor;
+    FIND(url, QLineEdit, editor, "urlEdit");
+    url->setText("http://example.test/pets");
+    editor.copyAsCurl();
+    QString text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--max-time 30")) << text.toStdString();
+
+    editor.setSendContextProvider([] {
+        mr::ui::SendContext context;
+        context.options.timeoutMs = 1500;
+        return context;
+    });
+    editor.copyAsCurl();
+    text = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(text.contains("--max-time 1.5")) << text.toStdString();
+}
+
 TEST(ResponseView, CopyAsCurlKeepsUnresolvedVariables) {
     RequestEditor editor;
     FIND(url, QLineEdit, editor, "urlEdit");
@@ -421,6 +456,7 @@ TEST(ResponseView, HighlightAnywayShowsProgressBeforeHighlighting) {
     FIND(editor, CodeEditor, view, "responseEditor");
     FIND(force, QPushButton, view, "forceHighlightButton");
     FIND(note, QLabel, view, "noteLabel");
+    const AlwaysHighlight yes(view);
     view.show();
     view.showResponse(makeResponse(200, bigJson(3 * 1024 * 1024), "application/json"));
     EXPECT_EQ(force->toolTip(), "May take a few seconds for large bodies");
@@ -433,4 +469,285 @@ TEST(ResponseView, HighlightAnywayShowsProgressBeforeHighlighting) {
         waitFor([&] { return editor->isHighlighting(); }, [&] { return note->text(); }, 20000));
     EXPECT_NE(note->text(), "Highlighting…");
     EXPECT_FALSE(force->isVisible());
+}
+
+namespace {
+
+/// Pumps events with a 10 ms probe until `done` holds (at most `timeoutMs`) and returns the longest
+/// gap between two probe ticks, from the call until `done`: the longest UI-thread stall. -1 on
+/// timeout.
+qint64 longestGapUntil(const std::function<bool()>& done, int timeoutMs = 30000) {
+    qint64 longest = 0;
+    QElapsedTimer step;
+    step.start();
+    QTimer probe;
+    probe.setInterval(10);
+    QObject::connect(&probe, &QTimer::timeout,
+                     [&] { longest = std::max(longest, step.restart()); });
+    probe.start();
+    const bool ok = QTest::qWaitFor(done, timeoutMs);
+    probe.stop();
+    return ok ? std::max(longest, step.elapsed()) : -1;
+}
+
+/// True when `editor` highlights and has finished: its first block carries formats (a
+/// highlighting pass has run) and no slice is left.
+bool highlighted(const CodeEditor& editor) {
+    return editor.isHighlighting() && editor.isHighlightDone() &&
+           !editor.document()->begin().layout()->formats().isEmpty();
+}
+
+/// Longest text block of `editor`'s document, in characters.
+int longestBlock(const CodeEditor& editor) {
+    int longest = 0;
+    for (QTextBlock block = editor.document()->begin(); block.isValid(); block = block.next()) {
+        longest = std::max(longest, block.length());
+    }
+    return longest;
+}
+
+} // namespace
+
+TEST(ResponseView, TwoMbSingleLineJsonDoesNotStall) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    const std::string json = bigJson(std::size_t{2} * 1024 * 1024 - 64); // within the 2 MB limit
+    QElapsedTimer clock;
+    clock.start();
+    view.showResponse(makeResponse(200, json, "application/json"));
+    EXPECT_LT(clock.elapsed(), 500) << "showResponse";
+    ASSERT_EQ(mode->currentText(), "Pretty");
+    // The pretty form lands from a worker; time each UI-thread step until it is shown.
+    qint64 longestStep = 0;
+    QElapsedTimer step;
+    step.start();
+    QTimer ticker;
+    ticker.setInterval(1);
+    QObject::connect(&ticker, &QTimer::timeout,
+                     [&] { longestStep = std::max(longestStep, step.restart()); });
+    ticker.start();
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
+                        [&] { return editor->toPlainText().left(40); }, 20000));
+    ticker.stop();
+    EXPECT_LT(std::max(longestStep, step.elapsed()), 500) << "pretty landing";
+
+    clock.restart();
+    mode->setCurrentIndex(mode->findText("Raw"));
+    EXPECT_LT(clock.elapsed(), 500) << "Raw";
+    EXPECT_LE(longestBlock(*editor), static_cast<int>(mr::ui::detail::kMaxLineChars) + 1);
+    // Without the display-only breaks the text is the body.
+    EXPECT_EQ(QString(editor->toPlainText()).remove('\n').toUtf8().size(),
+              static_cast<qsizetype>(json.size()));
+}
+
+TEST(ResponseView, LargeStringInPrettyIsWrapped) {
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(8) * 1024 * 1024);
+    const std::shared_ptr<void> resetLimit(nullptr, [](void*) {
+        qApp->setProperty("mr.highlightLimitBytes", QVariant()); // back to the default
+    });
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    const std::string json = "{\"s\":\"" + std::string(std::size_t{3} * 1024 * 1024, 'x') +
+                             "\",\"pad\":\"" + std::string(std::size_t{1} * 1024 * 1024, 'y') +
+                             "\"}";
+    QElapsedTimer clock;
+    clock.start();
+    view.showResponse(makeResponse(200, json, "application/json"));
+    EXPECT_LT(clock.elapsed(), 500) << "showResponse";
+    ASSERT_EQ(mode->currentText(), "Pretty");
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("{\n  \"s\": \"xxx"); },
+                        [&] { return editor->toPlainText().left(40); }, 30000));
+    EXPECT_LE(longestBlock(*editor), static_cast<int>(mr::ui::detail::kWrapLongLinesBytes));
+    EXPECT_LE(longestBlock(*editor), static_cast<int>(mr::ui::detail::kMaxLineChars) + 1);
+    EXPECT_TRUE(note->text().contains("Long lines are wrapped for display"))
+        << note->text().toStdString();
+}
+
+TEST(ResponseView, CutInsideACharacterMovesBack) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    // "€" is three bytes; the 8 MiB cut lands after its first byte.
+    std::string body(mr::ui::detail::kMaxDisplayBytes - 1, 'a');
+    body += "\xE2\x82\xAC";
+    body += std::string(100, 'b');
+    view.showResponse(makeResponse(200, body, "text/plain"));
+    mode->setCurrentIndex(mode->findText("Raw"));
+    const QString text = editor->toPlainText();
+    ASSERT_FALSE(text.isEmpty());
+    EXPECT_FALSE(text.contains(QChar(0xFFFD)));
+    EXPECT_EQ(text.back(), QChar('a'));
+    EXPECT_FALSE(note->text().contains("Invalid UTF-8")) << note->text().toStdString();
+    EXPECT_TRUE(note->text().contains("Showing the first 8 MiB")) << note->text().toStdString();
+}
+
+TEST(ResponseView, InvalidUtf8IsNoted) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(note, QLabel, view, "noteLabel");
+    view.show();
+    view.showResponse(makeResponse(200,
+                                   "ab\xFF"
+                                   "cd",
+                                   "text/plain"));
+    mode->setCurrentIndex(mode->findText("Raw"));
+    EXPECT_EQ(editor->toPlainText(), QString("ab") + QChar(0xFFFD) + "cd");
+    EXPECT_EQ(note->text(), QString("Invalid UTF-8 shown as \xEF\xBF\xBD"));
+    // A body that ends inside a character is invalid too.
+    view.showResponse(makeResponse(200, "ab\xE2\x82", "text/plain"));
+    mode->setCurrentIndex(mode->findText("Raw"));
+    EXPECT_EQ(note->text(), QString("Invalid UTF-8 shown as \xEF\xBF\xBD"));
+    // A clean body, even one holding U+FFFD itself, has no note.
+    view.showResponse(makeResponse(200, "ok \xEF\xBF\xBD", "text/plain"));
+    mode->setCurrentIndex(mode->findText("Raw"));
+    EXPECT_EQ(note->text(), "");
+}
+
+TEST(ResponseFormat, WrapNeverSplitsCrLf) {
+    // The `\r` of a CR LF pair sits at the wrap column (the last character of the first piece).
+    const QString text = QString(mr::ui::detail::kMaxLineChars - 1, 'x') + "\r\n" +
+                         QString(mr::ui::detail::kMaxLineChars * 2, 'y') + "\r\nend";
+    QList<int> continuation;
+    const QString wrapped = mr::ui::detail::wrapLongLines(text, &continuation);
+    EXPECT_EQ(wrapped.count("\r\n"), 2);
+    EXPECT_FALSE(wrapped.contains("\r\n\n")) << "a break between CR and LF";
+    for (qsizetype i = 0; i < wrapped.size(); ++i) {
+        if (wrapped[i] == '\r') {
+            ASSERT_LT(i + 1, wrapped.size());
+            EXPECT_EQ(wrapped[i + 1], QChar('\n')) << "CR split from its LF at " << i;
+        }
+    }
+    EXPECT_FALSE(continuation.isEmpty());
+    EXPECT_EQ(QString(wrapped).remove('\n'), QString(text).remove('\n'));
+}
+
+TEST(ResponseView, ForcedHighlightAsksFirst) {
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(force, QPushButton, view, "forceHighlightButton");
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    view.show();
+    QString question;
+    bool answer = false;
+    view.setHighlightConfirmation([&](const QString& asked) {
+        question = asked;
+        return answer;
+    });
+    view.showResponse(makeResponse(200, bigJson(std::size_t{3} * 1024 * 1024), "application/json"));
+    QTest::mouseClick(force, Qt::LeftButton);
+    EXPECT_EQ(question,
+              "Highlighting 3.0 MB may pause the app for a few seconds. Highlight anyway?");
+    // No: nothing is scheduled; the view stays as it was, also after the event loop ran.
+    FIND(note, QLabel, view, "noteLabel");
+    EXPECT_TRUE(force->isEnabled());
+    EXPECT_NE(note->text(), "Highlighting…");
+    QCoreApplication::processEvents();
+    EXPECT_EQ(mode->currentText(), "Raw");
+    EXPECT_FALSE(editor->isHighlighting());
+    EXPECT_TRUE(force->isVisible());
+    answer = true;
+    QTest::mouseClick(force, Qt::LeftButton);
+    ASSERT_TRUE(waitFor([&] { return editor->isHighlighting(); },
+                        [&] { return editor->toPlainText().left(40); }, 20000));
+}
+
+TEST(ResponseView, HighlightingTwoMbRawDoesNotStall) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    // Clearly within the 2 MB limit, also with the display-only breaks: it is highlighted.
+    const std::string json = bigJson(std::size_t{2} * 1024 * 1024 - 4096);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
+                        [&] { return editor->toPlainText().left(40); }, 20000));
+    const qint64 gap = longestGapUntil([&] {
+        if (mode->currentText() != "Raw") {
+            mode->setCurrentIndex(mode->findText("Raw"));
+            return false;
+        }
+        return highlighted(*editor);
+    });
+    EXPECT_TRUE(editor->isHighlighting());
+    EXPECT_GE(gap, 0) << "highlighting never finished";
+    EXPECT_LT(gap, 500) << "longest UI stall from the switch to Raw until highlighted";
+    // Highlighted for real: some text has a format.
+    bool formatted = false;
+    for (QTextBlock block = editor->document()->begin(); block.isValid() && !formatted;
+         block = block.next()) {
+        formatted = !block.layout()->formats().isEmpty();
+    }
+    EXPECT_TRUE(formatted);
+}
+
+TEST(ResponseView, HighlightingSixMbRawDoesNotStall) {
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(8) * 1024 * 1024);
+    const std::shared_ptr<void> resetLimit(nullptr, [](void*) {
+        qApp->setProperty("mr.highlightLimitBytes", QVariant()); // back to the default
+    });
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    // With the limit at 8 MB, 6 MB is highlighted: one pass would stall for seconds.
+    const std::string json = bigJson(std::size_t{6} * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
+                        [&] { return editor->toPlainText().left(40); }, 30000));
+    const qint64 gap = longestGapUntil([&] {
+        if (mode->currentText() != "Raw") {
+            mode->setCurrentIndex(mode->findText("Raw"));
+            return false;
+        }
+        return highlighted(*editor);
+    });
+    EXPECT_TRUE(editor->isHighlighting());
+    EXPECT_GE(gap, 0) << "highlighting never finished";
+    EXPECT_LT(gap, 500) << "longest UI stall from the switch to Raw until highlighted";
+    // Highlighted for real: some text has a format.
+    bool formatted = false;
+    for (QTextBlock block = editor->document()->begin(); block.isValid() && !formatted;
+         block = block.next()) {
+        formatted = !block.layout()->formats().isEmpty();
+    }
+    EXPECT_TRUE(formatted);
+}
+
+TEST(ResponseView, HighlightingLargePrettyDoesNotStall) {
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(8) * 1024 * 1024);
+    const std::shared_ptr<void> resetLimit(nullptr, [](void*) {
+        qApp->setProperty("mr.highlightLimitBytes", QVariant()); // back to the default
+    });
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    const std::string json = bigJson(std::size_t{4} * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    const qint64 gap = longestGapUntil(
+        [&] { return editor->toPlainText().startsWith("[\n  {") && highlighted(*editor); });
+    EXPECT_GE(gap, 0) << "highlighting never finished";
+    EXPECT_LT(gap, 500) << "longest UI stall from showResponse until highlighted";
+}
+
+TEST(ResponseView, BreaksForDisplayDoNotCountTowardTheLimit) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(force, QPushButton, view, "forceHighlightButton");
+    view.show();
+    // Exactly at the limit: the inserted breaks would push the text over it.
+    std::string json = "[\"" + std::string(std::size_t{2} * 1024 * 1024 - 4, 'a') + "\"]";
+    ASSERT_EQ(json.size(), std::size_t{2} * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    mode->setCurrentIndex(mode->findText("Raw"));
+    EXPECT_FALSE(force->isVisible());
+    EXPECT_TRUE(editor->isHighlighting());
 }

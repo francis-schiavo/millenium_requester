@@ -8,6 +8,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "send_pipeline.h"
+#include "token_broker.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -19,6 +20,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <atomic>
@@ -399,4 +401,33 @@ TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker
     EXPECT_EQ(mr::ui::detail::pipelinePool().activeThreadCount(), 0);
     EXPECT_TRUE(mr::ui::detail::pipelinePool().waitForDone(0));
     EXPECT_EQ(echo.count.load(), 0);
+}
+
+TEST_F(ScriptSend, TestRunDoesNotCopyTheBody) {
+    TestServer server;
+    const std::string big(std::size_t{1} << 20U, 'x');
+    server.server().Get("/big", [&big](const httplib::Request&, httplib::Response& res) {
+        res.set_content(big, "text/plain");
+    });
+    mr::ui::detail::PipelineInput input;
+    input.request.url = server.url("/big");
+    input.testScripts = {{"Request tests", "tests.js",
+                          "test('size', () => expect(res.body.length).toBe(1048576));"}};
+    input.tokens = mr::ui::detail::makeTokenBroker({});
+    const char* seen = nullptr;
+    input.onTestsStart = [&seen](const core::Response& response) { seen = response.body.data(); };
+    mr::ui::detail::PipelineResult result;
+    const auto token = std::make_shared<mr::http::CancelToken>();
+    std::unique_ptr<QThread> worker(
+        QThread::create([&] { result = mr::ui::detail::runPipeline(std::move(input), token); }));
+    worker->setStackSize(8U * 1024U * 1024U);
+    worker->start();
+    ASSERT_TRUE(worker->wait(30000));
+    ASSERT_TRUE(result.response.has_value()) << result.error.toStdString();
+    ASSERT_EQ(result.tests.size(), 1U);
+    EXPECT_TRUE(result.tests[0].passed) << result.tests[0].message;
+    EXPECT_EQ(result.response->body.size(), big.size());
+    ASSERT_NE(seen, nullptr);
+    // The buffer the scripts read is the one the result hands on: moved through, not copied.
+    EXPECT_EQ(result.response->body.data(), seen);
 }

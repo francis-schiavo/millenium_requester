@@ -10,7 +10,8 @@ This chapter lists them, then the messages you are most likely to meet and what 
 | What | Limit |
 |---|---|
 | Body highlighted and pretty-printed | up to the highlight limit: 2 MB by default, 1 to 8 MB in **Tools › Preferences…** (**Highlight bodies up to:**); press **Highlight anyway** for a larger one |
-| Body shown | the first 8 MiB (`Showing the first 8 MiB of <size>`) |
+| Body shown | the first 8 MiB (`Showing the first 8 MiB of <size>`), cut between two characters |
+| Long lines | in a text shown above 256 KB (the body, or its pretty form), broken for display every 16,384 characters (`Long lines are wrapped for display`) |
 | Hex view | the first 64 KiB (`Showing the first 64 KiB of <size>`) |
 | Body received | 200 MB; past it the transfer stops and the response says `Response truncated at 200 MB` |
 | Timeout | 30 s by default; change **Timeout:** in the **Options** tab |

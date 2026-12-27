@@ -58,6 +58,33 @@ QString wrapLongLines(const QString& text, QList<int>* continuationBlocks) {
     return out;
 }
 
+DisplayText displayText(std::string_view bytes) {
+    DisplayText out;
+    // Stateless: an incomplete character at the end is an error too, not silently held back.
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless |
+                                                     QStringConverter::Flag::ConvertInitialBom);
+    out.text = decoder.decode(QByteArrayView(bytes.data(), static_cast<qsizetype>(bytes.size())));
+    out.invalidUtf8 = decoder.hasError();
+    if (bytes.size() > kWrapLongLinesBytes) {
+        out.text = wrapLongLines(out.text, &out.continuationBlocks);
+    }
+    return out;
+}
+
+std::size_t cutAtCharacter(std::string_view bytes, std::size_t limit) {
+    if (limit >= bytes.size()) {
+        return bytes.size();
+    }
+    std::size_t cut = limit;
+    for (int back = 0; back < 3 && cut > 0; ++back) {
+        if ((static_cast<unsigned char>(bytes[cut]) & 0xC0U) != 0x80U) {
+            break; // `bytes[cut]` starts a character
+        }
+        --cut;
+    }
+    return (static_cast<unsigned char>(bytes[cut]) & 0xC0U) == 0x80U ? limit : cut;
+}
+
 QString formatSize(std::size_t bytes) {
     constexpr double kKb = 1024.0;
     const auto size = static_cast<double>(bytes);

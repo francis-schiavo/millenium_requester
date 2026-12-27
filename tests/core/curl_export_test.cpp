@@ -150,6 +150,17 @@ TEST(CurlExport, HeadWithBodyUsesHeadAndDropsBody) {
     EXPECT_FALSE(curlLeavesOutBody(r));
 }
 
+TEST(CurlExport, HeadWithJsonBodyHasNoContentType) {
+    Request r;
+    r.method = "HEAD";
+    r.url = "http://h/x";
+    r.body.kind = BodyKind::Json;
+    r.body.text = "{\"a\":1}";
+    const auto cmd = toCurl(r);
+    EXPECT_EQ(cmd.find("Content-Type"), std::string::npos) << cmd;
+    EXPECT_EQ(cmd, "curl 'http://h/x' \\\n--globoff \\\n--head");
+}
+
 TEST(CurlExport, MethodAndOptions) {
     Request r;
     r.url = "http://h/";

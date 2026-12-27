@@ -239,14 +239,16 @@ TEST(Appearance, LargeJsonAboveTwoMbStillFormatsOffTheUiThread) {
     ResponseView view;
     FIND(editor, CodeEditor, view, "responseEditor");
     view.show();
-    view.showResponse(jsonResponse(bigJson(std::size_t{5} * 1024 * 1024)));
-    bool fired = false;
+    const core::Response response = jsonResponse(bigJson(std::size_t{5} * 1024 * 1024));
+    // The clock starts before the call: work done inside `showResponse` counts too.
     QElapsedTimer clock;
     clock.start();
+    view.showResponse(response);
+    bool fired = false;
     QTimer::singleShot(0, [&] { fired = true; });
     QTest::qWait(1);
     EXPECT_TRUE(fired);
-    EXPECT_LT(clock.elapsed(), 200);
+    EXPECT_LT(clock.elapsed(), 500);
     ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
                         [&] { return editor->toPlainText().left(40); }, 30000));
 }

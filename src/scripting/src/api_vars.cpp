@@ -29,6 +29,9 @@ core::VariableMap* mapOf(ApiState& st, int scope) {
 }
 
 const core::VariableMap* storedMapOf(const ApiState& st, int scope) {
+    // Not reachable from `runPreRequest` or `runTests`: both refuse an input without a stored
+    // snapshot before a script runs. It guards any other code that fills an `ApiState` (tests,
+    // future entry points) and leaves `stored` null.
     if (st.stored == nullptr) {
         return nullptr;
     }

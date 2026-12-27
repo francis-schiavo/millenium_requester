@@ -10,22 +10,28 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 #include <algorithm>
+#include <string_view>
 
 namespace mr::ui {
 
 namespace {
 
 constexpr const char* kTruncatedNote = "Response truncated at 200 MB";
+constexpr const char* kWrappedNote = "Long lines are wrapped for display";
+constexpr const char* kInvalidUtf8Note = "Invalid UTF-8 shown as \xEF\xBF\xBD";
 
 bool contentTypeIsJson(const QString& type) { return type.contains("json", Qt::CaseInsensitive); }
 
@@ -104,7 +110,7 @@ ResponseView::ResponseView(QWidget* parent) : QWidget(parent) {
     connect(modeCombo_, &QComboBox::currentIndexChanged, this, &ResponseView::onModeChanged);
     connect(forceButton_, &QPushButton::clicked, this, &ResponseView::forceHighlight);
     connect(&imageWatcher_, &QFutureWatcher<QImage>::finished, this, &ResponseView::onImageDecoded);
-    connect(&prettyWatcher_, &QFutureWatcher<std::optional<std::string>>::finished, this,
+    connect(&prettyWatcher_, &QFutureWatcher<PrettyText>::finished, this,
             &ResponseView::onPrettyDone);
 }
 
@@ -131,6 +137,10 @@ void ResponseView::clear() {
     showError({});
     showTests({});
     showConsole({});
+}
+
+void ResponseView::setHighlightConfirmation(std::function<bool(const QString&)> ask) {
+    confirmHighlight_ = std::move(ask);
 }
 
 void ResponseView::showTokenNote(const QString& note) { tokenNoteLabel_->setText(note); }
@@ -296,19 +306,34 @@ void ResponseView::render() {
             notes << QString("Showing the first 64 KiB of %1").arg(detail::formatSize(size));
         }
         break;
-    case Mode::Pretty:
-        editor_->setLanguage("JSON");
+    case Mode::Pretty: {
         // Fixed threshold: the user limit never decides which thread formats.
-        if (size <= core::kMaxPrettyPrintBytes) {
-            const auto pretty = core::prettyPrintJson(response.body);
-            editor_->setContent(QString::fromStdString(pretty ? *pretty : response.body));
-        } else {
-            editor_->setContent("Formatting…");
-            const auto body = response_;
-            prettyWatcher_.setFuture(QtConcurrent::run(
-                [body] { return core::prettyPrintJson(body->body, detail::kMaxDisplayBytes); }));
+        // The document is built where the text is formatted: building the blocks of a pretty
+        // text costs about 0.2 s per 100,000 lines.
+        QThread* uiThread = thread();
+        const auto format = [uiThread](const core::Response& body) {
+            PrettyText out;
+            const auto pretty = core::prettyPrintJson(body.body, detail::kMaxDisplayBytes);
+            if (pretty) {
+                detail::DisplayText shown = detail::displayText(*pretty);
+                out.formatted = true;
+                out.document =
+                    std::make_shared<PreparedDocument>(shown.text, pretty->size(), uiThread);
+                out.continuationBlocks = std::move(shown.continuationBlocks);
+            }
+            return out;
+        };
+        if (size <= detail::kPrettyOnUiThreadBytes) {
+            editor_->setLanguage("JSON");
+            showPretty(format(response));
+            return;
         }
+        editor_->setContent("Formatting…");
+        editor_->setLanguage("JSON");
+        const auto body = response_;
+        prettyWatcher_.setFuture(QtConcurrent::run([body, format] { return format(*body); }));
         break;
+    }
     case Mode::Raw: {
         editor_->setLanguage(json_ && !binary_ ? "JSON" : "");
         showRawBody(notes);
@@ -336,10 +361,24 @@ void ResponseView::forceHighlight() {
     if (!response_) {
         return;
     }
+    // The highlighter works on the editor's document, so it runs on the UI thread: ask first.
+    const auto shown = response_;
+    const QString question =
+        QString("Highlighting %1 may pause the app for a few seconds. Highlight anyway?")
+            .arg(detail::formatSize(shown->body.size()));
+    const QPointer<ResponseView> self(this);
+    const bool yes = confirmHighlight_ ? confirmHighlight_(question)
+                                       : QMessageBox::question(this, "Highlight anyway",
+                                                               question) == QMessageBox::Yes;
+    if (self.isNull()) {
+        return; // the view went away while the question was open
+    }
+    if (!yes || response_ != shown) {
+        return; // declined, or replaced while the question was open
+    }
     forceButton_->setEnabled(false);
     noteLabel_->setText("Highlighting…");
     // Let the label paint before the editor spends its seconds highlighting.
-    const auto shown = response_;
     QTimer::singleShot(0, this, [this, shown] {
         forceButton_->setEnabled(true);
         if (!response_ || response_ != shown) {
@@ -367,35 +406,42 @@ void ResponseView::onPrettyDone() {
     if (!response_ || currentMode() != Mode::Pretty || prettyWatcher_.future().resultCount() == 0) {
         return;
     }
-    const std::optional<std::string> pretty = prettyWatcher_.result();
-    editor_->setLanguage("JSON");
-    if (pretty) {
-        editor_->setContent(QString::fromStdString(*pretty), forced_);
-        showModeNote({});
-        return;
-    }
-    // Not formattable (too large or invalid): show the start of the raw body, as Raw mode does.
+    showPretty(prettyWatcher_.result());
+}
+
+void ResponseView::showPretty(const PrettyText& pretty) {
     QStringList notes;
-    showRawBody(notes);
+    if (pretty.formatted) {
+        editor_->setPreparedContent(*pretty.document, forced_);
+        if (!pretty.continuationBlocks.isEmpty()) {
+            editor_->markBreaksInserted(pretty.continuationBlocks);
+            notes << kWrappedNote;
+        }
+    } else {
+        // Not formattable (too large or invalid): the start of the raw body, as Raw mode shows.
+        showRawBody(notes);
+    }
     showModeNote(notes);
 }
 
 void ResponseView::showRawBody(QStringList& notes) {
-    const std::size_t size = response_->body.size();
-    const std::size_t shown = std::min(size, detail::kMaxDisplayBytes);
-    QString text = QString::fromUtf8(response_->body.data(), static_cast<qsizetype>(shown));
+    const std::string& body = response_->body;
+    const std::size_t size = body.size();
+    // The cut never splits a character: that would show as U+FFFD at the end.
+    const std::size_t shown = detail::cutAtCharacter(body, detail::kMaxDisplayBytes);
     // Qt's text layout needs about 0.3 s per MB of one unbroken line, highlighted or not (measured:
     // 1 MB 0.3 s, 4 MB 1.2 s), so above `kWrapLongLinesBytes` long lines are broken for display
     // whatever the highlight limit (copying a selection gives the original text again).
+    const detail::DisplayText text = detail::displayText(std::string_view(body).substr(0, shown));
     const bool plain = !forced_ && shown > currentHighlightLimit();
-    if (shown > detail::kWrapLongLinesBytes) {
-        QList<int> continuation;
-        text = detail::wrapLongLines(text, &continuation);
-        editor_->setContent(text, forced_);
-        editor_->markBreaksInserted(continuation);
-        notes << "Long lines are wrapped for display";
-    } else {
-        editor_->setContent(text, forced_);
+    // The display-only breaks do not count toward the highlight limit.
+    editor_->setContent(text.text, shown, forced_);
+    if (!text.continuationBlocks.isEmpty()) {
+        editor_->markBreaksInserted(text.continuationBlocks);
+        notes << kWrappedNote;
+    }
+    if (text.invalidUtf8) {
+        notes << kInvalidUtf8Note;
     }
     if (shown < size) {
         notes << QString("Showing the first 8 MiB of %1").arg(detail::formatSize(size));

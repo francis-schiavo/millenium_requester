@@ -8,6 +8,7 @@
 #include <QList>
 #include <QString>
 #include <cstddef>
+#include <string_view>
 
 namespace mr::ui::detail {
 
@@ -17,9 +18,12 @@ inline constexpr std::size_t kHexBytes = std::size_t{64} * 1024;
 /// Most bytes of a body put into the text editor; a longer body is cut (the rest is not shown).
 inline constexpr std::size_t kMaxDisplayBytes = std::size_t{8} * 1024 * 1024;
 
-/// Texts longer than this many bytes get `wrapLongLines` (one 8 MB line makes Qt's text layout
-/// block the UI thread for seconds).
-inline constexpr std::size_t kWrapLongLinesBytes = std::size_t{2} * 1024 * 1024;
+/// Texts longer than this many bytes get `wrapLongLines`, in Raw and in Pretty: Qt's text layout
+/// of one long line costs about 0.3 s per MB on the UI thread.
+inline constexpr std::size_t kWrapLongLinesBytes = std::size_t{256} * 1024;
+
+/// Bodies up to this many bytes are pretty-printed on the UI thread; larger ones on a worker.
+inline constexpr std::size_t kPrettyOnUiThreadBytes = kWrapLongLinesBytes;
 
 /// Longest line `wrapLongLines` leaves, in characters.
 inline constexpr qsizetype kMaxLineChars = 16 * 1024;
@@ -38,6 +42,24 @@ QString formatSize(std::size_t bytes);
 
 /// A duration in microseconds as milliseconds with one decimal: "12.3 ms".
 QString formatMillis(long long microseconds);
+
+/// Text shown for display: the decoded text, with long lines wrapped above
+/// `kWrapLongLinesBytes` (see `wrapLongLines`).
+struct DisplayText {
+    /// The text to put into the editor.
+    QString text;
+    /// Blocks that start at a display-only newline (for `CodeEditor::markBreaksInserted`).
+    QList<int> continuationBlocks;
+    /// True when the bytes were not valid UTF-8 (the text then holds U+FFFD for them).
+    bool invalidUtf8 = false;
+};
+
+/// `bytes` (UTF-8) as display text. An incomplete character at the end counts as invalid.
+DisplayText displayText(std::string_view bytes);
+
+/// The largest length up to `limit` at which `bytes` can be cut without splitting a UTF-8
+/// character (moves back over at most three continuation bytes).
+std::size_t cutAtCharacter(std::string_view bytes, std::size_t limit);
 
 /// True when the first `kHexBytes` of `body` contain a NUL or are not valid UTF-8 (a multi-byte
 /// character cut by that limit does not count).
