@@ -532,13 +532,17 @@ std::string highlightProgress(const CodeEditor& editor) {
 }
 
 /// Checks a run that highlights in slices: it finished, and no UI stall took more than a third of
-/// the whole time (one pass on the UI thread makes the stall about the whole time) or 2 s.
+/// the whole time (one pass on the UI thread makes the stall about the whole time; stalls under
+/// 50 ms always pass) or 2 s.
 void expectNoStall(const StallReport& report, const CodeEditor& editor) {
     ::testing::Test::RecordProperty("longest_gap_ms", static_cast<int>(report.longestGap));
     ::testing::Test::RecordProperty("total_ms", static_cast<int>(report.total));
     ASSERT_TRUE(report.done) << "not highlighted after " << report.total << " ms; "
                              << highlightProgress(editor);
-    EXPECT_LT(report.longestGap * 3, report.total)
+    // A stall under 50 ms always passes: the probe ticks every ~10 ms (~16 ms on Windows), so on a
+    // short run the ratio alone would rest on one or two ticks. One pass on the UI thread still
+    // fails: its stall is the whole run, over 100 ms for the smallest body here.
+    EXPECT_TRUE(report.longestGap < 50 || report.longestGap * 3 < report.total)
         << "longest stall " << report.longestGap << " ms of " << report.total << " ms";
     EXPECT_LT(report.longestGap, 2000) << "of " << report.total << " ms";
 }
