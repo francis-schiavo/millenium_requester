@@ -44,12 +44,16 @@ struct Skin {
     bool builtIn = false;
 };
 
-/// The four built-in skins in order: win2000, modern-light, modern-dark, high-contrast.
-std::vector<Skin> builtInSkins();
+/// The four built-in skins in order: win2000, modern-light, modern-dark, high-contrast. Warnings
+/// about a built-in manifest or stylesheet are appended to `warnings` (may be null); the tests
+/// expect none.
+std::vector<Skin> builtInSkins(QStringList* warnings = nullptr);
 
 /// Built-ins first, then the valid skins found in `userSkinsDir` sorted by id. A user skin whose
 /// id equals a built-in id gets the id `user-<id>`. Broken skins are skipped and a message is
-/// appended to `warnings` (may be null). A missing directory is not an error.
+/// appended to `warnings` (may be null). A missing directory is not an error. A user stylesheet is
+/// checked: a rule with a `url()` outside the skin's folder is dropped, more than 2,000 rules mean
+/// no stylesheet, and a syntax error adds a warning.
 std::vector<Skin> loadSkins(const std::filesystem::path& userSkinsDir, QStringList* warnings);
 
 /// The skin with `id`, or nullptr if absent.

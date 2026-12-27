@@ -632,3 +632,149 @@ TEST(Skin, PlaceholderColourFallsBackToTheLightDefault) {
     EXPECT_EQ(mr::ui::detail::placeholderColor(mr::ui::detail::PlaceholderKind::Unresolved),
               QColor("#b0151d"));
 }
+
+namespace {
+
+/// A user skin `id` whose stylesheet is `qss`; returns the loaded skin (null when skipped).
+const Skin* loadSheetSkin(SkinsFixture& f, const std::string& qss, std::vector<Skin>& skins,
+                          QStringList& warnings) {
+    f.manifest("sheet", R"({"name":"Sheet","style":"Fusion","stylesheet":"skin.qss"})");
+    writeFile(f.skins / "sheet" / "skin.qss", qss);
+    warnings = f.warnings(&skins);
+    return findSkin(skins, "sheet");
+}
+
+} // namespace
+
+TEST(Skin, StylesheetSyntaxErrorWarns) {
+    SkinsFixture f;
+    std::vector<Skin> skins;
+    QStringList w;
+    const Skin* skin =
+        loadSheetSkin(f, "QLabel color: red; }\nQPushButton { color: blue }", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_EQ(w, QStringList{"Skin \"sheet\": the stylesheet has a syntax error; Qt dropped the "
+                             "broken rules"});
+}
+
+TEST(Skin, ValidStylesheetHasNoWarning) {
+    SkinsFixture f;
+    std::vector<Skin> skins;
+    QStringList w;
+    ASSERT_NE(
+        loadSheetSkin(f, "QLabel { color: red; } /* c */ QPushButton { color: blue }", skins, w),
+        nullptr);
+    EXPECT_TRUE(w.isEmpty());
+}
+
+class SkinUrlOutside : public testing::TestWithParam<const char*> {};
+
+TEST_P(SkinUrlOutside, IsDropped) {
+    SkinsFixture f;
+    std::vector<Skin> skins;
+    QStringList w;
+    const std::string qss = std::string("QLabel { color: red; }\nQFrame { background-image: ") +
+                            GetParam() + "; }\nQPushButton { color: blue }";
+    const Skin* skin = loadSheetSkin(f, qss, skins, w);
+    ASSERT_NE(skin, nullptr);
+    ASSERT_EQ(w.size(), 1) << w.join("|").toStdString();
+    EXPECT_TRUE(w.front().startsWith("Skin \"sheet\": url("));
+    EXPECT_TRUE(w.front().endsWith(") points outside the skin folder; the rule was dropped"));
+    EXPECT_FALSE(skin->styleSheet.contains("QFrame"));
+    EXPECT_TRUE(skin->styleSheet.contains("QLabel { color: red; }"));
+    EXPECT_TRUE(skin->styleSheet.contains("QPushButton"));
+}
+
+INSTANTIATE_TEST_SUITE_P(Skin, SkinUrlOutside,
+                         testing::Values("url(/etc/x.png)", "url(\"../x.png\")", "url('../x.png')",
+                                         "url(file:///tmp/x.png)", "url(:/skins/win2000/x.png)",
+                                         "URL( sub/../../x.png )", "url(\"a\\2e\\2e/x.png\")",
+                                         "url(http://h/x.png)"));
+
+TEST(Skin, UrlInsideFolderIsKept) {
+    SkinsFixture f;
+    std::vector<Skin> skins;
+    QStringList w;
+    const Skin* skin = loadSheetSkin(
+        f,
+        "QFrame { background-image: url(\"img/a.png\"); }\nQLabel { border-image: url(b.png) 3; }",
+        skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(w.isEmpty()) << w.join("|").toStdString();
+    EXPECT_TRUE(skin->styleSheet.contains("QFrame"));
+    EXPECT_TRUE(skin->styleSheet.contains("QLabel"));
+    // Relative values become absolute paths in the skin's folder, where Qt can find them.
+    const QString dir = QDir::fromNativeSeparators(
+        QString::fromStdString(fs::weakly_canonical(f.skins / "sheet").generic_string()));
+    EXPECT_TRUE(skin->styleSheet.contains("url(\"" + dir + "/img/a.png\")"))
+        << skin->styleSheet.toStdString();
+    EXPECT_TRUE(skin->styleSheet.contains("url(\"" + dir + "/b.png\")"));
+}
+
+#ifndef _WIN32
+TEST(Skin, UrlThroughSymlinkOutsideFolderIsDropped) {
+    SkinsFixture f;
+    std::error_code ec;
+    fs::create_directories(f.skins / "sheet", ec);
+    fs::create_directory_symlink("/etc", f.skins / "sheet" / "link", ec);
+    if (ec) {
+        GTEST_SKIP() << "no symlinks";
+    }
+    std::vector<Skin> skins;
+    QStringList w;
+    const Skin* skin = loadSheetSkin(f, "QFrame { background-image: url(link/hosts); }", skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_FALSE(skin->styleSheet.contains("QFrame"));
+    EXPECT_EQ(w.size(), 1);
+}
+#endif
+
+TEST(Skin, TooManyRulesIsNotApplied) {
+    SkinsFixture f;
+    std::string many;
+    for (int i = 0; i < 2000; ++i) {
+        many += "QLabel { color: red; }\n";
+    }
+    std::vector<Skin> skins;
+    QStringList w;
+    const Skin* skin = loadSheetSkin(f, many, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(w.isEmpty());
+    EXPECT_FALSE(skin->styleSheet.isEmpty());
+    many += "QLabel { color: red; }\n";
+    skin = loadSheetSkin(f, many, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+    EXPECT_EQ(w, QStringList{"Skin \"sheet\": the stylesheet has more than 2,000 rules; it was "
+                             "not applied"});
+}
+
+TEST(Skin, BuiltInManifestWarningsFailTheTest) {
+    QStringList w;
+    const auto skins = mr::ui::builtInSkins(&w);
+    EXPECT_EQ(skins.size(), 4u);
+    EXPECT_TRUE(w.isEmpty()) << w.join("|").toStdString();
+}
+
+#ifndef _WIN32
+TEST(Skin, NonUtf8FolderAfterTheCapIsReported) {
+    SkinsFixture f;
+    for (int i = 0; i < 70; ++i) {
+        std::string id = i < 10 ? "s0" : "s";
+        id += std::to_string(i);
+        f.manifest(id, R"({"name":"x","style":"Fusion"})");
+    }
+    std::error_code ec;
+    fs::create_directories(f.skins / std::string("z\xe9"), ec);
+    if (ec) {
+        GTEST_SKIP() << "file system refuses non-UTF-8 names";
+    }
+    std::vector<Skin> skins;
+    const QStringList w = f.warnings(&skins);
+    EXPECT_EQ(skins.size(), 4u + 64u);
+    ASSERT_EQ(w.size(), 2) << w.join("|").toStdString();
+    EXPECT_TRUE(w.contains("Only the first 64 skins in the skins folder are used"));
+    EXPECT_TRUE(std::ranges::any_of(
+        w, [](const QString& m) { return m.startsWith("Skin folder could not be read: z"); }));
+}
+#endif

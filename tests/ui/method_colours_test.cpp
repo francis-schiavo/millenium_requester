@@ -14,6 +14,7 @@
 #include <QImage>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QProxyStyle>
 #include <QSettings>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -347,9 +348,11 @@ TEST_F(MethodColours, TabBarFollowsASwitchToAStyleSheet) {
     QApplication::processEvents();
     applySkin("win2000"); // Windows style with a style sheet
     QTabBar* bar = tabs->tabBar();
-    EXPECT_FALSE(bar->testAttribute(Qt::WA_SetStyle));
-    EXPECT_EQ(bar->style(), QApplication::style());
     EXPECT_TRUE(bar->style()->inherits("QStyleSheetStyle"));
+    // The bar is drawn by the skin's own style (Windows), not by a fallback.
+    const auto* proxy = bar->findChild<QProxyStyle*>();
+    ASSERT_NE(proxy, nullptr);
+    EXPECT_EQ(proxy->baseStyle()->name(), "windows");
     const auto [image, title] = tabText(tabs->currentIndex());
     EXPECT_GE(inkOf(image, title, kWinGet).count, kMinPixels);
     // Drawn like a plain tab bar: same size for the same text.
@@ -367,7 +370,7 @@ TEST_F(MethodColours, TitlesWithAnAmpersandAreColoured) {
     editor->setItem(item);
     tabs->setModified(editor, false);
     const int index = tabs->indexOf(editor);
-    ASSERT_EQ(tabs->tabText(index), "GET Tom & Jerry");
+    ASSERT_EQ(tabs->tabText(index), "GET Tom && Jerry"); // `&&` shows one `&`
     const auto [image, title] = tabText(index);
     EXPECT_GE(inkOf(image, title, kWinGet).count, kMinPixels);
 }
@@ -400,6 +403,86 @@ TEST_F(MethodColours, DraggedTabsAreColouredAgainAfterwards) {
 TEST_F(MethodColours, ItemColourRuleDoesNotDrawTheTextTwice) {
     qApp->setStyleSheet(qApp->styleSheet() + "\nQTreeView::item { color: #ff00ff; }");
     const auto [image, row] = treeRow();
-    EXPECT_GE(inkOf(image, row, kWinGet).count, kMinPixels);
-    EXPECT_EQ(inkOf(image, row, QColor("#ff00ff")).count, 0);
+    const Ink method = inkOf(image, row, kWinGet);
+    ASSERT_GE(method.count, kMinPixels);
+    // The style draws the name in the rule's colour, and nothing but the method in its box.
+    const Ink name = inkOf(image, row, QColor("#ff00ff"));
+    EXPECT_GE(name.count, kMinPixels);
+    EXPECT_GT(name.minX, method.maxX);
+}
+
+TEST_F(MethodColours, StylesheetTextColourReachesTheName) {
+    const QColor light("#eeeeee");
+    qApp->setStyleSheet(qApp->styleSheet() +
+                        "\nQTabBar::tab { color: #eeeeee; background: #202020; padding: 4px;"
+                        " border: 1px solid #444444; }"
+                        "\nQTreeView { background: #202020; }"
+                        "\nQTreeView::item { color: #eeeeee; }");
+    tabs->openItem(session->directory(), listPets,
+                   *core::findRequest(session->collection(), listPets));
+    {
+        const auto [image, row] = treeRow();
+        const Ink method = inkOf(image, row, kWinGet);
+        const Ink name = inkOf(image, row, light);
+        ASSERT_GE(method.count, kMinPixels);
+        EXPECT_GE(name.count, kMinPixels);
+        EXPECT_GT(name.minX, method.minX); // the name is right of the method
+    }
+    {
+        const auto [image, title] = tabText(tabs->currentIndex());
+        const Ink method = inkOf(image, title, kWinGet);
+        const Ink name = inkOf(image, title, light);
+        ASSERT_GE(method.count, kMinPixels);
+        EXPECT_GE(name.count, kMinPixels);
+        EXPECT_GT(name.maxX, method.maxX);
+    }
+}
+
+TEST_F(MethodColours, AmpersandTitleIsAsWideAsItsText) {
+    RequestEditor* editor = tabs->openScratch();
+    core::RequestItem item;
+    item.request.method = "GET";
+    item.name = "Tom & Jerry";
+    editor->setItem(item);
+    tabs->setModified(editor, false); // refreshes the title
+    const int withAmpersand = hintWidth(tabs->tabBar(), tabs->indexOf(editor));
+    item.name = "Tom Jerry";
+    editor->setItem(item);
+    tabs->setModified(editor, true);
+    tabs->setModified(editor, false);
+    const int without = hintWidth(tabs->tabBar(), tabs->indexOf(editor));
+    // The `&` and its space are part of the text, so the tab is that much wider.
+    EXPECT_GE(withAmpersand - without, tabs->tabBar()->fontMetrics().horizontalAdvance("& ") - 1);
+}
+
+TEST_F(MethodColours, ColoursStayDuringADrag) {
+    tabs->openItem(session->directory(), listPets,
+                   *core::findRequest(session->collection(), listPets));
+    tabs->openScratch();
+    tabs->setCurrentIndex(0);
+    QApplication::processEvents();
+    QTabBar* bar = tabs->tabBar();
+    const QPoint start = bar->tabRect(0).center();
+    const QPoint end = start + QPoint(QApplication::startDragDistance() + 10, 0);
+    QMouseEvent press(QEvent::MouseButtonPress, start, bar->mapToGlobal(start), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &press);
+    QMouseEvent move(QEvent::MouseMove, end, bar->mapToGlobal(end), Qt::NoButton, Qt::LeftButton,
+                     Qt::NoModifier);
+    QApplication::sendEvent(bar, &move);
+    QApplication::processEvents();
+    const QImage image = bar->grab().toImage(); // mid-drag: the button is still down
+    // The coloured title is in the moving tab's image, not just in some other tab.
+    QRect moving;
+    for (QWidget* child : bar->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+        // The moving tab is a bare QWidget (QMovableTabWidget has no meta object of its own).
+        if (QByteArray(child->metaObject()->className()) == "QWidget" && child->isVisible()) {
+            moving = child->geometry();
+        }
+    }
+    ASSERT_TRUE(moving.isValid());
+    EXPECT_GE(inkOf(image, moving, kWinGet).count, kMinPixels);
+    QMouseEvent release(QEvent::MouseButtonRelease, end, bar->mapToGlobal(end), Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &release);
 }

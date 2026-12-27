@@ -111,6 +111,9 @@ in the status bar at start, as `Skin "<id>": <message>`:
 | `skin.json needs "name" and "style"` | skipped |
 | `the stylesheet must be a file in the skin's folder` (a path, a link, a missing file) | skipped |
 | `the stylesheet is larger than 1 MB` | skipped |
+| `the stylesheet has a syntax error; Qt dropped the broken rules` | loaded; Qt ignores the broken rules |
+| `url(<value>) points outside the skin folder; the rule was dropped` | that rule is removed |
+| `the stylesheet has more than 2,000 rules; it was not applied` | loaded without the stylesheet |
 | `unknown style "<style>"; using Fusion` | loaded with Fusion |
 | `unknown palette role "<role>"` | that role is ignored |
 | `"<value>" is not a colour for <role>` | that role is ignored |
@@ -128,8 +131,9 @@ In the `methods` and `variables` warnings, keys and values are cleaned (control 
 and cut to 40 characters followed by `...`.
 
 Two more messages have no skin id: `Skin folder could not be read: <name>` (for example a folder
-name that is not valid UTF-8) and `Only the first 64 skins in the skins folder are used` (at most 64
-user skins are loaded; the rest are ignored). A folder without `skin.json` is not a skin and is
+name that is not valid UTF-8, also one that sorts after the 64th skin) and
+`Only the first 64 skins in the skins folder are used` (at most 64 user skins are loaded; the rest
+are ignored, but their names are still checked). A folder without `skin.json` is not a skin and is
 ignored without a warning.
 
 ## Stylesheets
@@ -140,15 +144,15 @@ Windows 2000 skin uses one only for the navy gradient of the pane headers and do
 
 Things to know before you use a stylesheet from someone else:
 
-- Qt accepts a stylesheet with syntax errors without a message; the broken rules are dropped.
-- `url(...)` in a stylesheet can load any image file the app can read, by absolute path. Qt only
-  decodes it as an image, but treat a skin like any other file you run: only install skins you
-  trust.
-- In the collection tree, the History list and the request tabs, a row or tab whose method has a
-  colour draws its own text: the method word in the method colour, the rest in the palette's `Text`
-  (tree and History rows) or `WindowText` (tabs); a selected row is drawn by the style in
-  `HighlightedText`, without method colour. A stylesheet `color` rule on `QTabBar::tab`,
-  `QTreeView::item` or `QListView::item` does not reach that text. A skin that colours its text
-  with such rules should set those palette roles too, or set `"methods": {}` to keep its old look.
-- Qt does not limit how expensive selectors are; a stylesheet with very many rules can make the
-  app slow. The 1 MB cap is the only limit.
+- A syntax error that Qt reports (an unbalanced brace, a bad selector) shows the warning above. Qt
+  also drops a bad declaration inside a rule without a message; that is not detected.
+- `url(...)` may name only a file inside the skin's own folder, written relative to it (for example
+  `url(img/a.png)`). Quoted or not, a value that is absolute, has `..` that leaves the folder, is a
+  `file:` or other URL, starts with `:/`, contains a backslash, or reaches outside through a link
+  removes its whole rule, with the warning above.
+- In the collection tree, the History list and the request tabs, the method word of a row or tab
+  is drawn in the skin's method colour and the rest of the text by the style, so a `color` rule on
+  `QTabBar::tab`, `QTreeView::item` or `QListView::item` reaches it. A selected row is drawn by the
+  style in `HighlightedText`, without method colour.
+- A stylesheet with more than 2,000 rules (top-level `{ }` blocks) is not applied: many rules make
+  every repaint slow. The 1 MB cap applies too.

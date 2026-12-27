@@ -2,19 +2,23 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QDir>
 #include <QFile>
 #include <QFont>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaEnum>
+#include <QRegularExpression>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QVariantHash>
+#include <QWidget>
 #include <algorithm>
 #include <memory>
 #include <mr/ui/app_paths.h>
 #include <mr/ui/skin.h>
+#include <optional>
 #include <system_error>
 
 namespace mr::ui {
@@ -25,6 +29,7 @@ constexpr qint64 kMaxManifestBytes = qint64{64} * 1024;
 constexpr size_t kMaxUserSkins = 64;
 constexpr size_t kBuiltInCount = 4;
 constexpr qint64 kMaxStyleSheetBytes = qint64{1024} * 1024;
+constexpr int kMaxStyleSheetRules = 2000;
 constexpr int kMaxMethods = 32;
 constexpr int kMaxVariableEntries = 16;
 constexpr qsizetype kMaxShownKey = 40;
@@ -234,6 +239,211 @@ void readVariables(const QJsonValue& value, const QString& id, Skin& skin, QStri
     }
 }
 
+/// One piece of a stylesheet: a top-level rule (selector and block) or loose text.
+struct SheetPart {
+    QString text;
+    bool isRule = false;
+};
+
+/// Index just past a comment starting at `i` (which must hold `/*`), or the end of `css`.
+qsizetype skipComment(const QString& css, qsizetype i) {
+    const qsizetype close = css.indexOf(QLatin1String("*/"), i + 2);
+    return close < 0 ? css.size() : close + 2;
+}
+
+/// Index just past a quoted string starting at `i` (which holds the quote), or the end of `css`.
+qsizetype skipString(const QString& css, qsizetype i) {
+    const QChar quote = css.at(i);
+    for (++i; i < css.size(); ++i) {
+        if (css.at(i) == QChar('\\')) {
+            ++i;
+        } else if (css.at(i) == quote || css.at(i) == QChar('\n')) {
+            return i + 1;
+        }
+    }
+    return css.size();
+}
+
+/// Splits `css` at its top-level `{ ... }` blocks (comments and strings are skipped when looking
+/// for braces).
+std::vector<SheetPart> splitRules(const QString& css) {
+    std::vector<SheetPart> parts;
+    qsizetype start = 0;
+    int depth = 0;
+    bool block = false;
+    for (qsizetype i = 0; i < css.size();) {
+        const QChar c = css.at(i);
+        if (c == QChar('/') && i + 1 < css.size() && css.at(i + 1) == QChar('*')) {
+            i = skipComment(css, i);
+        } else if (c == QChar('"') || c == QChar('\'')) {
+            i = skipString(css, i);
+        } else {
+            if (c == QChar('{')) {
+                ++depth;
+                block = true;
+            } else if (c == QChar('}') && depth > 0) {
+                --depth;
+                if (depth == 0) {
+                    parts.push_back({css.mid(start, i + 1 - start), true});
+                    start = i + 1;
+                    block = false;
+                }
+            }
+            ++i;
+        }
+    }
+    if (start < css.size()) {
+        parts.push_back({css.mid(start), block});
+    }
+    return parts;
+}
+
+/// The skin folder's real path, with a trailing slash.
+QString realFolder(const std::filesystem::path& fsDir) {
+    std::error_code ec;
+    const auto real = std::filesystem::weakly_canonical(fsDir, ec);
+    const QString text = QDir::fromNativeSeparators(pathToQString(ec ? fsDir : real, nullptr));
+    return text.endsWith(QChar('/')) ? text : text + QChar('/');
+}
+
+/// The absolute path of the file a `url()` value names inside the skin folder `folder` (a real
+/// path with a trailing slash), or an empty string when the value points anywhere else.
+QString urlInsideFolder(const QString& value, const QString& folder) {
+    static const QRegularExpression scheme(QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*:"));
+    if (value.isEmpty() || value.contains(QChar(0)) || value.contains(QChar('\\')) ||
+        value.startsWith(QChar('/')) || value.startsWith(QChar(':')) ||
+        value.startsWith(QChar('~')) || scheme.match(value).hasMatch()) {
+        return {};
+    }
+    std::error_code ec;
+    const auto real = std::filesystem::weakly_canonical(nameToPath(folder + value), ec);
+    if (ec) {
+        return {};
+    }
+    const QString path = QDir::fromNativeSeparators(pathToQString(real, nullptr));
+    return path.startsWith(folder) && path.size() > folder.size() ? path : QString();
+}
+
+/// Checks the `url()` values of one rule. Returns the rule with each value rewritten to the
+/// absolute path of its file, or nullopt (and warns) when a value points outside `folder`.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): rule text, folder and skin id
+std::optional<QString> checkUrls(const QString& rule, const QString& folder, const QString& id,
+                                 QStringList* warnings) {
+    QString out;
+    qsizetype copied = 0;
+    for (qsizetype i = 0; i < rule.size();) {
+        const QChar c = rule.at(i);
+        if (c == QChar('/') && i + 1 < rule.size() && rule.at(i + 1) == QChar('*')) {
+            i = skipComment(rule, i);
+            continue;
+        }
+        if (c == QChar('"') || c == QChar('\'')) {
+            i = skipString(rule, i);
+            continue;
+        }
+        const bool isUrl =
+            i + 4 <= rule.size() &&
+            rule.mid(i, 4).compare(QLatin1String("url("), Qt::CaseInsensitive) == 0 &&
+            (i == 0 || !(rule.at(i - 1).isLetterOrNumber() || rule.at(i - 1) == QChar('-') ||
+                         rule.at(i - 1) == QChar('_')));
+        if (!isUrl) {
+            ++i;
+            continue;
+        }
+        qsizetype pos = i + 4;
+        while (pos < rule.size() && rule.at(pos).isSpace()) {
+            ++pos;
+        }
+        QString value;
+        qsizetype end = 0;
+        if (pos < rule.size() && (rule.at(pos) == QChar('"') || rule.at(pos) == QChar('\''))) {
+            const qsizetype stringEnd = skipString(rule, pos);
+            value = rule.mid(pos + 1, stringEnd - pos - 2);
+            end = rule.indexOf(QChar(')'), stringEnd);
+            end = end < 0 ? rule.size() : end + 1;
+        } else {
+            const qsizetype close = rule.indexOf(QChar(')'), pos);
+            end = close < 0 ? rule.size() : close + 1;
+            value = rule.mid(pos, (close < 0 ? rule.size() : close) - pos).trimmed();
+        }
+        const QString path = urlInsideFolder(value, folder);
+        if (path.isEmpty()) {
+            warn(warnings, id,
+                 QString("url(%1) points outside the skin folder; the rule was dropped")
+                     .arg(shownText(value)));
+            return std::nullopt;
+        }
+        QString escaped = path;
+        escaped.replace(QChar('\\'), QStringLiteral("\\\\"))
+            .replace(QChar('"'), QStringLiteral("\\\""));
+        out += rule.mid(copied, i - copied) + QStringLiteral("url(\"") + escaped +
+               QStringLiteral("\")");
+        copied = end;
+        i = end;
+    }
+    return out + rule.mid(copied);
+}
+
+/// Message handler state for `styleSheetParses`.
+QtMessageHandler gPreviousHandler = nullptr;
+bool gParseFailed = false;
+
+void parseWatcher(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    if (message.contains(QLatin1String("Could not parse stylesheet"))) {
+        gParseFailed = true;
+        return;
+    }
+    if (gPreviousHandler != nullptr) {
+        gPreviousHandler(type, context, message);
+    }
+}
+
+/// True when Qt parses `css` without a "Could not parse stylesheet" message. Applies it to a
+/// hidden widget. Without a QApplication nothing can be checked and the answer is true.
+bool styleSheetParses(const QString& css) {
+    if (qApp == nullptr) {
+        return true;
+    }
+    gParseFailed = false;
+    gPreviousHandler = qInstallMessageHandler(parseWatcher);
+    {
+        QWidget probe;
+        probe.setStyleSheet(css);
+        probe.ensurePolished();
+    }
+    qInstallMessageHandler(gPreviousHandler);
+    gPreviousHandler = nullptr;
+    return !gParseFailed;
+}
+
+/// Checks a stylesheet read from a skin. A user skin's rules with a `url()` outside `fsDir` are
+/// dropped with a warning, and more than 2,000 rules mean no stylesheet at all. Built-ins keep
+/// their `:/` URLs. Warns when Qt cannot parse the result (when `warnings` is set).
+QString checkedStyleSheet(const QString& css, const std::filesystem::path& fsDir, const QString& id,
+                          bool builtIn, QStringList* warnings) {
+    QString result = css;
+    if (!builtIn) {
+        const std::vector<SheetPart> parts = splitRules(css);
+        const auto rules =
+            std::ranges::count_if(parts, [](const SheetPart& p) { return p.isRule; });
+        if (rules > kMaxStyleSheetRules) {
+            warn(warnings, id, "the stylesheet has more than 2,000 rules; it was not applied");
+            return {};
+        }
+        const QString folder = realFolder(fsDir);
+        result.clear();
+        for (const SheetPart& part : parts) {
+            if (const auto checked = checkUrls(part.text, folder, id, warnings); checked) {
+                result += *checked;
+            }
+        }
+    }
+    if ((warnings != nullptr) && !styleSheetParses(result)) {
+        warn(warnings, id, "the stylesheet has a syntax error; Qt dropped the broken rules");
+    }
+    return result;
+}
+
 /// Loads the skin in `dir`. `fsDir` is the same folder as a filesystem path, or empty for
 /// built-ins (resources: no symlink checks). Returns false when the skin must be skipped.
 bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QString& id,
@@ -346,18 +556,18 @@ bool loadOne(const QString& dir, const std::filesystem::path& fsDir, const QStri
             warn(warnings, id, "the stylesheet is larger than 1 MB");
             return false;
         }
-        skin.styleSheet = QString::fromUtf8(css);
+        skin.styleSheet = checkedStyleSheet(QString::fromUtf8(css), fsDir, id, builtIn, warnings);
     }
     return true;
 }
 
 } // namespace
 
-std::vector<Skin> builtInSkins() {
+std::vector<Skin> builtInSkins(QStringList* warnings) {
     std::vector<Skin> skins;
     for (const char* id : {"win2000", "modern-light", "modern-dark", "high-contrast"}) {
         Skin skin;
-        if (!loadOne(QString(":/skins/") + id, {}, id, true, skin, nullptr)) {
+        if (!loadOne(QString(":/skins/") + id, {}, id, true, skin, warnings)) {
             // A broken built-in is a programming error; keep the list complete anyway.
             Q_ASSERT_X(false, "builtInSkins", id);
             skin = Skin{};
@@ -372,7 +582,7 @@ std::vector<Skin> builtInSkins() {
 }
 
 std::vector<Skin> loadSkins(const std::filesystem::path& userSkinsDir, QStringList* warnings) {
-    std::vector<Skin> skins = builtInSkins();
+    std::vector<Skin> skins = builtInSkins(nullptr);
     std::error_code ec;
     std::filesystem::directory_iterator it(userSkinsDir, ec);
     if (ec) {
@@ -391,6 +601,7 @@ std::vector<Skin> loadSkins(const std::filesystem::path& userSkinsDir, QStringLi
     std::ranges::sort(folders);
 
     size_t loaded = 0;
+    bool capReported = false;
     for (const std::filesystem::path& folder : folders) {
         bool nameValid = true;
         QString id = pathToQString(folder.filename(), &nameValid);
@@ -401,10 +612,12 @@ std::vector<Skin> loadSkins(const std::filesystem::path& userSkinsDir, QStringLi
             continue;
         }
         if (loaded >= kMaxUserSkins) {
-            if (warnings != nullptr) {
+            // Past the cap folders are only listed to report names that cannot be read.
+            if (!capReported && warnings != nullptr) {
                 warnings->push_back("Only the first 64 skins in the skins folder are used");
             }
-            break;
+            capReported = true;
+            continue;
         }
         const QString dir = pathToQString(folder, nullptr);
         // Built-in ids are reserved: a taken id becomes "user-<id>", then "user-<id>-2", ...
@@ -463,6 +676,8 @@ void applySkin(QApplication& app, const Skin& skin) {
         style = QStyleFactory::create("Fusion");
     }
     if (style != nullptr) {
+        // The style's own name: under a style sheet `QApplication::style()` has none.
+        app.setProperty("mr.baseStyleName", style->name());
         app.setStyle(style);
     }
     app.setPalette(skin.palette);
