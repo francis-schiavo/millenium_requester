@@ -806,8 +806,16 @@ TEST(ManualUi, F1OpensChapterFrom) {
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.name);
+        // Start each case on the start page, so a chapter left by the case before cannot pass.
+        if (ManualWindow* manual = ManualWindow::current()) {
+            manual->showPage(QStringLiteral("index.md"));
+            ASSERT_EQ(manual->currentPage(), QStringLiteral("index.md"));
+        }
         QPointer<QWidget> widget = c.make();
-        ASSERT_NE(widget, nullptr);
+        if (widget.isNull()) {
+            ADD_FAILURE() << "could not make the widget";
+            continue;
+        }
         widget->show();
         // The first child that takes the focus, as a user would press F1 in it.
         QWidget* target = widget;
