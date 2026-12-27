@@ -72,4 +72,6 @@ The manual stays usable while a dialog is open. When a dialog opens while the ma
 the manual moves beside it so the dialog stays fully visible: to the side with more room, made
 narrower (down to 360 pixels) if needed, or above or below the dialog. If there is no room for it
 anywhere on the screen, the manual stays behind and cannot be used until the dialog is closed (or
-you press `F1` in the dialog). When the dialog closes, the manual goes back to where it was.
+you press `F1` in the dialog). When the dialog closes, the manual goes back to where it was. On
+Linux with Wayland the app cannot place its windows, so there the manual may cover the dialog:
+move the manual aside by hand.

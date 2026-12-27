@@ -162,10 +162,9 @@ class ManualWindow : public QWidget {
     void openHit(int row);
     void syncContents();
     void updateButtons();
-    void moveUnder(QWidget* owner);
+    void moveUnder(QWidget* owner, const std::optional<QRect>& aside = std::nullopt);
     void returnFromOwner();
     void followModal(QWidget* modal, bool asked);
-    void stepAside(const QRect& frame);
     [[nodiscard]] std::optional<QRect> asideFrame(const QWidget* modal) const;
     [[nodiscard]] QMargins frameMargins() const;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -191,8 +190,13 @@ class ManualWindow : public QWidget {
     QPointer<QWidget> home_;
     /// True when it had no owner then.
     bool homeIsNone_ = false;
-    /// Its geometry before it stepped aside for a modal widget; restored when it goes home.
-    std::optional<QRect> asideFrom_;
+    /// Where a window is: its geometry and window state (maximized, ...).
+    struct Placement {
+        QRect geometry;
+        Qt::WindowStates state;
+    };
+    /// Where it was before it stepped aside for a modal widget; restored when it goes home.
+    std::optional<Placement> asideFrom_;
 };
 
 /// Sets the help topic of `widget`: F1 with the focus in it (or in a child without a topic of

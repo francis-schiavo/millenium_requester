@@ -26,6 +26,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -972,4 +973,66 @@ TEST(ManualUi, PlaceAsideRules) {
               QRect(0, 500, 900, 500));
     // No room anywhere.
     EXPECT_EQ(placeAside(QRect(0, 0, 900, 600), QRect(300, 200, 1400, 700), screen), std::nullopt);
+}
+
+TEST(ManualUi, InnerModalWithRoomDoesNotLeaveTheManualOverTheOuter) {
+    MainWindow window;
+    window.show();
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const QWidget* ownerBefore = manual->parentWidget();
+    const ScreenArea area(QRect(0, 0, 1000, 700));
+    manual->setGeometry(20, 20, 960, 680);
+    const QRect before = manual->geometry();
+
+    // Outer dialog A: no room beside, above or below it, so the manual stays behind it.
+    QDialog outer(&window);
+    outer.setWindowModality(Qt::ApplicationModal);
+    outer.setGeometry(100, 100, 800, 500);
+    outer.show();
+    ASSERT_EQ(manual->parentWidget(), ownerBefore);
+    // Inner dialog B, small: the manual follows it, beside it.
+    QDialog inner(&outer);
+    inner.setWindowModality(Qt::ApplicationModal);
+    inner.setGeometry(650, 250, 300, 200);
+    inner.show();
+    ASSERT_EQ(manual->parentWidget(), &inner);
+    EXPECT_FALSE(manual->frameGeometry().intersects(inner.frameGeometry()));
+
+    // B closes: A still has no room, so the manual goes home (behind A, blocked) rather than
+    // becoming A's owned window, which would sit above A and cover it.
+    inner.reject();
+    ASSERT_FALSE(manual.isNull());
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+    EXPECT_NE(manual->parentWidget(), &outer);
+    EXPECT_EQ(manual->geometry(), before);
+    EXPECT_TRUE(manual->isVisible());
+    outer.reject();
+    EXPECT_EQ(manual->parentWidget(), ownerBefore);
+}
+
+TEST(ManualUi, MaximizedManualIsMaximizedAgainAfterTheModal) {
+    MainWindow window;
+    window.show();
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const ScreenArea area(QRect(0, 0, 2800, 1400));
+    manual->showMaximized();
+    ASSERT_TRUE(waitFor([&] { return manual->isMaximized(); }, [&] { return describe(manual); }));
+    QDialog dialog(&window);
+    dialog.setWindowModality(Qt::ApplicationModal);
+    dialog.setGeometry(manual->frameGeometry().center().x() - 150,
+                       manual->frameGeometry().center().y() - 100, 300, 200);
+    dialog.show();
+    ASSERT_EQ(manual->parentWidget(), &dialog);
+    EXPECT_FALSE(manual->isMaximized());
+    EXPECT_FALSE(manual->frameGeometry().intersects(dialog.frameGeometry()));
+    dialog.reject();
+    EXPECT_TRUE(waitFor([&] { return manual->isMaximized(); }, [&] { return describe(manual); }));
 }

@@ -248,7 +248,9 @@ so it is not blocked, and back to its owner and geometry when the dialog goes. O
 above their owner, so the manual first steps aside (`detail::placeAside`: beside the dialog, at
 least 360 px wide, else above or below it, at least 240 px high) so it does not cover the dialog;
 with no room it does not follow and stays blocked behind it (F1 in the dialog, an explicit ask,
-still moves it under the dialog). `installHelpKey`
+still moves it under the dialog). After a nested dialog closes it follows the outer one only when
+there is room beside it, else it goes home. Wayland ignores client window positions, so there the
+step aside has no effect and the dialog may be covered. `installHelpKey`
 (called by `MainWindow`) installs an app-wide event filter for F1: from the focused widget up its
 parents, the first help topic set with `setHelpTopic` (the script editors: the scripting tutorial;
 the Auth tab: the auth chapter; the environment editor: chapter 04; the import wizard and the

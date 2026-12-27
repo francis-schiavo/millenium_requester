@@ -464,24 +464,10 @@ void ManualWindow::followModal(QWidget* modal, bool asked) {
     if (!frame.has_value() && !asked) {
         return; // No room beside it: stay behind (blocked) rather than cover the dialog.
     }
-    moveUnder(modal);
-    if (frame.has_value()) {
-        stepAside(*frame);
-    }
+    moveUnder(modal, frame);
 }
 
-void ManualWindow::stepAside(const QRect& frame) {
-    if (frame == frameGeometry()) {
-        return;
-    }
-    if (!asideFrom_.has_value()) {
-        asideFrom_ = geometry();
-    }
-    setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
-    setGeometry(frame.marginsRemoved(frameMargins()));
-}
-
-void ManualWindow::moveUnder(QWidget* owner) {
+void ManualWindow::moveUnder(QWidget* owner, const std::optional<QRect>& aside) {
     const bool modal = owner != nullptr && owner->windowModality() != Qt::NonModal;
     if (modal && modalOwner_ == nullptr) {
         // Leaving the window that owns it for the first modal widget: come back here later.
@@ -489,6 +475,8 @@ void ManualWindow::moveUnder(QWidget* owner) {
         homeIsNone_ = parentWidget() == nullptr;
     }
     const QRect geometry = this->geometry();
+    const QMargins margins = frameMargins();
+    const bool stepsAside = aside.has_value() && *aside != frameGeometry();
     const Qt::WindowStates state = windowState();
     const bool visible = isVisible();
     if (modalOwner_ != nullptr) {
@@ -497,8 +485,17 @@ void ManualWindow::moveUnder(QWidget* owner) {
     disconnect(ownerDestroyed_);
     modalOwner_ = nullptr;
     setParent(owner, Qt::Window);
-    setGeometry(geometry);
-    setWindowState(state);
+    if (stepsAside) {
+        // Placed before it is shown again, so it never shows at the old place over the dialog.
+        if (!asideFrom_.has_value()) {
+            asideFrom_ = Placement{.geometry = geometry, .state = state};
+        }
+        setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        setGeometry(aside->marginsRemoved(margins));
+    } else {
+        setGeometry(geometry);
+        setWindowState(state);
+    }
     if (owner == nullptr) {
         setAttribute(Qt::WA_DeleteOnClose);
     }
@@ -519,17 +516,15 @@ void ManualWindow::returnFromOwner() {
     if (owner == nullptr || owner != modalOwner_) {
         return;
     }
-    // Under the next modal widget up when there is one (nested dialogs), beside it if it would
-    // cover it; else back under the window that owned it before the first modal widget, where it
-    // was.
+    // Under the next modal widget up when there is one (nested dialogs) and there is room beside
+    // it; else back under the window that owned it before the first modal widget, where it was
+    // (blocked behind that dialog rather than covering it).
     QWidget* above = owner->parentWidget() != nullptr ? owner->parentWidget()->window() : nullptr;
     if (above != nullptr && above->windowModality() != Qt::NonModal) {
-        const std::optional<QRect> frame = asideFrame(above);
-        moveUnder(above);
-        if (frame.has_value()) {
-            stepAside(*frame);
+        if (const std::optional<QRect> frame = asideFrame(above); frame.has_value()) {
+            moveUnder(above, frame);
+            return;
         }
-        return;
     }
     QWidget* home = nullptr;
     if (!homeIsNone_) {
@@ -537,7 +532,9 @@ void ManualWindow::returnFromOwner() {
     }
     moveUnder(home);
     if (asideFrom_.has_value()) {
-        setGeometry(*asideFrom_);
+        setWindowState(asideFrom_->state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        setGeometry(asideFrom_->geometry);
+        setWindowState(asideFrom_->state);
         asideFrom_.reset();
     }
 }
