@@ -95,8 +95,8 @@ class CodeEditor : public QPlainTextEdit {
     [[nodiscard]] bool isHighlighting() const;
 
     /// False while a large document is still being highlighted. A read-only editor highlights a
-    /// text above 256 KB in slices of about 10 ms on the UI thread, so the app stays responsive;
-    /// smaller or editable texts are highlighted in one pass.
+    /// text above 256 KB in slices on the UI thread (10 to 100 ms each, queued as posted events),
+    /// so the app stays responsive; smaller or editable texts are highlighted in one pass.
     [[nodiscard]] bool isHighlightDone() const;
 
     /// Width in pixels the line-number gutter needs for the current line count.
@@ -118,6 +118,9 @@ class CodeEditor : public QPlainTextEdit {
     void resizeEvent(QResizeEvent* event) override;
 
   private:
+    /// Runs one queued highlighting slice (posted by `SliceHighlighter`).
+    Q_INVOKABLE void runHighlightSlice(quint64 generation);
+
     class LineNumberArea;
     class SliceHighlighter;
     void updateGutterWidth();

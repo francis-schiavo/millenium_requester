@@ -17,7 +17,6 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QThread>
-#include <QTimer>
 #include <algorithm>
 #include <mr/ui/appearance.h>
 #include <mr/ui/code_editor.h>
@@ -36,8 +35,13 @@ KSyntaxHighlighting::Repository& repository() {
 /// A read-only text above this many bytes is highlighted in slices.
 constexpr std::size_t kSlicedHighlightBytes = std::size_t{256} * 1024;
 
-/// About how long one slice of highlighting runs on the UI thread.
+/// The least time one slice of highlighting works on the UI thread.
 constexpr qint64 kSliceMs = 10;
+
+/// The most time one slice works. A slice works as long as the rest of the event loop took since
+/// the last slice (mostly painting, about 0.2 s for a screen of 16,384-character lines), within
+/// these bounds: highlighting then gets about half the UI thread, however slow the painting.
+constexpr qint64 kMaxSliceMs = 100;
 
 } // namespace
 
@@ -47,10 +51,7 @@ constexpr qint64 kSliceMs = 10;
 class CodeEditor::SliceHighlighter final : public KSyntaxHighlighting::AbstractHighlighter {
   public:
     /// Runs its slices in `editor`'s event loop.
-    explicit SliceHighlighter(CodeEditor* editor) {
-        timer_.setInterval(0);
-        QObject::connect(&timer_, &QTimer::timeout, editor, [this] { step(); });
-    }
+    explicit SliceHighlighter(CodeEditor* editor) : editor_(editor) {}
 
     /// Starts a pass over `document` from its first block.
     void start(QTextDocument* document, const KSyntaxHighlighting::Definition& definition,
@@ -61,12 +62,15 @@ class CodeEditor::SliceHighlighter final : public KSyntaxHighlighting::AbstractH
         document_ = document;
         block_ = document->begin();
         state_ = {};
-        timer_.start();
+        running_ = true;
+        sinceSlice_.invalidate();
+        schedule();
     }
 
     /// Stops the pass and forgets the document (its content is about to change).
     void stop() {
-        timer_.stop();
+        running_ = false;
+        ++generation_; // a slice already queued finds itself stale
         document_ = nullptr;
         block_ = {};
     }
@@ -90,7 +94,7 @@ class CodeEditor::SliceHighlighter final : public KSyntaxHighlighting::AbstractH
     [[nodiscard]] const QTextDocument* document() const { return document_; }
 
     /// True while blocks are left.
-    [[nodiscard]] bool running() const { return timer_.isActive(); }
+    [[nodiscard]] bool running() const { return running_; }
 
   protected:
     /// Collects the format of a range of the current line.
@@ -129,7 +133,28 @@ class CodeEditor::SliceHighlighter final : public KSyntaxHighlighting::AbstractH
         return formats_.emplace(format.id(), tf).first->second;
     }
 
+    /// Queues the next slice as a posted event: unlike a zero timer, it is not delayed by timer
+    /// coalescing (macOS) or timer resolution (Windows), and input and paint events still run
+    /// between two slices.
+    void schedule() {
+        QMetaObject::invokeMethod(editor_, "runHighlightSlice", Qt::QueuedConnection,
+                                  Q_ARG(quint64, generation_));
+    }
+
+  public:
+    /// Runs the queued slice of pass `generation`; a slice of a stopped or replaced pass does
+    /// nothing.
+    void run(quint64 generation) {
+        if (generation == generation_ && running_) {
+            step();
+        }
+    }
+
+  private:
     void step() {
+        const qint64 budget = sinceSlice_.isValid()
+                                  ? std::clamp(sinceSlice_.elapsed(), kSliceMs, kMaxSliceMs)
+                                  : kSliceMs;
         QElapsedTimer clock;
         clock.start();
         const bool colouring = definition().isValid();
@@ -143,14 +168,19 @@ class CodeEditor::SliceHighlighter final : public KSyntaxHighlighting::AbstractH
                 document_->markContentsDirty(block_.position(), block_.length());
             }
             block_ = block_.next();
-            if (clock.elapsed() >= kSliceMs) {
-                return; // the rest in a later slice
+            if (clock.elapsed() >= budget) {
+                sinceSlice_.start();
+                schedule(); // the rest in a later slice
+                return;
             }
         }
-        timer_.stop();
+        running_ = false;
     }
 
-    QTimer timer_;
+    CodeEditor* editor_;
+    bool running_ = false;
+    quint64 generation_ = 0;
+    QElapsedTimer sinceSlice_;
     QTextDocument* document_ = nullptr;
     QTextBlock block_;
     KSyntaxHighlighting::State state_;
@@ -304,6 +334,8 @@ void CodeEditor::updateTheme() {
         applyHighlighting(!tooLarge_); // a new pass with the new theme
     }
 }
+
+void CodeEditor::runHighlightSlice(quint64 generation) { slices_->run(generation); }
 
 bool CodeEditor::isHighlightDone() const { return !slices_->running(); }
 

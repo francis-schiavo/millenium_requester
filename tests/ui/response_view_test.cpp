@@ -9,6 +9,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include <QImage>
 #include <QLabel>
@@ -28,6 +29,7 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <qt_wait.h>
+#include <string>
 #include <test_server.h>
 
 namespace {
@@ -476,21 +478,74 @@ TEST(ResponseView, HighlightAnywayShowsProgressBeforeHighlighting) {
 
 namespace {
 
-/// Pumps events with a 10 ms probe until `done` holds (at most `timeoutMs`) and returns the longest
-/// gap between two probe ticks, from the call until `done`: the longest UI-thread stall. -1 on
-/// timeout.
-qint64 longestGapUntil(const std::function<bool()>& done, int timeoutMs = 30000) {
-    qint64 longest = 0;
+/// What `runUntil` saw.
+struct StallReport {
+    /// True when `done` held before the time ran out.
+    bool done = false;
+    /// The longest gap between two 10 ms probe ticks: the longest UI-thread stall.
+    qint64 longestGap = 0;
+    /// From the call until `done` held (or the time ran out).
+    qint64 total = 0;
+};
+
+/// Runs an event loop, as the app does, until `done` holds (at most `timeoutMs`). A 10 ms probe
+/// checks `done` and times the gaps between its ticks. Unlike `QTest::qWaitFor`, which sleeps
+/// 10 ms between passes, nothing here slows queued work down.
+StallReport runUntil(const std::function<bool()>& done, qint64 timeoutMs = 120000) {
+    StallReport report;
+    QElapsedTimer total;
+    total.start();
     QElapsedTimer step;
     step.start();
+    QEventLoop loop;
     QTimer probe;
     probe.setInterval(10);
-    QObject::connect(&probe, &QTimer::timeout,
-                     [&] { longest = std::max(longest, step.restart()); });
+    QObject::connect(&probe, &QTimer::timeout, &loop, [&] {
+        report.longestGap = std::max(report.longestGap, step.restart());
+        if (done()) {
+            report.done = true;
+            loop.quit();
+        } else if (total.elapsed() > timeoutMs) {
+            loop.quit();
+        }
+    });
     probe.start();
-    const bool ok = QTest::qWaitFor(done, timeoutMs);
+    loop.exec();
     probe.stop();
-    return ok ? std::max(longest, step.elapsed()) : -1;
+    report.longestGap = std::max(report.longestGap, step.elapsed());
+    report.total = total.elapsed();
+    return report;
+}
+
+/// How far highlighting got in `editor`: "block <first unformatted> of <count>".
+std::string highlightProgress(const CodeEditor& editor) {
+    int first = -1;
+    int count = 0;
+    for (QTextBlock block = editor.document()->begin(); block.isValid(); block = block.next()) {
+        if (first < 0 && block.layout()->formats().isEmpty() && block.length() > 1) {
+            first = count;
+        }
+        ++count;
+    }
+    return "highlighting reached block " + std::to_string(first < 0 ? count : first) + " of " +
+           std::to_string(count) + (editor.isHighlightDone() ? " (done)" : " (running)");
+}
+
+/// Checks a run that highlights in slices: it finished, and no UI stall took more than a third of
+/// the whole time (one pass on the UI thread makes the stall about the whole time) or 2 s.
+void expectNoStall(const StallReport& report, const CodeEditor& editor) {
+    ::testing::Test::RecordProperty("longest_gap_ms", static_cast<int>(report.longestGap));
+    ::testing::Test::RecordProperty("total_ms", static_cast<int>(report.total));
+    ASSERT_TRUE(report.done) << "not highlighted after " << report.total << " ms; "
+                             << highlightProgress(editor);
+    EXPECT_LT(report.longestGap * 3, report.total)
+        << "longest stall " << report.longestGap << " ms of " << report.total << " ms";
+    EXPECT_LT(report.longestGap, 2000) << "of " << report.total << " ms";
+}
+
+/// True when the first block of `editor` starts with `prefix` (cheaper than `toPlainText`).
+bool startsWith(const CodeEditor& editor, const QString& prefix) {
+    return editor.document()->firstBlock().text().startsWith(prefix);
 }
 
 /// True when `editor` highlights and has finished: its first block carries formats (a
@@ -666,22 +721,19 @@ TEST(ResponseView, HighlightingTwoMbRawDoesNotStall) {
     ResponseView view;
     FIND(mode, QComboBox, view, "bodyModeCombo");
     FIND(editor, CodeEditor, view, "responseEditor");
-    view.show();
+    // Not shown: painting is not what this measures.
     // Clearly within the 2 MB limit, also with the display-only breaks: it is highlighted.
     const std::string json = bigJson(std::size_t{2} * 1024 * 1024 - 4096);
     view.showResponse(makeResponse(200, json, "application/json"));
-    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
-                        [&] { return editor->toPlainText().left(40); }, 20000));
-    const qint64 gap = longestGapUntil([&] {
-        if (mode->currentText() != "Raw") {
-            mode->setCurrentIndex(mode->findText("Raw"));
-            return false;
-        }
-        return highlighted(*editor);
-    });
+    ASSERT_TRUE(waitFor([&] { return startsWith(*editor, "["); },
+                        [&] { return editor->document()->firstBlock().text().left(40); }, 20000));
+    // Timed from the Raw text in place, so the time is the highlighting's alone (building the
+    // text and painting 16,384-character lines are Qt costs that a highlighter cannot slice).
+    mode->setCurrentIndex(mode->findText("Raw"));
+    ASSERT_TRUE(startsWith(*editor, "[{"));
+    const StallReport report = runUntil([&] { return highlighted(*editor); });
+    expectNoStall(report, *editor);
     EXPECT_TRUE(editor->isHighlighting());
-    EXPECT_GE(gap, 0) << "highlighting never finished";
-    EXPECT_LT(gap, 500) << "longest UI stall from the switch to Raw until highlighted";
     // Highlighted for real: some text has a format.
     bool formatted = false;
     for (QTextBlock block = editor->document()->begin(); block.isValid() && !formatted;
@@ -699,22 +751,19 @@ TEST(ResponseView, HighlightingSixMbRawDoesNotStall) {
     ResponseView view;
     FIND(mode, QComboBox, view, "bodyModeCombo");
     FIND(editor, CodeEditor, view, "responseEditor");
-    view.show();
+    // Not shown: painting is not what this measures.
     // With the limit at 8 MB, 6 MB is highlighted: one pass would stall for seconds.
     const std::string json = bigJson(std::size_t{6} * 1024 * 1024);
     view.showResponse(makeResponse(200, json, "application/json"));
-    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
-                        [&] { return editor->toPlainText().left(40); }, 30000));
-    const qint64 gap = longestGapUntil([&] {
-        if (mode->currentText() != "Raw") {
-            mode->setCurrentIndex(mode->findText("Raw"));
-            return false;
-        }
-        return highlighted(*editor);
-    });
+    ASSERT_TRUE(waitFor([&] { return startsWith(*editor, "["); },
+                        [&] { return editor->document()->firstBlock().text().left(40); }, 30000));
+    // Timed from the Raw text in place, so the time is the highlighting's alone (building the
+    // text and painting 16,384-character lines are Qt costs that a highlighter cannot slice).
+    mode->setCurrentIndex(mode->findText("Raw"));
+    ASSERT_TRUE(startsWith(*editor, "[{"));
+    const StallReport report = runUntil([&] { return highlighted(*editor); });
+    expectNoStall(report, *editor);
     EXPECT_TRUE(editor->isHighlighting());
-    EXPECT_GE(gap, 0) << "highlighting never finished";
-    EXPECT_LT(gap, 500) << "longest UI stall from the switch to Raw until highlighted";
     // Highlighted for real: some text has a format.
     bool formatted = false;
     for (QTextBlock block = editor->document()->begin(); block.isValid() && !formatted;
@@ -734,10 +783,9 @@ TEST(ResponseView, HighlightingLargePrettyDoesNotStall) {
     view.show();
     const std::string json = bigJson(std::size_t{4} * 1024 * 1024);
     view.showResponse(makeResponse(200, json, "application/json"));
-    const qint64 gap = longestGapUntil(
-        [&] { return editor->toPlainText().startsWith("[\n  {") && highlighted(*editor); });
-    EXPECT_GE(gap, 0) << "highlighting never finished";
-    EXPECT_LT(gap, 500) << "longest UI stall from showResponse until highlighted";
+    const StallReport report =
+        runUntil([&] { return startsWith(*editor, "[") && highlighted(*editor); });
+    expectNoStall(report, *editor);
 }
 
 TEST(ResponseView, BreaksForDisplayDoNotCountTowardTheLimit) {

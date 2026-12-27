@@ -121,7 +121,8 @@ at most 8 MiB of text enter the editor, cut at a character boundary. Above 256 K
 and Pretty. Above the highlight limit (2 MB by default) a body is shown raw and unhighlighted until
 the user presses **Highlight anyway**, which asks first. Highlighting works on the editor's
 document, so it runs on the UI thread: `CodeEditor` highlights a read-only text above 256 KB in
-slices of about 10 ms from a zero timer (`KSyntaxHighlighting::AbstractHighlighter` line by line,
+slices of 10 to 100 ms queued as posted events (each as long as the rest of the event loop took
+since the last one; `KSyntaxHighlighting::AbstractHighlighter` line by line,
 formats set per block), instead of `QSyntaxHighlighter`'s single pass; new content stops a
 running pass. The display-only breaks do not count toward the highlight limit.
 
