@@ -3,12 +3,23 @@
 #include "method_colors.h"
 
 #include <QApplication>
+#include <QChar>
+#include <QColor>
 #include <QFontMetrics>
 #include <QFontMetricsF>
+#include <QLatin1Char>
+#include <QLatin1String>
+#include <QModelIndex>
+#include <QObject>
 #include <QPainter>
 #include <QRegion>
+#include <QString>
 #include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QWidget>
 #include <cmath>
+#include <utility>
 
 namespace mr::ui::detail {
 

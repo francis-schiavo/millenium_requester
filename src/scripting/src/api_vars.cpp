@@ -1,4 +1,6 @@
 #include "api_internal.h"
+#include "host_guard.h"
+#include "mr/core/environment.h"
 #include "mr/core/variables.h"
 
 #include <array>

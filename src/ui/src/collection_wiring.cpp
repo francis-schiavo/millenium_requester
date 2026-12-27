@@ -1,7 +1,10 @@
 #include "collection_wiring.h"
 
 #include "inherit_info.h"
-#include "mr/core/inherit.h"
+#include "mr/core/collection.h"
+#include "mr/core/cookies.h"
+#include "mr/core/environment.h"
+#include "mr/core/history.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
@@ -13,14 +16,23 @@
 #include "mr/ui/runner_window.h"
 #include "send_prepare.h"
 #include "token_broker.h"
+#include "variable_highlight.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QObject>
+#include <QPointer>
+#include <QString>
 #include <QStringList>
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

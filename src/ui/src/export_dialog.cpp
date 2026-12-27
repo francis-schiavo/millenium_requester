@@ -1,11 +1,14 @@
 #include "mr/ui/export_dialog.h"
 
 #include "manual_window.h"
+#include "mr/core/collection.h"
 #include "mr/openapi/export.h"
+#include "mr/openapi/spec.h"
 #include "mr/storage/store.h"
 #include "mr/ui/collection_session.h"
 
 #include <QComboBox>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -14,10 +17,13 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QString>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <QtConcurrent>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>

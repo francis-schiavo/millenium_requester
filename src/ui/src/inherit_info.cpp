@@ -1,9 +1,12 @@
 #include "inherit_info.h"
 
+#include "mr/core/collection.h"
 #include "mr/core/inherit.h"
+#include "mr/core/model.h"
 #include "mr/core/oauth2.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
 #include <utility>
 #include <vector>

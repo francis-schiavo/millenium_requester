@@ -1,15 +1,20 @@
 #include "move_to_folder_dialog.h"
 
+#include "mr/core/collection.h"
 #include "mr/ui/collection_session.h"
 
+#include <QDialog>
 #include <QDialogButtonBox>
+#include <QIcon>
 #include <QLabel>
 #include <QPushButton>
+#include <QString>
 #include <QStringList>
 #include <QStyle>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
+#include <QWidget>
 
 namespace mr::ui::detail {
 

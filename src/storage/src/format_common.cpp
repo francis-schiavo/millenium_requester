@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace mr::storage::detail {
 namespace {

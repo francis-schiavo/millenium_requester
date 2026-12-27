@@ -1,16 +1,22 @@
 /// @file
 /// The tree's dialogs: context menu, F2 / Delete / Enter keys and the questions they ask.
 #include "move_to_folder_dialog.h"
+#include "mr/core/collection.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/properties_dialog.h"
 
 #include <QAction>
+#include <QDialog>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPoint>
 #include <QPointer>
+#include <QString>
+#include <cstddef>
 #include <limits>
 #include <optional>
 

@@ -3,9 +3,11 @@
 #include "manual_window.h"
 #include "method_colors.h"
 #include "method_delegate.h"
+#include "mr/core/history.h"
 #include "mr/ui/history_store.h"
 
 #include <QDateTime>
+#include <QDockWidget>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
@@ -13,7 +15,6 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <cstddef>
-#include <utility>
 
 namespace mr::ui {
 

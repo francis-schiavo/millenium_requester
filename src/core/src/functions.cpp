@@ -1,9 +1,17 @@
 #include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include <mr/core/functions.h>
+#include <optional>
 #include <random>
 #include <string>
+#include <string_view>
+#include <time.h> // NOLINT(modernize-deprecated-headers): timegm is not in <ctime>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace mr::core {
 

@@ -1,9 +1,16 @@
+#include "mr/core/model.h"
+
 #include <algorithm>
+#include <cstddef>
 #include <initializer_list>
 #include <mr/core/functions.h>
 #include <mr/core/variables.h>
+#include <optional>
 #include <ranges>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mr::core {
 

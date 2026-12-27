@@ -1,18 +1,32 @@
 #include "mr/ui/request_tabs.h"
 
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/history.h"
+#include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "request_tab_bar.h"
 
 #include <QAction>
 #include <QEvent>
+#include <QKeySequence>
+#include <QLatin1Char>
+#include <QList>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QObject>
+#include <QPoint>
 #include <QPointer>
 #include <QPushButton>
 #include <QShortcut>
 #include <QTabBar>
+#include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 

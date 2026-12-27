@@ -1,17 +1,26 @@
 #include "variable_table.h"
 
+#include "mr/core/environment.h"
 #include "mr/core/variables.h"
 
+#include <QAbstractItemView>
 #include <QBrush>
 #include <QColor>
 #include <QContextMenuEvent>
+#include <QFont>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QMenu>
+#include <QModelIndex>
+#include <QObject>
 #include <QSet>
+#include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
+#include <QTableWidgetItem>
+#include <QWidget>
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

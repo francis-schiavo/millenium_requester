@@ -1,22 +1,30 @@
 #include "manual_window.h"
 
+#include "manual_library.h"
 #include "oauth2_login.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMargins>
+#include <QMetaType>
+#include <QObject>
 #include <QPainter>
 #include <QPointer>
 #include <QScreen>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QSizeF>
 #include <QSplitter>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QTextImageFormat>
@@ -24,7 +32,11 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QVariant>
+#include <QWidget>
 #include <algorithm>
+#include <cstddef>
+#include <optional>
 #include <utility>
 #include <vector>
 

@@ -1,9 +1,14 @@
 #include "elided_label.h"
 
+#include <QEvent>
 #include <QHelpEvent>
+#include <QLabel>
 #include <QPainter>
+#include <QSize>
+#include <QString>
 #include <QStyle>
 #include <QToolTip>
+#include <QWidget>
 
 namespace mr::ui {
 

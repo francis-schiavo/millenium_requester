@@ -6,6 +6,14 @@
 #include "manual_window.h"
 #include "mr/core/cookies.h"
 #include "mr/core/curl_export.h"
+#include "mr/core/environment.h"
+#include "mr/core/functions.h"
+#include "mr/core/model.h"
+#include "mr/core/url.h"
+#include "mr/core/variables.h"
+#include "mr/http/client.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/response_view.h"
@@ -36,7 +44,10 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <chrono>
+#include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 

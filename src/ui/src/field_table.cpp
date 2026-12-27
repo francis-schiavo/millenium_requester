@@ -1,20 +1,35 @@
 #include "field_table.h"
 
+#include "mr/core/environment.h"
 #include "variable_completer.h"
+#include "variable_highlight.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QBrush>
 #include <QColor>
+#include <QEvent>
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QLineEdit>
+#include <QList>
+#include <QModelIndex>
+#include <QObject>
 #include <QPainter>
+#include <QPointF>
 #include <QPointer>
 #include <QPushButton>
+#include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
+#include <QTableWidget>
+#include <QTableWidgetItem>
 #include <QTextCharFormat>
 #include <QTextLayout>
+#include <algorithm>
+#include <optional>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

@@ -1,8 +1,10 @@
 #include "body_tab.h"
 
 #include "field_table.h"
+#include "mr/core/model.h"
 #include "mr/ui/code_editor.h"
 #include "variable_completer.h"
+#include "variable_highlight.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -14,12 +16,16 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QStackedWidget>
+#include <QString>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 

@@ -1,7 +1,13 @@
 #include "variable_names.h"
 
+#include "mr/core/environment.h"
+
 #include <algorithm>
+#include <cstddef>
 #include <mr/core/variables.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace mr::storage::detail {
 

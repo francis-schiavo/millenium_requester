@@ -1,14 +1,21 @@
 #include "variable_completer.h"
 
+#include "mr/core/environment.h"
+#include "mr/core/functions.h"
+#include "variable_highlight.h"
+
 #include <QAbstractItemView>
+#include <QChar>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QLatin1Char>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QScreen>
 #include <QScrollBar>
+#include <QString>
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -16,7 +23,12 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

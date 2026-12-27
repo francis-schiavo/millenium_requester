@@ -4,16 +4,22 @@
 #include "client_seam.h"
 #include "cookies.h"
 #include "http_version.h"
+#include "mr/core/model.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <cstddef>
 #include <curl/curl.h>
-#include <fstream>
-#include <iterator>
+#include <fstream>  // IWYU pragma: keep (used under _WIN32) (MR_HTTP_CERT_BLOBS)
+#include <ios>      // IWYU pragma: keep (used under _WIN32) (MR_HTTP_CERT_BLOBS)
+#include <iterator> // IWYU pragma: keep (used under _WIN32) (MR_HTTP_CERT_BLOBS)
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>

@@ -1,7 +1,18 @@
 #include "response_format.h"
 
+#include "mr/core/model.h"
+
+#include <QChar>
+#include <QLatin1Char>
+#include <QLatin1String>
+#include <QList>
+#include <QStringConverter>
 #include <QStringDecoder>
+#include <QStringView>
 #include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
 
 namespace mr::ui::detail {
 

@@ -1,14 +1,19 @@
 #include "mr/ui/response_view.h"
 
 #include "mr/core/json_format.h"
+#include "mr/core/model.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/appearance.h"
 #include "mr/ui/code_editor.h"
 #include "response_format.h"
 #include "test_results_view.h"
 
 #include <QComboBox>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPixmap>
@@ -16,14 +21,22 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QString>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <QtConcurrent>
-#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <ratio>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 

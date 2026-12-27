@@ -4,7 +4,11 @@
 #include "elided_label.h"
 #include "manual_window.h"
 #include "mock_controller.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/history.h"
 #include "mr/storage/app_data.h"
+#include "mr/ui/app_paths.h"
 #include "mr/ui/app_state.h"
 #include "mr/ui/appearance.h"
 #include "mr/ui/collection_session.h"
@@ -19,6 +23,7 @@
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/response_view.h"
+#include "mr/ui/skin.h"
 #include "sample_copy.h"
 #include "send_pipeline.h"
 
@@ -36,10 +41,13 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QLabel>
+#include <QLatin1String>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QObject>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSessionManager>
@@ -54,9 +62,12 @@
 #include <QWidget>
 #include <algorithm>
 #include <exception>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

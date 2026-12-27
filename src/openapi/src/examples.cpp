@@ -1,6 +1,8 @@
 #include "examples_internal.h"
+#include "mr/openapi/spec.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iterator>
 #include <mr/openapi/examples.h>

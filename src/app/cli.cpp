@@ -6,9 +6,11 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/skin.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QWindow>

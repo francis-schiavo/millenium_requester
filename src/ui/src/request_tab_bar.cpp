@@ -4,11 +4,21 @@
 #include "method_delegate.h"
 
 #include <QApplication>
+#include <QColor>
+#include <QEvent>
+#include <QFontMetricsF>
+#include <QLatin1Char>
 #include <QPainter>
+#include <QPalette>
 #include <QProxyStyle>
+#include <QRect>
 #include <QRegion>
+#include <QString>
 #include <QStyleFactory>
 #include <QStyleOptionTab>
+#include <QTabBar>
+#include <QWidget>
+#include <utility>
 
 namespace mr::ui::detail {
 

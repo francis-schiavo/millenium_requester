@@ -1,17 +1,26 @@
 #include "collection_wiring_scripts.h"
 
 #include "collection_wiring.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/scripting/script.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/request_controller.h"
 
+#include <QMetaObject>
+#include <QObject>
+#include <QPointer>
 #include <QSettings>
+#include <QString>
 #include <QVariant>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

@@ -1,5 +1,9 @@
 #include "test_results_view.h"
 
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
+
+#include <QAbstractItemView>
 #include <QBrush>
 #include <QClipboard>
 #include <QColor>
@@ -7,8 +11,15 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QKeySequence>
+#include <QList>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QMenu>
+#include <QString>
+#include <QWidget>
 #include <algorithm>
+#include <vector>
 
 namespace mr::ui {
 

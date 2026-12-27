@@ -1,14 +1,16 @@
 /// @file
 /// The runner side of `CollectionWiring`: the send context of a run and the runner windows.
 #include "collection_wiring.h"
+#include "mr/core/collection.h"
 #include "mr/core/inherit.h"
+#include "mr/core/model.h"
 #include "mr/ui/collection_session.h"
-#include "mr/ui/cookie_jars.h"
 #include "mr/ui/request_controller.h"
 #include "mr/ui/request_tabs.h"
 #include "mr/ui/runner_window.h"
 #include "send_prepare.h"
 
+#include <QPointer>
 #include <iterator>
 #include <optional>
 #include <string>

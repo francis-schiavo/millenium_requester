@@ -2,9 +2,12 @@
 
 #include "method_colors.h"
 #include "method_delegate.h"
+#include "mr/core/collection.h"
 #include "mr/ui/collection_session.h"
 
+#include <QAbstractItemView>
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDataStream>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -12,12 +15,22 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QHeaderView>
+#include <QIcon>
+#include <QList>
 #include <QMimeData>
+#include <QObject>
 #include <QPainter>
 #include <QSet>
 #include <QStringList>
 #include <QStyle>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
+#include <QWidget>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <optional>
+#include <string_view>
 #include <unordered_map>
 
 namespace mr::ui {

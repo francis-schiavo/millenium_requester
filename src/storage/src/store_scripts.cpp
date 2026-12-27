@@ -1,6 +1,8 @@
+#include "mr/core/collection.h"
 #include "store_internal.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <system_error>

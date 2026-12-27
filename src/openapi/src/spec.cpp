@@ -5,16 +5,23 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
-#include <iterator>
+#include <ios>
 #include <mr/openapi/spec.h>
 #include <new>
+#include <optional>
 #include <set>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 namespace mr::openapi {
 namespace {
 

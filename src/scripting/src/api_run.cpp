@@ -1,5 +1,8 @@
 #include "api_internal.h"
+#include "mr/core/environment.h"
+#include "mr/core/functions.h"
 #include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 #include "script_detail.h"
 
 #include <algorithm>

@@ -1,8 +1,19 @@
 #include "body.h"
 
+#include "mr/core/model.h"
+
 #include <cerrno>
+#include <cstddef>
+#include <cstdio>
+#include <curl/curl.h>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <memory>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace mr::http::detail {
 

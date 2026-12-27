@@ -1,7 +1,11 @@
 #include "run_plan.h"
 
+#include "mr/core/collection.h"
+
 #include <algorithm>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace mr::ui::detail {
 

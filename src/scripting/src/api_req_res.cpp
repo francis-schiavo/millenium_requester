@@ -1,4 +1,6 @@
 #include "api_internal.h"
+#include "host_guard.h"
+#include "mr/core/model.h"
 
 #include <algorithm>
 #include <array>
@@ -8,7 +10,7 @@
 #include <quickjs.h>
 #include <string>
 #include <string_view>
-#include <utility>
+#include <vector>
 
 namespace mr::scripting::detail {
 namespace {

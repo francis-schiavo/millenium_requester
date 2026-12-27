@@ -1,5 +1,10 @@
 #include "params_tab.h"
 
+#include "field_table.h"
+#include "mr/core/url.h"
+
+#include <vector>
+
 namespace mr::ui {
 
 FieldTable* makeParamsTable() {
