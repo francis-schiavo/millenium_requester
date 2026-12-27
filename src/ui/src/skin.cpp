@@ -676,6 +676,8 @@ void applySkin(QApplication& app, const Skin& skin) {
         style = QStyleFactory::create("Fusion");
     }
     if (style != nullptr) {
+        // The style's own name: under a style sheet `QApplication::style()` has none.
+        app.setProperty("mr.baseStyleName", style->name());
         app.setStyle(style);
     }
     app.setPalette(skin.palette);

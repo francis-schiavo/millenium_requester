@@ -14,6 +14,7 @@
 #include <QImage>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QProxyStyle>
 #include <QSettings>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -348,6 +349,10 @@ TEST_F(MethodColours, TabBarFollowsASwitchToAStyleSheet) {
     applySkin("win2000"); // Windows style with a style sheet
     QTabBar* bar = tabs->tabBar();
     EXPECT_TRUE(bar->style()->inherits("QStyleSheetStyle"));
+    // The bar is drawn by the skin's own style (Windows), not by a fallback.
+    const auto* proxy = bar->findChild<QProxyStyle*>();
+    ASSERT_NE(proxy, nullptr);
+    EXPECT_EQ(proxy->baseStyle()->name(), "windows");
     const auto [image, title] = tabText(tabs->currentIndex());
     EXPECT_GE(inkOf(image, title, kWinGet).count, kMinPixels);
     // Drawn like a plain tab bar: same size for the same text.
@@ -409,7 +414,8 @@ TEST_F(MethodColours, ItemColourRuleDoesNotDrawTheTextTwice) {
 TEST_F(MethodColours, StylesheetTextColourReachesTheName) {
     const QColor light("#eeeeee");
     qApp->setStyleSheet(qApp->styleSheet() +
-                        "\nQTabBar::tab { color: #eeeeee; background: #202020; }"
+                        "\nQTabBar::tab { color: #eeeeee; background: #202020; padding: 4px;"
+                        " border: 1px solid #444444; }"
                         "\nQTreeView { background: #202020; }"
                         "\nQTreeView::item { color: #eeeeee; }");
     tabs->openItem(session->directory(), listPets,
@@ -466,7 +472,16 @@ TEST_F(MethodColours, ColoursStayDuringADrag) {
     QApplication::sendEvent(bar, &move);
     QApplication::processEvents();
     const QImage image = bar->grab().toImage(); // mid-drag: the button is still down
-    EXPECT_GE(inkOf(image, image.rect(), kWinGet).count, kMinPixels);
+    // The coloured title is in the moving tab's image, not just in some other tab.
+    QRect moving;
+    for (QWidget* child : bar->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+        // The moving tab is a bare QWidget (QMovableTabWidget has no meta object of its own).
+        if (QByteArray(child->metaObject()->className()) == "QWidget" && child->isVisible()) {
+            moving = child->geometry();
+        }
+    }
+    ASSERT_TRUE(moving.isValid());
+    EXPECT_GE(inkOf(image, moving, kWinGet).count, kMinPixels);
     QMouseEvent release(QEvent::MouseButtonRelease, end, bar->mapToGlobal(end), Qt::LeftButton,
                         Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(bar, &release);

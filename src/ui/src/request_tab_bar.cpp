@@ -24,42 +24,35 @@ std::pair<qsizetype, qsizetype> titleMethodSpan(const QString& title) {
     return {start, end - start};
 }
 
-bool horizontal(QTabBar::Shape shape) {
-    return shape == QTabBar::RoundedNorth || shape == QTabBar::RoundedSouth ||
-           shape == QTabBar::TriangularNorth || shape == QTabBar::TriangularSouth;
-}
-
-/// Draws the tab label as the wrapped style does, except for the method word.
+/// Draws the tab text as the wrapped style does, except for the method word. Every tab label goes
+/// through `drawItemText`, also when a style sheet rule with a box (padding, border) makes the
+/// style sheet style draw the label itself and skip `drawControl`.
 class TitleStyle : public QProxyStyle {
   public:
     /// Wraps `base` (owned by the proxy).
     explicit TitleStyle(QStyle* base) : QProxyStyle(base) {}
 
-    /// Draws the whole label with the method word's box left out, then the word in its colour.
-    void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter,
-                     const QWidget* widget) const override {
-        const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option);
-        if (element != CE_TabBarTabLabel || tab == nullptr || !horizontal(tab->shape) ||
-            (tab->state & State_Enabled) == 0 || tab->direction == Qt::RightToLeft) {
-            QProxyStyle::drawControl(element, option, painter, widget);
-            return;
-        }
+    /// Draws `text` whole with the method word's box left out, then the word in its colour.
+    void drawItemText(QPainter* painter, const QRect& rect, int flags, const QPalette& palette,
+                      bool enabled, const QString& text,
+                      QPalette::ColorRole textRole) const override {
         // `QTabBar` hands over its text already elided, with `&&` for a literal `&`.
-        QString text = tab->text;
-        text.replace(QStringLiteral("&&"), QStringLiteral("&"));
-        const auto span = titleMethodSpan(text);
+        QString plain = text;
+        plain.replace(QStringLiteral("&&"), QStringLiteral("&"));
+        const auto span = titleMethodSpan(plain);
         const QColor colour =
-            span.second > 0 ? methodColor(text.mid(span.first, span.second)) : QColor();
-        if (!colour.isValid()) {
-            QProxyStyle::drawControl(element, option, painter, widget);
+            span.second > 0 ? methodColor(plain.mid(span.first, span.second)) : QColor();
+        if (!enabled || !colour.isValid() || painter->layoutDirection() == Qt::RightToLeft ||
+            painter->transform().isRotating() || (flags & Qt::TextWordWrap) != 0) {
+            QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, text, textRole);
             return;
         }
-        const QRect textRect = subElementRect(SE_TabBarTabText, tab, widget);
         const MethodWordPlace place =
-            placeMethodWord(QFontMetricsF(painter->font()), textRect, Qt::AlignCenter, text, span);
+            placeMethodWord(QFontMetricsF(painter->font()), rect, flags, plain, span);
         painter->save();
-        painter->setClipRegion(QRegion(tab->rect) - QRegion(place.box), Qt::IntersectClip);
-        QProxyStyle::drawControl(element, option, painter, widget);
+        painter->setClipRegion(QRegion(rect.adjusted(-4, -4, 4, 4)) - QRegion(place.box),
+                               Qt::IntersectClip);
+        QProxyStyle::drawItemText(painter, rect, flags, palette, enabled, text, textRole);
         painter->restore();
         drawMethodWord(painter, place, colour);
     }
@@ -73,7 +66,12 @@ void RequestTabBar::syncStyle() {
     if (syncing_) {
         return; // `setStyle` below sends a StyleChange
     }
-    const QString wanted = QApplication::style()->name();
+    // Under a style sheet the application's style is the style sheet style, which has no name:
+    // the skin's style comes from the property `applySkin` sets.
+    QString wanted = qApp->property("mr.baseStyleName").toString();
+    if (wanted.isEmpty()) {
+        wanted = QApplication::style()->name();
+    }
     // A bar with a style of its own is wrapped in the style sheet style only when the style is
     // set, so a style sheet that came or went since needs a new wrap.
     const bool sheetWanted = !qApp->styleSheet().isEmpty();
@@ -92,7 +90,9 @@ void RequestTabBar::syncStyle() {
     syncing_ = true;
     setStyle(fresh);
     syncing_ = false;
-    delete old;
+    if (old != nullptr) {
+        old->deleteLater();
+    }
 }
 
 void RequestTabBar::changeEvent(QEvent* event) {
