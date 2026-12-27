@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,9 +62,11 @@ class TempDir {
   public:
     TempDir() {
         static std::atomic<int> counter{0};
-        path_ = fs::temp_directory_path() /
-                ("mr_body_test_" + std::to_string(static_cast<long long>(std::rand())) + "_" +
-                 std::to_string(counter++));
+        // Parallel ctest runs one process per test: a random value per directory keeps them apart.
+        std::random_device rd;
+        path_ =
+            fs::temp_directory_path() / ("mr_body_test_" + std::to_string(rd()) + "_" +
+                                         std::to_string(rd()) + "_" + std::to_string(counter++));
         fs::create_directories(path_);
     }
     ~TempDir() {
