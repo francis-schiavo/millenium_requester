@@ -34,6 +34,10 @@ inline constexpr int kMockMaxConcurrentDelays = 4;
 /// The `error` of the `503` for a `/delay` past `kMockMaxConcurrentDelays`.
 inline constexpr std::string_view kMockTooManyDelaysMessage =
     "Too many delayed requests at once (at most 4); try again later";
+// The message, the manual (chapters 12 and 13), docs and tests quote the number: changing the
+// constant needs all of them changed too.
+static_assert(kMockMaxConcurrentDelays == 4,
+              "kMockTooManyDelaysMessage, the manual and the tests say \"at most 4\"");
 
 /// Most hops of `/redirect/{n}`.
 inline constexpr int kMockMaxRedirects = 10;

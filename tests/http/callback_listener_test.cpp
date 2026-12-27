@@ -1,8 +1,10 @@
 #include "callback_loop.h"
 #include "mr/http/callback_listener.h"
 #include "mr/http/client.h"
+#include "port_probe.h"
 #include "socket_test_helpers.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <future>
@@ -38,62 +40,18 @@ using mr::http::CallbackOptions;
 using mr::http::CallbackResult;
 using mr::http::CancelToken;
 
-#ifdef _WIN32
-using RawSocket = SOCKET;
-constexpr RawSocket kNoSocket = INVALID_SOCKET;
-void closeRaw(RawSocket s) { ::closesocket(s); }
-/// Keeps Winsock started for the test process.
-struct WinsockInit {
-    WinsockInit() {
-        WSADATA data{};
-        ::WSAStartup(MAKEWORD(2, 2), &data);
-    }
-    ~WinsockInit() { ::WSACleanup(); }
-    WinsockInit(const WinsockInit&) = delete;
-    WinsockInit& operator=(const WinsockInit&) = delete;
-};
-const WinsockInit winsockInit;
-#else
-using RawSocket = int;
-constexpr RawSocket kNoSocket = -1;
-void closeRaw(RawSocket s) { ::close(s); }
-#endif
-
-/// An IPv4 TCP socket closed on destruction.
-class TcpSocket {
-  public:
-    TcpSocket() : s_(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)) {}
-    TcpSocket(const TcpSocket&) = delete;
-    TcpSocket& operator=(const TcpSocket&) = delete;
-    ~TcpSocket() {
-        if (s_ != kNoSocket) {
-            closeRaw(s_);
-        }
-    }
-    RawSocket get() const { return s_; }
-
-    /// Connects to @p address:@p port; true on success.
-    bool connectTo(const char* address, int port) const {
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(static_cast<std::uint16_t>(port));
-        ::inet_pton(AF_INET, address, &addr.sin_addr);
-        return ::connect(s_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0;
-    }
-
-  private:
-    RawSocket s_;
-};
+/// Keeps Winsock started for the test process (nothing on POSIX).
+const socket_test::Network network;
 
 /// A non-loopback IPv4 address of this machine, found without sending anything (a UDP
 /// "connect" only picks a route), or nullopt when there is none.
 std::optional<std::string> nonLoopbackAddress() {
 #ifdef _WIN32
-    const RawSocket s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const socket_test::Native s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 #else
-    const RawSocket s = ::socket(AF_INET, SOCK_DGRAM, 0);
+    const socket_test::Native s = ::socket(AF_INET, SOCK_DGRAM, 0);
 #endif
-    if (s == kNoSocket) {
+    if (s == socket_test::kNone) {
         return std::nullopt;
     }
     sockaddr_in remote{};
@@ -113,7 +71,7 @@ std::optional<std::string> nonLoopbackAddress() {
             }
         }
     }
-    closeRaw(s);
+    socket_test::closeNative(s);
     return result;
 }
 
@@ -187,11 +145,11 @@ TEST(Listener, BindsLoopbackOnly) {
     Listening l(options());
     ASSERT_GT(l.port(), 0);
     {
-        const TcpSocket loopback;
+        const socket_test::Socket loopback;
         EXPECT_TRUE(loopback.connectTo("127.0.0.1", l.port()));
     }
     if (const auto other = nonLoopbackAddress()) {
-        const TcpSocket outside;
+        const socket_test::Socket outside;
         EXPECT_FALSE(outside.connectTo(other->c_str(), l.port())) << *other;
     }
     EXPECT_FALSE(l.finishedWithin(0ms));
@@ -244,7 +202,7 @@ TEST(Listener, FaviconThenCallback) {
 
 TEST(Listener, IdleConnectionDoesNotDelayReply) {
     Listening l(options());
-    const TcpSocket idle;
+    const socket_test::Socket idle;
     ASSERT_TRUE(idle.connectTo("127.0.0.1", l.port()));
     std::this_thread::sleep_for(50ms);
     const auto start = std::chrono::steady_clock::now();
@@ -301,7 +259,7 @@ TEST(Listener, Cancel) {
 }
 
 TEST(Listener, BusyPort) {
-    const TcpSocket busy;
+    const socket_test::Socket busy;
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = 0;
@@ -324,7 +282,7 @@ TEST(Listener, FixedPortIsUsed) {
     int port = 0;
     {
         // Find a free port, then release it.
-        const TcpSocket probe;
+        const socket_test::Socket probe;
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
@@ -339,34 +297,12 @@ TEST(Listener, FixedPortIsUsed) {
     EXPECT_EQ(l.port(), port);
 }
 
-/// A port that was free a moment ago on 127.0.0.1.
-int freePort() {
-    const TcpSocket probe;
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-    if (::bind(probe.get(), reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
-        return -1;
-    }
-    socklen_t length = sizeof(addr);
-    if (::getsockname(probe.get(), reinterpret_cast<sockaddr*>(&addr), &length) != 0) {
-        return -1;
-    }
-    return ntohs(addr.sin_port);
-}
-
-/// Whether the client end @p s was reset (an abortive close by the listener) rather than closed.
-bool wasReset(const TcpSocket& s) {
-    char byte = 0;
-    return ::recv(s.get(), &byte, 1, 0) < 0;
-}
-
 TEST(Listener, FixedPortRebindsAfterDroppedConnection) {
-    const int port = freePort();
+    const int port = socket_test::freeLoopbackPort();
     ASSERT_GT(port, 0);
     auto o = options();
     o.port = port;
-    const TcpSocket idle;
+    const socket_test::Socket idle;
     {
         Listening l(o);
         ASSERT_EQ(l.port(), port);
@@ -377,17 +313,17 @@ TEST(Listener, FixedPortRebindsAfterDroppedConnection) {
         EXPECT_EQ(l.result().code, "abc");
     }
     // The listener dropped the idle connection abortively: no TIME_WAIT is left on its side.
-    EXPECT_TRUE(wasReset(idle));
+    EXPECT_TRUE(idle.wasReset());
     Listening again(o);
     EXPECT_EQ(again.port(), port);
 }
 
 TEST(Listener, FixedPortRebindsAfterCancelWithOpenConnection) {
-    const int port = freePort();
+    const int port = socket_test::freeLoopbackPort();
     ASSERT_GT(port, 0);
     auto o = options();
     o.port = port;
-    const TcpSocket open;
+    const socket_test::Socket open;
     {
         Listening l(o);
         ASSERT_EQ(l.port(), port);
@@ -397,7 +333,7 @@ TEST(Listener, FixedPortRebindsAfterCancelWithOpenConnection) {
         ASSERT_TRUE(l.finishedWithin(500ms));
         EXPECT_EQ(l.result().message, mr::http::kCancelledMessage);
     }
-    EXPECT_TRUE(wasReset(open));
+    EXPECT_TRUE(open.wasReset());
     Listening again(o);
     EXPECT_EQ(again.port(), port);
 }
@@ -417,12 +353,12 @@ TEST(Listener, SlowConnectionIsDropped) {
     auto o = options();
     o.readTimeout = 100ms;
     Listening l(o);
-    const TcpSocket slow;
+    const socket_test::Socket slow;
     ASSERT_TRUE(slow.connectTo("127.0.0.1", l.port()));
     std::this_thread::sleep_for(400ms);
     char byte = 0;
     // The listener closed the idle connection: recv sees end of stream (0) or a reset (< 0).
-    EXPECT_LE(::recv(slow.get(), &byte, 1, 0), 0);
+    EXPECT_LE(socket_test::receiveSome(slow.get(), &byte, 1), 0);
     EXPECT_FALSE(l.finishedWithin(0ms));
 }
 
@@ -573,30 +509,72 @@ TEST(CallbackListener, SeventeenthConnectionClosesTheOldestIdle) {
         idle.push_back(std::make_unique<socket_test::Socket>());
         ASSERT_TRUE(idle.back()->connectToLoopback(l.port())) << i;
     }
-    std::this_thread::sleep_for(200ms); // the listener has accepted all 16
     const auto start = std::chrono::steady_clock::now();
     socket_test::Socket last;
     ASSERT_TRUE(last.connectToLoopback(l.port()));
+    // Accepting the 17th closes the first connection opened (the oldest idle one) and no other.
+    EXPECT_TRUE(idle.front()->endedWithin(3s));
+    for (std::size_t i = 1; i < idle.size(); ++i) {
+        EXPECT_FALSE(idle[i]->readableNow()) << i;
+    }
     ASSERT_TRUE(last.sendAll("GET /callback?code=abc&state=S HTTP/1.1\r\n"
                              "Host: 127.0.0.1\r\n\r\n"));
     EXPECT_NE(last.readResponse().find("200 OK"), std::string::npos);
     last.close();
     ASSERT_TRUE(l.finishedWithin(3s));
-    EXPECT_LT(std::chrono::steady_clock::now() - start, 3s);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 6s);
     EXPECT_EQ(l.result().code, "abc");
 }
 
 TEST(CallbackListener, CancelAfterTheOutcomeKeepsTheOutcome) {
-    Listening l(options());
-    socket_test::Socket client;
-    ASSERT_TRUE(client.connectToLoopback(l.port()));
-    ASSERT_TRUE(client.sendAll("GET /callback?code=abc&state=S HTTP/1.1\r\n"
-                               "Host: 127.0.0.1\r\n\r\n"));
-    EXPECT_NE(client.readResponse().find("200 OK"), std::string::npos);
-    // The client keeps its end open, so the listener is still draining the reply.
-    l.cancel();
-    ASSERT_TRUE(l.finishedWithin(3s));
-    const auto r = l.result();
-    EXPECT_EQ(r.code, "abc");
-    EXPECT_TRUE(r.message.empty()) << r.message;
+    // The seam pauses the listener in its drain (the outcome is known, the reply sent, the
+    // client still connected) until the test has cancelled.
+    std::promise<void> inDrain;
+    std::promise<void> cancelled;
+    auto resume = cancelled.get_future().share();
+    std::atomic<int> drainSteps{0};
+    mr::http::detail::setDrainHookForTesting([&, resume] {
+        if (drainSteps.fetch_add(1) == 0) {
+            inDrain.set_value();
+            resume.wait();
+        }
+    });
+    {
+        Listening l(options());
+        socket_test::Socket client;
+        ASSERT_TRUE(client.connectToLoopback(l.port()));
+        ASSERT_TRUE(client.sendAll("GET /callback?code=abc&state=S HTTP/1.1\r\n"
+                                   "Host: 127.0.0.1\r\n\r\n"));
+        EXPECT_NE(client.readResponse().find("200 OK"), std::string::npos);
+        // The client keeps its end open, so the listener is still draining the reply.
+        const bool paused = inDrain.get_future().wait_for(3s) == std::future_status::ready;
+        l.cancel();
+        cancelled.set_value();
+        ASSERT_TRUE(paused) << "the listener never reached its drain";
+        ASSERT_TRUE(l.finishedWithin(3s));
+        // The drain went on after the cancel, and the outcome was kept.
+        EXPECT_GE(drainSteps.load(), 2);
+        const auto r = l.result();
+        EXPECT_EQ(r.code, "abc");
+        EXPECT_TRUE(r.message.empty()) << r.message;
+    }
+    mr::http::detail::setDrainHookForTesting({});
+}
+
+TEST(PortProbe, OtherBindErrorsAreFree) {
+    using mr::http::detail::bindErrorProblem;
+    using mr::http::detail::PortProblem;
+#ifdef _WIN32
+    EXPECT_EQ(bindErrorProblem(WSAEADDRNOTAVAIL), PortProblem::Free);
+    EXPECT_EQ(bindErrorProblem(WSAENOBUFS), PortProblem::Free);
+    EXPECT_EQ(bindErrorProblem(WSAEADDRINUSE), PortProblem::InUse);
+    // On Windows a bind refused with WSAEACCES means another socket holds the port with
+    // SO_EXCLUSIVEADDRUSE: in use, not a privilege matter.
+    EXPECT_EQ(bindErrorProblem(WSAEACCES), PortProblem::InUse);
+#else
+    EXPECT_EQ(bindErrorProblem(EADDRNOTAVAIL), PortProblem::Free);
+    EXPECT_EQ(bindErrorProblem(ENOBUFS), PortProblem::Free);
+    EXPECT_EQ(bindErrorProblem(EADDRINUSE), PortProblem::InUse);
+    EXPECT_EQ(bindErrorProblem(EACCES), PortProblem::NeedsPrivilege);
+#endif
 }

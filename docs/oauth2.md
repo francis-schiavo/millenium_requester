@@ -134,8 +134,8 @@ Register a loopback redirect URI (RFC 8252):
   program holding it listens on `0.0.0.0` (all addresses) rather than `127.0.0.1`: before it
   binds, the listener checks the port with a socket bound to `0.0.0.0` that never listens and is
   closed at once. A port below 1024 that the app may not bind gives `Port <port> needs
-  administrator rights; change the Callback URL`. A failure
-  while waiting gives `Cannot listen for the login reply: <reason>`. Cancel stops the login
+  administrator rights; change the Callback URL`. Any other bind error, and a failure
+  while waiting, gives `Cannot listen for the login reply: <reason>`. Cancel stops the login
   without a message.
 
 ## Sending
