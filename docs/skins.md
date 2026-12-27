@@ -156,5 +156,6 @@ Things to know before you use a stylesheet from someone else:
   `QTabBar::tab`, `QTreeView::item` or `QListView::item` reaches it. A selected row is drawn by the
   style in `HighlightedText`, without method colour.
 - A stylesheet with more than 2,000 rules (top-level `{ }` blocks) or more than 2,000 selectors
-  (each rule counts one, plus one per comma in its selector list) is not applied: many rules or
-  selectors make every repaint slow. The 1 MB cap applies too.
+  (each rule counts one, plus one per comma in its selector list outside comments, strings,
+  `( )` and `[ ]`, so `:not(a, b)` is one; the commas of a bracket left open count) is not
+  applied: many rules or selectors make every repaint slow. The 1 MB cap applies too.

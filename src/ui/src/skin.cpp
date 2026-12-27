@@ -307,25 +307,41 @@ std::vector<SheetPart> splitRules(const QString& css) {
 }
 
 /// The selectors of the rule @p rule (one part of `splitRules`): one, plus each comma before its
-/// `{` outside comments and strings.
-int selectorCount(const QString& rule) {
-    int count = 1;
+/// `{` outside comments, strings, `( )` and `[ ]` (`:not(a, b)` and `[a=x,y]` are one selector
+/// each). One pass. Hostile brackets cannot hide commas: a closer with nothing open is ignored
+/// (the depth never goes below 0), and the commas inside a group still open at the `{` (an
+/// unbalanced `(`) are counted after all.
+qsizetype selectorCount(const QString& rule) {
+    qsizetype count = 1;
+    qsizetype depth = 0;
+    qsizetype inGroup = 0; // commas inside the open `( )`/`[ ]` groups
     for (qsizetype i = 0; i < rule.size();) {
         const QChar c = rule.at(i);
         if (c == QChar('/') && i + 1 < rule.size() && rule.at(i + 1) == QChar('*')) {
             i = skipComment(rule, i);
-        } else if (c == QChar('"') || c == QChar('\'')) {
-            i = skipString(rule, i);
-        } else if (c == QChar('{')) {
-            break;
-        } else {
-            if (c == QChar(',')) {
-                ++count;
-            }
-            ++i;
+            continue;
         }
+        if (c == QChar('"') || c == QChar('\'')) {
+            i = skipString(rule, i);
+            continue;
+        }
+        if (c == QChar('{')) {
+            break;
+        }
+        if (c == QChar('(') || c == QChar('[')) {
+            ++depth;
+        } else if ((c == QChar(')') || c == QChar(']')) && depth > 0) {
+            if (--depth == 0) {
+                inGroup = 0;
+            }
+        } else if (c == QChar(',') && depth == 0) {
+            ++count;
+        } else if (c == QChar(',')) {
+            ++inGroup;
+        }
+        ++i;
     }
-    return count;
+    return count + inGroup;
 }
 
 /// The skin folder's real path, with a trailing slash.
