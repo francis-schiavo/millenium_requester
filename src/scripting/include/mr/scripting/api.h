@@ -20,7 +20,8 @@ struct PreRequestInput {
     /// What `unset` falls back to. The caller must fill it: the stored values of each scope only
     /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. An
     /// engaged but empty snapshot means nothing is stored. Left unset (`nullopt`), the run does
-    /// not start and the error is `Script input has no stored snapshot`.
+    /// not start: the error, and one failed `Script error` result, is
+    /// `Script input has no stored snapshot`.
     std::optional<core::ScopeValues> stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
@@ -74,7 +75,8 @@ struct TestsInput {
     /// What `unset` falls back to. The caller must fill it: the stored values of each scope only
     /// (no current values; secrets absent), e.g. `core::scopeValues` over empty local state. An
     /// engaged but empty snapshot means nothing is stored. Left unset (`nullopt`), the run does
-    /// not start and the error is `Script input has no stored snapshot`.
+    /// not start: the error, and one failed `Script error` result, is
+    /// `Script input has no stored snapshot`.
     std::optional<core::ScopeValues> stored;
     /// True when an environment is active; `env.set` throws otherwise.
     bool hasEnvironment = false;
@@ -96,6 +98,8 @@ struct TestsOutput {
     std::vector<ConsoleLine> console;
     /// Script-level errors (each also appears in `results`).
     std::vector<ScriptError> errors;
+    /// `TestsInput::response`, moved back out after the run (also when the run was refused).
+    core::Response response;
 };
 
 /// Runs @p scripts in order on the response; every script runs even when an earlier one failed.

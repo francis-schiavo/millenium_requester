@@ -85,6 +85,31 @@ TEST(ScriptApi, MissingStoredSnapshotIsAnError) {
     EXPECT_FALSE(runPreRequest({src("console.log('ran');")}, pre, {}, {}).run.error.has_value());
 }
 
+TEST(Api, RefusedTestsRunShowsOneErrorRow) {
+    TestsInput tests = testsInput();
+    tests.stored.reset();
+    const auto out = runTests({src("test('t', () => {});", "Request tests")}, tests, {}, {});
+    ASSERT_EQ(out.results.size(), 1U);
+    EXPECT_EQ(out.results[0].name, "Script error");
+    EXPECT_FALSE(out.results[0].passed);
+    EXPECT_EQ(out.results[0].message, "Script input has no stored snapshot");
+    ASSERT_EQ(out.errors.size(), 1U);
+    // The response comes back unread.
+    EXPECT_EQ(out.response.body, R"({"id":7,"name":"Rex"})");
+}
+
+TEST(Api, TestsRunHandsTheResponseBack) {
+    TestsInput tests = testsInput();
+    tests.response.body.assign(std::size_t{1} << 20U, 'x');
+    const char* buffer = tests.response.body.data();
+    auto out = runTests({src("test('size', () => expect(res.body.length).toBe(1048576));")},
+                        std::move(tests), {}, {});
+    ASSERT_EQ(out.results.size(), 1U);
+    EXPECT_TRUE(out.results[0].passed) << out.results[0].message;
+    EXPECT_EQ(out.response.status, 201);
+    EXPECT_EQ(out.response.body.data(), buffer); // moved through, not copied
+}
+
 TEST(Api, PreRequestCanEditRequest) {
     auto out = runPreRequest({src(R"(
         req.method = 'PUT';

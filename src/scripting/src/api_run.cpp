@@ -17,8 +17,9 @@
 namespace mr::scripting {
 namespace detail {
 
-/// The error of a run whose input has no stored snapshot.
-constexpr const char* kNoStoredSnapshot = "Script input has no stored snapshot";
+/// The error of a run refused because its input has no stored snapshot (`stored` left unset):
+/// the run's error for pre-request scripts, one failed `Script error` row for test scripts.
+constexpr std::string_view kNoStoredSnapshot = "Script input has no stored snapshot";
 namespace {
 
 thread_local ApiState* currentState = nullptr;
@@ -236,7 +237,8 @@ PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequ
         PreRequestOutput refused;
         refused.request = std::move(input.request);
         refused.scopes = std::move(input.scopes);
-        refused.run.error = ScriptError{.origin = {}, .message = detail::kNoStoredSnapshot};
+        refused.run.error =
+            ScriptError{.origin = {}, .message = std::string(detail::kNoStoredSnapshot)};
         return refused;
     }
     detail::ApiState state;
@@ -265,8 +267,13 @@ TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
                      const ScriptLimits& limits, const CancelCheck& cancelled) {
     if (!input.stored) {
         TestsOutput refused;
-        refused.errors.push_back(ScriptError{.origin = {}, .message = detail::kNoStoredSnapshot});
+        const std::string message(detail::kNoStoredSnapshot);
+        // One row, like a script that threw: the Test Results tab says why nothing ran.
+        refused.results.push_back(
+            {.name = "Script error", .passed = false, .message = message, .origin = {}});
+        refused.errors.push_back(ScriptError{.origin = {}, .message = message});
         refused.scopes = std::move(input.scopes);
+        refused.response = std::move(input.response);
         return refused;
     }
     detail::ApiState state;
@@ -288,6 +295,8 @@ TestsOutput runTests(const std::vector<ScriptSource>& scripts, TestsInput input,
     }
     out.edits = detail::takeEdits(state);
     out.scopes = std::move(state.scopes);
+    state.response = nullptr;
+    out.response = std::move(input.response); // moved through, never copied
     return out;
 }
 

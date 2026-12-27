@@ -292,16 +292,20 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
     if (!input.testScripts.empty()) {
         scripting::TestsInput tests;
         tests.sentRequest = result.sent;
-        tests.response = *sent.response; // a copy: the script input is consumed
+        tests.response = std::move(*sent.response); // moved back out of `out` below
         tests.scopes = std::move(scopes);
         tests.stored = std::move(input.storedValues);
         tests.hasEnvironment = input.hasEnvironment;
         tests.functions = std::move(functions);
+        if (input.onTestsStart) {
+            input.onTestsStart(tests.response);
+        }
         scripting::TestsOutput out =
             scripting::runTests(input.testScripts, std::move(tests), input.limits, cancelled);
         append(result.tests, std::move(out.results));
         append(result.console, std::move(out.console));
         append(result.edits, std::move(out.edits));
+        *sent.response = std::move(out.response);
     }
     result.response = std::move(sent.response);
     return result;
