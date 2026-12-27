@@ -24,12 +24,13 @@ app -> ui -> http -> core
         \---------> core
 ```
 
-Only `ui` and `app` may use Qt. `core`, `storage`, `http`, `scripting` and `openapi` stay Qt-free so they can
-be tested alone and reused (for example by a future CLI runner).
+Only `ui` and `app` may use Qt. `core`, `storage`, `http`, `scripting` and `openapi` stay Qt-free so
+they can be tested alone and reused (for example by a future CLI runner).
 
 ## Request flow
 
-1. The user clicks Send in `MainWindow`, which asks the current tab's `RequestEditor` to build a `core::Request` from its widgets.
+1. The user clicks Send in `MainWindow`, which asks the current tab's `RequestEditor` to build a
+   `core::Request` from its widgets.
 2. The editor asks its send-context provider (`CollectionWiring`) for the effective auth and
    options: `core::effectiveAuth` / `effectiveOptions` over the current folder tree, with the
    editor's own unsaved settings standing in for the stored request's, plus the collection folder.
@@ -143,9 +144,9 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
   flow tab -> session -> autosave, and renames, moves and removals flow back to retarget or close
   tabs.
 - **Recent collections.** File › Recent Collections lists the last 10 opened folders (`AppState`,
-  newest first, shown as the user opened them, deduplicated by canonical path). A folder that is gone is shown disabled with
-  "(not found)"; so are collections remembered as open that could not be reopened at start, and
-  **Forget Missing Collections** drops both kinds.
+  newest first, shown as the user opened them, deduplicated by canonical path). A folder that is
+  gone is shown disabled with "(not found)"; so are collections remembered as open that could not be
+  reopened at start, and **Forget Missing Collections** drops both kinds.
 - **Restart.** `AppState` keeps the open collections and tabs in `QSettings`; `MainWindow` saves
   them on close (collections also whenever one is opened or closed) and restores them on start.
 - **Never lose data.** The app never deletes or overwrites a file it did not write. Files are
@@ -276,17 +277,18 @@ published. See [releasing.md](releasing.md).
 
 ## Mock server
 
-`http::MockServer` (`mr_http`, cpp-httplib) serves the mock routes on `127.0.0.1` only; it runs
-no scripts, reads and writes no files and makes no outgoing connections. In `mr_ui`,
+`http::MockServer` (`mr_http`, cpp-httplib) serves the mock routes on `127.0.0.1` only; it runs no
+scripts, reads and writes no files and makes no outgoing connections. In `mr_ui`,
 `detail::MockController` (`mock_controller.*`), owned by `MainWindow`, holds the one server. It is
-off at every start; Tools › Mock Server starts it on the `Mock server port` preference
-(`mock/port`, 1024 to 65535, default 8086), read at each start, so a changed port applies at the next
-start. `start` only binds the port and spawns the listener thread, so it runs on the UI thread
-(a few milliseconds); a busy port (also one held on `0.0.0.0`, found by a probe socket that binds `0.0.0.0` without
-listening and closes at once) reports `Port <port> is in use; change it in Preferences` and leaves the
-action unchecked. Requests are answered on the server's own threads. While it runs, the status bar
-shows `Mock server: http://127.0.0.1:<port>`. Unchecking the action, closing the main window and
-destroying it stop the server; `stop` wakes any `/delay` wait and returns within about a second.
+off at every start; Tools › Mock Server starts it on the `Mock server port` preference (`mock/port`,
+1024 to 65535, default 8086), read at each start, so a changed port applies at the next start.
+`start` only binds the port and spawns the listener thread, so it runs on the UI thread (a few
+milliseconds); a busy port (also one held on `0.0.0.0`, found by a probe socket that binds `0.0.0.0`
+without listening and closes at once) reports `Port <port> is in use; change it in Preferences` and
+leaves the action unchecked. Requests are answered on the server's own threads. While it runs, the
+status bar shows `Mock server: http://127.0.0.1:<port>`. Unchecking the action, closing the main
+window and destroying it stop the server; `stop` wakes any `/delay` wait and returns within about a
+second.
 
 ## Threading rule
 
@@ -310,26 +312,29 @@ look at what is there (the bytes the save cache saw for a file the load reads, t
 saw for a directory, including a plain one that is not watched). When that look fails for a file,
 the save cache forgets the file. "Now" is the earlier of the client's clock and the time of the
 file the session wrote last (the file system's own clock), so a file server whose clock runs
-behind or ahead of the client's still has racy stamps. On a local disk that time is the session's
-last save, so a file changed outside after it stays racy until the next save: the first save after
-an outside edit always looks at the bytes, and reloads.
+behind or ahead of the client's still has racy stamps. This costs reads: on a file server whose
+clock runs ahead of the client's, every stamp stays racy for good, so every autosave reads about
+the whole collection; on a local disk, the files of the last save stay racy until the next save,
+so that save reads them once more. On a local disk that time is the session's last save, so a file
+changed outside after it stays racy until the next save: the first save after an outside edit
+always looks at the bytes, and reloads.
 
 Paths are normalised (`storage::pathKey`) only where they come from outside: the collection
 directory at open and each path the watcher reports. Every other path (the save's, the
 snapshot's) is built from the normal directory and used as a key as it is.
 
 The write step keeps a `storage::SaveCache` per open collection: a file is read again only when its
-stamp changed or the watcher reported it or its directory. For a file above 64 KB the cache keeps a SHA-256
-digest instead of the bytes, and it keeps a file's canonical form only when that differs from the
-bytes. The watcher reports the app's own writes
-too. Before a reload, the session reads each reported file and compares it with the bytes the cache
-last wrote or read there. It compares each reported directory's names with those of the last load
-plus the files written since, and reads every file in it the cache knows. A file the load reads
-that saves never read (`collection.local.yaml`, `environments/<slug>.local.yaml`) passes when its
-stamp is unchanged and not racy: it has its own watch, so an edit in place is reported for the file
-itself. `tokens.local.yaml` is never read by a load. When everything matches, the reports were the
-app's own writes: no reload runs, and the snapshot and cache take the new stamps. Anything else
-reloads: an outside edit (even one that keeps size and time), or a new or removed file.
+stamp changed or the watcher reported it or its directory. For a file above 64 KB the cache keeps a
+SHA-256 digest instead of the bytes, and it keeps a file's canonical form only when that differs
+from the bytes. The watcher reports the app's own writes too. Before a reload, the session reads
+each reported file and compares it with the bytes the cache last wrote or read there. It compares
+each reported directory's names with those of the last load plus the files written since, and reads
+every file in it the cache knows. A file the load reads that saves never read
+(`collection.local.yaml`, `environments/<slug>.local.yaml`) passes when its stamp is unchanged and
+not racy: it has its own watch, so an edit in place is reported for the file itself.
+`tokens.local.yaml` is never read by a load. When everything matches, the reports were the app's own
+writes: no reload runs, and the snapshot and cache take the new stamps. Anything else reloads: an
+outside edit (even one that keeps size and time), or a new or removed file.
 
 A save of one edited request in a 1,000-request collection takes about 20–35 ms in a Debug build,
 and checking the watcher's reports after it takes about 7 ms (it reads the written folder's files).
@@ -355,5 +360,5 @@ folder to a document. In `mr_ui`, `ImportWizard` reads and maps the spec off the
 (`QtConcurrent`) and writes a new collection off it too; an import into an open collection saves on
 the UI thread like any collection save (`CollectionSession::importFolder`: one sync and one save,
 with the spec's credential variables renamed when the collection already uses their names).
-`ExportDialog` maps and writes off the UI thread. A new collection is written by `mr_storage` into a missing or empty folder. See
-[openapi.md](openapi.md).
+`ExportDialog` maps and writes off the UI thread. A new collection is written by `mr_storage` into a
+missing or empty folder. See [openapi.md](openapi.md).
