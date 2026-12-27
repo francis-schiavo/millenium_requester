@@ -101,6 +101,9 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - Every limit or message quoted in the docs matches the code; change both together.
 - The release tag `vX.Y.Z` must equal `project(VERSION)`. Packaging is in `packaging/`; a packaged
   build must pass `--version` and `--smoke-test` with Qt dev paths removed (`docs/releasing.md`).
+- An include that only `#ifdef` code uses (Windows or macOS) stays: mark it
+  `// IWYU pragma: keep (used under _WIN32)` or put it in a matching `#ifdef` include block. CI's
+  include check (`misc-include-cleaner`) runs on Linux only and would flag it.
 - Commit with `git commit -s` (DCO).
 
 ## Where things live

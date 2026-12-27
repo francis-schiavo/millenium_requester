@@ -310,14 +310,17 @@ A stamp whose time is less than 2 s before now, or after now, is racy: a change 
 of the file system's clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a
 look at what is there (the bytes the save cache saw for a file the load reads, the names the load
 saw for a directory, including a plain one that is not watched). When that look fails for a file,
-the save cache forgets the file. "Now" is the earlier of the client's clock and the time of the
-file the session wrote last (the file system's own clock), so a file server whose clock runs
-behind or ahead of the client's still has racy stamps. This costs reads: on a file server whose
-clock runs ahead of the client's, every stamp stays racy for good, so every autosave reads about
-the whole collection; on a local disk, the files of the last save stay racy until the next save,
-so that save reads them once more. On a local disk that time is the session's last save, so a file
-changed outside after it stays racy until the next save: the first save after an outside edit
-always looks at the bytes, and reloads.
+the save cache forgets the file. "Now" is the earlier of the client's clock and the modification
+time of the file the session wrote last (the file system's own clock, read again at each save), so
+a file server whose clock runs behind or ahead of the client's still has racy stamps. Only files
+changed within 2 s before that "now", or after it, are racy; older files are trusted by their
+stamp. A save reads the racy files once more and the rest by stamp only. On a local disk "now" is
+the time of the session's last save, so the files of that save stay racy until the next save, and
+a file changed outside after it stays racy too: the first save after an outside edit always looks
+at the bytes, and reloads. On a file server whose clock runs ahead of the client's, each file the
+session writes carries a time ahead of the client's clock and stays racy until the client's clock
+passes it by 2 s, so while the session keeps writing, every save reads again the files of the
+recent saves, not the whole collection.
 
 Paths are normalised (`storage::pathKey`) only where they come from outside: the collection
 directory at open and each path the watcher reports. Every other path (the save's, the
