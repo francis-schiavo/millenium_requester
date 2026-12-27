@@ -1487,3 +1487,93 @@ TEST_F(Store, SaveCacheForgetReadsOnlyWhatWasForgotten) {
     ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
     EXPECT_EQ(cache.filesReadLastSave(), 0U);
 }
+
+TEST_F(Store, StampIsTakenBeforeTheRename) {
+    auto model = sampleCollection();
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    const auto file = dir / "health.request.yaml";
+    model.root.requests[0].request.url = "http://changed";
+    // Another writer changes the file right after our rename. The renamed file is the very file
+    // the temporary one was (same inode), so writing into the temporary file just before the
+    // rename leaves the target exactly as such a writer would: their bytes, their stamp.
+    const std::string theirs = "name: Theirs\nmethod: PUT\nurl: http://theirs.example/longer\n";
+    storage::detail::setBeforeRenameHookForTesting([&](const fs::path& from, const fs::path& to) {
+        if (to.filename() == file.filename()) {
+            std::ofstream out(from, std::ios::binary | std::ios::trunc);
+            out << theirs;
+        }
+    });
+    const auto r = storage::saveCollection(dir, model, &cache);
+    storage::detail::setBeforeRenameHookForTesting({});
+    ASSERT_TRUE(r.ok) << r.error;
+    ASSERT_EQ(slurp(file), theirs);
+    // The cache recorded our stamp, not theirs: the next save reads the file and sees it is not
+    // what the model says, so it writes the request again.
+    EXPECT_FALSE(cache.holds(file, theirs));
+    const auto again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_GE(cache.filesReadLastSave(), 1U);
+    EXPECT_NE(std::ranges::find(again.written, fs::path("health.request.yaml")),
+              again.written.end());
+    EXPECT_NE(slurp(file), theirs);
+}
+
+TEST_F(Store, SaveCacheCostsLessThanTwiceTheBytes) {
+    auto model = sampleCollection();
+    model.root.requests[0].request.body = {
+        core::BodyKind::Raw, std::string(std::size_t{2} * 1024 * 1024, 'x'), "text/plain", {}, {}};
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    std::uintmax_t onDisk = 0;
+    for (const auto& e : fs::recursive_directory_iterator(dir)) {
+        onDisk += e.is_regular_file() ? e.file_size() : 0;
+    }
+    EXPECT_LT(cache.bytesHeldForTesting(), 2 * onDisk) << onDisk;
+    // A second save (reads nothing) and one after forgetting the big file (reads it again) keep
+    // the bound and still see that nothing changed.
+    auto again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+    cache.forget(dir / "health.request.yaml");
+    again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(cache.filesReadLastSave(), 1U);
+    EXPECT_LT(cache.bytesHeldForTesting(), 2 * onDisk) << onDisk;
+    EXPECT_TRUE(cache.holds(dir / "health.request.yaml", slurp(dir / "health.request.yaml")));
+    // A change is still written.
+    model.root.requests[0].request.body.text += "y";
+    again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_NE(std::ranges::find(again.written, fs::path("health.request.yaml")),
+              again.written.end());
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.requests[0].request.body.text,
+              model.root.requests[0].request.body.text);
+}
+
+TEST_F(Store, NewCollectionRenameReChecksTheTarget) {
+#ifdef _WIN32
+    GTEST_SKIP() << "POSIX rename semantics";
+#else
+    const auto target = dir / "new";
+    storage::detail::setBeforeRenameHookForTesting([&](const fs::path& from, const fs::path& to) {
+        if (to == target && from.filename().string().starts_with(".mr-new-")) {
+            fs::create_directory(target);
+        }
+    });
+    const auto r = storage::writeNewCollection(target, sampleCollection());
+    storage::detail::setBeforeRenameHookForTesting({});
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.error, storage::kChooseEmptyFolder);
+    EXPECT_TRUE(r.written.empty());
+    ASSERT_TRUE(fs::is_directory(target));
+    EXPECT_TRUE(fs::is_empty(target));
+    EXPECT_EQ(entriesOf(dir), std::vector<std::string>{"new"});
+#endif
+}

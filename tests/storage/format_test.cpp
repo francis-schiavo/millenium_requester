@@ -637,3 +637,26 @@ TEST(Format, OAuth2UnknownValuesAreReportedLikeUnknownKind) {
     EXPECT_FALSE(clientAuth.value);
     EXPECT_EQ(clientAuth.error, "auth.clientAuth: expected basic or body (line 3)");
 }
+
+TEST(Format, InvalidUtf8VectorsBecomeReplacementCharacters) {
+    // Each byte that is not part of a valid sequence becomes one U+FFFD (per byte, as
+    // docs/file-format.md says): an overlong `/` gives two, a UTF-16 surrogate gives three.
+    const std::string replacement = "\xEF\xBF\xBD";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"a\xC0\xAF"
+         "b",
+         "a" + replacement + replacement + "b"},
+        {"a\xED\xA0\x80"
+         "b",
+         "a" + replacement + replacement + replacement + "b"},
+    };
+    for (const auto& [written, back] : cases) {
+        auto item = sample();
+        item.name = written;
+        const auto yaml = storage::writeRequestYaml(item);
+        EXPECT_TRUE(isValidUtf8(yaml)) << yaml;
+        const auto parsed = storage::parseRequestYaml(yaml, item.slug);
+        ASSERT_TRUE(parsed.value) << parsed.error << "\n" << yaml;
+        EXPECT_EQ(parsed.value->name, back) << yaml;
+    }
+}

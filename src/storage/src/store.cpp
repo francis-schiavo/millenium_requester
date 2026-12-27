@@ -128,9 +128,14 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
         const auto pre = withSuffix(dir, item.slug, kPreSuffix);
         const auto test = withSuffix(dir, item.slug, kTestSuffix);
         const bool ownScripts = !isReservedScriptStem(item.slug);
-        if (ownScripts && (existsButUnreadable(ctx, pre) || existsButUnreadable(ctx, test))) {
-            markSkipped(ctx, existsButUnreadable(ctx, pre) ? pre : test);
-            continue;
+        if (ownScripts) {
+            const fs::path* unreadable = existsButUnreadable(ctx, pre)    ? &pre
+                                         : existsButUnreadable(ctx, test) ? &test
+                                                                          : nullptr;
+            if (unreadable != nullptr) {
+                markSkipped(ctx, *unreadable);
+                continue;
+            }
         }
         if (existingIsUnreadable(ctx, file, [&](const std::string& t) {
                 return parseRequestYaml(t, item.slug).value.has_value();
@@ -142,10 +147,23 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
         // The YAML of a request is remembered with the request it came from, so an unchanged
         // request is not written out again just to be compared.
         const SaveCacheEntry* known = cachedEntry(ctx, file);
-        const std::string contents =
-            known != nullptr && known->request && known->canonical && *known->request == item
-                ? *known->canonical
-                : writeRequestYaml(item);
+        const bool sameRequest = known != nullptr && known->request && *known->request == item;
+        if (sameRequest && known->canonicalIsContents && !known->digest.empty()) {
+            // A large file holding exactly this request's YAML, whose bytes the cache does not
+            // keep: unchanged while its stamp still matches (no need to write it out to compare).
+            std::string ignored;
+            SaveCacheEntry* hit = nullptr;
+            bool gotBytes = true;
+            if (readForSave(ctx, file, ignored, &hit, &gotBytes) && !gotBytes) {
+                if (ownScripts) {
+                    syncScript(ctx, pre, item.preRequestScript, existed);
+                    syncScript(ctx, test, item.testScript, existed);
+                }
+                continue;
+            }
+        }
+        const auto canonicalKnown = sameRequest ? canonicalText(*known) : std::nullopt;
+        const std::string contents = canonicalKnown ? *canonicalKnown : writeRequestYaml(item);
         writeIfChanged(ctx, file, contents,
                        [&](const std::string& t) -> std::optional<std::string> {
                            auto parsed = parseRequestYaml(t, item.slug);
@@ -154,7 +172,7 @@ void saveFolder(SaveCtx& ctx, const fs::path& dir, const core::Folder& folder, b
                            }
                            return writeRequestYaml(*parsed.value);
                        });
-        if (auto* seen = cachedEntry(ctx, file); seen != nullptr && seen->canonical == contents) {
+        if (auto* seen = cachedEntry(ctx, file); seen != nullptr && canonicalIs(*seen, contents)) {
             seen->request = item;
         }
         if (ownScripts) {
@@ -316,6 +334,12 @@ void removeFolderTree(SaveCtx& ctx, const fs::path& dir) {
 } // namespace
 
 bool writeFileAtomically(const fs::path& file, std::string_view contents, std::string& error) {
+    WrittenStamp ignored;
+    return writeFileAtomicallyStamped(file, contents, error, ignored);
+}
+
+bool detail::writeFileAtomicallyStamped(const fs::path& file, std::string_view contents,
+                                        std::string& error, WrittenStamp& stamp) {
     static constexpr std::string_view kHex = "0123456789abcdef";
     std::random_device rd;
     std::string suffix;
@@ -345,6 +369,10 @@ bool writeFileAtomically(const fs::path& file, std::string_view contents, std::s
     if (!permEc && fs::is_regular_file(status)) {
         fs::permissions(temp, status.permissions(), permEc); // best effort
     }
+    // The stamp of our bytes, before the rename (which keeps it): stat'ing the target after the
+    // rename could record the stamp of another program's write that came in between.
+    stamp.ok = fileStampOf(temp, stamp.size, stamp.mtime);
+    callBeforeRenameHook(temp, file);
     fs::rename(temp, file, ec);
 #ifdef _WIN32
     // On Windows, replacing a file fails with "access denied" while another process (a virus
@@ -592,11 +620,16 @@ SaveResult writeThroughTemporaryFolder(const fs::path& dir, const core::Collecti
     if (saved.ok) {
         // renamePath retries the transient errors of Windows (a virus scanner or the indexer
         // holding a file just written), so a complete write is not thrown away for them.
-        if (std::string error; !renamePath(temp, dir, error)) {
+        // `dir` is checked again just before the rename: on POSIX the rename would replace an
+        // empty directory created there since the check of writeNewCollection.
+        bool appeared = false;
+        if (std::string error; !renamePath(temp, dir, error, &appeared)) {
             const std::string prefix =
                 "Cannot rename " + utf8(temp.filename()) + " to " + utf8(dir.filename()) + ": ";
-            fail(saved, "Cannot create " + utf8(dir) + ": " +
-                            (error.starts_with(prefix) ? error.substr(prefix.size()) : error));
+            fail(saved,
+                 appeared ? std::string(kChooseEmptyFolder)
+                          : "Cannot create " + utf8(dir) + ": " +
+                                (error.starts_with(prefix) ? error.substr(prefix.size()) : error));
         }
     }
     if (!saved.ok) {
@@ -795,7 +828,9 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
             steps.emplace_back(from, withSuffix(parent, newSlug, suffix));
         }
     }
-    renameAllOrUndo(dir, steps, r);
+    if (!renameAllOrUndo(dir, steps, r)) {
+        return r; // failed: `r` has the error and lists what stayed renamed
+    }
     return r;
 }
 
@@ -861,7 +896,9 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
             steps.emplace_back(from, withSuffix(target, newSlug, suffix));
         }
     }
-    renameAllOrUndo(dir, steps, r);
+    if (!renameAllOrUndo(dir, steps, r)) {
+        return r; // failed: `r` has the error and lists what stayed renamed
+    }
     return r;
 }
 
