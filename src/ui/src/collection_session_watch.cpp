@@ -1,5 +1,8 @@
 #include "collection_session_util.h"
 #include "mr/ui/collection_session.h"
+#ifdef _WIN32
+#include "win_tree_watcher.h"
+#endif
 
 #include <QDir>
 #include <QFileInfo>
@@ -18,16 +21,36 @@ namespace mr::ui {
 
 using namespace detail;
 
+QStringList CollectionSession::watchedPathsForTest() const {
+    QStringList paths = watcher_.files() + watcher_.directories();
+#ifdef _WIN32
+    if (tree_->watching()) {
+        paths += QStringList(treeFiles_.begin(), treeFiles_.end());
+        paths += QStringList(treeDirs_.begin(), treeDirs_.end());
+    }
+#endif
+    return paths;
+}
+
+void CollectionSession::blockWatcherForTest(bool blocked) {
+    watcher_.blockSignals(blocked);
+#ifdef _WIN32
+    treeBlocked_ = blocked;
+#endif
+}
+
 void CollectionSession::onWatcherEvent(const QString& path, bool directory) {
     // Something changed there (maybe our own write): a change that kept a file's size and time
     // must not be hidden by the save cache, nor the reload before the next save skipped.
-    const fs::path where = toPath(path);
+    // The one path normalised: every key is built normal (from `root_`), the watcher's spelling
+    // may differ ("a//b", "a/b/", on Windows `/` for `\`).
+    const fs::path where(storage::pathKey(toPath(path)));
     if (directory) {
         saveCache_.forgetIn(where);
-        reportedDirs_.insert(storage::pathKey(where));
+        reportedDirs_.insert(where.native());
     } else {
         saveCache_.forget(where);
-        reportedFiles_.insert(storage::pathKey(where));
+        reportedFiles_.insert(where.native());
     }
     diskChangedSinceLoad_ = true;
     scheduleReload();
@@ -50,20 +73,22 @@ bool readBytes(const fs::path& file, std::string& out) {
 
 /// How recent a time must be for a stamp to be racy. A file system's clock ticks coarsely (a
 /// few milliseconds on Linux, 2 s on FAT): a change in the tick of a stamp can keep its time.
-/// Known limit: on a network file system whose server clock runs more than this behind the
-/// client's, no stamp is racy, and only the watcher catches a change made in a stamp's tick.
+/// "Recent" is measured against `racyFrom` (the earlier of the client's clock and the file
+/// system's own, see there), so a file server whose clock runs behind the client's still has
+/// racy stamps; a stamp newer than the client's clock is racy too.
 constexpr auto kRacyStampWindow = std::chrono::seconds(2);
 
-/// Size and time of @p p now (a directory: time only), with `racy` set when the time is recent;
-/// false when it cannot be read.
-template <class Stamp> bool stampNow(const fs::path& p, bool directory, Stamp& stamp) {
+/// Size and time of @p p now (a directory: time only), with `racy` set when the time is less
+/// than `kRacyStampWindow` before @p racyFrom, or after it; false when it cannot be read.
+template <class Stamp>
+bool stampNow(const fs::path& p, bool directory, Stamp& stamp, fs::file_time_type racyFrom) {
     std::error_code ec;
     stamp = Stamp{.directory = directory};
     stamp.mtime = fs::last_write_time(p, ec);
     if (!ec && !directory) {
         stamp.size = fs::file_size(p, ec);
     }
-    stamp.racy = stamp.mtime + kRacyStampWindow >= fs::file_time_type::clock::now();
+    stamp.racy = stamp.mtime + kRacyStampWindow >= racyFrom;
     return !ec;
 }
 
@@ -98,14 +123,27 @@ void CollectionSession::onReloadTimer() {
     reload();
 }
 
+fs::file_time_type CollectionSession::racyFrom() const {
+    auto from = fs::file_time_type::clock::now();
+    if (!lastWritten_.empty()) {
+        // The time of the file the session wrote last is the file system's clock (a file server
+        // may run behind the client): look at it now, so a later touch counts too.
+        std::error_code ec;
+        const auto written = fs::last_write_time(lastWritten_, ec);
+        from = std::min(from, ec ? lastWrittenTime_ : written);
+    }
+    return from;
+}
+
 bool CollectionSession::absorbOwnWrites() {
     if (!haveDiskSnapshot_) {
         return false;
     }
     std::vector<std::pair<fs::path::string_type, DiskStamp>> refreshed;
     std::vector<fs::path> confirmed;
-    const auto stampOf = [](const fs::path& p, bool directory, DiskStamp& stamp) {
-        return stampNow(p, directory, stamp);
+    const auto from = racyFrom();
+    const auto stampOf = [from](const fs::path& p, bool directory, DiskStamp& stamp) {
+        return stampNow(p, directory, stamp, from);
     };
     // True when the file @p p holds exactly what the save cache saw there.
     const auto ours = [this](const fs::path& p) {
@@ -134,7 +172,7 @@ bool CollectionSession::absorbOwnWrites() {
             if (!stampOf(p, isDir, now)) {
                 return false;
             }
-            const auto key = storage::pathKey(p);
+            const auto& key = p.native(); // `dir` is a key: so is `dir / name`
             const auto known = diskStamps_.find(key);
             const bool same = known != diskStamps_.end() && known->second.mtime == now.mtime &&
                               known->second.size == now.size;
@@ -194,15 +232,17 @@ void CollectionSession::takeDiskSnapshot() {
     diskStamps_.clear();
     diskNames_.clear();
     haveDiskSnapshot_ = false;
-    const auto add = [this](const fs::path& p, bool directory) {
+    const auto from = racyFrom();
+    // Every path here is built from `root_` (a key) and directory entries: keys already.
+    const auto add = [this, from](const fs::path& p, bool directory) {
         DiskStamp stamp;
-        if (stampNow(p, directory, stamp)) {
-            diskStamps_.insert_or_assign(storage::pathKey(p), stamp);
+        if (stampNow(p, directory, stamp, from)) {
+            diskStamps_.insert_or_assign(p.native(), stamp);
         }
     };
     const auto walk = [&](const auto& self, const fs::path& dir) -> void {
         add(dir, true);
-        auto& names = diskNames_[storage::pathKey(dir)];
+        auto& names = diskNames_[dir.native()];
         std::error_code ec;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             const fs::path& p = it->path();
@@ -221,7 +261,7 @@ void CollectionSession::takeDiskSnapshot() {
                     add(p, true); // a folder.yaml added there changes its time...
                     // ...unless in the tick of that stamp: then its names tell (it is not watched)
                     if (auto plainNames = namesIn(p)) {
-                        diskNames_.insert_or_assign(storage::pathKey(p), std::move(*plainNames));
+                        diskNames_.insert_or_assign(p.native(), std::move(*plainNames));
                     }
                 }
             } else if (fs::is_regular_file(status) || fs::is_symlink(status)) {
@@ -234,7 +274,7 @@ void CollectionSession::takeDiskSnapshot() {
 }
 
 bool CollectionSession::namesMatch(const fs::path& dir) const {
-    const auto expected = diskNames_.find(storage::pathKey(dir));
+    const auto expected = diskNames_.find(dir.native());
     if (expected == diskNames_.end()) {
         return false;
     }
@@ -257,10 +297,11 @@ bool CollectionSession::diskMatchesSnapshot() {
     if (!haveDiskSnapshot_) {
         return false;
     }
+    const auto from = racyFrom();
     for (auto& [native, stamp] : diskStamps_) {
         const fs::path p(native);
         DiskStamp now;
-        if (!stampNow(p, stamp.directory, now) || now.mtime != stamp.mtime ||
+        if (!stampNow(p, stamp.directory, now, from) || now.mtime != stamp.mtime ||
             now.size != stamp.size) {
             return false;
         }
@@ -296,6 +337,11 @@ void CollectionSession::markGone() {
     gone_ = true;
     autosaveTimer_.stop();
     reloadTimer_.stop();
+#ifdef _WIN32
+    tree_->stop();
+    treeFiles_.clear();
+    treeDirs_.clear();
+#endif
     if (const auto files = watcher_.files(); !files.isEmpty()) {
         watcher_.removePaths(files);
     }
@@ -307,12 +353,14 @@ void CollectionSession::markGone() {
 }
 
 void CollectionSession::reportGone() {
+    const QString message =
+        QString("Collection folder %1 is no longer available").arg(QDir::toNativeSeparators(dir_));
+    lastSaveError_ = message;
     if (goneReported_) {
         return;
     }
     goneReported_ = true;
-    emit problem(
-        QString("Collection folder %1 is no longer available").arg(QDir::toNativeSeparators(dir_)));
+    emit problem(message);
 }
 
 void CollectionSession::watchForReturn() {
@@ -505,6 +553,11 @@ void CollectionSession::merge(const core::Collection& disk) {
 
 void CollectionSession::unwatch(const core::ItemPath& path, bool isFolder) {
     // An open watch handle can keep Windows from deleting a directory: drop the item's watches.
+#ifdef _WIN32
+    if (tree_->watching()) {
+        return; // the tree watch holds no handle below the root; the next re-arm drops the paths
+    }
+#endif
     fs::path target = root_;
     for (const auto& slug : path) {
         target /= fromUtf8(slug);
@@ -588,6 +641,20 @@ void CollectionSession::rearmWatcher() {
     dirs += env.dirs;
     files += env.files;
     files.removeDuplicates();
+#ifdef _WIN32
+    // One handle on the root instead of one per directory (see the class comment); if the root
+    // cannot be opened, the per-path watches below are better than none.
+    if (tree_->watch(root_)) {
+        treeFiles_ = QSet<QString>(files.begin(), files.end());
+        treeDirs_ = QSet<QString>(dirs.begin(), dirs.end());
+        if (const auto all = watcher_.files() + watcher_.directories(); !all.isEmpty()) {
+            watcher_.removePaths(all);
+        }
+        return;
+    }
+    treeFiles_.clear();
+    treeDirs_.clear();
+#endif
     // Files are re-added every time: an editor that saves by renaming leaves the old watch on a
     // deleted inode. Directories are only added when missing.
     if (const auto old = watcher_.files(); !old.isEmpty()) {

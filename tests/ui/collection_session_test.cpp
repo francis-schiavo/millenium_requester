@@ -3,6 +3,7 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "tree_watch_reports.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -24,8 +25,18 @@
 #include <mr/storage/store.h>
 #include <qt_wait.h>
 #include <thread>
+#include <vector>
 #ifndef Q_OS_WIN
 #include <unistd.h>
+#endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 namespace {
@@ -1542,4 +1553,138 @@ TEST_F(CollectionSession, WatchedPathsHaveOneSpellingAfterSavesAndMoves) {
         files.insert(QFileInfo(p).absoluteFilePath());
     }
     EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+namespace {
+/// Gives every file and directory in @p dir (and @p dir itself) the time @p when, as a file
+/// server whose clock differs from the client's would.
+void setEveryTime(const QString& dir, std::filesystem::file_time_type when) {
+    const std::filesystem::path root(dir.toStdU16String());
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::filesystem::last_write_time(it->path(), when, ec);
+    }
+    std::filesystem::last_write_time(root, when, ec);
+}
+} // namespace
+
+/// A stamp is racy when it is recent by the client's clock or newer than it, and when it is
+/// recent next to the time of the last file the session wrote (the file system's own clock): a
+/// file server whose clock runs 10 s behind or ahead of the client's still has its same-tick
+/// changes found before a save.
+TEST_F(CollectionSession, FutureAndPastStampsAreStillChecked) {
+    const auto other = session->addRequest({}, "Other");
+    ASSERT_TRUE(other.has_value()) << problems.join('\n').toStdString();
+    int round = 0;
+    for (const auto shift : {std::chrono::seconds(10), std::chrono::seconds(-10)}) {
+        SCOPED_TRACE(shift.count());
+        ++round;
+        editUrl(*other, "http://127.0.0.1/o" + std::to_string(round));
+        ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+        ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+        session->blockWatcherForTest(true);
+        // The server's clock: every time is `shift` away from the client's.
+        const auto when = std::filesystem::file_time_type::clock::now() + shift;
+        setEveryTime(dir, when);
+        // The session takes those stamps in (a report of the root, handled as usual).
+        const int absorbed = session->ownWritesAbsorbed();
+        const int loads = session->fullLoads();
+        session->reportForTest(dir, true);
+        ASSERT_TRUE(waitForOwnWrites(*session, absorbed, loads));
+        // An outside edit in the same tick: same size, same time, nothing reported.
+        const QString path = file("list-pets.request.yaml");
+        const QString before = readText(path);
+        const std::string oldUrl = urlOf(listPets);
+        const std::string newUrl = round == 1 ? "http://127.0.0.1/fut" : "http://127.0.0.1/pas";
+        QString after = before;
+        after.replace(QString::fromStdString(oldUrl), QString::fromStdString(newUrl));
+        ASSERT_NE(after, before);
+        ASSERT_EQ(after.size(), before.size());
+        writeText(path, after);
+        std::filesystem::last_write_time(path.toStdU16String(), when);
+        // A save of the other request must take it in first.
+        editUrl(*other, "http://127.0.0.1/p" + std::to_string(round));
+        ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+        session->blockWatcherForTest(false);
+        EXPECT_EQ(urlOf(listPets), newUrl);
+        EXPECT_TRUE(readText(path).contains(QString::fromStdString(newUrl)));
+    }
+}
+
+/// Paths the save builds itself (`root / rel`) are normal already: a save normalises only the
+/// paths the watcher reported.
+TEST_F(CollectionSession, SaveNormalisesOnlyReportedPaths) {
+    const auto folder = session->addFolder({}, "F");
+    ASSERT_TRUE(folder.has_value());
+    for (const char* name : {"A", "B", "C"}) {
+        ASSERT_TRUE(session->addRequest(*folder, name).has_value());
+    }
+    editUrl(listPets, "http://127.0.0.1/one");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    session->blockWatcherForTest(true);
+    // Two reports, then a save (which reloads, as something was reported).
+    auto calls = mr::storage::pathKeyCallsForTest();
+    session->reportForTest(file("list-pets.request.yaml"), false);
+    session->reportForTest(dir + "/f/", true);
+    editUrl(listPets, "http://127.0.0.1/two");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    EXPECT_LE(mr::storage::pathKeyCallsForTest() - calls, 2U);
+    // Nothing reported: a save normalises nothing.
+    calls = mr::storage::pathKeyCallsForTest();
+    editUrl(listPets, "http://127.0.0.1/three");
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    EXPECT_EQ(mr::storage::pathKeyCallsForTest() - calls, 0U);
+    session->blockWatcherForTest(false);
+    EXPECT_TRUE(readText(file("list-pets.request.yaml")).contains("/three"));
+}
+
+/// On Windows the watcher holds no handle on the folders of the collection: another program can
+/// rename a watched sub-folder while the collection is open, and the session follows.
+TEST_F(CollectionSession, WatchedSubfolderCanBeRenamed) {
+#ifdef _WIN32
+    const auto folder = session->addFolder({}, "Sub");
+    ASSERT_TRUE(folder.has_value());
+    ASSERT_TRUE(session->addRequest(*folder, "Inner").has_value());
+    ASSERT_TRUE(session->flush()) << problems.join('\n').toStdString();
+    ASSERT_TRUE(waitForOwnWrites(*session, session->ownWritesAbsorbed(), session->fullLoads()));
+    const std::wstring from = QDir::toNativeSeparators(dir + "/sub").toStdWString();
+    const std::wstring to = QDir::toNativeSeparators(dir + "/renamed").toStdWString();
+    ASSERT_TRUE(::MoveFileExW(from.c_str(), to.c_str(), 0) != 0) << ::GetLastError();
+    EXPECT_TRUE(waitFor(
+        [this] {
+            return core::findRequest(session->collection(), {"renamed", "inner"}) != nullptr;
+        },
+        [] { return QString("renamed/inner not loaded"); }));
+#else
+    GTEST_SKIP() << "Windows only: other systems let a watched directory be renamed";
+#endif
+}
+
+TEST(TreeWatch, ChangesMapToWatcherReports) {
+    using mr::ui::detail::TreeChange;
+    using mr::ui::detail::TreeReport;
+    using mr::ui::detail::treeReports;
+    const QString root = "C:/work/coll";
+    // A file written: the file only.
+    EXPECT_EQ(
+        treeReports(root, "folder\\get.yaml", TreeChange::Modified, false),
+        (std::vector<TreeReport>{{.path = "C:/work/coll/folder/get.yaml", .directory = false}}));
+    // A directory's own write time: nothing.
+    EXPECT_TRUE(treeReports(root, "folder", TreeChange::Modified, true).empty());
+    // A file replaced by a rename (an editor's save): its directory and the file itself, so a
+    // watched file in a directory that is not watched (left out of the model) is still seen.
+    const std::vector<TreeReport> both{
+        {.path = "C:/work/coll/broken", .directory = true},
+        {.path = "C:/work/coll/broken/folder.yaml", .directory = false}};
+    for (const TreeChange change :
+         {TreeChange::Added, TreeChange::Removed, TreeChange::RenamedOld, TreeChange::RenamedNew}) {
+        EXPECT_EQ(treeReports(root, "broken\\folder.yaml", change, false), both);
+    }
+    // At the root, with `/` separators.
+    EXPECT_EQ(
+        treeReports(root, "collection.yaml", TreeChange::RenamedNew, false),
+        (std::vector<TreeReport>{{.path = "C:/work/coll", .directory = true},
+                                 {.path = "C:/work/coll/collection.yaml", .directory = false}}));
 }

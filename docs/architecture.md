@@ -282,7 +282,9 @@ Network I/O and scripts never block the UI: they only run inside the send pipeli
 thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
 thread through Qt signals. The mock server answers on its own threads (see
 [Mock server](#mock-server)). `send` is thread-safe (one libcurl handle per call) and cancellation
-is cooperative through `CancelToken`.
+is cooperative through `CancelToken`. File › Open Sample Collection copies the samples on a
+worker thread the main window owns (the menu item is disabled meanwhile); the window stops and
+joins it when it is destroyed, and a stopped copy removes what it wrote.
 
 Collection saves run on the UI thread. A save first reloads the collection (so a change made on
 disk is never overwritten) unless nothing can have changed: no watcher notification arrived since
@@ -290,12 +292,19 @@ the last load, no reload is scheduled, and every file and directory the last loa
 has its size and modification time (a new or removed file changes its directory's time, so an
 outside change the watcher has not reported yet is still caught).
 
-A stamp taken less than 2 s after its time is racy: a change in the same tick of the file system's
-clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a look at what is there
-(the bytes the save cache saw for a file the load reads, the names the load saw for a directory,
-including a plain one that is not watched). When that look fails for a file, the save cache
-forgets the file. On a network file system whose server clock runs more than 2 s behind the
-client's, no stamp is racy and only the watcher catches such a change.
+A stamp whose time is less than 2 s before now, or after now, is racy: a change in the same tick
+of the file system's clock (a few ms on Linux, 2 s on FAT) can keep it, so it counts only after a
+look at what is there (the bytes the save cache saw for a file the load reads, the names the load
+saw for a directory, including a plain one that is not watched). When that look fails for a file,
+the save cache forgets the file. "Now" is the earlier of the client's clock and the time of the
+file the session wrote last (the file system's own clock), so a file server whose clock runs
+behind or ahead of the client's still has racy stamps. On a local disk that time is the session's
+last save, so a file changed outside after it stays racy until the next save: the first save after
+an outside edit always looks at the bytes, and reloads.
+
+Paths are normalised (`storage::pathKey`) only where they come from outside: the collection
+directory at open and each path the watcher reports. Every other path (the save's, the
+snapshot's) is built from the normal directory and used as a key as it is.
 
 The write step keeps a `storage::SaveCache` per open collection: a file is read again only when its
 stamp changed or the watcher reported it or its directory. For a file above 64 KB the cache keeps a SHA-256

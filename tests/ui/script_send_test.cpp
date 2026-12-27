@@ -33,6 +33,7 @@
 #include <qt_wait.h>
 #include <string>
 #include <test_server.h>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -430,4 +431,24 @@ TEST_F(ScriptSend, TestRunDoesNotCopyTheBody) {
     ASSERT_NE(seen, nullptr);
     // The buffer the scripts read is the one the result hands on: moved through, not copied.
     EXPECT_EQ(result.response->body.data(), seen);
+}
+
+/// `~MainWindow` drains the pipeline pool: work there that no tab or runner owns (and so no
+/// controller settles) still ends before the window is gone, so no worker outlives it.
+TEST_F(ScriptSend, ClosingDrainsThePipelinePool) {
+    makeWindow();
+    std::atomic<bool> started{false};
+    std::atomic<bool> finished{false};
+    mr::ui::detail::pipelinePool().start([&] {
+        started = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        finished = true;
+    });
+    ASSERT_TRUE(waitFor([&] { return started.load(); }, [] { return QString("not started"); }));
+    tabs = nullptr;
+    window.reset();
+    const int running = mr::ui::detail::pipelinePool().activeThreadCount();
+    EXPECT_EQ(running, 0);
+    EXPECT_TRUE(finished.load());
+    mr::ui::detail::pipelinePool().waitForDone(); // never leave the task behind the test
 }
