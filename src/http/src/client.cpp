@@ -322,8 +322,9 @@ CURLcode perform(CURL* easy, const CancelToken& cancel) {
     return result;
 }
 
+#ifdef MR_HTTP_CERT_BLOBS
 /// The bytes of the file at UTF-8 `path`, or nullopt when it cannot be read.
-[[maybe_unused]] std::optional<std::string> readWholeFile(const std::string& path) {
+std::optional<std::string> readWholeFile(const std::string& path) {
     std::ifstream in(detail::pathFromUtf8(path), std::ios::binary);
     if (!in) {
         return std::nullopt;
@@ -335,11 +336,11 @@ CURLcode perform(CURL* easy, const CancelToken& cancel) {
     return bytes;
 }
 
-#ifdef MR_HTTP_CERT_BLOBS
 /// Sets the client certificate or key `path` as a blob (`blobOption`, bytes copied by libcurl).
-/// A `pkcs11:` URI stays a path (`pathOption`), and so does any file when this libcurl's TLS
-/// backend refuses the blob. Returns "Cannot read <what> <path>: cannot be read" when the file
-/// cannot be read, else an empty string.
+/// A `pkcs11:` URI stays a path (`pathOption`). libcurl stores a blob for any TLS backend, so
+/// the path fallback after a refused blob only covers a libcurl that rejects the option itself;
+/// a backend that cannot use the blob fails later, at the handshake. Returns "Cannot read <what>
+/// <path>: cannot be read" when the file cannot be read, else an empty string.
 std::string setFileOption(CURL* h, CURLoption pathOption, CURLoption blobOption,
                           const std::string& path, const std::string& what) {
     if (path.empty()) {
@@ -348,7 +349,7 @@ std::string setFileOption(CURL* h, CURLoption pathOption, CURLoption blobOption,
     if (!path.starts_with("pkcs11:")) {
         const auto bytes = readWholeFile(path);
         if (!bytes) {
-            return "Cannot read " + what + " " + path + ": cannot be read";
+            return detail::readFailure(path, "cannot be read", what);
         }
         curl_blob blob{};
         blob.data = const_cast<char*>(bytes->data()); // NOLINT: libcurl copies, never writes

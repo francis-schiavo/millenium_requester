@@ -3,6 +3,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 
 namespace mr::http::detail {
 
@@ -20,6 +21,11 @@ struct PollFailure {
     /// How long to sleep before polling again (when not giving up).
     std::chrono::milliseconds wait{kCallbackPollSlice};
 };
+
+/// Test only: set while no listener runs. Called by the listener on its own thread at each
+/// step of the drain (the login outcome is known and a connection is still open), before it
+/// waits; a hook that blocks pauses the drain. Empty: none.
+void setDrainHookForTesting(std::function<void()> hook);
 
 /// The listener's answer to a failed poll. Only failures that are not "would block" count
 /// toward the limit of 10 in a row; `failures` is the running count, reset by the caller after a

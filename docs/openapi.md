@@ -21,8 +21,8 @@ version and counts of requests and folders, and the warnings), **Destination**:
   such as `username`) whose name the collection already uses anywhere (its variables, an
   environment, a current value) is renamed with the first free `_<n>` suffix (`bearer_token_2`;
   importing the same spec again gives `_3`) and the imported auth uses the new name, so the
-  collection's own credentials are never sent to the spec's server (`Renamed credential variables
-  the collection already uses: bearer_token to bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
+  collection's own credentials are never sent to the spec's server (`Renamed auth variables the
+  collection already uses: bearer_token to bearer_token_2.`). The spec's servers are not added as environments (use a new collection to get
   them).
 
 If writing a new collection fails part way, nothing is left behind: a folder that did not exist is
@@ -151,8 +151,9 @@ The import goes on and lists what it skipped. Messages, with the part of the spe
 never followed to a URL (`https:…`, `//host`), to an absolute path, outside the folder (`..`), or
 through a symlink; those become warnings and the node is left out. A split spec resolves each
 `$ref` relative to the file that holds it. A chain of up to 64 `$ref`s is followed; a cycle is
-reported. On Windows, `$ref` paths that differ only in letter case name the same file and load it
-once. Example generation stops at depth 8 or 10,000 values; deeper values are `null`. A required
+reported. On Windows, `$ref` paths that differ only in ASCII letter case name the same file and load it
+once (other letters are compared as written); warnings name the file as the first `$ref` to it
+wrote it. Example generation stops at depth 8 or 10,000 values; deeper values are `null`. A required
 parameter with no example gets one generated from its type, on purpose (so every placeholder
 resolves); an optional one does not. An example cut short by running out of memory gives the
 warning `Example cut short: not enough memory`, located at the schema being generated (`<file>#<JSON pointer>`).
@@ -174,7 +175,7 @@ A hostile or broken file gives an error or a warning, not a crash.
 | text produced by one import | 128 MB | "Import examples cut at 128 MB" |
 
 Out of memory is "Not enough memory to load the spec". A YAML alias bomb hits the value or string
-limit. The "512 MB" in the message is the limit itself. An unquoted `openapi: 3.10` is read as the
+limit. An unquoted `openapi: 3.10` is read as the
 text `3.10` (not the number 3.1) and refused. A mapping key that is an alias or a collection has no
 name of its own: it is stored as `<complex key 1>`, `<complex key 2>`, … in that mapping.
 

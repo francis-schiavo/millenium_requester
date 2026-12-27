@@ -292,7 +292,9 @@ forgets the file. On a network file system whose server clock runs more than 2 s
 client's, no stamp is racy and only the watcher catches such a change.
 
 The write step keeps a `storage::SaveCache` per open collection: a file is read again only when its
-stamp changed or the watcher reported it or its directory. The watcher reports the app's own writes
+stamp changed or the watcher reported it or its directory. For a file above 64 KB the cache keeps a SHA-256
+digest instead of the bytes, and it keeps a file's canonical form only when that differs from the
+bytes. The watcher reports the app's own writes
 too. Before a reload, the session reads each reported file and compares it with the bytes the cache
 last wrote or read there. It compares each reported directory's names with those of the last load
 plus the files written since, and reads every file in it the cache knows. A file the load reads

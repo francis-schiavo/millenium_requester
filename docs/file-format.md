@@ -85,8 +85,8 @@ change its meaning (empty, `true`, `null`, numbers, leading `-`, `{`, `#`, `: `,
 in which case it is double-quoted. Either way text round-trips byte for byte, and you may use any
 valid YAML form when editing by hand. The characters NEL (U+0085), line separator (U+2028) and
 paragraph separator (U+2029), which some YAML tools read as line breaks, are written as `\u0085`,
-`\u2028` and `\u2029` in a double-quoted scalar. Bytes that are not valid UTF-8 are written as
-U+FFFD (text typed in the app is always valid UTF-8).
+`\u2028` and `\u2029` in a double-quoted scalar. Each byte that is not part of valid UTF-8 is
+written as one U+FFFD (text typed in the app is always valid UTF-8).
 
 The words `y`, `n`, `yes`, `no`, `on` and `off` (in any case) are written double-quoted, like
 `true` and `false`. The app's YAML reader (YAML 1.2) would read them as text, but YAML 1.1 tools

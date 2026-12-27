@@ -58,11 +58,17 @@ class ProbeNetwork {};
 } // namespace
 
 PortProblem bindErrorProblem(int error) {
+    // Only the errors that name the port's problem count; any other (no address to bind, no
+    // buffers, ...) cannot tell, like a probe socket that cannot be created: the real bind then
+    // fails with its own message.
 #ifdef _WIN32
-    (void)error; // WSAEADDRINUSE, WSAEACCES (SO_EXCLUSIVEADDRUSE) and the rest: in use
-    return PortProblem::InUse;
+    // WSAEACCES: another socket holds the port with SO_EXCLUSIVEADDRUSE.
+    return error == WSAEADDRINUSE || error == WSAEACCES ? PortProblem::InUse : PortProblem::Free;
 #else
-    return error == EACCES ? PortProblem::NeedsPrivilege : PortProblem::InUse;
+    if (error == EACCES) {
+        return PortProblem::NeedsPrivilege;
+    }
+    return error == EADDRINUSE ? PortProblem::InUse : PortProblem::Free;
 #endif
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ascii.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -77,16 +79,6 @@ struct Operation {
     std::string where;
     std::string name;
 };
-
-/// ASCII lower-case copy of @p s.
-inline std::string lowerAscii(std::string s) {
-    for (auto& ch : s) {
-        if (ch >= 'A' && ch <= 'Z') {
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-    }
-    return s;
-}
 
 /// The string member @p key of @p node, or empty.
 inline std::string stringMember(const Json& node, const char* key) {

@@ -458,6 +458,7 @@ TEST(HttpClient, CancelAtTheSizeCapIsCancelled) {
 
 #if GTEST_HAS_DEATH_TEST
 TEST(HttpClient, QuitDuringALoginLeavesNoCrash) {
+    const std::string savedStyle = GTEST_FLAG_GET(death_test_style);
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(
         {
@@ -479,6 +480,7 @@ TEST(HttpClient, QuitDuringALoginLeavesNoCrash) {
             std::exit(0);
         },
         ::testing::ExitedWithCode(0), "");
+    GTEST_FLAG_SET(death_test_style, savedStyle);
 }
 #else
 TEST(HttpClient, QuitDuringALoginLeavesNoCrash) { GTEST_SKIP() << "no death tests here"; }

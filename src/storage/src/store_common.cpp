@@ -5,6 +5,8 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <mr/core/digest.h>
+#include <mr/storage/format.h>
 #include <ranges>
 #include <system_error>
 #include <thread>
@@ -154,9 +156,62 @@ bool fileStampOf(const fs::path& file, std::uintmax_t& size, fs::file_time_type&
     return fileStamp(file, size, mtime);
 }
 
-bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCacheEntry** entry) {
+namespace {
+/// The SHA-256 of `bytes`, raw.
+std::string sha256(std::string_view bytes) { return core::digest(core::Algorithm::Sha256, bytes); }
+} // namespace
+
+void keepBytes(SaveCacheEntry& entry, std::string_view bytes) {
+    if (bytes.size() <= kSaveCacheKeepBytesMax) {
+        entry.contents.assign(bytes);
+        entry.digest.clear();
+    } else {
+        entry.contents.clear();
+        entry.contents.shrink_to_fit();
+        entry.digest = sha256(bytes);
+    }
+}
+
+bool sameBytes(const SaveCacheEntry& entry, std::string_view bytes) {
+    if (entry.digest.empty()) {
+        return entry.contents == bytes;
+    }
+    return bytes.size() > kSaveCacheKeepBytesMax && sha256(bytes) == entry.digest;
+}
+
+bool canonicalIs(const SaveCacheEntry& entry, std::string_view text) {
+    if (entry.canonical) {
+        return *entry.canonical == text;
+    }
+    return entry.canonicalIsContents && sameBytes(entry, text);
+}
+
+void setCanonical(SaveCacheEntry& entry, std::string ours, std::string_view bytes) {
+    entry.canonicalIsContents = ours == bytes;
+    if (entry.canonicalIsContents) {
+        entry.canonical.reset();
+    } else {
+        entry.canonical = std::move(ours);
+    }
+}
+
+std::optional<std::string> canonicalText(const SaveCacheEntry& entry) {
+    if (entry.canonical) {
+        return entry.canonical;
+    }
+    if (entry.canonicalIsContents && entry.digest.empty()) {
+        return entry.contents;
+    }
+    return std::nullopt;
+}
+
+bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCacheEntry** entry,
+                 bool* gotBytes) {
     if (entry != nullptr) {
         *entry = nullptr;
+    }
+    if (gotBytes != nullptr) {
+        *gotBytes = true;
     }
     if (ctx.cache == nullptr) {
         return readFile(file, out);
@@ -168,8 +223,14 @@ bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCache
     const bool stamped = fileStamp(file, size, mtime);
     if (stamped) {
         if (auto* hit = SaveCacheAccess::find(*ctx.cache, file);
-            hit != nullptr && !hit->stale && hit->size == size && hit->mtime == mtime) {
-            out = hit->contents;
+            hit != nullptr && !hit->stale && hit->size == size && hit->mtime == mtime &&
+            (hit->digest.empty() || gotBytes != nullptr)) {
+            if (hit->digest.empty()) {
+                out = hit->contents;
+            } else {
+                out.clear(); // the bytes are not kept: the caller uses the entry
+                *gotBytes = false;
+            }
             if (entry != nullptr) {
                 *entry = hit;
             }
@@ -182,14 +243,15 @@ bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out, SaveCache
         return stamped ? false : readFile(file, out);
     }
     auto* known = SaveCacheAccess::find(*ctx.cache, file);
-    if (known != nullptr && known->contents == out) {
+    if (known != nullptr && sameBytes(*known, out)) {
         // Forgotten (or touched) but the same bytes: keep what was derived from them.
         known->size = size;
         known->mtime = mtime;
         known->stale = false;
     } else {
-        known = &SaveCacheAccess::put(
-            *ctx.cache, file, SaveCacheEntry{.size = size, .mtime = mtime, .contents = out});
+        SaveCacheEntry fresh{.size = size, .mtime = mtime};
+        keepBytes(fresh, out);
+        known = &SaveCacheAccess::put(*ctx.cache, file, std::move(fresh));
     }
     auto& stored = *known;
     if (entry != nullptr) {
@@ -202,23 +264,23 @@ SaveCacheEntry* cachedEntry(SaveCtx& ctx, const fs::path& file) {
     return ctx.cache == nullptr ? nullptr : SaveCacheAccess::find(*ctx.cache, file);
 }
 
-void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents) {
+void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents,
+                     const WrittenStamp& stamp) {
     if (ctx.cache == nullptr) {
         return;
     }
-    std::uintmax_t size = 0;
-    fs::file_time_type mtime;
-    if (!fileStamp(file, size, mtime)) {
+    if (!stamp.ok) {
         SaveCacheAccess::forget(*ctx.cache, file);
         return;
     }
-    // What this app writes parses and is already in canonical form.
-    SaveCacheAccess::put(*ctx.cache, file,
-                         SaveCacheEntry{.size = size,
-                                        .mtime = mtime,
-                                        .contents = contents,
-                                        .parses = true,
-                                        .canonical = contents});
+    // What this app writes parses and is already in canonical form. The stamp is the temporary
+    // file's, taken before the rename: a program writing the file right after the rename changes
+    // the stamp, so the next save reads its bytes instead of trusting ours.
+    SaveCacheEntry written{.size = stamp.size, .mtime = stamp.mtime};
+    keepBytes(written, contents);
+    written.parses = true;
+    written.canonicalIsContents = true;
+    SaveCacheAccess::put(*ctx.cache, file, std::move(written));
 }
 
 bool createDirectoryFor(SaveCtx& ctx, const fs::path& dir) {
@@ -268,7 +330,9 @@ bool existsButUnreadable(SaveCtx& ctx, const fs::path& file) {
         return false;
     }
     std::string ignored;
-    return !fs::is_regular_file(status) || !readForSave(ctx, file, ignored);
+    // Readability only: a cache hit on a large file needs no bytes, so it reads nothing.
+    bool gotBytes = true;
+    return !fs::is_regular_file(status) || !readForSave(ctx, file, ignored, nullptr, &gotBytes);
 }
 
 namespace {
@@ -296,27 +360,40 @@ void writeIfChanged(
     std::string existing;
     if (pathExists(file)) {
         SaveCacheEntry* entry = nullptr;
-        if (!isRegularFile(file) || !readForSave(ctx, file, existing, &entry)) {
+        bool gotBytes = true;
+        if (!isRegularFile(file) || !readForSave(ctx, file, existing, &entry, &gotBytes)) {
             markSkipped(ctx, file);
             return;
         }
-        if (existing == contents) {
+        if (gotBytes ? existing == contents : sameBytes(*entry, contents)) {
             if (canonical && entry != nullptr) {
-                entry->canonical = contents; // what this app writes is its canonical form
+                // What this app writes is its canonical form.
+                entry->canonical.reset();
+                entry->canonicalIsContents = true;
             }
             return;
         }
-        if (canonical) {
-            auto ours =
-                entry != nullptr && entry->canonical ? entry->canonical : canonical(existing);
+        // When the canonical form is the file's own bytes, it differs from `contents` (checked
+        // just above): write.
+        if (canonical && (entry == nullptr || !entry->canonicalIsContents)) {
+            std::optional<std::string> ours;
+            if (entry != nullptr && entry->canonical) {
+                ours = entry->canonical;
+            } else {
+                if (!gotBytes && !readForSave(ctx, file, existing, &entry)) {
+                    markSkipped(ctx, file);
+                    return;
+                }
+                ours = canonical(existing);
+                if (ours && entry != nullptr) {
+                    setCanonical(*entry, *ours, existing);
+                }
+            }
             if (!ours) {
                 // It parsed when the caller read it but not now (a hand edit in between): the
                 // user's file is never overwritten.
                 markSkipped(ctx, file);
                 return;
-            }
-            if (entry != nullptr) {
-                entry->canonical = ours;
             }
             if (*ours == contents) {
                 return;
@@ -330,11 +407,12 @@ void writeIfChanged(
         return;
     }
     std::string error;
-    if (!writeFileAtomically(file, contents, error)) {
+    WrittenStamp stamp;
+    if (!writeFileAtomicallyStamped(file, contents, error, stamp)) {
         fail(ctx.result, error);
         return;
     }
-    rememberWritten(ctx, file, contents);
+    rememberWritten(ctx, file, contents, stamp);
     ctx.result.written.emplace_back(pathFromUtf8(relPath(ctx.root, file)));
 }
 
@@ -348,6 +426,12 @@ std::function<void(const fs::path&, const fs::path&)>& beforeRenameHook() {
 
 void setBeforeRenameHookForTesting(std::function<void(const fs::path&, const fs::path&)> hook) {
     beforeRenameHook() = std::move(hook);
+}
+
+void callBeforeRenameHook(const fs::path& from, const fs::path& to) {
+    if (const auto& hook = beforeRenameHook()) {
+        hook(from, to);
+    }
 }
 
 bool isTransientRenameError(const std::error_code& ec) {
@@ -364,12 +448,15 @@ bool isTransientRenameError(const std::error_code& ec) {
 #endif
 }
 
-bool renamePath(const fs::path& from, const fs::path& to, std::string& error) {
-    const auto renameOnce = [](const fs::path& a, const fs::path& b) {
-        if (const auto& hook = beforeRenameHook()) {
-            hook(a, b);
-        }
+bool renamePath(const fs::path& from, const fs::path& to, std::string& error,
+                bool* targetAppeared) {
+    const auto renameOnce = [targetAppeared](const fs::path& a, const fs::path& b) {
+        callBeforeRenameHook(a, b);
         std::error_code ec;
+        if (targetAppeared != nullptr && pathExists(b)) {
+            *targetAppeared = true;
+            return std::make_error_code(std::errc::file_exists);
+        }
         fs::rename(a, b, ec);
 #ifdef _WIN32
         // Another process (a virus scanner, the indexer, a file watcher) may briefly hold the file
@@ -510,9 +597,24 @@ bool SaveCache::knows(const std::filesystem::path& file) const {
 
 bool SaveCache::holds(const std::filesystem::path& file, std::string_view bytes) const {
     const auto* entry = lookupIn(files_, file);
-    return entry != nullptr && entry->contents == bytes;
+    return entry != nullptr && detail::sameBytes(*entry, bytes);
 }
 
 std::size_t SaveCache::filesReadLastSave() const { return readsLastSave_; }
+
+std::size_t SaveCache::bytesHeldForTesting() const {
+    std::size_t bytes = 0;
+    for (const auto& [key, entry] : files_) {
+        bytes += entry.contents.size() + entry.digest.size();
+        if (entry.canonical) {
+            bytes += entry.canonical->size();
+        }
+        if (entry.request) {
+            bytes += writeRequestYaml(*entry.request).size() +
+                     entry.request->preRequestScript.size() + entry.request->testScript.size();
+        }
+    }
+    return bytes;
+}
 
 } // namespace mr::storage

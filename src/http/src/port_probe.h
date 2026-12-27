@@ -26,7 +26,9 @@ PortProblem probeWildcardPort(int port);
 
 /// The PortProblem a failed bind's error code (`errno`, or `WSAGetLastError()` on Windows) means:
 /// `EACCES` is `NeedsPrivilege` on POSIX; `EADDRINUSE` and `WSAEADDRINUSE` are `InUse`, and so is
-/// `WSAEACCES` (another program holds the port with SO_EXCLUSIVEADDRUSE); anything else is `InUse`.
+/// `WSAEACCES` (another program holds the port with SO_EXCLUSIVEADDRUSE); anything else
+/// (`EADDRNOTAVAIL`, `ENOBUFS`, ...) is `Free`: the probe cannot tell, and the real bind reports
+/// it.
 PortProblem bindErrorProblem(int error);
 
 } // namespace mr::http::detail

@@ -324,7 +324,7 @@ TEST_F(OpenApiUi, ImportIntoOpenRenamesCredentialsTheCollectionUses) {
     FIND(note, QLabel, *wizard, "importIntoOpenNote");
     intoRadio->setChecked(true);
     const QString env = "The environment's value is used for: base_url.";
-    const QString renamed = "Renamed credential variables the collection already uses: "
+    const QString renamed = "Renamed auth variables the collection already uses: "
                             "bearer_token to bearer_token_3.";
     const QString servers = "The spec's servers are not added as environments; use Import as a "
                             "new collection to get them.";
@@ -764,6 +764,8 @@ TEST_F(OpenApiUi, FailedWriteSaysNothingWasLeft) {
             return box != nullptr && box->isVisible();
         },
         [] { return QString("no message box"); }, 15000));
+    // The message only; that nothing is left behind is covered by the storage tests
+    // (writeNewCollection cleans up after a failure).
     EXPECT_TRUE(box->text().startsWith("Could not write the collection: "))
         << box->text().toStdString();
     EXPECT_TRUE(box->text().endsWith(". Nothing was left in the folder."))
@@ -863,4 +865,105 @@ TEST_F(OpenApiUi, SecondImportGivesUsernameThree) {
     EXPECT_EQ(folders[1].auth.username, "{{username_3}}");
     // The second import's password clashes with the first one's (a secret): renamed too.
     EXPECT_EQ(folders[1].auth.password, "{{password_2}}");
+}
+
+namespace {
+constexpr auto kOAuth2Spec = R"(openapi: "3.0.3"
+info: {title: OAuth API, version: "1"}
+components:
+  securitySchemes:
+    oauth:
+      type: oauth2
+      flows:
+        clientCredentials: {tokenUrl: "https://auth.example.com/token", scopes: {}}
+security: [{oauth: []}]
+paths:
+  /me:
+    get: {summary: Who am I, responses: {"200": {description: ok}}}
+)";
+
+constexpr auto kApiKeySpec = R"(openapi: "3.0.3"
+info: {title: Key API, version: "1"}
+components:
+  securitySchemes:
+    key: {type: apiKey, in: header, name: X-Key}
+security: [{key: []}]
+paths:
+  /me:
+    get: {summary: Who am I, responses: {"200": {description: ok}}}
+)";
+} // namespace
+
+TEST_F(OpenApiUi, ImportRenamesClashingOAuth2ClientId) {
+    const QString dir = tmp.path() + "/mine";
+    core::Collection mine;
+    mine.name = "Mine";
+    mine.variables.push_back({.name = "client_id", .value = "my-own-client", .secret = false});
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/oauth.yaml";
+    writeText(spec, kOAuth2Spec);
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(note, QLabel, *wizard, "importIntoOpenNote");
+    intoRadio->setChecked(true);
+    EXPECT_TRUE(note->text().contains(
+        "Renamed auth variables the collection already uses: client_id to client_id_2."))
+        << note->text().toStdString();
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+
+    const core::Folder* folder = core::findFolder(session->collection(), {"oauth-api"});
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->auth.kind, core::AuthKind::OAuth2);
+    EXPECT_EQ(folder->auth.oauth2.clientId, "{{client_id_2}}");
+    const auto& vars = session->collection().variables;
+    const auto own = std::ranges::find(vars, std::string("client_id"), &core::Variable::name);
+    ASSERT_NE(own, vars.end());
+    EXPECT_EQ(own->value, "my-own-client");
+    EXPECT_NE(std::ranges::find(vars, std::string("client_id_2"), &core::Variable::name),
+              vars.end());
+}
+
+TEST_F(OpenApiUi, ImportRenamesClashingApiKey) {
+    const QString dir = tmp.path() + "/mine";
+    core::Collection mine;
+    mine.name = "Mine";
+    mine.variables.push_back({.name = "api_key", .value = "", .secret = true});
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), mine).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    const QString spec = tmp.path() + "/key.yaml";
+    writeText(spec, kApiKeySpec);
+
+    ImportWizard* wizard = startImport();
+    ASSERT_NE(wizard, nullptr);
+    ASSERT_TRUE(readSpec(wizard, spec));
+    wizard->next();
+    FIND(intoRadio, QRadioButton, *wizard, "importIntoOpen");
+    FIND(note, QLabel, *wizard, "importIntoOpenNote");
+    intoRadio->setChecked(true);
+    EXPECT_TRUE(note->text().contains(
+        "Renamed auth variables the collection already uses: api_key to api_key_2."))
+        << note->text().toStdString();
+    wizard->accept();
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ImportWizard*>() == nullptr; },
+                        [] { return QString("wizard still open"); }));
+
+    const core::Folder* folder = core::findFolder(session->collection(), {"key-api"});
+    ASSERT_NE(folder, nullptr);
+    EXPECT_EQ(folder->auth.kind, core::AuthKind::ApiKey);
+    EXPECT_EQ(folder->auth.keyValue, "{{api_key_2}}");
+    const auto& vars = session->collection().variables;
+    const auto added = std::ranges::find(vars, std::string("api_key_2"), &core::Variable::name);
+    ASSERT_NE(added, vars.end());
+    EXPECT_TRUE(added->secret);
 }

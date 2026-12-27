@@ -42,20 +42,29 @@ std::map<std::string, std::string> folderDirsOf(const fs::path& dir);
 /// Renames `from` to `to`; a change of ASCII case only goes through a temporary name. On Windows
 /// a rename that fails with a transient error (`isTransientRenameError`) is retried a few times
 /// (another process may briefly hold the file open).
+/// With `targetAppeared`, `to` must not exist: it is checked again just before each rename, and
+/// when it exists nothing is renamed, `*targetAppeared` is set and the call fails (on POSIX a
+/// directory renamed onto an empty directory would replace it).
 /// False with `error` set on failure.
-bool renamePath(const fs::path& from, const fs::path& to, std::string& error);
+bool renamePath(const fs::path& from, const fs::path& to, std::string& error,
+                bool* targetAppeared = nullptr);
 /// True for a rename error that another process may cause for a moment and that is worth
 /// retrying: on Windows `ERROR_ACCESS_DENIED` (5), `ERROR_SHARING_VIOLATION` (32) and
 /// `ERROR_LOCK_VIOLATION` (33) of `std::system_category()`; on every other platform never.
 bool isTransientRenameError(const std::error_code& ec);
-/// Test only: called by renamePath with both paths just before each rename it tries.
+/// Sets a hook that renamePath calls with both paths just before each rename it tries, and
+/// `writeFileAtomically` with the temporary file and the target.
+/// Test only: set while no save runs (read by every save, also on the token-save thread).
 void setBeforeRenameHookForTesting(std::function<void(const fs::path&, const fs::path&)> hook);
+/// Calls the hook of `setBeforeRenameHookForTesting`, if one is set.
+void callBeforeRenameHook(const fs::path& from, const fs::path& to);
 /// Renames each `{from, to}` of `steps` in order, adding `to` (relative to `root`) to
 /// `r.written`. If one fails, those done are renamed back in reverse order and `r` fails with the
 /// rename error, followed by `; could not move back <to>: <error>` for each undo that fails too;
 /// `r.written` then lists exactly the files left at their new name. False on failure.
-bool renameAllOrUndo(const fs::path& root, const std::vector<std::pair<fs::path, fs::path>>& steps,
-                     SaveResult& r);
+[[nodiscard]] bool renameAllOrUndo(const fs::path& root,
+                                   const std::vector<std::pair<fs::path, fs::path>>& steps,
+                                   SaveResult& r);
 /// Marks `r` failed with `message` unless it already failed.
 void fail(SaveResult& r, std::string message);
 
@@ -98,17 +107,50 @@ struct SaveCacheAccess {
 
 /// Size and modification time of the regular file `file`; false when either cannot be read.
 bool fileStampOf(const fs::path& file, std::uintmax_t& size, fs::file_time_type& mtime);
+
+/// Size and modification time of a file as this app wrote it.
+struct WrittenStamp {
+    /// False when the temporary file could not be stat'ed (the cache then forgets the file).
+    bool ok = false;
+    /// Size in bytes.
+    std::uintmax_t size = 0;
+    /// Modification time.
+    fs::file_time_type mtime;
+};
+
+/// `writeFileAtomically`, also returning in `stamp` the size and modification time of the
+/// temporary file taken just before it is renamed over `file`. The rename keeps both, so the
+/// stamp belongs to `contents` even when another program writes `file` right after the rename.
+bool writeFileAtomicallyStamped(const fs::path& file, std::string_view contents, std::string& error,
+                                WrittenStamp& stamp);
+
+/// Stores `bytes` in `entry`: as `contents` up to `kSaveCacheKeepBytesMax`, else as `digest`.
+void keepBytes(SaveCacheEntry& entry, std::string_view bytes);
+/// True when the bytes `entry` saw are exactly `bytes` (compared by digest for a large file).
+bool sameBytes(const SaveCacheEntry& entry, std::string_view bytes);
+/// True when `entry`'s canonical form is known and is exactly `text`.
+bool canonicalIs(const SaveCacheEntry& entry, std::string_view text);
+/// Records `ours` as the canonical form of `bytes`, the bytes `entry` saw.
+void setCanonical(SaveCacheEntry& entry, std::string ours, std::string_view bytes);
+/// The canonical text of `entry`, when it is known and its bytes are kept; else nullopt.
+std::optional<std::string> canonicalText(const SaveCacheEntry& entry);
+
 /// Reads `file` for a save. With `ctx.cache`, a file whose size and modification time match the
 /// cache's entry is not read: its cached contents are returned; else it is read from disk
 /// (counted in `SaveCache::filesReadLastSave`) and remembered. `entry` (when given) receives the
 /// cache entry, or nullptr when there is none. False when the file cannot be read.
+/// With `gotBytes`, a cache hit on a file whose bytes the cache does not keep (above
+/// `kSaveCacheKeepBytesMax`) reads nothing: `out` is left empty and `*gotBytes` false (use the
+/// entry). Without it the file is then read from disk. `*gotBytes` is true in every other case.
 bool readForSave(SaveCtx& ctx, const fs::path& file, std::string& out,
-                 SaveCacheEntry** entry = nullptr);
+                 SaveCacheEntry** entry = nullptr, bool* gotBytes = nullptr);
 /// The cache entry of `file` in `ctx.cache`, or nullptr. Looks at nothing on disk: the entry
 /// may be stale (use it only for what does not depend on the file, such as `request`).
 SaveCacheEntry* cachedEntry(SaveCtx& ctx, const fs::path& file);
-/// Records in `ctx.cache` (if any) that this save wrote `contents` to `file`.
-void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents);
+/// Records in `ctx.cache` (if any) that this save wrote `contents` to `file`, with the `stamp`
+/// taken before the rename.
+void rememberWritten(SaveCtx& ctx, const fs::path& file, const std::string& contents,
+                     const WrittenStamp& stamp);
 
 /// Lists `file` as not touched.
 void markSkipped(SaveCtx& ctx, const fs::path& file);
@@ -125,7 +167,8 @@ void writeIfChanged(
     SaveCtx& ctx, const fs::path& file, const std::string& contents,
     const std::function<std::optional<std::string>(const std::string&)>& canonical = {});
 
-/// Test only: called by writeIfChanged with the file just before it reads it.
+/// Sets a hook that writeIfChanged calls with the file just before it reads it.
+/// Test only: set while no save runs (read by every save, also on the token-save thread).
 void setBeforeCompareHookForTesting(std::function<void(const fs::path&)> hook);
 
 /// True when `file` exists but `parse` rejects its content (so it must not be touched). Reads
@@ -136,11 +179,15 @@ template <class Parse> bool existingIsUnreadable(SaveCtx& ctx, const fs::path& f
     }
     std::string text;
     SaveCacheEntry* entry = nullptr;
-    if (!isRegularFile(file) || !readForSave(ctx, file, text, &entry)) {
+    bool gotBytes = true;
+    if (!isRegularFile(file) || !readForSave(ctx, file, text, &entry, &gotBytes)) {
         return true;
     }
     if (entry != nullptr && entry->parses) {
         return !*entry->parses;
+    }
+    if (!gotBytes && !readForSave(ctx, file, text, &entry)) {
+        return true;
     }
     const bool parses = parse(text);
     if (entry != nullptr) {

@@ -223,7 +223,7 @@ struct MockServer::Impl {
     bool stopping = false; // guarded by wakeMutex
     std::atomic<bool> running{false};
     std::atomic<std::uint16_t> port{0};
-    std::atomic<int> waitingDelays{0}; // changed under wakeMutex
+    std::atomic<int> waitingDelays{0}; // changed under wakeMutex; atomic for waitingDelays()
 
     void handle(const httplib::Request& in, httplib::Response& out);
     void configure(httplib::Server& s);
