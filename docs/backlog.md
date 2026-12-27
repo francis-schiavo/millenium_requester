@@ -402,3 +402,19 @@ design, listed so they can be picked up when someone asks.
 - **Fix:** ignore yaml-cpp's internal headers only; fix the `tests/` reports and add `tests/` to
   the CI step; cache the fetched dependencies; build the `release` preset in the Windows job.
 - **Done when:** CI checks includes in `tests/` with warnings as errors.
+
+### Sanitizer findings and QuickJS patch upkeep
+
+- **What happens:**
+  - UBSan reports `viewport()` calls on a widget that is being destroyed, in
+    `src/ui/src/variable_completer.cpp:525` and `src/ui/src/variable_highlight.cpp:356`.
+  - LeakSanitizer found a 66-byte leak, allocated in QuickJS's `js_parse_string`, in 2 of 3,000
+    runs that refuse allocations at random while a script compiles.
+  - `cmake/patch_quickjs.cmake` now carries about 20 edits to QuickJS-ng (the time and Cancel
+    compile guard and the out-of-memory compile fixes). Each QuickJS upgrade must redo them.
+  - No CI job builds with sanitizers, so these were found only by hand.
+- **Where:** the files above, `cmake/patch_quickjs.cmake`, `.github/workflows/ci.yml`.
+- **Fix:** stop the completer and highlighter from touching the viewport once destruction has
+  begun; report the out-of-memory compile bugs upstream and drop each edit once QuickJS-ng has
+  it; add a Linux ASan+UBSan job that runs `mr_scripting_tests` and the `Runner.*` tests.
+- **Done when:** a sanitizer job runs in CI with no reports.
