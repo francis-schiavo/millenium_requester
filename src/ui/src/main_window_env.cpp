@@ -1,4 +1,5 @@
 #include "collection_wiring.h"
+#include "mr/core/environment.h"
 #include "mr/storage/app_data.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
@@ -11,6 +12,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QMenu>
+#include <QSizePolicy>
 #include <QToolBar>
 #include <optional>
 #include <string>

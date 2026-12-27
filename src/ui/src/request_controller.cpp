@@ -1,10 +1,22 @@
 #include "mr/ui/request_controller.h"
 
+#include "mr/core/cookies.h"
+#include "mr/core/environment.h"
+#include "mr/core/functions.h"
+#include "mr/core/model.h"
+#include "mr/http/client.h"
+#include "mr/scripting/api.h"
+#include "mr/scripting/script.h"
 #include "send_pipeline.h"
 #include "send_prepare.h"
 
+#include <QFutureWatcher>
+#include <QMetaType>
+#include <QObject>
+#include <QString>
 #include <QtConcurrent>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>

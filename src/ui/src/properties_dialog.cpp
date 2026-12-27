@@ -3,7 +3,11 @@
 #include "auth_editor.h"
 #include "inherit_info.h"
 #include "manual_window.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/functions.h"
 #include "mr/core/inherit.h"
+#include "mr/core/model.h"
 #include "mr/core/oauth2.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/collection_session.h"
@@ -11,17 +15,23 @@
 #include "options_editor.h"
 #include "script_examples.h"
 #include "send_prepare.h"
-#include "token_broker.h"
+#include "variable_highlight.h"
 
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QObject>
+#include <QPointer>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

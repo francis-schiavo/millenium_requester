@@ -1,12 +1,25 @@
 #include "send_prepare.h"
 
+#include "mr/core/collection.h"
+#include "mr/core/cookies.h"
+#include "mr/core/functions.h"
 #include "mr/core/inherit.h"
+#include "mr/core/model.h"
+#include "mr/core/variables.h"
+#include "mr/http/client.h"
+#include "mr/ui/request_controller.h"
 
+#include <QChar>
+#include <QString>
 #include <QStringList>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace mr::ui::detail {
 

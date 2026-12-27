@@ -1,8 +1,20 @@
 #include "mr/ui/collection_session.h"
 
-#include "collection_session_slugs.h"
+#include "collection_session_slugs.h" // IWYU pragma: keep (template used in this file)
 #include "collection_session_util.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/model.h"
 #include "token_broker.h"
+
+#include <QFileSystemWatcher>
+#include <cstddef>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <set>
+#include <system_error>
+#include <vector>
 #ifdef _WIN32
 #include "win_tree_watcher.h"
 #endif

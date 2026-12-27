@@ -2,6 +2,7 @@
 
 #include <QStandardPaths>
 #include <QString>
+#include <filesystem>
 
 namespace mr::ui {
 

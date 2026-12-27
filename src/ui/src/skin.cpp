@@ -1,25 +1,36 @@
 #include "method_colors.h"
 
 #include <QApplication>
+#include <QByteArray>
 #include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QFont>
+#include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLatin1String>
 #include <QMetaEnum>
+#include <QPalette>
 #include <QRegularExpression>
+#include <QString>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QVariantHash>
 #include <QWidget>
 #include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <filesystem>
 #include <memory>
 #include <mr/ui/app_paths.h>
 #include <mr/ui/skin.h>
 #include <optional>
+#include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace mr::ui {
 

@@ -1,12 +1,25 @@
 #include "token_broker.h"
 
+#include "mr/core/model.h"
+#include "mr/core/oauth2.h"
+#include "mr/http/client.h"
 #include "mr/http/oauth2.h"
+#include "mr/storage/store.h"
 #include "mr/storage/tokens.h"
 
+#include <QString>
 #include <QThread>
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <memory>
+#include <mutex>
 #include <new>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace mr::ui::detail {
 

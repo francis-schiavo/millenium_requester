@@ -1,10 +1,21 @@
 #include "collection_session_util.h"
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "mr/ui/collection_session.h"
 
 #include <QFileInfo>
+#include <QString>
 #include <algorithm>
+#include <filesystem>
+#include <functional>
 #include <mr/storage/store.h>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

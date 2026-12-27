@@ -1,9 +1,16 @@
 #include "mr/ui/history_store.h"
 
+#include "mr/core/history.h"
+#include "mr/storage/app_data.h"
+
 #include <QMutexLocker>
+#include <QObject>
+#include <QString>
 #include <cstddef>
+#include <filesystem>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

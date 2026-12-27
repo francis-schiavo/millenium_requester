@@ -1,16 +1,19 @@
 #include "sample_copy.h"
 
+#include <QByteArray>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QRandomGenerator>
 #include <QThread>
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <utility>
 
 namespace mr::ui::detail {

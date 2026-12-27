@@ -1,5 +1,12 @@
 #include "collection_session_util.h"
+#include "mr/core/collection.h"
 #include "mr/ui/collection_session.h"
+
+#include <cstddef>
+#include <filesystem>
+#include <ios>
+#include <system_error>
+#include <vector>
 #ifdef _WIN32
 #include "win_tree_watcher.h"
 #endif

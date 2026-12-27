@@ -1,6 +1,10 @@
 #include "auth_editor.h"
+#include "inherit_info.h"
 #include "manual_window.h"
+#include "mr/core/model.h"
+#include "mr/core/oauth2.h"
 #include "mr/core/url.h"
+#include "mr/core/variables.h"
 #include "oauth2_login.h"
 #include "send_pipeline.h"
 #include "token_broker.h"
@@ -14,10 +18,15 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
+#include <QString>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <array>
+#include <chrono>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

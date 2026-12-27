@@ -1,7 +1,11 @@
 #include "mr/ui/cookie_jars.h"
 
+#include "mr/core/cookies.h"
 #include "mr/storage/app_data.h"
 
+#include <QByteArray>
+#include <QObject>
+#include <QString>
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
@@ -9,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 namespace {

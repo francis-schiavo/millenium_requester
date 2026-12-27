@@ -1,6 +1,11 @@
 #include "method_colors.h"
 
+#include <QColor>
 #include <QCoreApplication>
+#include <QHash>
+#include <QLatin1String>
+#include <QPalette>
+#include <QString>
 #include <QVariantHash>
 
 namespace mr::ui::detail {

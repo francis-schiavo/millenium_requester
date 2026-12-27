@@ -1,15 +1,20 @@
 #include "mr/ui/cookies_dialog.h"
 
 #include "manual_window.h"
+#include "mr/core/cookies.h"
 #include "mr/ui/cookie_jars.h"
 
+#include <QAbstractItemView>
 #include <QDateTime>
+#include <QDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QModelIndex>
 #include <QPushButton>
+#include <QString>
 #include <QTableWidget>
 #include <QVBoxLayout>
-#include <algorithm>
+#include <QWidget>
 #include <array>
 #include <functional>
 #include <set>

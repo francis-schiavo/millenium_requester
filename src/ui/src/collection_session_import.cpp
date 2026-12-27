@@ -1,8 +1,12 @@
-#include "collection_session_slugs.h"
+#include "collection_session_slugs.h" // IWYU pragma: keep (template used in this file)
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "mr/ui/collection_session.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace mr::ui {
 

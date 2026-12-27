@@ -19,13 +19,15 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMetaObject>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QString>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <QWizardPage>
 #include <QtConcurrent>
-#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <filesystem>
