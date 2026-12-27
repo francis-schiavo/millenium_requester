@@ -7,7 +7,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <QDir>
-#include <QMetaObject>
 #include <array>
 #include <cstddef>
 #include <string>
@@ -83,16 +82,12 @@ void TreeWatcher::run() {
     const auto dir = static_cast<HANDLE>(dir_);
     const auto stopEvent = static_cast<HANDLE>(stopEvent_);
     const std::filesystem::path root = root_;
-    // Delivered on the watcher's thread; dropped if the watcher is destroyed first (it joins this
-    // thread before that, so nothing posted here outlives it unseen).
-    const auto post = [this](QString path, bool directory) {
-        QMetaObject::invokeMethod(
-            this, [this, path = std::move(path), directory] { emit changed(path, directory); },
-            Qt::QueuedConnection);
+    // Emitted here, on the worker: the receivers connect queued (the watcher joins this thread
+    // before it goes, so nothing is emitted afterwards).
+    const auto post = [this](const QString& path, bool directory) {
+        emit changed(path, directory);
     };
-    const auto lost = [this] {
-        QMetaObject::invokeMethod(this, [this] { emit overflowed(); }, Qt::QueuedConnection);
-    };
+    const auto lost = [this] { emit overflowed(); };
     std::vector<DWORD> buffer(kBufferBytes / sizeof(DWORD)); // DWORD-aligned, as required
     OVERLAPPED overlapped{};
     overlapped.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);

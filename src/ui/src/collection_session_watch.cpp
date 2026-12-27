@@ -35,7 +35,7 @@ QStringList CollectionSession::watchedPathsForTest() const {
 void CollectionSession::blockWatcherForTest(bool blocked) {
     watcher_.blockSignals(blocked);
 #ifdef _WIN32
-    tree_->blockSignals(blocked);
+    treeBlocked_ = blocked;
 #endif
 }
 

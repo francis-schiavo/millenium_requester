@@ -420,6 +420,8 @@ class CollectionSession : public QObject {
     /// The files and directories (as `watchPath` spells them) whose reports `tree_` passes on.
     QSet<QString> treeFiles_;
     QSet<QString> treeDirs_;
+    /// `blockWatcherForTest` for `tree_` (whose signals come from its worker thread).
+    bool treeBlocked_ = false;
 #endif
     /// What the saves saw on disk. A watcher notification forgets the file or directory it names;
     /// a rename, move or delete on disk clears it.

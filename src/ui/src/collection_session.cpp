@@ -35,19 +35,30 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
             [this](const QString& path) { onWatcherEvent(path, true); });
 #ifdef _WIN32
     tree_ = std::make_unique<TreeWatcher>();
-    connect(tree_.get(), &TreeWatcher::changed, this, [this](const QString& path, bool directory) {
-        // Only what `QFileSystemWatcher` would report (not, say, a temporary file of a save).
-        if (directory ? treeDirs_.contains(path) : treeFiles_.contains(path)) {
-            onWatcherEvent(path, directory);
-        }
-    });
-    connect(tree_.get(), &TreeWatcher::overflowed, this, [this] {
-        // Changes were lost: nothing seen before may be trusted.
-        saveCache_.clear();
-        haveDiskSnapshot_ = false;
-        diskChangedSinceLoad_ = true;
-        scheduleReload();
-    });
+    // Emitted on the tree watcher's worker thread: queued to this one.
+    connect(
+        tree_.get(), &TreeWatcher::changed, this,
+        [this](const QString& path, bool directory) {
+            // Only what `QFileSystemWatcher` would report (not, say, a temporary file of a save).
+            if (!treeBlocked_ &&
+                (directory ? treeDirs_.contains(path) : treeFiles_.contains(path))) {
+                onWatcherEvent(path, directory);
+            }
+        },
+        Qt::QueuedConnection);
+    connect(
+        tree_.get(), &TreeWatcher::overflowed, this,
+        [this] {
+            if (treeBlocked_) {
+                return;
+            }
+            // Changes were lost: nothing seen before may be trusted.
+            saveCache_.clear();
+            haveDiskSnapshot_ = false;
+            diskChangedSinceLoad_ = true;
+            scheduleReload();
+        },
+        Qt::QueuedConnection);
 #endif
     rememberFolderNames(model_);
     rearmWatcher();

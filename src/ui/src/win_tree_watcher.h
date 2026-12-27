@@ -15,9 +15,9 @@ namespace mr::ui::detail {
 /// (Explorer, git) can rename or delete the collection's folders while it is open, which
 /// `QFileSystemWatcher` (one change-notification handle per directory) prevents on Windows.
 ///
-/// A worker thread waits for changes; each is delivered on the watcher's own thread (queued),
-/// so `blockSignals` drops reports as it does for `QFileSystemWatcher`. Reports, as absolute paths
-/// with `/` separators:
+/// A worker thread waits for changes and emits the signals there: connect them with a queued
+/// connection (and do not use `blockSignals`, which is not safe against that thread). Reports, as
+/// absolute paths with `/` separators:
 /// - an entry added, removed or renamed: `changed(<its directory>, true)`;
 /// - a file written: `changed(<the file>, false)` (writes to directories are not reported).
 ///
@@ -48,8 +48,10 @@ class TreeWatcher : public QObject {
 
   signals:
     /// Something changed at @p path: a directory's entries (when @p directory) or a file's bytes.
+    /// Emitted on the worker thread.
     void changed(QString path, bool directory);
-    /// Changes were lost or the root went away: look at everything again.
+    /// Changes were lost or the root went away: look at everything again. Emitted on the worker
+    /// thread.
     void overflowed();
 
   private:
