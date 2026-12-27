@@ -30,6 +30,9 @@ namespace mr::ui {
 
 namespace detail {
 class TokenBroker;
+#ifdef _WIN32
+class TreeWatcher;
+#endif
 } // namespace detail
 
 /// Delay between the last edit of a request and its automatic save.
@@ -43,7 +46,11 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// other programs make to the files.
 ///
 /// File watching: the collection directory, every folder directory and every file of the model
-/// are watched (re-armed after every save and reload, as editors replace files by renaming).
+/// are watched (re-armed after every save and reload, as editors replace files by renaming). On
+/// Windows one recursive watch on the collection directory (`detail::TreeWatcher`) stands in for
+/// the per-directory watches, which would keep other programs from renaming or deleting the
+/// folders; only reports of the paths listed above are passed on, and a report of lost changes
+/// makes a full reload.
 /// Events are coalesced for `kReloadDelay`, then the collection is reloaded and compared with
 /// the model as last known on disk, so our own writes cause nothing. Every save (autosave,
 /// `flush`, structural changes, the destructor) first reloads synchronously, so a change on disk
@@ -83,9 +90,14 @@ inline constexpr std::chrono::milliseconds kReloadDelay{200};
 /// app's own writes and no reload runs. Anything else (an outside edit, even one that keeps size
 /// and time, a new or removed file) reloads. A file in a reported directory that saves never read
 /// (`*.local.yaml`, which has its own watch) passes when its stamp is unchanged.
-/// A stamp taken less than 2 s after its time is racy (a change in the same clock tick keeps it):
-/// both checks then look at the bytes or names instead of trusting it, and a file the load reads
-/// whose bytes are not known then means a reload.
+/// A stamp whose time is less than 2 s before the client's clock, or before the time of the file
+/// the session wrote last (the file system's clock, which on a file server may run behind), or
+/// after either, is racy (a change in the same clock tick keeps it): both checks then look at the
+/// bytes or names instead of trusting it, and a file the load reads whose bytes are not known then
+/// means a reload.
+///
+/// Paths are normalised (`storage::pathKey`) once: the session's directory at open and each path
+/// the watcher reports. Every other path is built from the directory and is a key as it is.
 ///
 /// Known limit: saving and reloading run on the UI thread; a reload reads every file (about
 /// 0.1 s at 1,000 requests; a 2 MB body takes about 0.7 s in a Debug build). It runs on the first
@@ -126,13 +138,12 @@ class CollectionSession : public QObject {
     [[nodiscard]] QStringList unsavedRequestNames() const;
     /// Test only: how many times the session loaded the whole collection from disk (reloads).
     [[nodiscard]] int fullLoads() const { return fullLoads_; }
-    /// Test only: every file and directory the file watcher watches, as given to it.
-    [[nodiscard]] QStringList watchedPathsForTest() const {
-        return watcher_.files() + watcher_.directories();
-    }
+    /// Test only: every file and directory the file watcher watches, as given to it (on Windows,
+    /// those whose reports the tree watcher passes on).
+    [[nodiscard]] QStringList watchedPathsForTest() const;
     /// Test only: while @p blocked, the file watcher's own reports are dropped (so a test can
     /// choose what is reported with `reportForTest`).
-    void blockWatcherForTest(bool blocked) { watcher_.blockSignals(blocked); }
+    void blockWatcherForTest(bool blocked);
     /// Test only: handles a watcher report of @p path (a directory when @p directory), as if the
     /// file watcher had sent it.
     void reportForTest(const QString& path, bool directory) { onWatcherEvent(path, directory); }
@@ -397,6 +408,14 @@ class CollectionSession : public QObject {
     QTimer autosaveTimer_;
     QTimer reloadTimer_;
     QFileSystemWatcher watcher_;
+#ifdef _WIN32
+    /// Windows: the one watch on `root_` (see the class comment); `watcher_` then watches only
+    /// while the collection folder is gone (`watchForReturn`), or when the tree cannot be watched.
+    std::unique_ptr<detail::TreeWatcher> tree_;
+    /// The files and directories (as `watchPath` spells them) whose reports `tree_` passes on.
+    QSet<QString> treeFiles_;
+    QSet<QString> treeDirs_;
+#endif
     /// What the saves saw on disk. A watcher notification forgets the file or directory it names;
     /// a rename, move or delete on disk clears it.
     storage::SaveCache saveCache_;
@@ -417,7 +436,14 @@ class CollectionSession : public QObject {
     [[nodiscard]] bool racyStampHolds(const std::filesystem::path& p, bool directory) const;
     /// True when the names in @p dir are those the last load saw (plus the files saves wrote).
     [[nodiscard]] bool namesMatch(const std::filesystem::path& dir) const;
-    /// The snapshot taken by the last load (empty before the first one).
+    /// The time from which a stamp's age is measured: the client's clock, or the time of the file
+    /// the session wrote last (`lastWritten_`, the file system's clock) when that is earlier.
+    [[nodiscard]] std::filesystem::file_time_type racyFrom() const;
+    /// The file the last save wrote last (a key, see `diskStamps_`), and its time then.
+    std::filesystem::path lastWritten_;
+    std::filesystem::file_time_type lastWrittenTime_{};
+    /// The snapshot taken by the last load (empty before the first one). Keys are the native text
+    /// of paths built from `root_` (in `storage::pathKey` form), never normalised again.
     std::unordered_map<std::filesystem::path::string_type, DiskStamp> diskStamps_;
     bool haveDiskSnapshot_ = false;
     /// The names in each directory the last load walked (and in each plain directory it saw),

@@ -98,17 +98,25 @@ struct SaveCacheAccess;
 /// "a//b", on Windows "a/b" and "a\b") give one key.
 [[nodiscard]] std::filesystem::path::string_type pathKey(const std::filesystem::path& p);
 
+/// Test only: how many times `pathKey` has run in this process (all threads).
+[[nodiscard]] std::size_t pathKeyCallsForTest();
+
 /// What saves saw on disk, per file: size, modification time and contents. A save skips
 /// reading (and parsing) a file whose size and time still match. Not thread-safe; one per
-/// open collection. It holds each file's contents, its canonical form and, for a request, a copy
-/// of the request: about three times the collection's bytes in memory.
+/// open collection.
+///
+/// Paths are keys as given, never normalised here: pass paths in `pathKey` form. The save builds
+/// its paths from its directory, so give `saveCollection` a directory in `pathKey` form (as
+/// `fs::path(pathKey(dir))`) and normalise only paths that come from elsewhere (a file watcher). It
+/// holds each file's contents, its canonical form and, for a request, a copy of the request: about
+/// three times the collection's bytes in memory.
 class SaveCache {
   public:
     /// Forgets every file (call after a rename, move or delete on disk).
     void clear();
     /// Forgets `file` (call when the file watcher reports a change of that file): the next save
     /// reads it again; if its bytes are unchanged, what was derived from them (parse result,
-    /// canonical form) is reused. Paths are compared after `lexically_normal`.
+    /// canonical form) is reused.
     void forget(const std::filesystem::path& file);
     /// Forgets, as `forget` does, every file directly in `dir` (call when the file watcher reports
     /// a change of that directory: an entry was added, removed or replaced by a rename).
@@ -156,7 +164,8 @@ class SaveCache {
 /// "Collection folder <dir> is no longer available"); this never creates a collection.
 /// With a `cache` (kept by the caller between saves of one collection), a file whose size and
 /// modification time are those the cache last saw is not read again; an edit that keeps both
-/// is seen only after `SaveCache::clear`.
+/// is seen only after `SaveCache::clear`. With a cache, `dir` must be in `pathKey` form (the cache
+/// keys are the paths built from it).
 SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c,
                           SaveCache* cache = nullptr);
 

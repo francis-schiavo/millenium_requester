@@ -1,6 +1,7 @@
 #include "store_internal.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <fstream>
@@ -108,7 +109,15 @@ std::map<std::string, std::string> folderDirsOf(const fs::path& dir) {
 
 namespace mr::storage {
 
+namespace {
+/// How many times `pathKey` ran (`pathKeyCallsForTest`).
+std::atomic<std::size_t> pathKeyCalls{0};
+} // namespace
+
+std::size_t pathKeyCallsForTest() { return pathKeyCalls.load(std::memory_order_relaxed); }
+
 std::filesystem::path::string_type pathKey(const std::filesystem::path& p) {
+    pathKeyCalls.fetch_add(1, std::memory_order_relaxed);
     auto n = p.lexically_normal();
     if (!n.has_filename() && n.has_parent_path() && n != n.root_path()) {
         n = n.parent_path(); // "a/b/" -> "a/b"
@@ -120,17 +129,19 @@ std::filesystem::path::string_type pathKey(const std::filesystem::path& p) {
 
 namespace mr::storage::detail {
 
+// The save builds every path from its (normal) root, so its paths are keys already: nothing is
+// normalised here (`SaveCache`).
 SaveCacheEntry* SaveCacheAccess::find(SaveCache& cache, const fs::path& file) {
-    const auto it = cache.files_.find(pathKey(file));
+    const auto it = cache.files_.find(file.native());
     return it == cache.files_.end() ? nullptr : &it->second;
 }
 
 SaveCacheEntry& SaveCacheAccess::put(SaveCache& cache, const fs::path& file, SaveCacheEntry entry) {
-    return cache.files_.insert_or_assign(pathKey(file), std::move(entry)).first->second;
+    return cache.files_.insert_or_assign(file.native(), std::move(entry)).first->second;
 }
 
 void SaveCacheAccess::forget(SaveCache& cache, const fs::path& file) {
-    cache.files_.erase(pathKey(file));
+    cache.files_.erase(file.native());
 }
 
 void SaveCacheAccess::startSave(SaveCache& cache) { cache.readsLastSave_ = 0; }
@@ -471,9 +482,10 @@ bool directlyIn(const std::filesystem::path::string_type& key,
 
 } // namespace
 
-/// The entry of `file` in `files`, or nullptr.
+/// The entry of `file` in `files`, or nullptr. `file` is a key already (`SaveCache`): it is not
+/// normalised.
 template <class Files> static auto lookupIn(Files& files, const std::filesystem::path& file) {
-    const auto it = files.find(pathKey(file));
+    const auto it = files.find(file.native());
     return it == files.end() ? nullptr : &it->second;
 }
 
@@ -484,7 +496,7 @@ void SaveCache::forget(const std::filesystem::path& file) {
 }
 
 void SaveCache::forgetIn(const std::filesystem::path& dir) {
-    const auto wanted = pathKey(dir);
+    const auto& wanted = dir.native();
     for (auto& [native, entry] : files_) {
         if (directlyIn(native, wanted)) {
             entry.stale = true;

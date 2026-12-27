@@ -3,6 +3,9 @@
 #include "collection_session_slugs.h"
 #include "collection_session_util.h"
 #include "token_broker.h"
+#ifdef _WIN32
+#include "win_tree_watcher.h"
+#endif
 
 #include <QDir>
 #include <QFileInfo>
@@ -17,8 +20,9 @@ using namespace detail;
 
 CollectionSession::CollectionSession(QString dir, core::Collection model, core::LocalState local,
                                      QStringList warnings, std::vector<fs::path> unreadable)
-    : dir_(std::move(dir)), root_(toPath(dir_)), model_(std::move(model)), onDisk_(model_),
-      local_(std::move(local)), warnings_(std::move(warnings)), unreadable_(std::move(unreadable)) {
+    : dir_(std::move(dir)), root_(storage::pathKey(toPath(dir_))), model_(std::move(model)),
+      onDisk_(model_), local_(std::move(local)), warnings_(std::move(warnings)),
+      unreadable_(std::move(unreadable)) {
     autosaveTimer_.setSingleShot(true);
     autosaveTimer_.setInterval(kAutosaveDelay);
     connect(&autosaveTimer_, &QTimer::timeout, this, &CollectionSession::autosave);
@@ -29,6 +33,22 @@ CollectionSession::CollectionSession(QString dir, core::Collection model, core::
             [this](const QString& path) { onWatcherEvent(path, false); });
     connect(&watcher_, &QFileSystemWatcher::directoryChanged, this,
             [this](const QString& path) { onWatcherEvent(path, true); });
+#ifdef _WIN32
+    tree_ = std::make_unique<TreeWatcher>();
+    connect(tree_.get(), &TreeWatcher::changed, this, [this](const QString& path, bool directory) {
+        // Only what `QFileSystemWatcher` would report (not, say, a temporary file of a save).
+        if (directory ? treeDirs_.contains(path) : treeFiles_.contains(path)) {
+            onWatcherEvent(path, directory);
+        }
+    });
+    connect(tree_.get(), &TreeWatcher::overflowed, this, [this] {
+        // Changes were lost: nothing seen before may be trusted.
+        saveCache_.clear();
+        haveDiskSnapshot_ = false;
+        diskChangedSinceLoad_ = true;
+        scheduleReload();
+    });
+#endif
     rememberFolderNames(model_);
     rearmWatcher();
     tokens_ = makeTokenBroker(root_);
@@ -551,11 +571,17 @@ bool CollectionSession::save(Sync sync) {
     // The files written are in their directories now: a later report of those directories
     // compares against these names too.
     for (const auto& rel : result.written) {
-        const fs::path file = root_ / rel;
-        if (const auto names = diskNames_.find(storage::pathKey(file.parent_path()));
+        fs::path file = root_ / rel;
+        file.make_preferred(); // `rel` has `/` separators; the keys have native ones
+        if (const auto names = diskNames_.find(file.parent_path().native());
             names != diskNames_.end()) {
             names->second.insert(file.filename().native());
         }
+        lastWritten_ = std::move(file);
+    }
+    if (!result.written.empty()) {
+        std::error_code ec;
+        lastWrittenTime_ = fs::last_write_time(lastWritten_, ec);
     }
     rewatchWritten(result.written);
     emit saved();
@@ -563,6 +589,20 @@ bool CollectionSession::save(Sync sync) {
 }
 
 void CollectionSession::rewatchWritten(const std::vector<fs::path>& written) {
+#ifdef _WIN32
+    if (tree_->watching()) {
+        // The tree watch sees new inodes too: only the lists of what to pass on grow.
+        bool newDir = false;
+        for (const auto& rel : written) {
+            treeFiles_.insert(watchPath(root_ / rel));
+            newDir = newDir || !treeDirs_.contains(watchPath((root_ / rel).parent_path()));
+        }
+        if (newDir) {
+            rearmWatcher();
+        }
+        return;
+    }
+#endif
     // A few files replaced in watched directories: watch the new inodes of just those. Anything
     // else (a new folder, many files) re-arms everything. The reload that the watcher's report
     // of these writes triggers re-arms everything anyway.
