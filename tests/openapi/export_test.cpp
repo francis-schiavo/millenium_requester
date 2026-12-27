@@ -1,3 +1,5 @@
+#include "yaml_json.h"
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -593,6 +595,12 @@ TEST(Export, FolderExportUsesGrandparentAuth) {
     ASSERT_TRUE(doc.contains("security"));
     EXPECT_EQ(doc["security"][0].begin().key(), "bearerAuth");
     EXPECT_FALSE(doc["paths"]["/x"]["get"].contains("security"));
+    const Json* scheme = doc.contains("components")
+                             ? &doc.at("components").at("securitySchemes").at("bearerAuth")
+                             : nullptr;
+    ASSERT_NE(scheme, nullptr) << doc.dump(2);
+    EXPECT_EQ(scheme->value("type", ""), "http");
+    EXPECT_EQ(scheme->value("scheme", ""), "bearer");
 }
 
 TEST(Export, SkippedLongPathAddsNoServer) {
@@ -615,16 +623,31 @@ TEST(Export, NonCharacterSurvivesYaml) {
                               "c\xEF\xB7\x90"
                               "d\xF0\x9F\xBF\xBE"
                               "e";
-    mr::core::Collection c;
-    c.name = title;
-    mr::core::addRequest(c, {}, "r", req("GET", "https://h.example.com/x"));
-    for (const auto format : {Format::Json, Format::Yaml}) {
-        const auto out = mr::openapi::exportSpec(c, {}, format);
-        const auto loaded = load(out.text, format);
-        ASSERT_TRUE(loaded.spec) << loaded.error << "\n" << out.text;
-        const Json& doc = loaded.spec->files.at(loaded.spec->mainFile);
-        EXPECT_EQ(doc["info"]["title"].get<std::string>(), title) << out.text;
+    // A title over 80 characters with a non-character in the middle: the emitter must not split
+    // the double-quoted scalar (and its marker) across lines.
+    const std::string longTitle = std::string(60, 'L') + "\xEF\xBF\xBE" + std::string(59, 'R');
+    for (const auto& name : {title, longTitle}) {
+        mr::core::Collection c;
+        c.name = name;
+        mr::core::addRequest(c, {}, "r", req("GET", "https://h.example.com/x"));
+        for (const auto format : {Format::Json, Format::Yaml}) {
+            const auto out = mr::openapi::exportSpec(c, {}, format);
+            const auto loaded = load(out.text, format);
+            ASSERT_TRUE(loaded.spec) << loaded.error << "\n" << out.text;
+            const Json& doc = loaded.spec->files.at(loaded.spec->mainFile);
+            EXPECT_EQ(doc["info"]["title"].get<std::string>(), name) << out.text;
+        }
     }
+}
+
+TEST(Export, YamlMakesNoFullCopy) {
+    mr::core::Collection c;
+    c.name = "Copy";
+    mr::core::addRequest(c, {}, "r", req("GET", "https://h.example.com/x"));
+    mr::openapi::detail::toYamlDocumentDumps = 0;
+    const auto out = mr::openapi::exportSpec(c, {}, Format::Yaml);
+    ASSERT_FALSE(out.text.empty());
+    EXPECT_EQ(mr::openapi::detail::toYamlDocumentDumps.load(), 0U);
 }
 
 } // namespace

@@ -1,6 +1,6 @@
 #include "yaml_json.h"
 
-#include "import_internal.h"
+#include "ascii.h"
 
 #include <algorithm>
 #include <charconv>
@@ -390,6 +390,25 @@ std::string hex8(std::uint32_t value) {
     return out;
 }
 
+/// True when a string or a key anywhere in @p v contains @p text.
+bool anyStringContains(const Json& v, const std::string& text) {
+    switch (v.type()) {
+    case Json::value_t::object:
+        for (const auto& [key, value] : v.items()) {
+            if (key.find(text) != std::string::npos || anyStringContains(value, text)) {
+                return true;
+            }
+        }
+        return false;
+    case Json::value_t::array:
+        return std::ranges::any_of(v, [&](const Json& e) { return anyStringContains(e, text); });
+    case Json::value_t::string:
+        return v.get_ref<const std::string&>().find(text) != std::string::npos;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the text, then the marker.
@@ -489,9 +508,9 @@ bool parseToJson(const std::string& text, Json& out, NodeBudget& budget, std::st
 
 std::string toYaml(const Json& doc, std::string& error) {
     // A marker found in no string of the document, so the rewrite below cannot touch real text.
-    const std::string everything = doc.dump(-1, ' ', false, Json::error_handler_t::replace);
+    // Found by walking the strings and keys, with no copy of the document.
     std::string marker = "mrnonchar";
-    while (everything.find(marker) != std::string::npos) {
+    while (anyStringContains(doc, marker)) {
         marker += 'x';
     }
     YAML::Emitter out;

@@ -113,8 +113,9 @@ std::string foldCase(std::string key) {
     return key;
 }
 
-/// The key in `Spec::files` for @p refFile written in @p fromFile, or nullopt when it is absolute,
-/// leaves the spec folder, or passes through a symlink.
+/// The path (relative to @p folder, `/` separators, as written: case not folded) of @p refFile
+/// written in @p fromFile, or nullopt when it is absolute, leaves the spec folder, or passes
+/// through a symlink.
 std::optional<std::string> safeKey(const fs::path& folder, const std::string& fromFile,
                                    const std::string& refFile) {
     detail::safeKeyCalls.fetch_add(1, std::memory_order_relaxed);
@@ -151,7 +152,32 @@ std::optional<std::string> safeKey(const fs::path& folder, const std::string& fr
     if (inside.empty() || startsWithDotDot(inside) || inside.is_absolute()) {
         return std::nullopt;
     }
-    return foldCase(utf8(rel));
+    return utf8(rel);
+}
+
+/// The key in `spec.files` for @p refFile written in @p fromFile, or nullopt when `safeKey`
+/// refuses it: the one `loadSpec` recorded in `refKeys` when there is one, else from `safeKey`,
+/// case-folded (`foldCase`), with a ref back to the main file in another letter case giving the
+/// main file's own key. @p written (when given and the key is computed for another file than the
+/// main one) receives the path as written. Shared by `loadSpec` and `resolve`, so both give one
+/// ref the same key.
+std::optional<std::string> fileKey(const Spec& spec, const std::string& fromFile,
+                                   const std::string& refFile, std::string* written = nullptr) {
+    if (const auto known = spec.refKeys.find({fromFile, refFile}); known != spec.refKeys.end()) {
+        return known->second;
+    }
+    auto rel = safeKey(spec.folder, fromFile, refFile);
+    if (!rel) {
+        return std::nullopt;
+    }
+    std::string key = foldCase(*rel);
+    if (key == foldCase(spec.mainFile)) {
+        return spec.mainFile; // a ref back to the main file, spelled in another case
+    }
+    if (written != nullptr) {
+        *written = std::move(*rel);
+    }
+    return key;
 }
 
 /// True for a short decimal array index without a leading zero.
@@ -365,9 +391,10 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             }
             auto known = spec.refKeys.find({current, parts.file});
             if (known == spec.refKeys.end()) {
-                auto fresh = safeKey(spec.folder, current, parts.file);
-                if (fresh && foldCase(spec.mainFile) == *fresh) {
-                    fresh = spec.mainFile; // a ref back to the main file, spelled in another case
+                std::string written;
+                auto fresh = fileKey(spec, current, parts.file, &written);
+                if (fresh && !written.empty()) {
+                    spec.writtenNames.emplace(*fresh, std::move(written));
                 }
                 known =
                     spec.refKeys.emplace(std::pair{current, parts.file}, std::move(fresh)).first;
@@ -381,7 +408,7 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             }
             if (spec.files.size() >= limits.maxFiles) {
                 result.warnings.push_back(
-                    {cat({current, "#", at}),
+                    {cat({writtenName(spec, current), "#", at}),
                      cat({"More than ", std::to_string(limits.maxFiles),
                           " files are referenced; the rest are not loaded"})});
                 pending.clear();
@@ -391,16 +418,16 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             bool big = false;
             if (totalBytes >= limits.maxTotalBytes) {
                 result.warnings.push_back(
-                    {cat({current, "#", at}),
+                    {cat({writtenName(spec, current), "#", at}),
                      "The spec and its referenced files are larger than 256 MB"});
                 pending.clear();
                 break;
             }
             if (!readFile(spec.folder / pathFromUtf8(*key), limits.maxFileBytes, body, big)) {
                 if (big) {
-                    result.warnings.push_back(
-                        {cat({current, "#", at}),
-                         cat({"\"", *key, "\": The file is larger than 64 MB"})});
+                    result.warnings.push_back({cat({writtenName(spec, current), "#", at}),
+                                               cat({"\"", writtenName(spec, *key),
+                                                    "\": The file is larger than 64 MB"})});
                 }
                 failed.insert(*key);
                 continue; // missing: resolve reports "not found"
@@ -408,7 +435,7 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             totalBytes += body.size();
             if (totalBytes > limits.maxTotalBytes) {
                 result.warnings.push_back(
-                    {cat({current, "#", at}),
+                    {cat({writtenName(spec, current), "#", at}),
                      "The spec and its referenced files are larger than 256 MB"});
                 failed.insert(*key);
                 pending.clear();
@@ -420,8 +447,8 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
                 if (cancelled(limits)) {
                     return cancelledLoad();
                 }
-                result.warnings.push_back(
-                    {cat({current, "#", at}), cat({"\"", *key, "\": ", error})});
+                result.warnings.push_back({cat({writtenName(spec, current), "#", at}),
+                                           cat({"\"", writtenName(spec, *key), "\": ", error})});
                 failed.insert(*key);
                 if (budget.used > budget.max || budget.bytesUsed > budget.bytesMax) {
                     pending.clear();
@@ -456,6 +483,11 @@ LoadResult loadSpec(const fs::path& file, const LoadLimits& limits) {
     }
 }
 
+const std::string& writtenName(const Spec& spec, const std::string& key) {
+    const auto it = spec.writtenNames.find(key);
+    return it == spec.writtenNames.end() ? key : it->second;
+}
+
 Resolved resolve(const Spec& spec, const Json& node, const std::string& file,
                  std::vector<Problem>& warnings) {
     const Json* current = &node;
@@ -471,7 +503,7 @@ Resolved resolve(const Spec& spec, const Json& node, const std::string& file,
         }
         const std::string ref = refIt->get<std::string>();
         auto fail = [&](const std::string& message) {
-            warnings.push_back({currentFile, message});
+            warnings.push_back({writtenName(spec, currentFile), message});
             return Resolved{.node = nullptr, .file = {}};
         };
         if (!seen.insert(current).second || hop == kMaxHops) {
@@ -483,10 +515,7 @@ Resolved resolve(const Spec& spec, const Json& node, const std::string& file,
         }
         std::string targetFile = currentFile;
         if (!parts.file.empty()) {
-            const auto known = spec.refKeys.find({currentFile, parts.file});
-            const auto key = known != spec.refKeys.end()
-                                 ? known->second
-                                 : safeKey(spec.folder, currentFile, parts.file);
+            const auto key = fileKey(spec, currentFile, parts.file);
             if (!key) {
                 return fail("$ref \"" + ref +
                             "\" points outside the folder of the spec; not followed");

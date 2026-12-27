@@ -597,10 +597,10 @@ TEST(Spec, AliasAsMappingKey) {
     writeFile(dir.path() / "k.yaml", std::string(kHeader) + "x-k: {&A a: 1, *A : 2}\n");
     const auto result = mr::openapi::loadSpec(dir.path() / "k.yaml");
     ASSERT_TRUE(result.spec.has_value()) << result.error;
-    const Json& k = result.spec->files.at("k.yaml")["x-k"];
+    const Json& k = result.spec->files.at("k.yaml").at("x-k");
     EXPECT_EQ(k.size(), 2U);
-    EXPECT_EQ(k["a"], 1);
-    EXPECT_EQ(k["<complex key 1>"], 2);
+    EXPECT_EQ(k.at("a"), 1);
+    EXPECT_EQ(k.at("<complex key 1>"), 2);
 }
 
 TEST(Spec, EachRefCostsOneSafeKey) {
