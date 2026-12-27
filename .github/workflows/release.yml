@@ -124,16 +124,25 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
           rm -rf "$XDG_RUNTIME_DIR" && mkdir -m 0700 "$XDG_RUNTIME_DIR"
-          weston --backend=headless-backend.so --socket=mr-wayland > "$RUNNER_TEMP/weston.log" 2>&1 &
+          weston --backend=headless-backend.so --socket=mr-wayland --idle-time=0 \
+            > "$RUNNER_TEMP/weston.log" 2>&1 &
           weston_pid=$!
-          trap 'kill "$weston_pid" 2>/dev/null || true; wait "$weston_pid" 2>/dev/null || true' EXIT
+          stop_weston() {
+            local status=$?
+            kill "$weston_pid" 2>/dev/null || true
+            wait "$weston_pid" 2>/dev/null || true
+            if [[ $status -ne 0 ]]; then
+              echo "weston log:"
+              cat "$RUNNER_TEMP/weston.log"
+            fi
+          }
+          trap stop_weston EXIT
           for _ in $(seq 100); do
             [[ -S $XDG_RUNTIME_DIR/mr-wayland ]] && break
             sleep 0.1
           done
           if [[ ! -S $XDG_RUNTIME_DIR/mr-wayland ]]; then
             echo "::error::weston did not start"
-            cat "$RUNNER_TEMP/weston.log"
             exit 1
           fi
           appimage="dist/Millenium_Requester-$VERSION-x86_64.AppImage"
