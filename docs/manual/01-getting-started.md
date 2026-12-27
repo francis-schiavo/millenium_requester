@@ -9,6 +9,8 @@ up).
 
 ## The main window
 
+![The main window with the sample collection open: the Collections tree on the left, a request tab with its response on the right](images/main-window.png)
+
 - **Collections** (left): a tree of your open collections, their folders and requests.
 - **Request tabs** (right): one tab per open request. Each tab has the request at the top and the
   response below it.
