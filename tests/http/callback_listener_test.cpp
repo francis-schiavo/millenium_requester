@@ -41,7 +41,7 @@ using mr::http::CallbackResult;
 using mr::http::CancelToken;
 
 /// Keeps Winsock started for the test process (nothing on POSIX).
-const socket_test::Network network;
+[[maybe_unused]] const socket_test::Network network;
 
 /// A non-loopback IPv4 address of this machine, found without sending anything (a UDP
 /// "connect" only picks a route), or nullopt when there is none.

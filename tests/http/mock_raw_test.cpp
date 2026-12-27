@@ -22,7 +22,7 @@ using nlohmann::json;
 using socket_test::Connection;
 
 /// Keeps Winsock started for the test process (nothing on POSIX).
-const socket_test::Network network;
+[[maybe_unused]] const socket_test::Network network;
 
 /// The JSON body of a raw HTTP response (after the blank line).
 json bodyOf(const std::string& response) {

@@ -1,3 +1,7 @@
+// Built on Windows only (src/ui/CMakeLists.txt). The guard keeps the CI's clang-tidy pass, which
+// reads every src/*.cpp on Linux, from parsing <windows.h>.
+#ifdef _WIN32
+
 #include "win_tree_watcher.h"
 
 #include "tree_watch_reports.h"
@@ -209,3 +213,5 @@ void TreeWatcher::run() {
 }
 
 } // namespace mr::ui::detail
+
+#endif // _WIN32
