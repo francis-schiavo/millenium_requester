@@ -467,7 +467,8 @@ void ManualWindow::followModal(QWidget* modal, bool asked) {
     moveUnder(modal, frame);
 }
 
-void ManualWindow::moveUnder(QWidget* owner, const std::optional<QRect>& aside) {
+void ManualWindow::moveUnder(QWidget* owner, const std::optional<QRect>& aside,
+                             const std::optional<Placement>& back) {
     const bool modal = owner != nullptr && owner->windowModality() != Qt::NonModal;
     if (modal && modalOwner_ == nullptr) {
         // Leaving the window that owns it for the first modal widget: come back here later.
@@ -492,6 +493,11 @@ void ManualWindow::moveUnder(QWidget* owner, const std::optional<QRect>& aside) 
         }
         setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
         setGeometry(aside->marginsRemoved(margins));
+    } else if (back.has_value()) {
+        // Home again: at the place it had before, before it is shown again.
+        setWindowState(back->state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        setGeometry(back->geometry);
+        setWindowState(back->state);
     } else {
         setGeometry(geometry);
         setWindowState(state);
@@ -530,12 +536,15 @@ void ManualWindow::returnFromOwner() {
     if (!homeIsNone_) {
         home = home_ != nullptr ? home_.data() : rootOwner(above);
     }
-    moveUnder(home);
-    if (asideFrom_.has_value()) {
-        setWindowState(asideFrom_->state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
-        setGeometry(asideFrom_->geometry);
-        setWindowState(asideFrom_->state);
-        asideFrom_.reset();
+    const std::optional<Placement> back = std::exchange(asideFrom_, std::nullopt);
+    moveUnder(home, std::nullopt, back);
+    // Going home re-shows the manual as a window of its own, which Windows and X11 put on top,
+    // above a dialog that is still open (the outer one of nested dialogs): raise that dialog
+    // again so the manual does not cover it.
+    if (QWidget* open = QApplication::activeModalWidget();
+        open != nullptr && open != this && isVisible()) {
+        open->raise();
+        open->activateWindow();
     }
 }
 

@@ -1036,3 +1036,80 @@ TEST(ManualUi, MaximizedManualIsMaximizedAgainAfterTheModal) {
     dialog.reject();
     EXPECT_TRUE(waitFor([&] { return manual->isMaximized(); }, [&] { return describe(manual); }));
 }
+
+namespace {
+
+/// Records, in order, the show events of the manual and the z-order changes (raise) and
+/// geometry changes of the windows it watches.
+class OrderRecorder : public QObject {
+  public:
+    using QObject::QObject;
+    QStringList seen; ///< `<objectName>:<Show|Raise|Move|Resize>`, in order.
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const char* what = nullptr;
+        switch (event->type()) {
+        case QEvent::Show:
+            what = "Show";
+            break;
+        case QEvent::ZOrderChange:
+            what = "Raise";
+            break;
+        case QEvent::Move:
+            what = "Move";
+            break;
+        default:
+            break;
+        }
+        if (what != nullptr) {
+            seen << watched->objectName() + QLatin1Char(':') + QLatin1String(what);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+} // namespace
+
+TEST(ManualUi, GoingHomeUnderAnOpenDialogRaisesTheDialog) {
+    MainWindow window;
+    window.show();
+    FIND(reference, QAction, window, "actionScriptingReference");
+    reference->trigger();
+    QPointer<ManualWindow> manual = ManualWindow::current();
+    ASSERT_NE(manual, nullptr);
+    ASSERT_TRUE(waitFor([&] { return manual->isVisible(); }, [&] { return describe(manual); }));
+    const ScreenArea area(QRect(0, 0, 1000, 700));
+    manual->setGeometry(20, 20, 960, 680);
+    const QRect before = manual->geometry();
+
+    QDialog outer(&window);
+    outer.setObjectName("outer");
+    outer.setWindowModality(Qt::ApplicationModal);
+    outer.setGeometry(100, 100, 800, 500);
+    outer.show(); // no room: the manual stays home, behind it
+    QDialog inner(&outer);
+    inner.setWindowModality(Qt::ApplicationModal);
+    inner.setGeometry(650, 250, 300, 200);
+    inner.show(); // room: the manual follows it, beside it
+    ASSERT_EQ(manual->parentWidget(), &inner);
+
+    OrderRecorder order;
+    manual->installEventFilter(&order);
+    outer.installEventFilter(&order);
+    inner.reject();
+    manual->removeEventFilter(&order);
+    outer.removeEventFilter(&order);
+    const QString all = order.seen.join(QLatin1Char(' '));
+    // The manual went home (re-shown as the main window's window, which the system puts on top)
+    // and the dialog still open was raised after that, so the manual does not cover it.
+    const auto lastShow = order.seen.lastIndexOf(QStringLiteral("manualWindow:Show"));
+    ASSERT_GE(lastShow, 0) << all.toStdString();
+    EXPECT_GT(order.seen.lastIndexOf(QStringLiteral("outer:Raise")), lastShow) << all.toStdString();
+    // Shown at its home place at once: no move after the show.
+    EXPECT_EQ(order.seen.indexOf(QStringLiteral("manualWindow:Move"), lastShow), -1)
+        << all.toStdString();
+    EXPECT_EQ(manual->geometry(), before);
+    EXPECT_EQ(QApplication::activeModalWidget(), &outer);
+    outer.reject();
+}

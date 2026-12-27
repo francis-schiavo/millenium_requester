@@ -162,7 +162,13 @@ class ManualWindow : public QWidget {
     void openHit(int row);
     void syncContents();
     void updateButtons();
-    void moveUnder(QWidget* owner, const std::optional<QRect>& aside = std::nullopt);
+    /// Where a window is: its geometry and window state (maximized, ...).
+    struct Placement {
+        QRect geometry;
+        Qt::WindowStates state;
+    };
+    void moveUnder(QWidget* owner, const std::optional<QRect>& aside = std::nullopt,
+                   const std::optional<Placement>& back = std::nullopt);
     void returnFromOwner();
     void followModal(QWidget* modal, bool asked);
     [[nodiscard]] std::optional<QRect> asideFrame(const QWidget* modal) const;
@@ -190,11 +196,6 @@ class ManualWindow : public QWidget {
     QPointer<QWidget> home_;
     /// True when it had no owner then.
     bool homeIsNone_ = false;
-    /// Where a window is: its geometry and window state (maximized, ...).
-    struct Placement {
-        QRect geometry;
-        Qt::WindowStates state;
-    };
     /// Where it was before it stepped aside for a modal widget; restored when it goes home.
     std::optional<Placement> asideFrom_;
 };
