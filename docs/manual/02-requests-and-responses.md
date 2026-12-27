@@ -58,9 +58,9 @@ there too.
 
 ![A GET request tab with its JSON response below it, and the status 200 OK, the time and the size above the response](images/request-and-response.png)
 
-The line above the response shows the HTTP version, the status (coloured: green for success,
-navy for redirects, red for errors), the time and the size. Hold the mouse over the time to see
-its phases (DNS, Connect, TLS, First byte, Total).
+The line above the response shows the status (coloured: green for success, navy for redirects,
+red for errors), the time, the size and the HTTP version, for example `200 OK 0.4 ms 316 B
+HTTP/1.1`. Hold the mouse over the time to see its phases (DNS, Connect, TLS, First byte, Total).
 
 The response has four tabs:
 

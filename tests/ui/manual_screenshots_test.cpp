@@ -81,6 +81,16 @@ RequestEditor* sendSample(mr::ui::RequestTabs* tabs, mr::ui::CollectionSession* 
     return editor;
 }
 
+/// Applies the first built-in skin (the default) again when it goes, however the test ends.
+struct SkinReset {
+    SkinReset() = default;
+    ~SkinReset() { mr::ui::applySkin(*qApp, mr::ui::builtInSkins().front()); }
+    SkinReset(const SkinReset&) = delete;
+    SkinReset& operator=(const SkinReset&) = delete;
+    SkinReset(SkinReset&&) = delete;
+    SkinReset& operator=(SkinReset&&) = delete;
+};
+
 } // namespace
 
 TEST(ManualScreenshots, DISABLED_Generate) {
@@ -90,6 +100,7 @@ TEST(ManualScreenshots, DISABLED_Generate) {
     const auto skins = mr::ui::builtInSkins();
     const mr::ui::Skin* win2000 = mr::ui::findSkin(skins, QStringLiteral("win2000"));
     ASSERT_NE(win2000, nullptr);
+    const SkinReset reset;
     mr::ui::applySkin(*qApp, *win2000);
 
     QTemporaryDir tmp;
@@ -158,6 +169,4 @@ TEST(ManualScreenshots, DISABLED_Generate) {
     }
     QCoreApplication::processEvents();
     writeShot(script, "scripting-tests-tab.png");
-
-    mr::ui::applySkin(*qApp, skins.front());
 }
