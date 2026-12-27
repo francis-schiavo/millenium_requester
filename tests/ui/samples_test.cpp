@@ -33,6 +33,7 @@
 #include <QSettings>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <atomic>
@@ -254,11 +255,14 @@ class Samples : public ::testing::Test {
         }
     }
 
-    /// File › Open Sample Collection with `dir` chosen in the dialog.
+    /// File › Open Sample Collection with `dir` chosen in the dialog; waits for the copy (off the
+    /// UI thread) to end: the menu item is enabled again then.
     void openSamples(const QString& dir) {
         chosen = dir;
         FIND(action, QAction, *window, "actionOpenSampleCollection");
         action->trigger();
+        ASSERT_TRUE(waitFor([&] { return action->isEnabled(); },
+                            [&] { return QString("still copying: ") + statusText(); }, 30000));
         session = tree->currentSession();
     }
 
@@ -693,4 +697,66 @@ TEST_F(Samples, NoEnvironmentUsesTheCollectionBaseUrl) {
     ASSERT_TRUE(waitForContains([&] { return statusText(); },
                                 QString("Could not connect to 127.0.0.1"), 10000));
     ASSERT_TRUE(waitFor([&] { return send->text() == "Send"; }, [&] { return send->text(); }));
+}
+
+namespace {
+/// Slows each file of the sample copy down for the life of the object.
+struct SlowCopy {
+    explicit SlowCopy(int ms) { detail::setSampleCopyDelayForTesting(ms); }
+    SlowCopy(const SlowCopy&) = delete;
+    SlowCopy& operator=(const SlowCopy&) = delete;
+    SlowCopy(SlowCopy&&) = delete;
+    SlowCopy& operator=(SlowCopy&&) = delete;
+    ~SlowCopy() { detail::setSampleCopyDelayForTesting(0); }
+};
+} // namespace
+
+/// The copy runs off the UI thread: the window keeps working (a 10 ms timer keeps ticking) while a
+/// slowed-down copy runs, the menu item is off meanwhile, and the collection opens at the end.
+TEST_F(Samples, WindowRepaintsDuringASlowCopy) {
+    const SlowCopy slow(50);
+    const QString dir = tmp.path() + "/slow samples";
+    int ticks = 0;
+    QTimer timer;
+    timer.setInterval(10);
+    QObject::connect(&timer, &QTimer::timeout, [&ticks] { ++ticks; });
+    timer.start();
+    chosen = dir;
+    FIND(action, QAction, *window, "actionOpenSampleCollection");
+    action->trigger();
+    const int ticksAfterTrigger = ticks;
+    EXPECT_FALSE(action->isEnabled());
+    ASSERT_TRUE(waitFor([&] { return tree->currentSession() != nullptr; },
+                        [&] { return statusText(); }, 30000));
+    EXPECT_EQ(ticksAfterTrigger, 0); // the trigger returned at once
+    EXPECT_GE(ticks, 5);
+    EXPECT_TRUE(action->isEnabled());
+    session = tree->currentSession();
+    EXPECT_EQ(session->collection().name, "Sample requests");
+    session->flush();
+    EXPECT_EQ(filesIn(dir), bundle());
+}
+
+/// Quitting while the copy runs stops it: the new folder is not left half copied (the copy goes to
+/// a staging folder beside it first), the staging folder goes too, and nothing throws.
+TEST_F(Samples, QuitDuringCopyLeavesNoHalfTarget) {
+    const SlowCopy slow(50);
+    const QString parent = tmp.path() + "/targets";
+    ASSERT_TRUE(QDir().mkpath(parent));
+    const QString dir = parent + "/new";
+    chosen = dir;
+    FIND(action, QAction, *window, "actionOpenSampleCollection");
+    action->trigger();
+    // Under way: the staging folder beside the target holds some files already.
+    ASSERT_TRUE(waitFor(
+        [&] {
+            const QStringList staging = entriesOf(parent).filter("-samples-");
+            return !staging.isEmpty() && !filesIn(parent + "/" + staging.front()).empty();
+        },
+        [&] { return entriesOf(parent).join(", "); }, 10000));
+    tabs = nullptr;
+    tree = nullptr;
+    EXPECT_NO_THROW(window.reset());
+    EXPECT_FALSE(QFileInfo::exists(dir));
+    EXPECT_TRUE(entriesOf(parent).isEmpty()) << entriesOf(parent).join(", ").toStdString();
 }

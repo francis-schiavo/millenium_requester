@@ -5,6 +5,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <atomic>
 #include <functional>
 #include <optional>
 
@@ -19,6 +20,9 @@ inline constexpr const char* kSamplesNeedEmptyFolder = "Choose an empty folder f
 /// earlier attempt; `%1` is the first one's name.
 inline constexpr const char* kSamplesLeftoverHint =
     "Choose an empty folder for the samples (it holds %1 from an earlier attempt; delete it first)";
+
+/// The result of a copy stopped through its `cancel` flag (the window closed meanwhile).
+inline constexpr const char* kSamplesCopyCancelled = "Could not copy the samples: cancelled";
 
 /// The most time, in milliseconds, spent retrying refused moves in one `copySamples`.
 inline constexpr int kSampleMoveRetryMs = 1000;
@@ -44,13 +48,20 @@ QStringList sampleFiles();
 /// entries already moved in and below the staging directory, then those directories bottom-up if
 /// they are empty; anything else (a file someone put there meanwhile) stays. A target whose only
 /// entries are staging directories of an earlier attempt is refused with
-/// `kSamplesLeftoverHint`. Returns the error text (`Could not copy the samples: ...` or a
-/// refusal), or nothing on success. UI thread or any thread.
-std::optional<QString> copySamples(const QString& targetDir);
+/// `kSamplesLeftoverHint`. When `cancel` (may be null) becomes true, the copy stops before its
+/// next file or move and removes what it wrote, as on a failure (`kSamplesCopyCancelled`).
+/// Returns the error text (`Could not copy the samples: ...` or a refusal), or nothing on success.
+/// Any thread (File › Open Sample Collection runs it on a worker thread).
+std::optional<QString> copySamples(const QString& targetDir,
+                                   const std::atomic<bool>* cancel = nullptr);
 
 /// Test hook: makes the `nth` move of the next `copySamples` calls fail (1 = the first move;
 /// 0 = none, the default), after calling `beforeFailing` (may be empty). Process-wide.
 void setSampleMoveFailureForTesting(int nth, std::function<void()> beforeFailing = {});
+
+/// Test hook: makes the copy wait `ms` milliseconds before each file it writes (0, the default,
+/// for none), so a test can watch a slow copy. Process-wide.
+void setSampleCopyDelayForTesting(int ms);
 
 /// Asks for the folder File › Open Sample Collection copies into; returns an empty string when
 /// the user cancels. `parent` parents the dialog.

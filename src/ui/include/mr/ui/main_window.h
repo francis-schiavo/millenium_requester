@@ -11,9 +11,12 @@
 #include <QMainWindow>
 #include <QString>
 #include <QStringList>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 class QAction;
@@ -107,6 +110,11 @@ class MainWindow : public QMainWindow {
     /// False when the user chose Cancel.
     bool commitDataForTest(bool mayAsk);
 
+  signals:
+    /// Internal: the sample copy into `dir` ended (emitted on its worker thread; handled, queued,
+    /// by `sampleCopyDone`), with `error` when `failed`.
+    void sampleCopyFinished(QString dir, QString error, bool failed);
+
   protected:
     /// Saves pending edits of every collection before the window closes. A collection whose save
     /// fails shows "Could not save <collection name>: <error>" (one line each) with Quit Anyway
@@ -156,9 +164,13 @@ class MainWindow : public QMainWindow {
     void askNewCollection();
     void askOpenCollection();
     /// File › Open Sample Collection...: asks for an empty folder, copies the bundled samples
-    /// there (`detail::copySamples`), opens them with the `Mock server` environment active and
-    /// opens the first request. A refusal or failure shows on the status bar and in a warning.
+    /// there (`detail::copySamples`, on a worker thread; the menu item is disabled meanwhile),
+    /// then `sampleCopyDone`.
     void askOpenSampleCollection();
+    /// The sample copy into `dir` ended with `error` (nothing on success): opens the samples with
+    /// the `Mock server` environment active and the first request in a tab. A refusal or failure
+    /// shows on the status bar and in a warning.
+    void sampleCopyDone(const QString& dir, const std::optional<QString>& error);
     /// Shows `text` in a window-modal warning box named `objectName` that does not block and
     /// deletes itself when closed.
     void showWarning(const QString& text, const char* objectName);
@@ -230,6 +242,12 @@ class MainWindow : public QMainWindow {
     /// The per-environment items at the end of the Environment menu.
     QList<QAction*> environmentItems_;
     bool refreshingEnvironments_ = false;
+    /// File › Open Sample Collection...
+    QAction* samplesAction_ = nullptr;
+    /// The sample copy running off the UI thread, if any; `~MainWindow` stops and joins it.
+    std::thread sampleCopy_;
+    /// Set to stop the sample copy (at destruction).
+    std::atomic<bool> cancelSampleCopy_{false};
 };
 
 } // namespace mr::ui

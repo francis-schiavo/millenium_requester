@@ -52,6 +52,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <exception>
 #include <optional>
 #include <string>
 #include <utility>
@@ -244,6 +245,11 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // A sample copy still running stops and removes what it wrote (its result is never shown).
+    cancelSampleCopy_ = true;
+    if (sampleCopy_.joinable()) {
+        sampleCopy_.join();
+    }
     // Teardown order matters. First every send still running (tab or runner) is cancelled, waited
     // for and its variable edits applied, while the wiring and its sessions still exist, so tabs
     // and runners treat their edits alike. Then the pipeline pool is drained (which also ends its
@@ -623,11 +629,34 @@ void MainWindow::askOpenCollection() {
 }
 
 void MainWindow::askOpenSampleCollection() {
+    if (sampleCopy_.joinable()) {
+        return; // one copy at a time (the menu item is disabled meanwhile)
+    }
     const QString dir = detail::chooseSampleFolder(this);
     if (dir.isEmpty()) {
         return;
     }
-    if (const auto error = detail::copySamples(dir)) {
+    // About 60 small files: quick on a local disk, maybe not on a network share, so off the UI
+    // thread. The result comes back queued; `~MainWindow` stops and joins a copy still running.
+    samplesAction_->setEnabled(false);
+    cancelSampleCopy_ = false;
+    sampleCopy_ = std::thread([this, dir] {
+        std::optional<QString> error;
+        try {
+            error = detail::copySamples(dir, &cancelSampleCopy_);
+        } catch (const std::exception& e) { // nothing may escape the thread
+            error = QString("Could not copy the samples: ") + QString::fromUtf8(e.what());
+        }
+        emit sampleCopyFinished(dir, error.value_or(QString()), error.has_value()); // queued
+    });
+}
+
+void MainWindow::sampleCopyDone(const QString& dir, const std::optional<QString>& error) {
+    if (sampleCopy_.joinable()) {
+        sampleCopy_.join(); // it has just posted this: nothing is left for it to do
+    }
+    samplesAction_->setEnabled(true);
+    if (error) {
         statusMessage_->setText(*error);
         showWarning(*error, "sampleCopyError");
         return;
@@ -744,6 +773,13 @@ void MainWindow::buildMenus() {
     samples->setObjectName("actionOpenSampleCollection");
     samples->setToolTip("Copies the sample requests into an empty folder and opens them");
     connect(samples, &QAction::triggered, this, [this] { askOpenSampleCollection(); });
+    samplesAction_ = samples;
+    connect(
+        this, &MainWindow::sampleCopyFinished, this,
+        [this](const QString& dir, const QString& error, bool failed) {
+            sampleCopyDone(dir, failed ? std::optional<QString>(error) : std::nullopt);
+        },
+        Qt::QueuedConnection);
     connect(file->addAction("&Close Collection"), &QAction::triggered, this,
             [this] { closeCurrentCollection(); });
     buildRecentMenu(file);

@@ -276,7 +276,9 @@ Network I/O and scripts never block the UI: they only run inside the send pipeli
 thread (or, for an OAuth 2.0 login, on the login's worker threads), and results return to the UI
 thread through Qt signals. The mock server answers on its own threads (see
 [Mock server](#mock-server)). `send` is thread-safe (one libcurl handle per call) and cancellation
-is cooperative through `CancelToken`.
+is cooperative through `CancelToken`. File › Open Sample Collection copies the samples on a
+worker thread the main window owns (the menu item is disabled meanwhile); the window stops and
+joins it when it is destroyed, and a stopped copy removes what it wrote.
 
 Collection saves run on the UI thread. A save first reloads the collection (so a change made on
 disk is never overwritten) unless nothing can have changed: no watcher notification arrived since
