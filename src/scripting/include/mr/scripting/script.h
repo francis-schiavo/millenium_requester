@@ -69,11 +69,10 @@ using CancelCheck = std::function<bool()>;
 /// The limits are enforced at QuickJS's interrupt checks (every 100 operations or calls, see
 /// cmake/patch_quickjs.cmake) and, while the compiled script runs, at every 64th allocation (never
 /// while QuickJS compiles the script, `eval` code or a Function constructor's source). Residual
-/// limit: a loop of long
-/// built-in calls that allocate nothing overruns the wall time and Cancel by up to a few dozen of
-/// those calls (measured with a 1 s limit, `for(;;) s.indexOf('y')` stops after 1.1 s over a 3 MB
-/// string, 2.7 s over 30 MB and 6 s over 60 MB in a RelWithDebInfo build; 1.9 s and 18.7 s for
-/// 3 and 30 MB in Debug); one single such call is never interrupted.
+/// limit: a loop of long built-in calls that allocate nothing overruns the wall time and Cancel by
+/// up to a few dozen of those calls (measured with a 1 s limit, `for(;;) s.indexOf('y')` stops
+/// after 1.1 s over a 3 MB string, 2.7 s over 30 MB and 6 s over 60 MB in a RelWithDebInfo
+/// build; 1.9 s and 18.7 s for 3 and 30 MB in Debug); one single such call is never interrupted.
 /// Must be called on a thread with at least 4 MiB of stack. Thread-safe: runs are independent.
 ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
                     const CancelCheck& cancelled);

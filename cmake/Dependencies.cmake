@@ -79,6 +79,9 @@ FetchContent_Declare(quickjs_ng
     GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
     GIT_TAG v0.18.0
     GIT_SHALLOW ON
+    # LF checkout everywhere (Windows runners set core.autocrlf); patch_quickjs.cmake also copes
+    # with CRLF.
+    GIT_CONFIG core.autocrlf=false
     PATCH_COMMAND ${CMAKE_COMMAND} -DQJS_SOURCE=<SOURCE_DIR>
                   -DQJS_INTERRUPT_COUNTER=${MR_QJS_INTERRUPT_COUNTER}
                   -DQJS_PATCH_HASH=${MR_QJS_PATCH_HASH}
@@ -114,6 +117,18 @@ if(FETCHCONTENT_SOURCE_DIR_QUICKJS_NG)
                             "has no JS_IsCompiling, which mr_scripting needs. Run: cmake "
                             "-DQJS_SOURCE=<dir> -DQJS_INTERRUPT_COUNTER=${MR_QJS_INTERRUPT_COUNTER} "
                             "-P cmake/patch_quickjs.cmake")
+    endif()
+    file(STRINGS "${quickjs_ng_SOURCE_DIR}/cutils.h" _mr_qjs_sticky
+         REGEX "mr patch: a failed DynBuf stays failed")
+    file(STRINGS "${quickjs_ng_SOURCE_DIR}/quickjs.c" _mr_qjs_default
+         REGEX "mr patch: skip on a failed buffer \\(default\\)")
+    if(NOT _mr_qjs_sticky OR NOT _mr_qjs_default)
+        message(WARNING "FETCHCONTENT_SOURCE_DIR_QUICKJS_NG is used as is and lacks the "
+                        "out-of-memory compile fixes of cmake/patch_quickjs.cmake: a script that "
+                        "hits its memory limit while compiling can read past QuickJS byte code. "
+                        "Run: cmake -DQJS_SOURCE=<dir> "
+                        "-DQJS_INTERRUPT_COUNTER=${MR_QJS_INTERRUPT_COUNTER} "
+                        "-P cmake/patch_quickjs.cmake")
     endif()
 endif()
 # The global CMAKE_AUTOMOC would add a pointless moc step to the C library.

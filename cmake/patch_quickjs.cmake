@@ -15,16 +15,28 @@
 #    when an allocation failed during it, js_create_function stops before each pass that would
 #    read a failed buffer, resolve_labels stops at the first failed write and keeps what it copied
 #    (it owns those atoms), resolve_scope_var never indexes a closure variable it could not add,
-#    and three parser patches of the byte code are skipped when the buffer failed.
-# Fails when a line it changes is not found, so a QuickJS upgrade notices.
+#    and three parser patches of the byte code are skipped when the buffer failed. The checks for
+#    a pending exception rely on none being pending when a compile starts (the interpreter and
+#    the host clear it before they go on), so a pending one means a failure that was ignored.
+#    These out-of-memory paths leak some atom references (a write that fails after the first error
+#    drops the atom it would have held); the atoms are freed with the runtime at the end of the run.
+# Fails when a line it changes is not found, so a QuickJS upgrade notices. An edit counts as done
+# when its marker is in the file, so a tree patched before keeps an edit's old text: change an
+# edit only together with a new marker and an anchor that also matches the old patched text, or
+# have trees patched from a fresh checkout (delete _deps/quickjs_ng-*).
 # Dependencies.cmake only checks a FETCHCONTENT_SOURCE_DIR_QUICKJS_NG tree.
 if(NOT QJS_INTERRUPT_COUNTER MATCHES "^[0-9]+$")
     message(FATAL_ERROR "patch_quickjs: QJS_INTERRUPT_COUNTER must be a number")
 endif()
 set(_file "${QJS_SOURCE}/quickjs.c")
 set(_header "${QJS_SOURCE}/quickjs.h")
+# The anchors below are LF (CMake reads its listfiles with LF). A checkout with CRLF line endings
+# (git core.autocrlf on Windows) is normalised first, so the anchors match; a patched file is
+# written with LF, which every compiler accepts.
 file(READ "${_file}" _text)
+string(REPLACE "\r\n" "\n" _text "${_text}")
 file(READ "${_header}" _htext)
+string(REPLACE "\r\n" "\n" _htext "${_htext}")
 set(_old_text "${_text}")
 set(_old_htext "${_htext}")
 
@@ -108,6 +120,7 @@ _mr_patch_once(_text "compile end" "mr patch: running, not compiling"
 
 set(_cutils "${QJS_SOURCE}/cutils.h")
 file(READ "${_cutils}" _ctext)
+string(REPLACE "\r\n" "\n" _ctext "${_ctext}")
 set(_old_ctext "${_ctext}")
 # A failed DynBuf stays failed: no write lands after the gap (QuickJS also sets the error by hand,
 # and the parser cuts the size back, so the fast paths must test it too).
