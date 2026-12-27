@@ -47,6 +47,12 @@ struct RunState {
     bool outOfMemory = false;
     /// Set while the error is described: the allocator then no longer refuses for time or cancel.
     bool describing = false;
+    /// The run's runtime, for `JS_IsCompiling` (patched in by cmake/patch_quickjs.cmake).
+    JSRuntime* runtime = nullptr;
+    /// Set once the compiled script starts to run. Only then, and never while QuickJS compiles
+    /// (`eval`, the Function constructors), may the allocator refuse for time or cancel: QuickJS's
+    /// compiler does not survive a refused allocation.
+    bool running = false;
     /// Headroom was granted after the memory limit was hit (so the interrupt error can be built).
     bool headroomGiven = false;
     /// A rejection could not be recorded (out of host memory).
@@ -88,11 +94,13 @@ void* baseOf(void* user) { return static_cast<char*>(user) - kHeader; }
 
 /// Counts @p extra new bytes against the limit; false (with the reason recorded) when refused.
 bool admit(RunState& state, std::size_t extra) {
-    if (state.stop == Stop::None && !state.outOfMemory && !state.describing) {
-        // Time and cancel: refuse once, when first noticed. Afterwards allocations must succeed so
-        // the engine can build its uncatchable "interrupted" error.
+    if (state.running && state.stop == Stop::None && !state.outOfMemory && !state.describing) {
+        // Time and cancel: refuse once, when first noticed while the script runs (not while the
+        // engine starts, the API is set up or code is compiled). Afterwards allocations must
+        // succeed so the engine can build its uncatchable "interrupted" error.
         constexpr std::size_t kCheckEvery = 64;
-        if (++state.allocCount % kCheckEvery == 0 && shouldStop(state)) {
+        if (++state.allocCount % kCheckEvery == 0 && !JS_IsCompiling(state.runtime) &&
+            shouldStop(state)) {
             return false;
         }
     }
@@ -887,6 +895,7 @@ ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
             .origin = source.origin, .message = "Could not start the script engine", .line = 0};
         return std::move(state.result);
     }
+    state.runtime = rt;
     JS_SetMaxStackSize(rt, kMaxStackBytes);
     JS_SetInterruptHandler(rt, interruptHandler, &state);
     JS_SetHostPromiseRejectionTracker(rt, rejectionTracker, &state);
@@ -912,7 +921,11 @@ ScriptRun runScript(const ScriptSource& source, const ScriptLimits& limits,
         }
     } else {
         value = JS_Eval(ctx, source.code.data(), source.code.size(), source.fileName.c_str(),
-                        JS_EVAL_TYPE_GLOBAL);
+                        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (!JS_IsException(value)) {
+            state.running = true;
+            value = JS_EvalFunction(ctx, value); // consumes the compiled function
+        }
         failed = JS_IsException(value);
     }
     JS_FreeValue(ctx, value);

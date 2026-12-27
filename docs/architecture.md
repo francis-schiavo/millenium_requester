@@ -207,6 +207,11 @@ handler runs every 100 operations instead of 10,000 (a steady-clock read and an 
 load); the wall-time limit and Cancel then hold to within a few dozen long built-in calls (with a
 1 s limit a loop of `indexOf` over a 3 MB string stops after 1.1 s, over 30 MB after 2.7 s, over
 60 MB after 6 s, RelWithDebInfo build; it took 19 s for 3 MB with the old check every 1,000).
+The allocator also checks time and Cancel at every 64th allocation and refuses that one allocation
+when either has run out, but only while the compiled script runs: never while the engine starts,
+the API is set up or QuickJS compiles (the script itself, `eval`, the Function constructors). The
+patch adds `JS_IsCompiling` for that, because QuickJS-ng's compiler does not survive a refused
+allocation (it reads past truncated byte code).
 Every script run gets a fresh runtime and context with a memory limit enforced by the allocator
 (QuickJS's own limit is off); what the API makes the host keep (variables, coalesced edits, the
 request, test results) is charged against the same limit, and host functions turn C++

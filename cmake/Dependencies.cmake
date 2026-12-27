@@ -68,15 +68,17 @@ set(CMAKE_POLICY_VERSION_MINIMUM "${_mr_saved_policy_min}")
 set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 
 # QuickJS-ng: static library only (no qjs/qjsc executables, no examples, no tests).
-# The interrupt counter (see patch_quickjs.cmake) is part of the patch command, so changing it makes
-# existing build trees patch their source again.
+# The interrupt counter and the hash of patch_quickjs.cmake are part of the patch command, so
+# changing either makes existing build trees patch their source again.
 set(MR_QJS_INTERRUPT_COUNTER 100)
+file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/patch_quickjs.cmake" MR_QJS_PATCH_HASH)
 FetchContent_Declare(quickjs_ng
     GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
     GIT_TAG v0.18.0
     GIT_SHALLOW ON
     PATCH_COMMAND ${CMAKE_COMMAND} -DQJS_SOURCE=<SOURCE_DIR>
                   -DQJS_INTERRUPT_COUNTER=${MR_QJS_INTERRUPT_COUNTER}
+                  -DQJS_PATCH_HASH=${MR_QJS_PATCH_HASH}
                   -P ${CMAKE_CURRENT_LIST_DIR}/patch_quickjs.cmake
     # EXCLUDE_FROM_ALL: only the `qjs` library is built (as a dependency); the qjs/qjsc executables,
     # api-test and friends are not. SYSTEM: its headers never trip our warning flags.
@@ -92,7 +94,7 @@ FetchContent_MakeAvailable(quickjs_ng)
 set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 if(FETCHCONTENT_SOURCE_DIR_QUICKJS_NG)
     # FetchContent skips PATCH_COMMAND for a source given by the user; never change that tree, but
-    # say when the script time limit cannot be relied on.
+    # say when the script time limit cannot be relied on, and stop when JS_IsCompiling is missing.
     file(STRINGS "${quickjs_ng_SOURCE_DIR}/quickjs.c" _mr_qjs_counter
          REGEX "^#define JS_INTERRUPT_COUNTER_INIT ")
     if(NOT _mr_qjs_counter STREQUAL "#define JS_INTERRUPT_COUNTER_INIT ${MR_QJS_INTERRUPT_COUNTER}")
@@ -102,6 +104,13 @@ if(FETCHCONTENT_SOURCE_DIR_QUICKJS_NG)
                         "by many built-in calls. Run: cmake -DQJS_SOURCE=<dir> "
                         "-DQJS_INTERRUPT_COUNTER=${MR_QJS_INTERRUPT_COUNTER} "
                         "-P cmake/patch_quickjs.cmake")
+    endif()
+    file(STRINGS "${quickjs_ng_SOURCE_DIR}/quickjs.h" _mr_qjs_compiling REGEX "JS_IsCompiling")
+    if(NOT _mr_qjs_compiling)
+        message(FATAL_ERROR "FETCHCONTENT_SOURCE_DIR_QUICKJS_NG is used as is and its quickjs.h "
+                            "has no JS_IsCompiling, which mr_scripting needs. Run: cmake "
+                            "-DQJS_SOURCE=<dir> -DQJS_INTERRUPT_COUNTER=${MR_QJS_INTERRUPT_COUNTER} "
+                            "-P cmake/patch_quickjs.cmake")
     endif()
 endif()
 # The global CMAKE_AUTOMOC would add a pointless moc step to the C library.
