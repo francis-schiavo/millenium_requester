@@ -110,6 +110,14 @@ TEST(RequestTabs, MiddleClickCloses) {
     (void)a;
 }
 
+/// The modifier of the tab-cycling shortcut: Control everywhere; on macOS Qt::META, the physical
+/// Control key (Qt's Control there is Command), as in `request_tabs.cpp`.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifier kCycleModifier = Qt::MetaModifier;
+#else
+constexpr Qt::KeyboardModifier kCycleModifier = Qt::ControlModifier;
+#endif
+
 TEST(RequestTabs, CtrlTabCycles) {
     RequestTabs tabs;
     tabs.show();
@@ -121,15 +129,15 @@ TEST(RequestTabs, CtrlTabCycles) {
     auto* body = tabs.currentEditor()->findChild<mr::ui::CodeEditor*>("bodyEditor");
     ASSERT_NE(body, nullptr);
     body->setFocus();
-    QTest::keyClick(body, Qt::Key_Tab, Qt::ControlModifier);
+    QTest::keyClick(body, Qt::Key_Tab, kCycleModifier);
     EXPECT_EQ(tabs.currentIndex(), 1);
     EXPECT_EQ(body->toPlainText(), "");
     auto* body1 = tabs.currentEditor()->findChild<mr::ui::CodeEditor*>("bodyEditor");
     body1->setFocus();
-    QTest::keyClick(body1, Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(body1, Qt::Key_Tab, kCycleModifier | Qt::ShiftModifier);
     EXPECT_EQ(tabs.currentIndex(), 0);
     body->setFocus();
-    QTest::keyClick(body, Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(body, Qt::Key_Tab, kCycleModifier | Qt::ShiftModifier);
     EXPECT_EQ(tabs.currentIndex(), 2);
     EXPECT_EQ(body->toPlainText(), "");
 }
