@@ -33,6 +33,11 @@ constexpr int kMaxStyleSheetRules = 2000;
 // The cap is written out in its warning ("more than 2,000 rules"), in docs/skins.md and in the
 // tests; change all of them together.
 static_assert(kMaxStyleSheetRules == 2000, "change the message, docs/skins.md and the test too");
+// Selectors cost Qt as rules do: one rule with a huge selector list is capped too. Written out in
+// its warning ("more than 2,000 selectors"), in docs/skins.md and in the tests.
+constexpr int kMaxStyleSheetSelectors = 2000;
+static_assert(kMaxStyleSheetSelectors == 2000,
+              "change the message, docs/skins.md and the test too");
 constexpr int kMaxMethods = 32;
 constexpr int kMaxVariableEntries = 16;
 constexpr qsizetype kMaxShownKey = 40;
@@ -301,6 +306,44 @@ std::vector<SheetPart> splitRules(const QString& css) {
     return parts;
 }
 
+/// The selectors of the rule @p rule (one part of `splitRules`): one, plus each comma before its
+/// `{` outside comments, strings, `( )` and `[ ]` (`:not(a, b)` and `[a=x,y]` are one selector
+/// each). One pass. Hostile brackets cannot hide commas: a closer with nothing open is ignored
+/// (the depth never goes below 0), and the commas inside a group still open at the `{` (an
+/// unbalanced `(`) are counted after all.
+qsizetype selectorCount(const QString& rule) {
+    qsizetype count = 1;
+    qsizetype depth = 0;
+    qsizetype inGroup = 0; // commas inside the open `( )`/`[ ]` groups
+    for (qsizetype i = 0; i < rule.size();) {
+        const QChar c = rule.at(i);
+        if (c == QChar('/') && i + 1 < rule.size() && rule.at(i + 1) == QChar('*')) {
+            i = skipComment(rule, i);
+            continue;
+        }
+        if (c == QChar('"') || c == QChar('\'')) {
+            i = skipString(rule, i);
+            continue;
+        }
+        if (c == QChar('{')) {
+            break;
+        }
+        if (c == QChar('(') || c == QChar('[')) {
+            ++depth;
+        } else if ((c == QChar(')') || c == QChar(']')) && depth > 0) {
+            if (--depth == 0) {
+                inGroup = 0;
+            }
+        } else if (c == QChar(',') && depth == 0) {
+            ++count;
+        } else if (c == QChar(',')) {
+            ++inGroup;
+        }
+        ++i;
+    }
+    return count + inGroup;
+}
+
 /// The skin folder's real path, with a trailing slash.
 QString realFolder(const std::filesystem::path& fsDir) {
     std::error_code ec;
@@ -420,8 +463,8 @@ bool styleSheetParses(const QString& css) {
 }
 
 /// Checks a stylesheet read from a skin. A user skin's rules with a `url()` outside `fsDir` are
-/// dropped with a warning, and more than 2,000 rules mean no stylesheet at all. Built-ins keep
-/// their `:/` URLs. Warns when Qt cannot parse the result (when `warnings` is set).
+/// dropped with a warning, and more than 2,000 rules or 2,000 selectors mean no stylesheet at all.
+/// Built-ins keep their `:/` URLs. Warns when Qt cannot parse the result (when `warnings` is set).
 QString checkedStyleSheet(const QString& css, const std::filesystem::path& fsDir, const QString& id,
                           bool builtIn, QStringList* warnings) {
     QString result = css;
@@ -431,6 +474,16 @@ QString checkedStyleSheet(const QString& css, const std::filesystem::path& fsDir
             std::ranges::count_if(parts, [](const SheetPart& p) { return p.isRule; });
         if (rules > kMaxStyleSheetRules) {
             warn(warnings, id, "the stylesheet has more than 2,000 rules; it was not applied");
+            return {};
+        }
+        qsizetype selectors = 0;
+        for (const SheetPart& part : parts) {
+            if (part.isRule) {
+                selectors += selectorCount(part.text);
+            }
+        }
+        if (selectors > kMaxStyleSheetSelectors) {
+            warn(warnings, id, "the stylesheet has more than 2,000 selectors; it was not applied");
             return {};
         }
         const QString folder = realFolder(fsDir);

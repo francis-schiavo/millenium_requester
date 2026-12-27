@@ -804,7 +804,7 @@ TEST_F(CollectionSession, MissingFolderYamlReportedAgainAfterARestore) {
     }
 }
 
-TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
+TEST_F(CollectionSession, UnreadableFileIsReportedByName) {
 #ifndef __linux__
     GTEST_SKIP() << "relies on inotify refusing to watch a file the user cannot read";
 #else
@@ -816,8 +816,10 @@ TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
         GTEST_SKIP() << "the file stays readable (running as root?)";
     }
     // The new file is an outside change: the reload keeps it as unreadable and watches it, which
-    // inotify refuses while the file exists.
-    const QString expected = "Too many files to watch; changes made outside the app may be missed";
+    // inotify refuses while the file exists. That is no watch limit: the file is named.
+    const QString expected =
+        "Cannot watch locked.request.yaml; changes made outside the app may be missed";
+    const QString limit = "Too many files to watch; changes made outside the app may be missed";
     const bool reported =
         static_cast<bool>(waitFor([this, &expected] { return problems.contains(expected); },
                                   [this] { return problems.join('\n'); }));
@@ -829,6 +831,29 @@ TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
     ASSERT_TRUE(reported);
     EXPECT_TRUE(removed) << problems.join('\n').toStdString();
     EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
+    EXPECT_FALSE(problems.contains(limit)) << problems.join('\n').toStdString();
+#endif
+}
+
+/// A readable file the watcher refuses is the watch limit (inotify's `max_user_watches`), worded
+/// as such, once.
+TEST_F(CollectionSession, RefusedReadableFileReportsTheWatchLimit) {
+#ifdef _WIN32
+    GTEST_SKIP() << "the tree watch on the collection folder adds no per-file watches";
+#else
+    const QString added = file("added.request.yaml");
+    session->refuseWatchForTest(added);
+    // An outside change: the reload re-arms the watcher, which refuses the new, readable file.
+    writeText(added, "name: Added\nurl: http://127.0.0.1/a\n");
+    const QString expected = "Too many files to watch; changes made outside the app may be missed";
+    ASSERT_TRUE(waitFor([this, &expected] { return problems.contains(expected); },
+                        [this] { return problems.join('\n'); }));
+    const auto spare = session->addRequest({}, "Spare");
+    ASSERT_TRUE(spare.has_value());
+    ASSERT_TRUE(session->flush());
+    ASSERT_TRUE(session->removeItem(*spare));
+    EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
+    EXPECT_FALSE(problems.join('\n').contains("Cannot watch")) << problems.join('\n').toStdString();
 #endif
 }
 
@@ -1738,4 +1763,53 @@ TEST(TreeWatch, ChangesMapToWatcherReports) {
         treeReports(root, "collection.yaml", TreeChange::RenamedNew, false),
         (std::vector<TreeReport>{{.path = "C:/work/coll", .directory = true},
                                  {.path = "C:/work/coll/collection.yaml", .directory = false}}));
+}
+
+TEST(TreeWatch, GitNamesAreSkipped) {
+    using mr::ui::detail::TreeChange;
+    using mr::ui::detail::treeReports;
+    const QString root = "C:/work/coll";
+    for (const TreeChange change : {TreeChange::Added, TreeChange::Removed, TreeChange::Modified,
+                                    TreeChange::RenamedOld, TreeChange::RenamedNew}) {
+        // The repository's own directory, below the root or in a submodule (whose `.git` may be a
+        // file), with either separator and as Windows may spell it.
+        for (const QString name : {".git", ".git\\HEAD", ".git/objects/ab/cd", "sub\\.git",
+                                   "sub\\.git\\x", "sub/.git/x", ".GIT\\index"}) {
+            EXPECT_TRUE(treeReports(root, name, change, false).empty())
+                << name.toStdString() << " reported";
+        }
+        // Names that only look like it are the collection's.
+        for (const QString name : {".gitignore", "a.git.yaml", "sub\\.gitignore", "x.git"}) {
+            EXPECT_FALSE(treeReports(root, name, change, false).empty())
+                << name.toStdString() << " not reported";
+        }
+    }
+}
+
+TEST(TreeWatch, RefusedRootIsRetriedOnce) {
+    using mr::ui::detail::TreeWatchRetries;
+    const std::filesystem::path root = "C:/work/coll";
+    // Refused once (a share blip): the next rearm tries the tree watch again; refused a second
+    // time, the root is watched per folder until the collection is reopened.
+    TreeWatchRetries refused;
+    EXPECT_TRUE(refused.mayTry(root));
+    EXPECT_FALSE(refused.refused(root)) << "gave up after one refusal";
+    EXPECT_TRUE(refused.mayTry(root));
+    EXPECT_TRUE(refused.refused(root)) << "did not give up after two refusals";
+    for (int rearm = 0; rearm < 3; ++rearm) {
+        EXPECT_FALSE(refused.mayTry(root));
+    }
+    EXPECT_TRUE(refused.mayTry("C:/work/other")) << "another root is not refused";
+
+    // A root whose watch delivered changes and was lost later is retried at every rearm.
+    TreeWatchRetries lost;
+    for (int rearm = 0; rearm < 5; ++rearm) {
+        EXPECT_TRUE(lost.mayTry(root));
+        lost.delivered(root);
+    }
+    // A refusal followed by a watch that worked is forgotten: one more refusal is retried.
+    EXPECT_FALSE(lost.refused(root));
+    lost.delivered(root);
+    EXPECT_FALSE(lost.refused(root));
+    EXPECT_TRUE(lost.mayTry(root));
 }

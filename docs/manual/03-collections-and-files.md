@@ -60,9 +60,17 @@ folder from the outside in, then the request.
 There is no Save command. Every edit is saved by itself half a second after you stop typing, and
 at once when you close a tab or a collection or quit, and when you log out or shut down. If a
 collection cannot be saved when you quit, a box says `Could not save <collection name>: <error>`:
-**Cancel** keeps the window open, **Quit Anyway** quits without those edits. If another program
+**Cancel** keeps the window open, **Quit Anyway** quits without those edits. When you log out or
+shut down, Cancel cancels the logout. On Linux the desktop may also ask the app to save while it
+goes on running (a session checkpoint), and it does not say which of the two it is, so there the
+box offers **Continue Without Saving** instead of Quit Anyway and adds `If you are logging out,
+the app quits without these edits.` At a logout, Continue Without Saving logs out without those
+edits; otherwise the app goes on and asks again when you quit. If another program
 changes the files (an editor, `git pull`), the app picks up the change; open tabs you have not
-edited show the new version.
+edited show the new version. A file the app may not read cannot be watched: the status bar says
+`Cannot watch <file>; changes made outside the app may be missed`. When the system's limit on
+watched files is reached, it says `Too many files to watch; changes made outside the app may be
+missed` (on Linux, raise `fs.inotify.max_user_watches`).
 
 The app is careful with your files: it never deletes or overwrites a file it did not write, and a
 file it cannot read is kept as it is and named in a warning.
