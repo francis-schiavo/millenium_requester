@@ -539,6 +539,13 @@ TEST(CallbackListener, CancelAfterTheOutcomeKeepsTheOutcome) {
             resume.wait();
         }
     });
+    // Clears the hook however the test ends (a failed ASSERT returns early).
+    struct ClearHook {
+        ClearHook() = default;
+        ClearHook(const ClearHook&) = delete;
+        ClearHook& operator=(const ClearHook&) = delete;
+        ~ClearHook() { mr::http::detail::setDrainHookForTesting({}); }
+    } clearHook;
     {
         Listening l(options());
         socket_test::Socket client;
@@ -558,7 +565,6 @@ TEST(CallbackListener, CancelAfterTheOutcomeKeepsTheOutcome) {
         EXPECT_EQ(r.code, "abc");
         EXPECT_TRUE(r.message.empty()) << r.message;
     }
-    mr::http::detail::setDrainHookForTesting({});
 }
 
 TEST(PortProbe, OtherBindErrorsAreFree) {

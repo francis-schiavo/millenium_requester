@@ -99,6 +99,7 @@ Every route and its limits are in [Routes](13-samples-and-mock-server.md#routes)
 | `Login timed out after 5 minutes` | Press **Get New Access Token** again and finish the login in the browser sooner. |
 | `Port 8765 is in use; change the Callback URL` | Another program uses the port of your **Callback URL:**. Pick another port, and register the new URL with your provider. |
 | `Port 80 needs administrator rights; change the Callback URL` | Ports below 1024 need administrator rights (a **Callback URL:** without a port means port 80). Give the URL a port of 1024 or above, and register the new URL with your provider. |
+| `Cannot listen for the login reply: <reason>` | The app could not listen on the port of your **Callback URL:** for the reason given (no such address, out of buffers, ...). Try another port, and register the new URL with your provider. |
 | `Token request failed: HTTP 401` | The provider refused the token request: check the **Client ID:**, **Client Secret:** and **Token URL:**. |
 
 Every message is in [Token request errors](../oauth2.md#token-request-errors) and

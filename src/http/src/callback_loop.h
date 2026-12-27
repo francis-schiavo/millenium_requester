@@ -22,15 +22,15 @@ struct PollFailure {
     std::chrono::milliseconds wait{kCallbackPollSlice};
 };
 
-/// The listener's answer to a failed poll. Only failures that are not "would block" count
-/// toward the limit of 10 in a row; `failures` is the running count, reset by the caller after a
-/// good poll. A "would block" failure never gives up but still waits, so a persistent one cannot
-/// spin.
 /// Test only: set while no listener runs. Called by the listener on its own thread at each
 /// step of the drain (the login outcome is known and a connection is still open), before it
 /// waits; a hook that blocks pauses the drain. Empty: none.
 void setDrainHookForTesting(std::function<void()> hook);
 
+/// The listener's answer to a failed poll. Only failures that are not "would block" count
+/// toward the limit of 10 in a row; `failures` is the running count, reset by the caller after a
+/// good poll. A "would block" failure never gives up but still waits, so a persistent one cannot
+/// spin.
 inline PollFailure afterFailedPoll(int& failures, bool onlyWouldBlock) {
     if (!onlyWouldBlock) {
         ++failures;
