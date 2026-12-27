@@ -29,13 +29,16 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 ## Rules that bite
 
-- No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`; `mr_core` uses only std and nlohmann/json.
-- No network access outside `mr_http`, and none except the user's own requests, the token requests of the OAuth2 auth they configured and the mock server the user started.
-- The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token for an
-  Authorization Code auth, binds 127.0.0.1 only (before that, a probe socket binds `0.0.0.0:<port>`
-  without `listen()` and closes at once, to detect a wildcard holder), serves only the reply page, and stops after the first
-  reply that carries the expected `state`, on Cancel, or after 5 minutes. The OAuth2 login opens the
-  browser only then, and only at the auth URL the user configured.
+- No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`;
+  `mr_core` uses only std and nlohmann/json.
+- No network access outside `mr_http`, and none except the user's own requests, the token requests
+  of the OAuth2 auth they configured and the mock server the user started.
+- The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token
+  for an Authorization Code auth, binds 127.0.0.1 only (before that, a probe socket binds
+  `0.0.0.0:<port>` without `listen()` and closes at once, to detect a wildcard holder), serves only
+  the reply page, and stops after the first reply that carries the expected `state`, on Cancel, or
+  after 5 minutes. The OAuth2 login opens the browser only then, and only at the auth URL the user
+  configured.
 - The mock server (`mr_http`) is the only other listener the app may open:
   only when the user starts it (Tools › Mock Server), on 127.0.0.1 only (with the same bind-only
   `0.0.0.0` probe first, closed at once, never listening); it runs no scripts, touches no
@@ -53,20 +56,25 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   moves, deletes and current-value writes), read the whole collection: about 0.1 s at 1,000
   requests, a known limit.
 - Every public class and function has a `///` doc comment.
-- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming per `.clang-tidy`.
+- Namespaces `mr::core`, `mr::storage`, `mr::http`, `mr::scripting`, `mr::openapi`, `mr::ui`; naming
+  per `.clang-tidy`.
 - Do not use `QTRY_*` in GoogleTest tests (failures are ignored); use the `waitFor` helper.
 - The app never deletes or overwrites a file it did not write: files it cannot parse, stray scripts,
   plain directories and unknown files are kept. New slugs avoid every name in use on disk
   (`storage::namesInUse`); folders are renamed by renaming their directory.
-- Files are written atomically (temp file in the same directory, then rename) and only when their meaning changes.
+- Files are written atomically (temp file in the same directory, then rename) and only when their
+  meaning changes.
 - UI tests use the helpers in `tests/support/qt_wait.h` (`waitFor`, `FIND`).
 - Response bodies above the highlight limit (a preference, 1–8 MB, default 2 MB) are shown without
-  highlighting or pretty printing until the user presses Highlight anyway; bodies above 200 MB (`http::kMaxResponseBytes`) are truncated.
-- The System proxy mode means libcurl's environment variables (`http_proxy`, ...), never the OS settings.
-- Send and Copy as curl share `detail::prepareRequest` (`send_prepare.h`); change request preparation there only.
+  highlighting or pretty printing until the user presses Highlight anyway; bodies above 200 MB
+  (`http::kMaxResponseBytes`) are truncated.
+- The System proxy mode means libcurl's environment variables (`http_proxy`, ...), never the OS
+  settings.
+- Send and Copy as curl share `detail::prepareRequest` (`send_prepare.h`); change request
+  preparation there only.
 - Current values and secret values live only in `*.local.yaml` (never `collection.yaml` or
-  `environments/<slug>.yaml`); a secret variable has no stored value. Sending, typing a current value
-  and switching environments must leave every tracked file byte-identical.
+  `environments/<slug>.yaml`); a secret variable has no stored value. Sending, typing a current
+  value and switching environments must leave every tracked file byte-identical.
 - Scripts never run on open, import, edit or Copy as curl; only when the user sends a request or
   runs a folder or collection. Scripts have no host access: no file system, network, process,
   modules or timers (`docs/scripting-api.md`, `SandboxHasNoHostAccess`). Do not add a host function
@@ -75,7 +83,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   never stores a credential value for auth; export never writes secrets, auth values, URL userinfo
   or values of credential-looking names (including JSON body members; raw bodies go as typed)
   (`docs/openapi.md`).
-- Variable names are snake_case (`core::isValidVariableName`); files with other names are refused on load, editors and scripts refuse them, import creates snake_case names.
+- Variable names are snake_case (`core::isValidVariableName`); files with other names are refused on
+  load, editors and scripts refuse them, import creates snake_case names.
 - Variable precedence is script-local, environment, collection, global; a current value (even `""`)
   beats the stored one. Current values of names no scope declares (local-only values, e.g. set by
   a script) resolve too and show as italic rows with Declare; they are not unused leftovers. The
@@ -87,7 +96,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - A user skin is untrusted input: a broken, huge or hostile one is skipped with a warning and the
   app still starts (limits and messages in `docs/skins.md`). The saved skin falling back to
   `win2000` must never crash. Skins are read only at start.
-- The manual viewer loads only bundled pages and images; it opens http(s) links in the browser only when the user clicks them.
+- The manual viewer loads only bundled pages and images; it opens http(s) links in the browser only
+  when the user clicks them.
 - Every limit or message quoted in the docs matches the code; change both together.
 - The release tag `vX.Y.Z` must equal `project(VERSION)`. Packaging is in `packaging/`; a packaged
   build must pass `--version` and `--smoke-test` with Qt dev paths removed (`docs/releasing.md`).
@@ -102,11 +112,13 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   reference pages; a new chapter is also listed in `src/ui/CMakeLists.txt`).
 - [docs/openapi.md](docs/openapi.md): OpenAPI import and export rules, warnings, limits.
 - [docs/oauth2.md](docs/oauth2.md): OAuth 2.0 auth: grants, the login listener, tokens, messages.
-- [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference, limits, sandbox.
+- [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference,
+  limits, sandbox.
 - [docs/skins.md](docs/skins.md): skin folders, `skin.json`, limits and warnings.
 - [docs/releasing.md](docs/releasing.md): version bump, tag, release workflow, checksums.
 - [docs/backlog.md](docs/backlog.md): known bugs and deferred items, issue-ready.
-- [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md): the full design.
+- [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md):
+  the full design.
 - `docs/superpowers/`: design and planning documents (`specs/`, `plans/`).
 - `packaging/`: release packaging (`linux/build-appimage.sh`, `windows/build-zip.ps1`,
   `windows/installer.iss`), smoke tests, icon, licence texts; `THIRD_PARTY_NOTICES.txt` at the root;

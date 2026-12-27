@@ -158,14 +158,14 @@ usable value is used (the exact rule is in
 
 ## Keep secrets out of git
 
-Stored values are written to `collection.yaml` and `environments/<slug>.yaml` (for example `environments/dev.yaml`), which you commit.
-Current values and secret values are written only to files ending in `.local.yaml`
-(`collection.local.yaml`, `environments/dev.local.yaml`), which the collection's `.gitignore` keeps
-out of git. Typing a current value, sending and switching environments never change a tracked
-file.
+Stored values are written to `collection.yaml` and `environments/<slug>.yaml` (for example
+`environments/dev.yaml`), which you commit. Current values and secret values are written only to
+files ending in `.local.yaml` (`collection.local.yaml`, `environments/dev.local.yaml`), which the
+collection's `.gitignore` keeps out of git. Typing a current value, sending and switching
+environments never change a tracked file.
 
-So put passwords and tokens in **secret** variables and use them as `{{api_token}}` in the Auth
-tab. Someone who clones the collection types their own value once. Until they do, Send stops with
+So put passwords and tokens in **secret** variables and use them as `{{api_token}}` in the Auth tab.
+Someone who clones the collection types their own value once. Until they do, Send stops with
 `Secret variable "api_token" has no value on this machine; set its current value in Environment › Manage Environments`.
 
 A value that a script sets but no environment declares is shown in the dialog as an italic row;

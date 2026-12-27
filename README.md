@@ -26,18 +26,19 @@ start, both on 127.0.0.1.
   certificate, proxy (none, the `http_proxy` family of environment variables, or a URL), HTTP/2.
   `{{variable}}` placeholders are resolved before sending; one that has no value stops Send with
   "Unresolved variable".
-- **Variables and environments:** `{{name}}` works in the URL, params, headers, body and auth fields.
-  Variables come from the active environment, the collection and the app's globals (in that order
-  of precedence). Each has a stored value (in the collection, shared through git) and an optional
-  current value (this machine only, in `*.local.yaml`); secret variables have no stored value and
-  are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E` opens the
-  editor); placeholders are coloured by scope (global, collection, environment, local-only), with
-  the value in the tooltip, and unresolved names are red and underlined. Typing `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A
-  secret without a value on this machine uses the value of a lower scope (collection or globals)
-  if there is one. Sending never changes a tracked file. The app keeps `*.local.yaml` out
-  of git: it creates a `.gitignore` for them when the collection has none, and warns if an existing
-  one does not exclude them. Renaming an environment moves its cookie jar; duplicating one copies
-  neither current or secret values nor cookies.
+- **Variables and environments:** `{{name}}` works in the URL, params, headers, body and auth
+  fields. Variables come from the active environment, the collection and the app's globals (in that
+  order of precedence). Each has a stored value (in the collection, shared through git) and an
+  optional current value (this machine only, in `*.local.yaml`); secret variables have no stored
+  value and are masked. The toolbar combo and the Environment menu switch environments (`Ctrl+E`
+  opens the editor); placeholders are coloured by scope (global, collection, environment,
+  local-only), with the value in the tooltip, and unresolved names are red and underlined. Typing
+  `{{` (or `Ctrl+Space` inside one) lists the variables in scope to pick from. A secret without a
+  value on this machine uses the value of a lower scope (collection or globals) if there is one.
+  Sending never changes a tracked file. The app keeps `*.local.yaml` out of git: it creates a
+  `.gitignore` for them when the collection has none, and warns if an existing one does not exclude
+  them. Renaming an environment moves its cookie jar; duplicating one copies neither current or
+  secret values nor cookies.
 - **Functions:** `{{Uuidv4}}`, `{{ParentDir(n)}}` (a folder name from the collection tree) and
   `{{Timestamp("iso")}}` (seven formats) work wherever variables do, are offered after typing `{{`
   and are callable from scripts; Copy as curl keeps them as typed
@@ -81,8 +82,8 @@ start, both on 127.0.0.1.
   runs no scripts, touches no files and makes no outgoing connections. See
   [the manual](docs/manual/13-samples-and-mock-server.md).
 - **Skins:** View › Skin switches between Windows 2000 (the default), Modern Light, Modern Dark and
-  High Contrast without a restart; the code editors' colours follow the skin, and so do the
-  colours of the method words in the collection tree, the request tabs and History. You can add your own
+  High Contrast without a restart; the code editors' colours follow the skin, and so do the colours
+  of the method words in the collection tree, the request tabs and History. You can add your own
   skins as folders with a `skin.json` ([docs/skins.md](docs/skins.md)). Font and size are set in
   Tools › Preferences, independently of the skin.
 
@@ -100,7 +101,8 @@ Still to do:
 
 Known bugs and smaller items are in [docs/backlog.md](docs/backlog.md).
 
-The full design is in [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
+The full design is in
+[docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md).
 
 ## Download
 
@@ -178,10 +180,11 @@ On releases that do not package `libkf6syntaxhighlighting-dev`, add
 
 ### Windows
 
-1. Install Qt 6.5 or newer (MSVC 64-bit kit) with the [Qt online installer](https://www.qt.io/download-qt-installer)
-   or [aqtinstall](https://github.com/miurahr/aqtinstall), and add it to `CMAKE_PREFIX_PATH`.
-   Also add `<Qt>\bin` (for example `C:\Qt\6.8.0\msvc2022_64\bin`) to `PATH`, otherwise `ctest` and
-   the app fail with a missing Qt DLL (0xC0000135); `windeployqt` works for the app alone.
+1. Install Qt 6.5 or newer (MSVC 64-bit kit) with the [Qt online
+   installer](https://www.qt.io/download-qt-installer) or
+   [aqtinstall](https://github.com/miurahr/aqtinstall), and add it to `CMAKE_PREFIX_PATH`. Also add
+   `<Qt>\bin` (for example `C:\Qt\6.8.0\msvc2022_64\bin`) to `PATH`, otherwise `ctest` and the app
+   fail with a missing Qt DLL (0xC0000135); `windeployqt` works for the app alone.
 2. Install Visual Studio with the C++ workload, CMake and Ninja.
 3. Install libcurl with [vcpkg](https://vcpkg.io): `vcpkg install curl[ssl]:x64-windows`.
 4. In a Visual Studio developer prompt (x64):
