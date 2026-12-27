@@ -749,6 +749,43 @@ TEST(Skin, TooManyRulesIsNotApplied) {
                              "not applied"});
 }
 
+TEST(Skin, HugeSelectorListIsNotApplied) {
+    SkinsFixture f;
+    // One rule whose selector list is 100,000 selectors long: one rule, but Qt matches each.
+    std::string huge;
+    for (int i = 0; i < 100000; ++i) {
+        huge += i == 0 ? "QLabel" : ",QLabel"; // 700 KB: under the 1 MB cap
+    }
+    huge += " { color: red; }\n";
+    std::vector<Skin> skins;
+    QStringList w;
+    const Skin* skin = loadSheetSkin(f, huge, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+    EXPECT_EQ(w, QStringList{"Skin \"sheet\": the stylesheet has more than 2,000 selectors; it "
+                             "was not applied"});
+
+    // At the cap: 1,000 rules of two selectors each, commas in strings, comments and
+    // declarations not counted.
+    std::string atCap;
+    for (int i = 0; i < 1000; ++i) {
+        atCap += "QLabel[text=\"a,b\"] /* x, y */, QPushButton { font-family: \"A\", B; }\n";
+    }
+    w.clear();
+    skin = loadSheetSkin(f, atCap, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(w.isEmpty()) << w.join('|').toStdString();
+    EXPECT_FALSE(skin->styleSheet.isEmpty());
+    // One more selector is over it.
+    atCap += "QFrame { color: red; }\n";
+    w.clear();
+    skin = loadSheetSkin(f, atCap, skins, w);
+    ASSERT_NE(skin, nullptr);
+    EXPECT_TRUE(skin->styleSheet.isEmpty());
+    EXPECT_EQ(w, QStringList{"Skin \"sheet\": the stylesheet has more than 2,000 selectors; it "
+                             "was not applied"});
+}
+
 TEST(Skin, BuiltInManifestWarningsFailTheTest) {
     QStringList w;
     const auto skins = mr::ui::builtInSkins(&w);

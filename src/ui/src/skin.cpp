@@ -33,6 +33,11 @@ constexpr int kMaxStyleSheetRules = 2000;
 // The cap is written out in its warning ("more than 2,000 rules"), in docs/skins.md and in the
 // tests; change all of them together.
 static_assert(kMaxStyleSheetRules == 2000, "change the message, docs/skins.md and the test too");
+// Selectors cost Qt as rules do: one rule with a huge selector list is capped too. Written out in
+// its warning ("more than 2,000 selectors"), in docs/skins.md and in the tests.
+constexpr int kMaxStyleSheetSelectors = 2000;
+static_assert(kMaxStyleSheetSelectors == 2000,
+              "change the message, docs/skins.md and the test too");
 constexpr int kMaxMethods = 32;
 constexpr int kMaxVariableEntries = 16;
 constexpr qsizetype kMaxShownKey = 40;
@@ -301,6 +306,28 @@ std::vector<SheetPart> splitRules(const QString& css) {
     return parts;
 }
 
+/// The selectors of the rule @p rule (one part of `splitRules`): one, plus each comma before its
+/// `{` outside comments and strings.
+int selectorCount(const QString& rule) {
+    int count = 1;
+    for (qsizetype i = 0; i < rule.size();) {
+        const QChar c = rule.at(i);
+        if (c == QChar('/') && i + 1 < rule.size() && rule.at(i + 1) == QChar('*')) {
+            i = skipComment(rule, i);
+        } else if (c == QChar('"') || c == QChar('\'')) {
+            i = skipString(rule, i);
+        } else if (c == QChar('{')) {
+            break;
+        } else {
+            if (c == QChar(',')) {
+                ++count;
+            }
+            ++i;
+        }
+    }
+    return count;
+}
+
 /// The skin folder's real path, with a trailing slash.
 QString realFolder(const std::filesystem::path& fsDir) {
     std::error_code ec;
@@ -420,8 +447,8 @@ bool styleSheetParses(const QString& css) {
 }
 
 /// Checks a stylesheet read from a skin. A user skin's rules with a `url()` outside `fsDir` are
-/// dropped with a warning, and more than 2,000 rules mean no stylesheet at all. Built-ins keep
-/// their `:/` URLs. Warns when Qt cannot parse the result (when `warnings` is set).
+/// dropped with a warning, and more than 2,000 rules or 2,000 selectors mean no stylesheet at all.
+/// Built-ins keep their `:/` URLs. Warns when Qt cannot parse the result (when `warnings` is set).
 QString checkedStyleSheet(const QString& css, const std::filesystem::path& fsDir, const QString& id,
                           bool builtIn, QStringList* warnings) {
     QString result = css;
@@ -431,6 +458,16 @@ QString checkedStyleSheet(const QString& css, const std::filesystem::path& fsDir
             std::ranges::count_if(parts, [](const SheetPart& p) { return p.isRule; });
         if (rules > kMaxStyleSheetRules) {
             warn(warnings, id, "the stylesheet has more than 2,000 rules; it was not applied");
+            return {};
+        }
+        qsizetype selectors = 0;
+        for (const SheetPart& part : parts) {
+            if (part.isRule) {
+                selectors += selectorCount(part.text);
+            }
+        }
+        if (selectors > kMaxStyleSheetSelectors) {
+            warn(warnings, id, "the stylesheet has more than 2,000 selectors; it was not applied");
             return {};
         }
         const QString folder = realFolder(fsDir);

@@ -114,6 +114,7 @@ in the status bar at start, as `Skin "<id>": <message>`:
 | `the stylesheet has a syntax error; Qt dropped the broken rules` | loaded; Qt ignores the broken rules |
 | `url(<value>) points outside the skin folder; the rule was dropped` | that rule is removed |
 | `the stylesheet has more than 2,000 rules; it was not applied` | loaded without the stylesheet |
+| `the stylesheet has more than 2,000 selectors; it was not applied` | loaded without the stylesheet |
 | `unknown style "<style>"; using Fusion` | loaded with Fusion |
 | `unknown palette role "<role>"` | that role is ignored |
 | `"<value>" is not a colour for <role>` | that role is ignored |
@@ -154,5 +155,6 @@ Things to know before you use a stylesheet from someone else:
   is drawn in the skin's method colour and the rest of the text by the style, so a `color` rule on
   `QTabBar::tab`, `QTreeView::item` or `QListView::item` reaches it. A selected row is drawn by the
   style in `HighlightedText`, without method colour.
-- A stylesheet with more than 2,000 rules (top-level `{ }` blocks) is not applied: many rules make
-  every repaint slow. The 1 MB cap applies too.
+- A stylesheet with more than 2,000 rules (top-level `{ }` blocks) or more than 2,000 selectors
+  (each rule counts one, plus one per comma in its selector list) is not applied: many rules or
+  selectors make every repaint slow. The 1 MB cap applies too.
