@@ -111,7 +111,9 @@ struct SaveCacheAccess;
 /// reading (and parsing) a file whose size and time still match. Not thread-safe; one per
 /// open collection. It holds each file's bytes (a SHA-256 digest instead for a file above 64 KB),
 /// its canonical form only when that differs from the bytes and, for a request, a copy of the
-/// request: about twice the bytes of the small files plus about once those of the large ones.
+/// request: about twice the bytes of the small files plus about once those of the large ones (a
+/// large file whose canonical form differs from its bytes, such as a hand-formatted request file,
+/// also keeps that canonical form).
 class SaveCache {
   public:
     /// Forgets every file (call after a rename, move or delete on disk).

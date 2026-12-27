@@ -1577,3 +1577,37 @@ TEST_F(Store, NewCollectionRenameReChecksTheTarget) {
     EXPECT_EQ(entriesOf(dir), std::vector<std::string>{"new"});
 #endif
 }
+
+TEST_F(Store, LargeScriptIsNotReadAgainWhileUnchanged) {
+    auto model = sampleCollection();
+    model.root.requests[0].preRequestScript = "// " + std::string(std::size_t{100} * 1024, 'x');
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    storage::SaveCache cache;
+    ASSERT_TRUE(storage::saveCollection(dir, model, &cache).ok);
+    const auto again = storage::saveCollection(dir, model, &cache);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_TRUE(again.written.empty());
+    EXPECT_EQ(cache.filesReadLastSave(), 0U);
+}
+
+TEST_F(Store, LargeHandFormattedFileIsKeptAfterForget) {
+    auto model = sampleCollection();
+    model.root.requests[0].request.body = {
+        core::BodyKind::Raw, std::string(std::size_t{100} * 1024, 'x'), "text/plain", {}, {}};
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(dir, model).ok);
+    const auto file = dir / "health.request.yaml";
+    const std::string handFormatted = "# my notes\n" + slurp(file);
+    spit(file, handFormatted);
+    storage::SaveCache cache;
+    for (int round = 0; round < 3; ++round) {
+        if (round == 2) {
+            cache.forget(file); // read again; the canonical form is reused for the same bytes
+        }
+        const auto r = storage::saveCollection(dir, model, &cache);
+        ASSERT_TRUE(r.ok) << r.error;
+        EXPECT_TRUE(r.written.empty()) << round;
+        EXPECT_EQ(slurp(file), handFormatted) << round;
+    }
+    EXPECT_EQ(cache.filesReadLastSave(), 1U);
+}

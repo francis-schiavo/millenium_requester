@@ -123,8 +123,6 @@ struct WrittenStamp {
 /// stamp belongs to `contents` even when another program writes `file` right after the rename.
 bool writeFileAtomicallyStamped(const fs::path& file, std::string_view contents, std::string& error,
                                 WrittenStamp& stamp);
-/// Calls the hook of `setBeforeRenameHookForTesting`, if one is set.
-void callBeforeRenameHook(const fs::path& from, const fs::path& to);
 
 /// Stores `bytes` in `entry`: as `contents` up to `kSaveCacheKeepBytesMax`, else as `digest`.
 void keepBytes(SaveCacheEntry& entry, std::string_view bytes);

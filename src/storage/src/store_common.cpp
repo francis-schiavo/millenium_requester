@@ -330,7 +330,9 @@ bool existsButUnreadable(SaveCtx& ctx, const fs::path& file) {
         return false;
     }
     std::string ignored;
-    return !fs::is_regular_file(status) || !readForSave(ctx, file, ignored);
+    // Readability only: a cache hit on a large file needs no bytes, so it reads nothing.
+    bool gotBytes = true;
+    return !fs::is_regular_file(status) || !readForSave(ctx, file, ignored, nullptr, &gotBytes);
 }
 
 namespace {

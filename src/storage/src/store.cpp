@@ -828,9 +828,8 @@ SaveResult renameItemOnDisk(const fs::path& dir, const core::ItemPath& path,
             steps.emplace_back(from, withSuffix(parent, newSlug, suffix));
         }
     }
-    if (!renameAllOrUndo(dir, steps, r)) {
-        return r; // failed: `r` has the error and lists what stayed renamed
-    }
+    // On failure `r` already has the error and lists what stayed renamed: both ways return it.
+    (void)renameAllOrUndo(dir, steps, r);
     return r;
 }
 
@@ -896,9 +895,8 @@ SaveResult moveItemOnDisk(const fs::path& dir, const core::ItemPath& path,
             steps.emplace_back(from, withSuffix(target, newSlug, suffix));
         }
     }
-    if (!renameAllOrUndo(dir, steps, r)) {
-        return r; // failed: `r` has the error and lists what stayed renamed
-    }
+    // On failure `r` already has the error and lists what stayed renamed: both ways return it.
+    (void)renameAllOrUndo(dir, steps, r);
     return r;
 }
 
