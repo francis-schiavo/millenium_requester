@@ -15,6 +15,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp> // IWYU pragma: keep (json_fwd is ignored by the include check)
 #include <string>
 #include <string_view>
 #include <system_error>
