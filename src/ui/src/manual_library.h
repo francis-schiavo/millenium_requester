@@ -4,9 +4,12 @@
 #pragma once
 
 #include <QString>
+#include <QTextImageFormat>
 #include <QUrl>
 #include <cstddef>
 #include <vector>
+
+class QTextDocument;
 
 namespace mr::ui::detail {
 
@@ -17,6 +20,25 @@ struct ManualHeading {
     QString anchor; ///< GitHub-style anchor, unique within the page (`setup`, `setup-1`, ...).
 };
 
+/// One image of a manual page.
+struct ManualImage {
+    QString source; ///< The image source, as written.
+    QString alt;    ///< Its alt text as written in the Markdown (empty when none).
+};
+
+/// One image of a rendered page: the run of adjacent image fragments with one source that Qt's
+/// Markdown reader makes of one written image (one per piece of its alt text: `a \[b\]` gives
+/// three). An image without alt text is not rendered at all.
+struct ImageRun {
+    int position = 0;        ///< Document position of the first fragment.
+    int length = 0;          ///< Characters the run covers.
+    QTextImageFormat format; ///< The first fragment's format.
+    QString formatAlt;       ///< The alt text Qt kept in the formats (Qt 6.8 and newer), joined.
+};
+
+/// Every image of `document` (rendered from Markdown), in order, one per written image.
+std::vector<ImageRun> imageRuns(const QTextDocument& document);
+
 /// One page of the manual: a chapter (`index.md`, `06-scripting-tutorial.md`) or a reference page
 /// (`reference/scripting-api.md`).
 struct ManualPage {
@@ -25,7 +47,7 @@ struct ManualPage {
     QString markdown;                    ///< The page source.
     std::vector<ManualHeading> headings; ///< Every heading, in order.
     std::vector<QString> links;          ///< Every link target in the page, as written.
-    std::vector<QString> images;         ///< Every image source in the page, as written.
+    std::vector<ManualImage> images;     ///< Every image of the page, in order (`imageRuns`).
 };
 
 /// Where a link in a manual page leads.
@@ -49,6 +71,9 @@ struct ManualHit {
     QString heading; ///< Nearest heading above the match (the page title if none).
     QString anchor;  ///< Anchor of that heading (empty when it is the page start).
     QString snippet; ///< At most 80 characters around the match, `…` where cut.
+    /// True when the match runs from the end of one text block into the next (two list items, say)
+    /// of the same section, joined by a space.
+    bool acrossBlocks = false;
 };
 
 /// The most search hits one page contributes (`ManualLibrary::search`).
@@ -87,8 +112,10 @@ class ManualLibrary {
     /// an empty string when it is not a bundled image.
     QString imagePath(const QString& fromPage, const QString& source) const;
 
-    /// Case-insensitive plain-text search over the rendered text of every page, in page order:
-    /// at most `kMaxHitsPerPage` hits per page (so one page cannot crowd out the rest) and
+    /// Case-insensitive plain-text search over the rendered text of every page, in page order.
+    /// A match may also run across the boundary of two adjacent text blocks (paragraphs, list
+    /// items, table cells) of one section, joined by a space; never into or out of a heading. At
+    /// most `kMaxHitsPerPage` hits per page (so one page cannot crowd out the rest) and
     /// `maxHits` in all (by default `kMaxSearchHits`, so every page can show). A blank query gives
     /// no hits.
     std::vector<ManualHit> search(const QString& query, std::size_t maxHits = kMaxSearchHits) const;
@@ -97,7 +124,8 @@ class ManualLibrary {
     /// One rendered text block of a page and the heading it belongs to.
     struct Block {
         QString text;
-        int heading = -1; ///< Index into the page's headings; -1 before the first.
+        int heading = -1;       ///< Index into the page's headings; -1 before the first.
+        bool isHeading = false; ///< The block is that heading itself.
     };
 
     QString root_;

@@ -1,5 +1,6 @@
 #include "mr/ui/runner_window.h"
 
+#include "manual_window.h"
 #include "mr/ui/collection_session.h"
 #include "run_plan.h"
 
@@ -47,6 +48,7 @@ RunnerWindow::RunnerWindow(CollectionSession* session, core::ItemPath folder,
                            ContextProvider provider, QWidget* parent)
     : QWidget(parent, Qt::Window), session_(session), folder_(std::move(folder)),
       provider_(std::move(provider)), controller_(this) {
+    setHelpTopic(this, QStringLiteral("07-run-folder.md"));
     setObjectName("runnerWindow");
     setAttribute(Qt::WA_DeleteOnClose);
     resize(760, 460);

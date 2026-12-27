@@ -1,5 +1,6 @@
 #include "mr/ui/history_dock.h"
 
+#include "manual_window.h"
 #include "method_colors.h"
 #include "method_delegate.h"
 #include "mr/ui/history_store.h"
@@ -18,6 +19,7 @@ namespace mr::ui {
 
 HistoryDock::HistoryDock(HistoryStore* store, QWidget* parent)
     : QDockWidget("History", parent), store_(store) {
+    setHelpTopic(this, QStringLiteral("09-history-and-cookies.md"));
     setObjectName("historyDock");
     auto* body = new QWidget;
     auto* layout = new QVBoxLayout(body);

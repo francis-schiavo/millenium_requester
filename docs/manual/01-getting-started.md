@@ -9,6 +9,8 @@ up).
 
 ## The main window
 
+![The main window with the sample collection open: the Collections tree on the left, a request tab with its response on the right](images/main-window.png)
+
 - **Collections** (left): a tree of your open collections, their folders and requests.
 - **Request tabs** (right): one tab per open request. Each tab has the request at the top and the
   response below it.
@@ -58,8 +60,18 @@ collection is a plain folder of readable files, so you can put it in git and sha
 - [Samples and the mock server](13-samples-and-mock-server.md): ready-made requests to send to a
   server on your own computer.
 
-Press `F1` to open this manual. In a script editor it opens the scripting tutorial and in an
-Auth tab the auth chapter; elsewhere it opens the start page, like **Help › User Manual**.
+Press `F1` to open this manual at the chapter about where you are: the scripting tutorial from a
+script editor, the auth chapter from an Auth tab, and the matching chapter from the environment
+editor, the OpenAPI import and export, the runner, the history list, the cookies dialog and
+Preferences. Elsewhere it opens the start page, like **Help › User Manual**.
 **Help › Scripting Reference** opens the scripting reference. A web link in the manual opens in
 your browser when you click it; if no browser can be started, the manual says
 `Could not open the browser`.
+
+The manual stays usable while a dialog is open. When a dialog opens while the manual is shown,
+the manual moves beside it so the dialog stays fully visible: to the side with more room, made
+narrower (down to 360 pixels) if needed, or above or below the dialog. If there is no room for it
+anywhere on the screen, the manual stays behind and cannot be used until the dialog is closed (or
+you press `F1` in the dialog). When the dialog closes, the manual goes back to where it was. On
+Linux with Wayland the app cannot place its windows, so there the manual may cover the dialog:
+move the manual aside by hand.

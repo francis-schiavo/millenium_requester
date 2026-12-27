@@ -5,14 +5,17 @@
 
 #include "manual_library.h"
 
+#include <QMargins>
 #include <QMetaObject>
 #include <QPointer>
+#include <QRect>
 #include <QString>
 #include <QTextBrowser>
 #include <QTextObjectInterface>
 #include <QUrl>
 #include <QWidget>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 class QLabel;
@@ -68,6 +71,28 @@ class ManualBrowser : public QTextBrowser {
     std::vector<QUrl> requests_;
 };
 
+/// Test seam: whether the stand-in of a refused image may take the alt text Qt keeps in the text
+/// format (Qt 6.8 and newer; the default, true). False takes the path of Qt 6.5 to 6.7, where the
+/// format has none: the alt text written in the page's Markdown (`ManualPage::images`).
+void setImageAltFromFormat(bool use);
+
+/// The narrowest the manual is made to stay beside a modal dialog (`placeAside`).
+inline constexpr int kMinAsideWidth = 360;
+
+/// The lowest the manual is made to stay above or below a modal dialog (`placeAside`).
+inline constexpr int kMinAsideHeight = 240;
+
+/// Where the manual's frame `manual` goes so that it leaves the modal dialog's frame `modal`
+/// uncovered, within the available screen area `screen`. Unchanged when they do not overlap. Else
+/// beside the dialog, on the side (left or right) with more room, narrowed to that room when the
+/// manual is wider (not below `kMinAsideWidth`); else in the larger band above or below the
+/// dialog, shortened to it (not below `kMinAsideHeight`). Null when there is no such place.
+std::optional<QRect> placeAside(const QRect& manual, const QRect& modal, const QRect& screen);
+
+/// Test seam: the available screen area `placeAside` is given instead of the modal dialog's
+/// screen (null: the real one).
+void setScreenAreaForTesting(std::optional<QRect> area);
+
 } // namespace detail
 
 /// The manual window (`manualWindow`, `Millenium Requester Manual`): a top-level, non-modal
@@ -92,7 +117,8 @@ class ManualWindow : public QWidget {
     /// and activates it. `from` is the widget asking: the root window above it (the one
     /// with no parent) owns the manual, never a popup menu, a modal widget or a window deleted on
     /// close such as the runner (then the manual is a parentless window, deleted on close). While
-    /// a modal widget is open the manual moves under it, so it is not blocked; when that widget is
+    /// a modal widget is open the manual moves under it, so it is not blocked: here, and (once
+    /// made) as soon as a modal widget is shown while the manual is shown; when that widget is
     /// hidden or destroyed it moves back under the next modal widget up, else the root window
     /// above it (none: a parentless window, deleted on close), keeping its geometry and window
     /// state.
@@ -136,8 +162,17 @@ class ManualWindow : public QWidget {
     void openHit(int row);
     void syncContents();
     void updateButtons();
-    void moveUnder(QWidget* owner);
+    /// Where a window is: its geometry and window state (maximized, ...).
+    struct Placement {
+        QRect geometry;
+        Qt::WindowStates state;
+    };
+    void moveUnder(QWidget* owner, const std::optional<QRect>& aside = std::nullopt,
+                   const std::optional<Placement>& back = std::nullopt);
     void returnFromOwner();
+    void followModal(QWidget* modal, bool asked);
+    [[nodiscard]] std::optional<QRect> asideFrame(const QWidget* modal) const;
+    [[nodiscard]] QMargins frameMargins() const;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
     const detail::ManualLibrary& library_;
@@ -157,6 +192,12 @@ class ManualWindow : public QWidget {
     /// The modal widget the window was moved under (watched for its hide), if any.
     QPointer<QWidget> modalOwner_;
     QMetaObject::Connection ownerDestroyed_;
+    /// The window that owned it before the first modal widget took it (see `homeIsNone_`).
+    QPointer<QWidget> home_;
+    /// True when it had no owner then.
+    bool homeIsNone_ = false;
+    /// Where it was before it stepped aside for a modal widget; restored when it goes home.
+    std::optional<Placement> asideFrom_;
 };
 
 /// Sets the help topic of `widget`: F1 with the focus in it (or in a child without a topic of

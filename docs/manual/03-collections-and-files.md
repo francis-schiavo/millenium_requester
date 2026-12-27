@@ -17,6 +17,8 @@ Collections and tabs that were open when you quit come back the next time you st
 
 ## Organise requests
 
+![The Collections tree with the sample collection: folders and their requests, each with its method](images/collection-tree.png)
+
 Right-click a collection, folder or request in the tree (or use the **Collection** menu):
 
 | Command | What it does |

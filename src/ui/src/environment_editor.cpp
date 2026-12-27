@@ -1,5 +1,6 @@
 #include "mr/ui/environment_editor.h"
 
+#include "manual_window.h"
 #include "mr/core/variables.h"
 #include "mr/ui/collection_session.h"
 #include "variable_table.h"
@@ -56,6 +57,7 @@ QPushButton* makeButton(const QString& text) { return new QPushButton(text); }
 EnvironmentEditor::EnvironmentEditor(CollectionSession* session, QWidget* parent)
     : QDialog(parent), session_(session), list_(new QListWidget), table_(new VariableTable),
       error_(new QLabel) {
+    setHelpTopic(this, QStringLiteral("04-variables-and-environments.md"));
     setObjectName("environmentEditor");
     setWindowTitle("Environments");
     list_->setObjectName("environmentList");
