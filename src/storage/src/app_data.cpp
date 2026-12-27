@@ -1,17 +1,23 @@
+#include "mr/core/cookies.h"
+#include "mr/core/environment.h"
 #include "variable_names.h"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <mr/core/json_format.h>
 #include <mr/storage/app_data.h>
 #include <mr/storage/format.h>
 #include <mr/storage/store.h>
 #include <nlohmann/json.hpp>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace mr::storage {

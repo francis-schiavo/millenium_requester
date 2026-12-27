@@ -1,14 +1,20 @@
 #include "format_internal.h"
+#include "mr/core/oauth2.h"
+#include "mr/storage/store.h"
 #include "store_internal.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
+#include <filesystem>
 #include <mr/storage/tokens.h>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace mr::storage {

@@ -1,14 +1,20 @@
+#include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "store_internal.h"
 #include "variable_names.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <mr/storage/format.h>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace mr::storage {
 namespace fs = std::filesystem;
