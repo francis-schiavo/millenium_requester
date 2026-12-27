@@ -575,3 +575,85 @@ TEST(Api, DefaultFunctionContextHasNoFoldersAndTheCurrentTime) {
     ASSERT_FALSE(out.run.error) << out.run.error->message;
     EXPECT_EQ(out.request.url, "ParentDir needs a request in a collection|true");
 }
+
+namespace {
+
+/// Runs @p code as a tests script with a cancel check that says "stop" from its @p k-th call on.
+TestsOutput testsCancelledAt(const std::string& code, int k) {
+    int calls = 0;
+    const CancelCheck cancel = [&calls, k] { return ++calls >= k; };
+    TestsInput in;
+    in.stored = core::ScopeValues{};
+    in.response.status = 200;
+    return runTests({{"Request tests", "tests.js", code}}, std::move(in), {}, cancel);
+}
+
+/// Compiles code from the script itself in a loop: direct and indirect eval, the Function
+/// constructors and a RegExp built from a string.
+constexpr const char* kCompileLoop = R"js(test("t", () => {});
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const GeneratorFunction = Object.getPrototypeOf(function* () {}).constructor;
+const AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {}).constructor;
+for (let i = 0; ; ++i) {
+    const local = i;
+    eval("(function (a) { let s = local; for (const x of a) { s += x * 2; } return s; })([1, 2, 3])");
+    (0, eval)("[1, 2, 3].map((x) => ({ x, y: `v${x}` })).length");
+    new Function("a", "b", "switch (a) { case 1: return b; default: return [a, b]; }")(1, 2);
+    AsyncFunction("x", "await null; return x + 1;")(1);
+    GeneratorFunction("yield 1; yield* [2, 3];")().next();
+    AsyncGeneratorFunction("yield 1;")().next();
+    new RegExp("(a|b)+c" + (i % 7) + "[x-z]{2,}", "g").test("abc1xyz");
+})js";
+
+} // namespace
+
+TEST(Api, CancelNoticedAtAnyPointEndsAsCancelled) {
+    // Stop may land anywhere: engine start, API glue, compilation or the script itself.
+    for (int k = 1; k <= 400; ++k) {
+        const TestsOutput out = testsCancelledAt(R"(test("t", () => {}); while (true) {})", k);
+        ASSERT_FALSE(out.results.empty()) << k;
+        EXPECT_EQ(out.results.back().name, "Script error") << k;
+        EXPECT_EQ(out.results.back().message, "Cancelled") << k;
+    }
+}
+
+TEST(Api, CancelNoticedWhileScriptCodeCompilesEndsAsCancelled) {
+    for (int k = 1; k <= 400; ++k) {
+        const TestsOutput out = testsCancelledAt(kCompileLoop, k);
+        ASSERT_FALSE(out.results.empty()) << k;
+        EXPECT_EQ(out.results.back().name, "Script error") << k;
+        EXPECT_EQ(out.results.back().message, "Cancelled") << k;
+    }
+}
+
+TEST(Api, TimeoutWhileScriptCodeCompilesEndsAsTimedOut) {
+    // The clock cannot be stepped, so the limit sweeps over the first milliseconds instead.
+    for (int ms = 0; ms <= 40; ++ms) {
+        TestsInput in;
+        in.stored = core::ScopeValues{};
+        in.response.status = 200;
+        const TestsOutput out =
+            runTests({{"Request tests", "tests.js", kCompileLoop}}, std::move(in),
+                     {std::chrono::milliseconds(ms), std::size_t{64} * 1024 * 1024}, {});
+        ASSERT_FALSE(out.results.empty()) << ms;
+        EXPECT_EQ(out.results.back().name, "Script error") << ms;
+        EXPECT_EQ(out.results.back().message.rfind("Script stopped after ", 0), 0U)
+            << ms << ": " << out.results.back().message;
+    }
+}
+
+TEST(Api, EvalAndFunctionConstructorsWork) {
+    const TestsOutput out = testsCancelledAt(
+        R"(const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+           test("eval", () => {
+               const local = 2;
+               expect(eval("local * 3")).toBe(6);
+               expect((0, eval)("typeof local")).toBe("undefined");
+               expect(new Function("a", "return a + 1")(1)).toBe(2);
+               expect(Function.prototype.constructor).toBe(Function);
+               expect(AsyncFunction("return 1")() instanceof Promise).toBe(true);
+           });)",
+        1'000'000);
+    ASSERT_EQ(out.results.size(), 1U);
+    EXPECT_TRUE(out.results[0].passed) << out.results[0].message;
+}
