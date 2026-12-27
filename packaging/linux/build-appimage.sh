@@ -6,7 +6,9 @@
 # Usage: packaging/linux/build-appimage.sh <build-dir> <out-dir>
 #
 # Installs the app (component "app") into <build-dir>/AppDir, then runs linuxdeploy with its Qt
-# plugin, which bundles the Qt libraries and plugins and every other non-system library. The tools
+# plugin, which bundles the Qt libraries and plugins (platforms xcb, wayland-generic and offscreen)
+# and every other non-system library, and an AppRun hook that makes X11 the default platform with
+# Wayland as the fallback (QT_QPA_PLATFORM=xcb;wayland unless set). The tools
 # are downloaded once from pinned release URLs (checked against SHA-256) into
 # ${MR_TOOLS_DIR:-<build-dir>/packaging-tools}. Qt is found through $QMAKE, else
 # $QT_ROOT_DIR/bin/qmake, else qmake6/qmake on PATH. Needs no FUSE: the tools run with APPIMAGE_EXTRACT_AND_RUN=1.
@@ -74,10 +76,24 @@ appdir=$build_dir/AppDir
 rm -rf "$appdir"
 cmake --install "$build_dir" --prefix "$appdir/usr" --component app
 
+# AppRun sources every hook in apprun-hooks/. X11 (xcb, through XWayland on a Wayland desktop) stays
+# the default; Qt falls back to Wayland when xcb cannot start, and QT_QPA_PLATFORM=wayland picks it.
+mkdir -p "$appdir/apprun-hooks"
+cat >"$appdir/apprun-hooks/millenium-requester-platform.sh" <<'HOOK'
+# Installed by packaging/linux/build-appimage.sh: X11 first, Wayland when X11 cannot start.
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb;wayland}"
+HOOK
+
 export APPIMAGE_EXTRACT_AND_RUN=1
 export LINUXDEPLOY_OUTPUT_VERSION=$version
-# offscreen: lets the packaged app run headless (--smoke-test in CI); xcb is deployed by default.
-export EXTRA_PLATFORM_PLUGINS=libqoffscreen.so
+# xcb is deployed by default. offscreen: lets the packaged app run headless (--smoke-test in CI).
+# wayland-generic: native Wayland windows.
+export EXTRA_PLATFORM_PLUGINS="libqoffscreen.so;libqwayland-generic.so"
+# At the pinned plugin tag, the "waylandcompositor" module is what deploys the Wayland client plugin
+# folders (wayland-shell-integration, wayland-decoration-client, wayland-graphics-integration-client)
+# with their libraries (libQt6WaylandClient, libwayland-cursor, ...); no compositor library is
+# bundled. libwayland-client.so.0 is on linuxdeploy's exclude list and comes from the host.
+export EXTRA_QT_MODULES="waylandclient;waylandcompositor"
 
 work=$build_dir/appimage-work
 rm -rf "$work"
@@ -92,6 +108,19 @@ mkdir -p "$work"
         --plugin qt \
         --output appimage
 )
+
+for file in usr/plugins/platforms/libqwayland-generic.so usr/plugins/wayland-shell-integration \
+    usr/plugins/wayland-decoration-client usr/plugins/wayland-graphics-integration-client \
+    usr/lib/libQt6WaylandClient.so.6 apprun-hooks/millenium-requester-platform.sh; do
+    if [[ ! -e $appdir/$file ]]; then
+        echo "error: $appdir/$file is missing (the Wayland platform is not bundled)" >&2
+        exit 1
+    fi
+done
+if ! grep -qF millenium-requester-platform.sh "$appdir/AppRun"; then
+    echo "error: $appdir/AppRun does not source apprun-hooks/millenium-requester-platform.sh" >&2
+    exit 1
+fi
 
 shopt -s nullglob
 images=("$work"/*.AppImage)

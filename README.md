@@ -131,8 +131,11 @@ chmod +x Millenium_Requester-*-x86_64.AppImage
 ./Millenium_Requester-*-x86_64.AppImage
 ```
 
-It runs on X11 and, through XWayland, on Wayland desktops. If it cannot mount itself (no FUSE on
-the system), run it with `--appimage-extract-and-run`, or use the tar.gz.
+It runs on X11 and, through XWayland, on Wayland desktops; it opens as a native Wayland window
+with `QT_QPA_PLATFORM=wayland`, or when X11 cannot start (see
+[X11 or Wayland](docs/manual/12-limits-and-troubleshooting.md#on-linux-x11-or-wayland)). If it
+cannot mount itself (no FUSE on the system), run it with `--appimage-extract-and-run`, or use the
+tar.gz.
 
 The binaries are not signed. On Windows, SmartScreen shows "Windows protected your PC" the first
 time; choose **More info**, then **Run anyway**. Do this only for a file whose checksum matches.

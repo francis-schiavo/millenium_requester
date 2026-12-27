@@ -22,6 +22,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The libcurl the Linux packages bundle: the curl.se release tarball, checked against its
+  # SHA-256 (docs/releasing.md says how to bump both together). The release notes name it.
+  CURL_VERSION: 8.24.0
+  CURL_SHA256: fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+
 jobs:
   check-version:
     runs-on: ubuntu-latest
@@ -58,24 +64,51 @@ jobs:
         run: |
           sudo apt-get update
           # libxcb*/libxkbcommon-x11: what Qt's xcb platform plugin links to, so linuxdeploy can bundle it.
-          sudo apt-get install -y --no-install-recommends ninja-build g++-12 libcurl4-openssl-dev \
+          # libssl-dev ... libidn2-dev: what packaging/linux/build-libcurl.sh builds libcurl with.
+          sudo apt-get install -y --no-install-recommends ninja-build g++-12 libssl-dev \
+            libnghttp2-dev zlib1g-dev libbrotli-dev libzstd-dev libidn2-dev \
             libgl1-mesa-dev libegl1 libopengl0 libglx0 libfontconfig1 libfreetype6 libdbus-1-3 \
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
             libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0 \
-            libxcb-xkb1 libglib2.0-0
+            libxcb-xkb1 libglib2.0-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 weston
+          # libwayland-*: what Qt's Wayland platform plugin links to. weston: the headless compositor
+          # of the Wayland smoke tests.
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.*
           cache: true
+      - name: Cache libcurl
+        id: cache-curl
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/curl
+          key: curl-${{ env.CURL_VERSION }}-${{ env.CURL_SHA256 }}-${{ hashFiles('packaging/linux/build-libcurl.sh') }}-ubuntu-22.04
+      - name: Build libcurl
+        if: steps.cache-curl.outputs.cache-hit != 'true'
+        run: packaging/linux/build-libcurl.sh "$CURL_VERSION" "$CURL_SHA256" "$RUNNER_TEMP/curl"
       - name: Configure
-        run: cmake --preset release -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+        run: >
+          cmake --preset release -DMR_FETCH_KSYNTAXHIGHLIGHTING=ON
+          -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/curl"
       - name: Build
         run: cmake --build --preset release
       - name: Test
-        run: ctest --preset release
+        run: LD_LIBRARY_PATH="$RUNNER_TEMP/curl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ctest --preset release
       - name: Package
-        run: packaging/linux/build-appimage.sh build/release dist
+        # linuxdeploy finds the built libcurl through LD_LIBRARY_PATH (before the Qt that
+        # install-qt-action put there) and bundles it.
+        run: LD_LIBRARY_PATH="$RUNNER_TEMP/curl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" packaging/linux/build-appimage.sh build/release dist
+      - name: Check the bundled libcurl
+        run: |
+          check="$RUNNER_TEMP/check-libcurl"
+          rm -rf "$check" && mkdir -p "$check/tar"
+          appimage="$PWD/dist/Millenium_Requester-$VERSION-x86_64.AppImage"
+          (cd "$check" && "$appimage" --appimage-extract > /dev/null)
+          packaging/linux/check-bundled-libcurl.sh "$check/squashfs-root" "$CURL_VERSION"
+          tar -xzf "dist/millenium-requester-$VERSION-linux-x86_64.tar.gz" -C "$check/tar"
+          packaging/linux/check-bundled-libcurl.sh \
+            "$check/tar/millenium-requester-$VERSION-linux-x86_64" "$CURL_VERSION"
       - name: Smoke-test the AppImage
         timeout-minutes: 5
         run: packaging/linux/smoke-test.sh "$VERSION" "dist/Millenium_Requester-$VERSION-x86_64.AppImage" --appimage-extract-and-run
@@ -86,6 +119,39 @@ jobs:
           rm -rf "$smoke" && mkdir -p "$smoke"
           tar -xzf "dist/millenium-requester-$VERSION-linux-x86_64.tar.gz" -C "$smoke"
           packaging/linux/smoke-test.sh "$VERSION" "$smoke/millenium-requester-$VERSION-linux-x86_64/AppRun"
+      - name: Smoke-test the AppImage on Wayland
+        timeout-minutes: 5
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          rm -rf "$XDG_RUNTIME_DIR" && mkdir -m 0700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --socket=mr-wayland --idle-time=0 \
+            > "$RUNNER_TEMP/weston.log" 2>&1 &
+          weston_pid=$!
+          stop_weston() {
+            local status=$?
+            kill "$weston_pid" 2>/dev/null || true
+            wait "$weston_pid" 2>/dev/null || true
+            if [[ $status -ne 0 ]]; then
+              echo "weston log:"
+              cat "$RUNNER_TEMP/weston.log"
+            fi
+          }
+          trap stop_weston EXIT
+          for _ in $(seq 100); do
+            [[ -S $XDG_RUNTIME_DIR/mr-wayland ]] && break
+            sleep 0.1
+          done
+          if [[ ! -S $XDG_RUNTIME_DIR/mr-wayland ]]; then
+            echo "::error::weston did not start"
+            exit 1
+          fi
+          appimage="dist/Millenium_Requester-$VERSION-x86_64.AppImage"
+          echo "QT_QPA_PLATFORM=wayland:"
+          env -u DISPLAY MR_SMOKE_QPA=wayland WAYLAND_DISPLAY=mr-wayland \
+            packaging/linux/smoke-test.sh "$VERSION" "$appimage" --appimage-extract-and-run
+          echo "No DISPLAY and no QT_QPA_PLATFORM (AppRun's xcb;wayland falls back to Wayland):"
+          env -u DISPLAY MR_SMOKE_QPA= WAYLAND_DISPLAY=mr-wayland \
+            packaging/linux/smoke-test.sh "$VERSION" "$appimage" --appimage-extract-and-run
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -178,4 +244,6 @@ jobs:
         working-directory: dist
         run: >
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY"
-          --title "Millenium Requester $VERSION" --generate-notes *
+          --title "Millenium Requester $VERSION"
+          --notes "The Linux packages bundle libcurl $CURL_VERSION (curl.se release)."
+          --generate-notes *
