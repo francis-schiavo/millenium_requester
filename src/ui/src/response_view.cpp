@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -316,7 +317,8 @@ void ResponseView::render() {
             if (pretty) {
                 detail::DisplayText shown = detail::displayText(*pretty);
                 out.formatted = true;
-                out.document = std::make_shared<PreparedDocument>(shown.text, uiThread);
+                out.document =
+                    std::make_shared<PreparedDocument>(shown.text, pretty->size(), uiThread);
                 out.continuationBlocks = std::move(shown.continuationBlocks);
             }
             return out;
@@ -364,9 +366,13 @@ void ResponseView::forceHighlight() {
     const QString question =
         QString("Highlighting %1 may pause the app for a few seconds. Highlight anyway?")
             .arg(detail::formatSize(shown->body.size()));
+    const QPointer<ResponseView> self(this);
     const bool yes = confirmHighlight_ ? confirmHighlight_(question)
                                        : QMessageBox::question(this, "Highlight anyway",
                                                                question) == QMessageBox::Yes;
+    if (self.isNull()) {
+        return; // the view went away while the question was open
+    }
     if (!yes || response_ != shown) {
         return; // declined, or replaced while the question was open
     }
@@ -428,7 +434,8 @@ void ResponseView::showRawBody(QStringList& notes) {
     // whatever the highlight limit (copying a selection gives the original text again).
     const detail::DisplayText text = detail::displayText(std::string_view(body).substr(0, shown));
     const bool plain = !forced_ && shown > currentHighlightLimit();
-    editor_->setContent(text.text, forced_);
+    // The display-only breaks do not count toward the highlight limit.
+    editor_->setContent(text.text, shown, forced_);
     if (!text.continuationBlocks.isEmpty()) {
         editor_->markBreaksInserted(text.continuationBlocks);
         notes << kWrappedNote;

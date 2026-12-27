@@ -23,6 +23,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <qt_wait.h>
@@ -472,6 +473,30 @@ TEST(ResponseView, HighlightAnywayShowsProgressBeforeHighlighting) {
 
 namespace {
 
+/// Pumps events with a 10 ms probe until `done` holds (at most `timeoutMs`) and returns the longest
+/// gap between two probe ticks, from the call until `done`: the longest UI-thread stall. -1 on
+/// timeout.
+qint64 longestGapUntil(const std::function<bool()>& done, int timeoutMs = 30000) {
+    qint64 longest = 0;
+    QElapsedTimer step;
+    step.start();
+    QTimer probe;
+    probe.setInterval(10);
+    QObject::connect(&probe, &QTimer::timeout,
+                     [&] { longest = std::max(longest, step.restart()); });
+    probe.start();
+    const bool ok = QTest::qWaitFor(done, timeoutMs);
+    probe.stop();
+    return ok ? std::max(longest, step.elapsed()) : -1;
+}
+
+/// True when `editor` highlights and has finished: its first block carries formats (a
+/// highlighting pass has run) and no slice is left.
+bool highlighted(const CodeEditor& editor) {
+    return editor.isHighlighting() && editor.isHighlightDone() &&
+           !editor.document()->begin().layout()->formats().isEmpty();
+}
+
 /// Longest text block of `editor`'s document, in characters.
 int longestBlock(const CodeEditor& editor) {
     int longest = 0;
@@ -620,7 +645,11 @@ TEST(ResponseView, ForcedHighlightAsksFirst) {
     QTest::mouseClick(force, Qt::LeftButton);
     EXPECT_EQ(question,
               "Highlighting 3.0 MB may pause the app for a few seconds. Highlight anyway?");
-    // No: nothing is scheduled; the view stays as it was.
+    // No: nothing is scheduled; the view stays as it was, also after the event loop ran.
+    FIND(note, QLabel, view, "noteLabel");
+    EXPECT_TRUE(force->isEnabled());
+    EXPECT_NE(note->text(), "Highlighting…");
+    QCoreApplication::processEvents();
     EXPECT_EQ(mode->currentText(), "Raw");
     EXPECT_FALSE(editor->isHighlighting());
     EXPECT_TRUE(force->isVisible());
@@ -628,4 +657,97 @@ TEST(ResponseView, ForcedHighlightAsksFirst) {
     QTest::mouseClick(force, Qt::LeftButton);
     ASSERT_TRUE(waitFor([&] { return editor->isHighlighting(); },
                         [&] { return editor->toPlainText().left(40); }, 20000));
+}
+
+TEST(ResponseView, HighlightingTwoMbRawDoesNotStall) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    // Clearly within the 2 MB limit, also with the display-only breaks: it is highlighted.
+    const std::string json = bigJson(std::size_t{2} * 1024 * 1024 - 4096);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
+                        [&] { return editor->toPlainText().left(40); }, 20000));
+    const qint64 gap = longestGapUntil([&] {
+        if (mode->currentText() != "Raw") {
+            mode->setCurrentIndex(mode->findText("Raw"));
+            return false;
+        }
+        return highlighted(*editor);
+    });
+    EXPECT_TRUE(editor->isHighlighting());
+    EXPECT_GE(gap, 0) << "highlighting never finished";
+    EXPECT_LT(gap, 500) << "longest UI stall from the switch to Raw until highlighted";
+    // Highlighted for real: some text has a format.
+    bool formatted = false;
+    for (QTextBlock block = editor->document()->begin(); block.isValid() && !formatted;
+         block = block.next()) {
+        formatted = !block.layout()->formats().isEmpty();
+    }
+    EXPECT_TRUE(formatted);
+}
+
+TEST(ResponseView, HighlightingSixMbRawDoesNotStall) {
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(8) * 1024 * 1024);
+    const std::shared_ptr<void> resetLimit(nullptr, [](void*) {
+        qApp->setProperty("mr.highlightLimitBytes", QVariant()); // back to the default
+    });
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    // With the limit at 8 MB, 6 MB is highlighted: one pass would stall for seconds.
+    const std::string json = bigJson(std::size_t{6} * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    ASSERT_TRUE(waitFor([&] { return editor->toPlainText().startsWith("[\n  {"); },
+                        [&] { return editor->toPlainText().left(40); }, 30000));
+    const qint64 gap = longestGapUntil([&] {
+        if (mode->currentText() != "Raw") {
+            mode->setCurrentIndex(mode->findText("Raw"));
+            return false;
+        }
+        return highlighted(*editor);
+    });
+    EXPECT_TRUE(editor->isHighlighting());
+    EXPECT_GE(gap, 0) << "highlighting never finished";
+    EXPECT_LT(gap, 500) << "longest UI stall from the switch to Raw until highlighted";
+    // Highlighted for real: some text has a format.
+    bool formatted = false;
+    for (QTextBlock block = editor->document()->begin(); block.isValid() && !formatted;
+         block = block.next()) {
+        formatted = !block.layout()->formats().isEmpty();
+    }
+    EXPECT_TRUE(formatted);
+}
+
+TEST(ResponseView, HighlightingLargePrettyDoesNotStall) {
+    qApp->setProperty("mr.highlightLimitBytes", static_cast<qulonglong>(8) * 1024 * 1024);
+    const std::shared_ptr<void> resetLimit(nullptr, [](void*) {
+        qApp->setProperty("mr.highlightLimitBytes", QVariant()); // back to the default
+    });
+    ResponseView view;
+    FIND(editor, CodeEditor, view, "responseEditor");
+    view.show();
+    const std::string json = bigJson(std::size_t{4} * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    const qint64 gap = longestGapUntil(
+        [&] { return editor->toPlainText().startsWith("[\n  {") && highlighted(*editor); });
+    EXPECT_GE(gap, 0) << "highlighting never finished";
+    EXPECT_LT(gap, 500) << "longest UI stall from showResponse until highlighted";
+}
+
+TEST(ResponseView, BreaksForDisplayDoNotCountTowardTheLimit) {
+    ResponseView view;
+    FIND(mode, QComboBox, view, "bodyModeCombo");
+    FIND(editor, CodeEditor, view, "responseEditor");
+    FIND(force, QPushButton, view, "forceHighlightButton");
+    view.show();
+    // Exactly at the limit: the inserted breaks would push the text over it.
+    std::string json = "[\"" + std::string(std::size_t{2} * 1024 * 1024 - 4, 'a') + "\"]";
+    ASSERT_EQ(json.size(), std::size_t{2} * 1024 * 1024);
+    view.showResponse(makeResponse(200, json, "application/json"));
+    mode->setCurrentIndex(mode->findText("Raw"));
+    EXPECT_FALSE(force->isVisible());
+    EXPECT_TRUE(editor->isHighlighting());
 }

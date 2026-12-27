@@ -70,9 +70,11 @@ The response has four tabs:
 
 Large bodies stay fast: a body above the highlight limit (2 MB by default; 1 to 8 MB in
 **Tools › Preferences…**, **Highlight bodies up to:**) is shown without highlighting or pretty
-printing until you press **Highlight anyway**. Highlighting runs while the app waits, so the button
-first asks `Highlighting <size> may pause the app for a few seconds. Highlight anyway?`. A body
-above 256 KB has its lines longer than 16,384 characters broken for display only, with the note
+printing until you press **Highlight anyway**. Highlighting a large body takes a while, so the
+button first asks `Highlighting <size> may pause the app for a few seconds. Highlight anyway?`.
+A large body is highlighted a little at a time, so the app stays responsive while the colours
+fill in. When the text shown (the body, or its pretty form) is above 256 KB, its lines longer than
+16,384 characters are broken for display only, with the note
 `Long lines are wrapped for display`; copying a selection gives the original text. When a body is
 not valid UTF-8, the bad bytes show as � and the note says `Invalid UTF-8 shown as �`. A body above
 200 MB is cut, and the response says `Response truncated at 200 MB`.

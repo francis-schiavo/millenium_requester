@@ -1,8 +1,12 @@
+#include <KSyntaxHighlighting/AbstractHighlighter>
 #include <KSyntaxHighlighting/Definition>
+#include <KSyntaxHighlighting/Format>
 #include <KSyntaxHighlighting/Repository>
+#include <KSyntaxHighlighting/State>
 #include <KSyntaxHighlighting/SyntaxHighlighter>
 #include <KSyntaxHighlighting/Theme>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QMimeData>
@@ -13,9 +17,11 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QThread>
+#include <QTimer>
 #include <algorithm>
 #include <mr/ui/appearance.h>
 #include <mr/ui/code_editor.h>
+#include <unordered_map>
 #include <utility>
 
 namespace mr::ui {
@@ -27,10 +33,133 @@ KSyntaxHighlighting::Repository& repository() {
     return repo;
 }
 
+/// A read-only text above this many bytes is highlighted in slices.
+constexpr std::size_t kSlicedHighlightBytes = std::size_t{256} * 1024;
+
+/// About how long one slice of highlighting runs on the UI thread.
+constexpr qint64 kSliceMs = 10;
+
 } // namespace
 
-PreparedDocument::PreparedDocument(const QString& text, QThread* target)
-    : document_(new QTextDocument), bytes_(static_cast<std::size_t>(text.toUtf8().size())) {
+/// Highlights a document a slice of blocks at a time from a zero timer, so one huge document
+/// never blocks the UI thread in a single pass (which `QSyntaxHighlighter` does). With an invalid
+/// definition a pass only clears earlier formats.
+class CodeEditor::SliceHighlighter final : public KSyntaxHighlighting::AbstractHighlighter {
+  public:
+    /// Runs its slices in `editor`'s event loop.
+    explicit SliceHighlighter(CodeEditor* editor) {
+        timer_.setInterval(0);
+        QObject::connect(&timer_, &QTimer::timeout, editor, [this] { step(); });
+    }
+
+    /// Starts a pass over `document` from its first block.
+    void start(QTextDocument* document, const KSyntaxHighlighting::Definition& definition,
+               const KSyntaxHighlighting::Theme& theme) {
+        setDefinition(definition);
+        setTheme(theme);
+        formats_.clear();
+        document_ = document;
+        block_ = document->begin();
+        state_ = {};
+        timer_.start();
+    }
+
+    /// Stops the pass and forgets the document (its content is about to change).
+    void stop() {
+        timer_.stop();
+        document_ = nullptr;
+        block_ = {};
+    }
+
+    /// True when the last pass ran (or runs) over `document` with `definition` and `theme`.
+    [[nodiscard]] bool covers(const QTextDocument* document,
+                              const KSyntaxHighlighting::Definition& definition,
+                              const KSyntaxHighlighting::Theme& theme) const {
+        return document_ != nullptr && document_ == document &&
+               this->definition().name() == definition.name() &&
+               this->definition().isValid() == definition.isValid() &&
+               this->theme().name() == theme.name();
+    }
+
+    /// True when `document` is coloured (or being coloured) by this highlighter.
+    [[nodiscard]] bool colours(const QTextDocument* document) const {
+        return document_ != nullptr && document_ == document && definition().isValid();
+    }
+
+    /// The document of the last pass; null after `stop`.
+    [[nodiscard]] const QTextDocument* document() const { return document_; }
+
+    /// True while blocks are left.
+    [[nodiscard]] bool running() const { return timer_.isActive(); }
+
+  protected:
+    /// Collects the format of a range of the current line.
+    void applyFormat(int offset, int length, const KSyntaxHighlighting::Format& format) override {
+        if (length == 0) {
+            return;
+        }
+        ranges_.push_back({.start = offset, .length = length, .format = textFormat(format)});
+    }
+
+  private:
+    /// The character format for `format` (the same rules as `KSyntaxHighlighting`'s own).
+    const QTextCharFormat& textFormat(const KSyntaxHighlighting::Format& format) {
+        const auto found = formats_.find(format.id());
+        if (found != formats_.end()) {
+            return found->second;
+        }
+        QTextCharFormat tf;
+        const KSyntaxHighlighting::Theme& current = theme();
+        tf.setForeground(format.textColor(current));
+        if (format.hasBackgroundColor(current)) {
+            tf.setBackground(format.backgroundColor(current));
+        }
+        if (format.isBold(current)) {
+            tf.setFontWeight(QFont::Bold);
+        }
+        if (format.isItalic(current)) {
+            tf.setFontItalic(true);
+        }
+        if (format.isUnderline(current)) {
+            tf.setFontUnderline(true);
+        }
+        if (format.isStrikeThrough(current)) {
+            tf.setFontStrikeOut(true);
+        }
+        return formats_.emplace(format.id(), tf).first->second;
+    }
+
+    void step() {
+        QElapsedTimer clock;
+        clock.start();
+        const bool colouring = definition().isValid();
+        while (block_.isValid()) {
+            ranges_.clear();
+            if (colouring) {
+                state_ = highlightLine(block_.text(), state_);
+            }
+            if (!ranges_.isEmpty() || !block_.layout()->formats().isEmpty()) {
+                block_.layout()->setFormats(ranges_);
+                document_->markContentsDirty(block_.position(), block_.length());
+            }
+            block_ = block_.next();
+            if (clock.elapsed() >= kSliceMs) {
+                return; // the rest in a later slice
+            }
+        }
+        timer_.stop();
+    }
+
+    QTimer timer_;
+    QTextDocument* document_ = nullptr;
+    QTextBlock block_;
+    KSyntaxHighlighting::State state_;
+    QList<QTextLayout::FormatRange> ranges_;
+    std::unordered_map<int, QTextCharFormat> formats_;
+};
+
+PreparedDocument::PreparedDocument(const QString& text, std::size_t utf8Bytes, QThread* target)
+    : document_(new QTextDocument), bytes_(utf8Bytes) {
     QTextDocument* document = document_.load();
     document->setUndoRedoEnabled(false);
     document->setPlainText(text);
@@ -66,7 +195,8 @@ class CodeEditor::LineNumberArea : public QWidget {
 
 CodeEditor::CodeEditor(QWidget* parent)
     : QPlainTextEdit(parent), gutter_(new LineNumberArea(this)),
-      highlighter_(new KSyntaxHighlighting::SyntaxHighlighter(this)) {
+      highlighter_(new KSyntaxHighlighting::SyntaxHighlighter(this)),
+      slices_(std::make_unique<SliceHighlighter>(this)) {
     setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     setLineWrapMode(NoWrap);
     updateTheme();
@@ -77,6 +207,8 @@ CodeEditor::CodeEditor(QWidget* parent)
     updateGutterWidth();
 }
 
+CodeEditor::~CodeEditor() { slices_->stop(); }
+
 void CodeEditor::setLanguage(const QString& definitionName) {
     const auto definition = repository().definitionForName(definitionName);
     hasDefinition_ = definition.isValid();
@@ -85,14 +217,21 @@ void CodeEditor::setLanguage(const QString& definitionName) {
 }
 
 void CodeEditor::startContent(std::size_t utf8Bytes, bool forceHighlight) {
-    // Detach first so a huge document is never highlighted while loading.
+    // Detach first so a huge document is never highlighted while loading; a running slice pass
+    // belongs to the old content.
+    slices_->stop();
+    contentBytes_ = utf8Bytes;
     tooLarge_ = !forceHighlight && utf8Bytes > (hasLimit_ ? limit_ : currentHighlightLimit());
     continuationBlocks_.clear();
     applyHighlighting(false);
 }
 
 void CodeEditor::setContent(const QString& text, bool forceHighlight) {
-    startContent(static_cast<std::size_t>(text.toUtf8().size()), forceHighlight);
+    setContent(text, static_cast<std::size_t>(text.toUtf8().size()), forceHighlight);
+}
+
+void CodeEditor::setContent(const QString& text, std::size_t utf8Bytes, bool forceHighlight) {
+    startContent(utf8Bytes, forceHighlight);
     setPlainText(text);
     applyHighlighting(!tooLarge_);
 }
@@ -110,7 +249,9 @@ void CodeEditor::setPreparedContent(PreparedDocument& prepared, bool forceHighli
     document->setParent(this);
     QTextDocument* previous = std::exchange(prepared_, document);
     setDocument(document);
-    delete previous; // the editor's own first document stays (its control owns it)
+    // The previous prepared document is ours to delete; the editor's first document was deleted
+    // by the text control on the first swap (its parent is the control).
+    delete previous;
     updateGutterWidth();
     applyHighlighting(!tooLarge_);
 }
@@ -159,7 +300,12 @@ void CodeEditor::updateTheme() {
     }
     highlighter_->setTheme(theme); // rehighlights by itself
     ++themeChanges_;
+    if (slices_ != nullptr && slices_->document() != nullptr) {
+        applyHighlighting(!tooLarge_); // a new pass with the new theme
+    }
 }
+
+bool CodeEditor::isHighlightDone() const { return !slices_->running(); }
 
 int CodeEditor::themeChangeCount() const { return themeChanges_; }
 
@@ -174,13 +320,30 @@ void CodeEditor::changeEvent(QEvent* event) {
 }
 
 bool CodeEditor::isHighlighting() const {
-    return hasDefinition_ && highlighter_->document() != nullptr;
+    return hasDefinition_ && (highlighter_->document() != nullptr || slices_->colours(document()));
 }
 
 void CodeEditor::applyHighlighting(bool allowed) {
-    QTextDocument* target = (allowed && hasDefinition_) ? document() : nullptr;
+    const bool on = allowed && hasDefinition_;
+    // `QSyntaxHighlighter` highlights a whole document in one pass on the next event: for a large
+    // read-only text, slices instead. Editable texts keep it (it follows the user's edits).
+    const bool sliced = isReadOnly() && contentBytes_ > kSlicedHighlightBytes;
+    QTextDocument* target = (on && !sliced) ? document() : nullptr;
     if (highlighter_->document() != target) {
         highlighter_->setDocument(target);
+    }
+    if (!sliced) {
+        slices_->stop();
+        return;
+    }
+    // Off: a pass with no definition clears what an earlier pass on this content coloured.
+    const KSyntaxHighlighting::Definition definition =
+        on ? highlighter_->definition() : KSyntaxHighlighting::Definition();
+    if (!on && slices_->document() != document()) {
+        return; // nothing coloured yet
+    }
+    if (!slices_->covers(document(), definition, highlighter_->theme())) {
+        slices_->start(document(), definition, highlighter_->theme());
     }
 }
 

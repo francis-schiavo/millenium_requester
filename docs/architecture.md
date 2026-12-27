@@ -119,8 +119,11 @@ runs on the UI thread by default: image decoding and the pretty-printing of a bo
 at most 8 MiB of text enter the editor, cut at a character boundary. Above 256 KB
 (`detail::kWrapLongLinesBytes`) lines longer than 16,384 characters are broken for display, in Raw
 and Pretty. Above the highlight limit (2 MB by default) a body is shown raw and unhighlighted until
-the user presses **Highlight anyway**. Highlighting works on the editor's document, so it runs on
-the UI thread and can take seconds on a multi-megabyte body: the button asks first.
+the user presses **Highlight anyway**, which asks first. Highlighting works on the editor's
+document, so it runs on the UI thread: `CodeEditor` highlights a read-only text above 256 KB in
+slices of about 10 ms from a zero timer (`KSyntaxHighlighting::AbstractHighlighter` line by line,
+formats set per block), instead of `QSyntaxHighlighter`'s single pass; new content stops a
+running pass. The display-only breaks do not count toward the highlight limit.
 
 ## Collections
 
