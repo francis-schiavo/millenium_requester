@@ -20,7 +20,13 @@ add_executable(mr_openapi_tests openapi/spec_test.cpp openapi/examples_test.cpp 
 target_link_libraries(mr_openapi_tests PRIVATE mr_openapi GTest::gtest_main)
 target_include_directories(mr_openapi_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/openapi/src)
 target_compile_definitions(mr_openapi_tests PRIVATE MR_OPENAPI_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/openapi/fixtures")
-gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60)
+# The two timing tests run alone (RUN_SERIAL): under a parallel ctest of a Debug build their time
+# limits do not hold. Two discoveries split them from the rest.
+set(MR_OPENAPI_SERIAL_TESTS
+    "Spec.HugeFileOfTinyScalarsIsRefusedQuicklyAndCheaply:Spec.LargeMappingsLoadInLinearTime")
+gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "-${MR_OPENAPI_SERIAL_TESTS}")
+gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "${MR_OPENAPI_SERIAL_TESTS}"
+    TEST_LIST mr_openapi_serial_tests PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp storage/tokens_test.cpp)
 target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)

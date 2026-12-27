@@ -96,6 +96,9 @@ class RunnerWindow : public QWidget {
     std::vector<RowState> states_;
     std::vector<scripting::TestResult> tests_;
     std::vector<scripting::ConsoleLine> console_;
+    /// `Fetched a new access token` or `Refreshed the access token` for the request in flight
+    /// (`RequestController::tokenNoted`); its row's tooltip.
+    QString tokenNote_;
     std::vector<core::Cookie> cookies_;
     std::function<void(const std::vector<core::Cookie>&)> storeCookies_;
     std::size_t index_ = 0;

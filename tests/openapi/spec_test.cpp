@@ -389,7 +389,12 @@ TEST(Spec, LargeMappingsLoadInLinearTime) {
         const auto result = mr::openapi::loadSpec(dir.path() / name);
         const auto elapsed = std::chrono::steady_clock::now() - start;
         ASSERT_TRUE(result.spec.has_value()) << result.error;
+#ifdef NDEBUG
         EXPECT_LT(elapsed, std::chrono::seconds(5)) << name;
+#else
+        // A Debug build takes about 4.5 s per file alone on a loaded machine: twice the margin.
+        EXPECT_LT(elapsed, std::chrono::seconds(10)) << name;
+#endif
         const Json& map = result.spec->files.at(name)["x-map"];
         EXPECT_EQ(map.size(), 200000U);
         EXPECT_EQ(map["k199999"], 199999);

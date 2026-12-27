@@ -88,6 +88,8 @@ RunnerWindow::RunnerWindow(CollectionSession* session, core::ItemPath folder,
                     storeCookies_(jar);
                 }
             });
+    connect(&controller_, &RequestController::tokenNoted, this,
+            [this](const QString& note) { tokenNote_ = note; });
     connect(&controller_, &RequestController::finished, this, &RunnerWindow::onFinished);
     if (session_ != nullptr) {
         connect(session_, &CollectionSession::itemMoved, this, &RunnerWindow::onItemMoved);
@@ -212,6 +214,7 @@ void RunnerWindow::step() {
     }
     tests_.clear();
     console_.clear();
+    tokenNote_.clear();
     SendContext context = provider_(plan_[index_], *item, env_);
     storeCookies_ = context.storeCookies;
     controller_.send(item->request, context);
@@ -222,6 +225,10 @@ void RunnerWindow::finishRow(const QString& status, const QString& time, const Q
     row->setText(ColStatus, status);
     row->setText(ColTime, time);
     row->setText(ColMessage, message);
+    // How the request got its OAuth 2.0 token, when it needed a new one: on the whole row.
+    for (int column = 0; column < results_->columnCount(); ++column) {
+        row->setToolTip(column, tokenNote_);
+    }
 }
 
 void RunnerWindow::settle(RowState state) {

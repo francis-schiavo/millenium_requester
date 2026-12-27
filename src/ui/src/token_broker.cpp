@@ -6,6 +6,7 @@
 #include <QThread>
 #include <algorithm>
 #include <chrono>
+#include <new>
 
 namespace mr::ui::detail {
 
@@ -155,6 +156,9 @@ TokenBroker::Outcome TokenBroker::obtain(const Need& need, const http::CancelTok
     Outcome outcome = fetch(need, cancel);
 
     lock.lock();
+    if (failLanding_.exchange(false)) {
+        throw std::bad_alloc(); // test only (`failNextLandingForTest`)
+    }
     const bool fresh = outcome.token.has_value() && !outcome.note.isEmpty();
     if (outcome.token) {
         tokens_.insert_or_assign(key, *outcome.token);
@@ -247,7 +251,10 @@ void TokenBroker::put(const core::OAuth2Token& token) {
         const std::scoped_lock lock(mutex_);
         tokens_.insert_or_assign(Key{token.owner, token.environment}, token);
     }
-    persist(token);
+    {
+        const std::scoped_lock writing(writeMutex_);
+        persist(token);
+    }
     emit tokensChanged();
 }
 
@@ -257,6 +264,7 @@ void TokenBroker::clear(std::string_view owner, std::string_view environment) {
         tokens_.erase(Key{std::string(owner), std::string(environment)});
     }
     if (!dir_.empty() && !fileBroken_) {
+        const std::scoped_lock writing(writeMutex_);
         const storage::SaveResult result = storage::removeToken(dir_, owner, environment);
         if (!result.ok) {
             report(result.error);
@@ -266,6 +274,7 @@ void TokenBroker::clear(std::string_view owner, std::string_view environment) {
 }
 
 void TokenBroker::writePending() {
+    const std::scoped_lock writing(writeMutex_);
     std::vector<core::OAuth2Token> pending;
     {
         const std::scoped_lock lock(mutex_);
@@ -301,6 +310,9 @@ std::shared_ptr<TokenBroker> makeTokenBroker(std::filesystem::path collectionDir
                 if (QThread::currentThread() == broker->thread()) {
                     delete broker;
                 } else {
+                    // At quit the broker's thread may run no event loop again: write here, or a
+                    // fetched token is lost (and fetched again next run).
+                    broker->flushPendingSaves();
                     broker->deleteLater();
                 }
             }};
