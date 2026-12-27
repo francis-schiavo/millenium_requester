@@ -28,7 +28,7 @@ release, delete the tag (locally and on GitHub), fix the problem on `main` and t
 | Job | Runs on | Does |
 |---|---|---|
 | `check-version` | ubuntu-latest | Reads `project(VERSION)`; on a tag, fails unless the tag is `v<version>`. |
-| `linux` | ubuntu-22.04, GCC 12, Qt 6.8 (aqt) | `packaging/linux/build-libcurl.sh` (libcurl `CURL_VERSION`, cached), `release` preset build with KSyntaxHighlighting from source, `ctest`, `packaging/linux/build-appimage.sh`, `packaging/linux/check-bundled-libcurl.sh` on the AppImage and the tar.gz, smoke tests of both. |
+| `linux` | ubuntu-22.04, GCC 12, Qt 6.8 (aqt) | `packaging/linux/build-libcurl.sh` (libcurl `CURL_VERSION`, cached), `release` preset build with KSyntaxHighlighting from source, `ctest`, `packaging/linux/build-appimage.sh`, `packaging/linux/check-bundled-libcurl.sh` on the AppImage and the tar.gz, smoke tests of both, Wayland smoke tests of the AppImage under headless `weston`. |
 | `windows` | windows-latest, MSVC, Qt 6.8, vcpkg curl | `release` preset build, `ctest`, `packaging/windows/build-zip.ps1`, Inno Setup installer (`packaging/windows/installer.iss`), smoke tests of the zip and of a silent install and uninstall. |
 | `publish` | ubuntu-latest | Only for a pushed `v*` tag: writes `SHA256SUMS` over all packages and creates the GitHub release with them. |
 
@@ -48,6 +48,15 @@ packaged binary with the Qt development paths removed from the environment. `--v
 window headless with temporary settings and checks that the JSON syntax definition loads). Both
 must exit with 0. On Windows the exe is a GUI program, so the scripts start it with
 `Start-Process -Wait -PassThru` and check the exit code.
+
+The Linux packages bundle the Qt platform plugins `xcb`, `wayland-generic` (with the Wayland
+shell, decoration and graphics integration plugins) and `offscreen`. Their `AppRun` sets
+`QT_QPA_PLATFORM=xcb;wayland` unless the user set it, so X11 stays the default and Wayland is used
+when X11 cannot start. The Wayland smoke test starts `weston --backend=headless-backend.so`
+and runs `smoke-test.sh` on the AppImage twice with `MR_SMOKE_QPA` (which replaces the script's
+`offscreen`): once with `QT_QPA_PLATFORM=wayland`, once with `DISPLAY` and `QT_QPA_PLATFORM`
+unset, so the fallback must pick Wayland. `build-appimage.sh` fails if the Wayland plugins or the
+`AppRun` hook are missing from the AppDir.
 
 The workflow also runs, without publishing, when started by hand (`workflow_dispatch`, only once the
 workflow is on `main`) and on pull requests that touch `packaging/**`,

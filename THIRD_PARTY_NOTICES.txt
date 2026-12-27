@@ -175,9 +175,10 @@ On Linux the AppImage and tar.gz bundle a libcurl built from the curl.se
 release named in the release notes (8.x) with OpenSSL 3 and nghttp2 from
 Ubuntu 22.04 (and its libidn2, libunistring, brotli and zstd; zlib comes from
 the host). They also bundle system libraries from Ubuntu 22.04, the build
-system: the X11/xcb and xkbcommon libraries Qt's platform plugin needs, and
-others. The Debian/Ubuntu copyright files of those packages, with their
-licences, are under usr/share/doc/ in the package.
+system: the X11/xcb, Wayland (libwayland-cursor, libwayland-egl) and xkbcommon
+libraries Qt's platform plugins need, and others. The Debian/Ubuntu copyright
+files of those packages, with their licences, are under usr/share/doc/ in the
+package.
 
 
 ------------------------------------------------------------------------------

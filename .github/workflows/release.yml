@@ -71,7 +71,9 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
             libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0 \
-            libxcb-xkb1 libglib2.0-0
+            libxcb-xkb1 libglib2.0-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 weston
+          # libwayland-*: what Qt's Wayland platform plugin links to. weston: the headless compositor
+          # of the Wayland smoke tests.
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.*
@@ -117,6 +119,30 @@ jobs:
           rm -rf "$smoke" && mkdir -p "$smoke"
           tar -xzf "dist/millenium-requester-$VERSION-linux-x86_64.tar.gz" -C "$smoke"
           packaging/linux/smoke-test.sh "$VERSION" "$smoke/millenium-requester-$VERSION-linux-x86_64/AppRun"
+      - name: Smoke-test the AppImage on Wayland
+        timeout-minutes: 5
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          rm -rf "$XDG_RUNTIME_DIR" && mkdir -m 0700 "$XDG_RUNTIME_DIR"
+          weston --backend=headless-backend.so --socket=mr-wayland > "$RUNNER_TEMP/weston.log" 2>&1 &
+          weston_pid=$!
+          trap 'kill "$weston_pid" 2>/dev/null || true; wait "$weston_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 100); do
+            [[ -S $XDG_RUNTIME_DIR/mr-wayland ]] && break
+            sleep 0.1
+          done
+          if [[ ! -S $XDG_RUNTIME_DIR/mr-wayland ]]; then
+            echo "::error::weston did not start"
+            cat "$RUNNER_TEMP/weston.log"
+            exit 1
+          fi
+          appimage="dist/Millenium_Requester-$VERSION-x86_64.AppImage"
+          echo "QT_QPA_PLATFORM=wayland:"
+          env -u DISPLAY MR_SMOKE_QPA=wayland WAYLAND_DISPLAY=mr-wayland \
+            packaging/linux/smoke-test.sh "$VERSION" "$appimage" --appimage-extract-and-run
+          echo "No DISPLAY and no QT_QPA_PLATFORM (AppRun's xcb;wayland falls back to Wayland):"
+          env -u DISPLAY MR_SMOKE_QPA= WAYLAND_DISPLAY=mr-wayland \
+            packaging/linux/smoke-test.sh "$VERSION" "$appimage" --appimage-extract-and-run
       - uses: actions/upload-artifact@v4
         with:
           name: linux

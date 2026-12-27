@@ -73,5 +73,6 @@ the manual moves beside it so the dialog stays fully visible: to the side with m
 narrower (down to 360 pixels) if needed, or above or below the dialog. If there is no room for it
 anywhere on the screen, the manual stays behind and cannot be used until the dialog is closed (or
 you press `F1` in the dialog). When the dialog closes, the manual goes back to where it was. On
-Linux with Wayland the app cannot place its windows, so there the manual may cover the dialog:
-move the manual aside by hand.
+Linux with native Wayland (not the default X11; see
+[X11 or Wayland](12-limits-and-troubleshooting.md#on-linux-x11-or-wayland)) the app cannot place
+its windows, so there the manual may cover the dialog: move the manual aside by hand.

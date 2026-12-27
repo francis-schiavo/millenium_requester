@@ -131,3 +131,20 @@ See [When something goes wrong](13-samples-and-mock-server.md#when-something-goe
 
 A file the app cannot read is never deleted or overwritten: fix it, and the app picks it up. How
 the app treats your files is in [File format](../file-format.md#how-the-app-treats-your-files).
+
+## On Linux: X11 or Wayland
+
+The AppImage and the tar.gz use X11 by default. On a Wayland desktop that means XWayland, which
+every common desktop starts for you. If X11 cannot start (no `DISPLAY`, or a Wayland session
+without XWayland), the app opens as a native Wayland window instead.
+
+To choose Wayland on a desktop that has XWayland, for sharper text with fractional scaling, start
+the app with `QT_QPA_PLATFORM=wayland`:
+
+```sh
+QT_QPA_PLATFORM=wayland ./Millenium_Requester-X.Y.Z-x86_64.AppImage
+```
+
+(for the tar.gz, `QT_QPA_PLATFORM=wayland ./AppRun`). `QT_QPA_PLATFORM=xcb` forces X11. On
+Wayland the app cannot place its windows itself, so the manual may cover a dialog: move it aside
+by hand ([Getting started](01-getting-started.md)).
