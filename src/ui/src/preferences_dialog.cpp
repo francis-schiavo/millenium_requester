@@ -1,6 +1,7 @@
 #include "mr/ui/preferences_dialog.h"
 
 #include "collection_wiring_scripts.h"
+#include "manual_window.h"
 #include "mock_controller.h"
 #include "mr/ui/appearance.h"
 
@@ -22,6 +23,7 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     : QDialog(parent), settings_(settings), timeLimit_(new QSpinBox), memoryLimit_(new QSpinBox),
       fontFamily_(new QFontComboBox), fontSize_(new QSpinBox), highlightLimit_(new QSpinBox),
       mockPort_(new QSpinBox) {
+    setHelpTopic(this, QStringLiteral("10-skins-and-preferences.md"));
     setObjectName("preferencesDialog");
     setWindowTitle("Preferences");
     // The same reader as Send, so the dialog shows what scripts will really run under.

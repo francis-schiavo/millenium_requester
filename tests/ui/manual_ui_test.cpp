@@ -7,10 +7,20 @@
 #include "mr/ui/app_paths.h"
 #include "mr/ui/code_editor.h"
 #include "mr/ui/collection_session.h"
+#include "mr/ui/cookie_jars.h"
+#include "mr/ui/cookies_dialog.h"
+#include "mr/ui/environment_editor.h"
+#include "mr/ui/export_dialog.h"
+#include "mr/ui/history_dock.h"
+#include "mr/ui/history_store.h"
+#include "mr/ui/import_wizard.h"
 #include "mr/ui/main_window.h"
+#include "mr/ui/preferences_dialog.h"
 #include "mr/ui/properties_dialog.h"
+#include "mr/ui/request_controller.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/runner_window.h"
 #include "oauth2_login.h"
 
 #include <QAction>
@@ -39,9 +49,12 @@
 #include <QWindow>
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <qt_wait.h>
+#include <string>
 #include <vector>
 
 namespace {
@@ -712,4 +725,78 @@ TEST(ManualUi, RefusedImageShowsAltTextWithoutQt68) {
     FIND(currentPage, QTextBrowser, current, "manualPage");
     EXPECT_EQ(currentPage->toPlainText(), text);
 #endif
+}
+
+TEST(ManualUi, F1OpensChapterFrom) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const mr::ui::AppPaths paths{.configDir = pathOf(tmp.path() + "/config"),
+                                 .dataDir = pathOf(tmp.path() + "/data")};
+    QSettings settings(tmp.path() + "/settings.ini", QSettings::IniFormat);
+    MainWindow window(paths, &settings);
+    window.show();
+    const QString dir = tmp.path() + "/pets";
+    core::Collection collection;
+    collection.name = "Pets API";
+    ASSERT_TRUE(core::addFolder(collection, {}, "Pets").has_value());
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), collection.name).ok);
+    ASSERT_TRUE(mr::storage::saveCollection(pathOf(dir), collection).ok);
+    mr::ui::CollectionSession* session = window.openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    mr::ui::CookieJars jars(pathOf(tmp.path() + "/cookies"));
+    mr::ui::HistoryStore history(pathOf(tmp.path() + "/history"));
+
+    /// A widget that F1 is pressed in, and the chapter it must open.
+    struct Case {
+        const char* name;
+        std::function<QWidget*()> make; ///< A new top-level widget (or dock) under `window`.
+        QString chapter;
+    };
+    const std::vector<Case> cases = {
+        {"environment editor", [&] { return new mr::ui::EnvironmentEditor(session, &window); },
+         "04-variables-and-environments.md"},
+        {"import wizard", [&] { return new mr::ui::ImportWizard(session, &window); },
+         "08-openapi.md"},
+        {"export dialog", [&] { return new mr::ui::ExportDialog(session, {}, &window); },
+         "08-openapi.md"},
+        {"runner",
+         [&] {
+             return new mr::ui::RunnerWindow(
+                 session, {},
+                 [](const core::ItemPath&, const core::RequestItem&,
+                    const std::optional<std::string>&) { return mr::ui::SendContext{}; },
+                 &window);
+         },
+         "07-run-folder.md"},
+        {"cookies",
+         [&] { return new mr::ui::CookiesDialog(&jars, {}, {}, "No collection", &window); },
+         "09-history-and-cookies.md"},
+        {"history", [&] { return new mr::ui::HistoryDock(&history, &window); },
+         "09-history-and-cookies.md"},
+        {"preferences", [&] { return new mr::ui::PreferencesDialog(&settings, &window); },
+         "10-skins-and-preferences.md"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        QPointer<QWidget> widget = c.make();
+        ASSERT_NE(widget, nullptr);
+        widget->show();
+        // The first child that takes the focus, as a user would press F1 in it.
+        QWidget* target = widget;
+        for (QWidget* child : widget->findChildren<QWidget*>()) {
+            if (child->isVisible() && child->focusPolicy() != Qt::NoFocus) {
+                target = child;
+                break;
+            }
+        }
+        target->setFocus();
+        QTest::keyClick(target, Qt::Key_F1);
+        EXPECT_TRUE(waitFor(
+            [&] {
+                return ManualWindow::current() != nullptr &&
+                       ManualWindow::current()->currentPage() == c.chapter;
+            },
+            [&] { return describe(ManualWindow::current()); }));
+        delete widget.data();
+    }
 }

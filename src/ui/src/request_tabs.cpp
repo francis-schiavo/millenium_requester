@@ -30,10 +30,17 @@ RequestTabs::RequestTabs(QWidget* parent) : QTabWidget(parent) {
         emit currentEditorChanged(currentEditor());
     });
 
-    auto* next = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Tab), this);
+    // On macOS Qt::CTRL is Cmd, and the system app switcher takes Cmd+Tab: use the Control key
+    // (Qt::META there) instead.
+#ifdef Q_OS_MACOS
+    constexpr auto kCycleModifier = Qt::META;
+#else
+    constexpr auto kCycleModifier = Qt::CTRL;
+#endif
+    auto* next = new QShortcut(QKeySequence(kCycleModifier | Qt::Key_Tab), this);
     next->setContext(Qt::WidgetWithChildrenShortcut);
     connect(next, &QShortcut::activated, this, [this] { cycle(1); });
-    auto* previous = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), this);
+    auto* previous = new QShortcut(QKeySequence(kCycleModifier | Qt::SHIFT | Qt::Key_Tab), this);
     previous->setContext(Qt::WidgetWithChildrenShortcut);
     connect(previous, &QShortcut::activated, this, [this] { cycle(-1); });
 

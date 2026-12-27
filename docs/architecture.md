@@ -247,7 +247,9 @@ while it is shown (an application event filter on the dialog's show event) it mo
 so it is not blocked, and back when the dialog goes. `installHelpKey`
 (called by `MainWindow`) installs an app-wide event filter for F1: from the focused widget up its
 parents, the first help topic set with `setHelpTopic` (the script editors: the scripting tutorial;
-the Auth tab: the auth chapter), else `index.md`.
+the Auth tab: the auth chapter; the environment editor: chapter 04; the import wizard and the
+export dialog: chapter 08; the runner: chapter 07; the history dock and the cookies dialog: chapter
+09; Preferences: chapter 10), else `index.md`.
 
 The viewer reads nothing but the bundle: `ManualBrowser::loadResource` answers only with images
 under `:/manual/images/`, its document never falls back to files or `data:` URLs, and foreign

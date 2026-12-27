@@ -58,8 +58,10 @@ collection is a plain folder of readable files, so you can put it in git and sha
 - [Samples and the mock server](13-samples-and-mock-server.md): ready-made requests to send to a
   server on your own computer.
 
-Press `F1` to open this manual. In a script editor it opens the scripting tutorial and in an
-Auth tab the auth chapter; elsewhere it opens the start page, like **Help › User Manual**.
+Press `F1` to open this manual at the chapter about where you are: the scripting tutorial from a
+script editor, the auth chapter from an Auth tab, and the matching chapter from the environment
+editor, the OpenAPI import and export, the runner, the history list, the cookies dialog and
+Preferences. Elsewhere it opens the start page, like **Help › User Manual**.
 **Help › Scripting Reference** opens the scripting reference. A web link in the manual opens in
 your browser when you click it; if no browser can be started, the manual says
 `Could not open the browser`.

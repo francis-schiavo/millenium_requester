@@ -1,5 +1,6 @@
 #include "mr/ui/import_wizard.h"
 
+#include "manual_window.h"
 #include "mr/core/collection.h"
 #include "mr/core/environment.h"
 #include "mr/core/model.h"
@@ -270,6 +271,7 @@ ImportWizard::ImportWizard(CollectionSession* openSession, QWidget* parent)
       file_(new QLineEdit), status_(new QLabel), error_(new QLabel), title_(new QLabel),
       summary_(new QLabel), warnings_(new QListWidget), newCollection_(new QRadioButton),
       intoOpen_(new QRadioButton), destination_(new QLineEdit), writing_(new QLabel) {
+    setHelpTopic(this, QStringLiteral("08-openapi.md"));
     setObjectName("importWizard");
     setWindowTitle("Import OpenAPI");
     setWizardStyle(QWizard::ClassicStyle); // the Windows 2000 look

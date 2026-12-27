@@ -1,5 +1,6 @@
 #include "mr/ui/cookies_dialog.h"
 
+#include "manual_window.h"
 #include "mr/ui/cookie_jars.h"
 
 #include <QDateTime>
@@ -21,6 +22,7 @@ CookiesDialog::CookiesDialog(CookieJars* jars, QString collectionKey, QString en
                              const QString& scopeLabel, QWidget* parent)
     : QDialog(parent), jars_(jars), collectionKey_(std::move(collectionKey)),
       envSlug_(std::move(envSlug)) {
+    setHelpTopic(this, QStringLiteral("09-history-and-cookies.md"));
     setWindowTitle("Cookies - " + scopeLabel);
     resize(640, 360);
     auto* layout = new QVBoxLayout(this);
