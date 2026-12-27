@@ -7,11 +7,13 @@ licence. Full licence texts that are too long to repeat here are in the
 "licenses" folder next to this file:
 
   licenses/LGPL-3.0.txt                GNU Lesser General Public License v3
+  licenses/LGPL-2.1.txt                GNU Lesser General Public License v2.1
   licenses/GPL-3.0.txt                 GNU General Public License v3 (the LGPLv3
                                        is a set of additional permissions on top
                                        of it)
   licenses/Apache-2.0.txt              Apache License 2.0
   licenses/ICU-LICENSE.txt             Unicode licence v3 (ICU)
+  licenses/AFL-2.1.txt                 Academic Free License v2.1 (D-Bus)
   licenses/ksyntaxhighlighting/*.txt   licences of KSyntaxHighlighting files
 
 Which components a package contains depends on the platform; each section says
@@ -120,7 +122,7 @@ without TLS, zlib or Brotli support.
 
 ------------------------------------------------------------------------------
 MIT licence text (QuickJS-ng, yaml-cpp, nlohmann/json, cpp-httplib,
-KSyntaxHighlighting, nghttp2)
+KSyntaxHighlighting, nghttp2, Linux system libraries)
 ------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -174,10 +176,10 @@ https://curl.se/
 On Linux the AppImage and tar.gz bundle a libcurl built from the curl.se
 release named in the release notes (8.x) with OpenSSL 3 and nghttp2 from
 Ubuntu 22.04 (and its libidn2, libunistring, brotli and zstd; zlib comes from
-the host). They also bundle system libraries from Ubuntu 22.04, the build
-system: the X11/xcb, Wayland (libwayland-cursor, libwayland-egl) and xkbcommon
-libraries Qt's platform plugins need, and others. The Debian/Ubuntu copyright
-files of those packages, with their licences, are under usr/share/doc/ in the
+the host). They also bundle other system libraries from Ubuntu 22.04, the
+build system, that Qt and its platform plugins need. Each of those libraries
+is listed below (see "Linux packages: libraries from Ubuntu 22.04"). The
+Debian/Ubuntu copyright files of most of them are under usr/share/doc/ in the
 package.
 
 
@@ -200,6 +202,136 @@ Copyright (c) 2012, 2014, 2015, 2016 Tatsuhiro Tsujikawa
 Copyright (c) 2012, 2014, 2015, 2016 nghttp2 contributors
 
 https://nghttp2.org/ - MIT licence (text above).
+
+
+------------------------------------------------------------------------------
+Linux packages: libraries from Ubuntu 22.04
+------------------------------------------------------------------------------
+
+The Linux packages (AppImage and tar.gz) bundle the shared libraries below,
+unmodified, from the Ubuntu 22.04 packages of the build system, under
+usr/lib/. Which of them a package holds depends on what the bundled Qt and
+libcurl link to; usr/lib/ is the list. OpenSSL 3, nghttp2 and the ICU
+libraries have their own sections above. zlib, glibc, libstdc++ and the
+graphics, X11 core, Wayland client, fontconfig and FreeType libraries are not
+bundled; they come from the host system.
+
+Libraries under the GNU LGPL (replaceable, see below):
+
+  libidn2 (libidn2.so.0) - Copyright (C) 2011-2021 Simon Josefsson, Tim
+    Ruehsen and others. LGPLv3 or later, or GPLv2 or later (used under the
+    LGPLv3, licenses/LGPL-3.0.txt). https://gitlab.com/libidn/libidn2
+  libunistring (libunistring.so.2) - Copyright (C) 1995-2022 Free Software
+    Foundation, Inc. LGPLv3 or later, or GPLv2 or later (used under the
+    LGPLv3, licenses/LGPL-3.0.txt). https://www.gnu.org/software/libunistring/
+  GLib (libglib-2.0.so.0, libgthread-2.0.so.0) - Copyright (C) The GLib
+    team and others. LGPLv2.1 or later (licenses/LGPL-2.1.txt).
+    https://gitlab.gnome.org/GNOME/glib
+  libsystemd (libsystemd.so.0) - Copyright (C) 2008-2015 Kay Sievers,
+    Lennart Poettering and others. LGPLv2.1 or later (licenses/LGPL-2.1.txt).
+    https://systemd.io/
+  libgcrypt (libgcrypt.so.20) - Copyright (C) 1989, 1991-2018 Free Software
+    Foundation, Inc. and others. LGPLv2.1 or later (licenses/LGPL-2.1.txt).
+    https://gnupg.org/software/libgcrypt/
+
+You may replace any of these libraries with your own build of a compatible
+version: put your library in place of the shipped file under usr/lib/ (for
+the AppImage, extract it with --appimage-extract, replace the file under
+squashfs-root/usr/lib, and run squashfs-root/AppRun; for the tar.gz, replace
+the file in the unpacked folder and run AppRun). The source code is available
+from the upstream sites above and as the Ubuntu 22.04 (jammy) source packages
+at https://launchpad.net/ubuntu/+source/<package> (libidn2, libunistring,
+glib2.0, systemd, libgcrypt20). If you need the source used for a release and
+cannot get it from these sites, open an issue on the project's GitHub page
+and it will be provided.
+
+Library under the Academic Free License:
+
+  D-Bus (libdbus-1.so.3) - Copyright (C) 2002-2008 Red Hat, Inc. and others.
+    Academic Free License v2.1 or GPLv2 or later (used under the AFL v2.1,
+    licenses/AFL-2.1.txt). https://www.freedesktop.org/wiki/Software/dbus/
+
+Libraries under the MIT licence or a similar X11-style licence (the MIT
+text is above; each library's own wording is in its copyright file under
+usr/share/doc/):
+
+  brotli (libbrotlicommon.so.1, libbrotlidec.so.1) - Copyright (c) 2009,
+    2010, 2013-2016 by the Brotli Authors. MIT. https://github.com/google/brotli
+  libxcb extensions (libxcb-*.so) - Copyright (C) 2001-2006 Bart Massey,
+    Jamey Sharp, and Josh Triplett. X11 licence. https://xcb.freedesktop.org/
+  xcb-util, xcb-util-cursor, -image, -keysyms, -renderutil, -wm
+    (libxcb-util.so.1, libxcb-cursor.so.0, libxcb-image.so.0,
+    libxcb-keysyms.so.1, libxcb-render-util.so.0, libxcb-icccm.so.4) -
+    Copyright (C) 2008-2013 Julien Danjou, Arnaud Fontaine, Michael Stapelberg
+    and others. X11 licence. https://xcb.freedesktop.org/
+  libXau, libXdmcp (libXau.so.6, libXdmcp.so.6) - Copyright 1988, 1989, 1998
+    The Open Group. X11 licence. https://www.x.org/
+  xkbcommon (libxkbcommon.so.0, libxkbcommon-x11.so.0) - Copyright 2008,
+    2009 Dan Nicholson, Copyright 2012 Intel Corporation, Copyright 1985-1998
+    The Open Group and others. MIT/X11 licences. https://xkbcommon.org/
+  Wayland (libwayland-cursor.so.0, libwayland-egl.so.1) - Copyright (C)
+    2008-2012 Kristian Hoegsberg, Copyright (C) 2010-2012 Intel Corporation
+    and others. MIT. https://wayland.freedesktop.org/
+  libffi (libffi.so.8) - Copyright (c) 1996-2021 Anthony Green, Red Hat, Inc
+    and others. MIT. https://sourceware.org/libffi/
+
+Libraries under BSD-style licences (the BSD 3-clause text is below; each
+library's own wording is in its copyright file under usr/share/doc/ where
+the package has one):
+
+  zstd (libzstd.so.1) - Copyright (c) 2016-present, Facebook, Inc. (Yann
+    Collet). BSD 3-clause or GPLv2 (used under the BSD licence).
+    https://facebook.github.io/zstd/
+  PCRE (libpcre.so.3) - Copyright (c) 1997-2016 University of Cambridge
+    (Philip Hazel), Copyright (c) 2007-2012 Google Inc. BSD 3-clause.
+    https://www.pcre.org/
+  libcap (libcap.so.2) - Copyright (c) 1997-2016 Andrew G. Morgan. BSD
+    3-clause or GPLv2 (used under the BSD licence).
+    https://sites.google.com/site/fullycapable/
+  lz4 (liblz4.so.1) - Copyright (C) 2011-2020 Yann Collet. BSD 2-clause.
+    https://github.com/lz4/lz4
+  libbsd (libbsd.so.0) - Copyright the libbsd authors (various). BSD 2-, 3-
+    and 4-clause, ISC and similar licences, listed in
+    usr/share/doc/libbsd0/copyright. This product includes software
+    developed by the University of California, Berkeley and its
+    contributors. https://libbsd.freedesktop.org/
+  libmd (libmd.so.0) - Copyright the libmd authors (various). BSD 2- and
+    3-clause, ISC, and public domain. https://www.hadrons.org/software/libmd/
+
+Other licences:
+
+  libpng (libpng16.so.16) - Copyright (c) 1995-2019 The PNG Reference
+    Library Authors. PNG Reference Library License version 2 (text in
+    usr/share/doc/libpng16-16/copyright). http://www.libpng.org/pub/png/
+  liblzma (liblzma.so.5) - XZ Utils by Lasse Collin and others. Public
+    domain. https://tukaani.org/xz/
+
+BSD 3-clause licence text (zstd, PCRE, libcap; the 2-clause licence of lz4
+is the same without condition 3):
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from this
+   software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
 
 
 ------------------------------------------------------------------------------

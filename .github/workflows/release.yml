@@ -83,7 +83,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/curl
-          key: curl-${{ env.CURL_VERSION }}-${{ env.CURL_SHA256 }}-ubuntu-22.04
+          key: curl-${{ env.CURL_VERSION }}-${{ env.CURL_SHA256 }}-${{ hashFiles('packaging/linux/build-libcurl.sh') }}-ubuntu-22.04
       - name: Build libcurl
         if: steps.cache-curl.outputs.cache-hit != 'true'
         run: packaging/linux/build-libcurl.sh "$CURL_VERSION" "$CURL_SHA256" "$RUNNER_TEMP/curl"

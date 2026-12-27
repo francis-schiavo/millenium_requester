@@ -38,9 +38,11 @@ distribution's libcurl 7.81. Its version and the tarball's SHA-256 are the `CURL
 `CURL_SHA256` env values at the top of `release.yml`. To bump them, take the newest
 `curl-X.Y.Z.tar.xz` from [curl.se/download](https://curl.se/download.html), check its PGP
 signature (`.asc`, Daniel Stenberg's key), put its `sha256sum` and the version in `release.yml`
-in the same commit, and let the PR's release dry run pass: the cache key changes with them, and
-`check-bundled-libcurl.sh` fails unless the packages hold that version with their own OpenSSL 3
-and nghttp2 (no host TLS library). The release notes name the version.
+in the same commit, and let the PR's release dry run pass: the cache key changes with them (and
+with `build-libcurl.sh`), and `check-bundled-libcurl.sh` fails unless the packages hold that version
+with their own OpenSSL 3 and nghttp2 (no host or second TLS library). The release notes name the
+version. If a new build links a library the packages did not bundle before, add it to the
+"Linux packages: libraries from Ubuntu 22.04" section of `THIRD_PARTY_NOTICES.txt`.
 
 The smoke tests (`packaging/linux/smoke-test.sh`, `packaging/windows/smoke-test.ps1`) run the
 packaged binary with the Qt development paths removed from the environment. `--version` must print

@@ -10,8 +10,9 @@
 # is unpacked. libcurl is built shared with the system OpenSSL 3 and nghttp2 (and zlib, brotli,
 # zstd and libidn2, so it decodes the same encodings and IDN host names as the distribution's
 # libcurl), without the curl tool, libpsl, libssh2, LDAP or tests. Needs cmake, a C compiler and
-# the -dev packages of those libraries. If <prefix> already holds libcurl <version>, nothing is
-# built.
+# the -dev packages of those libraries. If <prefix> already holds libcurl <version> built from a
+# tarball with <sha256> (the stamp file <prefix>/.mr-curl-sha256), nothing is built. A change of
+# build flags alone is not detected; the release job's cache key includes this script's hash.
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -31,7 +32,9 @@ fi
 installed_version() {
     sed -n 's/^#define LIBCURL_VERSION "\(.*\)"$/\1/p' "$prefix/include/curl/curlver.h" 2>/dev/null || true
 }
-if [[ -f $prefix/lib/libcurl.so.4 && $(installed_version) == "$version" ]]; then
+stamp=$prefix/.mr-curl-sha256
+if [[ -f $prefix/lib/libcurl.so.4 && $(installed_version) == "$version" && -f $stamp &&
+    $(<"$stamp") == "$sha256" ]]; then
     echo "libcurl $version is already in $prefix"
     exit 0
 fi
@@ -89,4 +92,5 @@ if [[ $(installed_version) != "$version" ]]; then
     echo "error: $prefix/include/curl/curlver.h does not name libcurl $version" >&2
     exit 1
 fi
+echo "$sha256" >"$stamp"
 echo "libcurl $version installed in $prefix"
