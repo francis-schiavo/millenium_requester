@@ -150,9 +150,9 @@ class Cookies : public ::testing::Test {
 
     QTemporaryDir tmp;
     AppPaths paths;
-    TestServer server;
     std::mutex mutex;
     std::string seen = "unset";
+    TestServer server;
     std::unique_ptr<QSettings> settings;
     std::unique_ptr<MainWindow> window;
     RequestTabs* tabs = nullptr;
@@ -444,4 +444,37 @@ TEST_F(Cookies, RenameChecksTheNewJarAfterFlushingPendingChanges) {
     jars->flush();
     EXPECT_TRUE(std::filesystem::exists(target));
     EXPECT_EQ(jars->jarFor(petsKey(), "dev").size(), 2U);
+}
+
+TEST_F(Cookies, RenameReportsAnOldJarFileThatCannotBeRemoved) {
+    makeWindow();
+    RequestEditor* editor = nullptr;
+    CollectionSession* session = openPets(&editor);
+    ASSERT_NE(session, nullptr);
+    chooseInCombo("Dev");
+    sendTo(editor, "/login");
+    ASSERT_EQ(jars->jarFor(petsKey(), "dev").size(), 2U); // read into memory
+    jars->flush();
+    const auto oldFile = jars->fileFor(petsKey(), "dev");
+    ASSERT_TRUE(std::filesystem::exists(oldFile));
+    // Something that is not empty now stands under the old name: removing it fails.
+    std::filesystem::remove(oldFile);
+    std::filesystem::create_directory(oldFile);
+    {
+        std::ofstream out(oldFile / "keep.txt", std::ios::binary);
+        ASSERT_TRUE(out.good());
+        out << "keep";
+    }
+    QStringList problems;
+    QObject::connect(jars, &CookieJars::problem, [&](const QString& m) { problems << m; });
+
+    ASSERT_TRUE(session->renameEnvironment("dev", "Staging"));
+
+    const QString expected = "The old cookie file " +
+                             QString::fromStdU16String(oldFile.u16string()) +
+                             " could not be removed; delete it by hand";
+    EXPECT_EQ(problems, QStringList{expected});
+    EXPECT_TRUE(std::filesystem::exists(oldFile / "keep.txt"));
+    EXPECT_TRUE(std::filesystem::exists(jars->fileFor(petsKey(), "staging")));
+    EXPECT_EQ(jars->jarFor(petsKey(), "staging").size(), 2U);
 }

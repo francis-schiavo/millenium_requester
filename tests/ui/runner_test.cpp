@@ -217,8 +217,8 @@ TEST(RunPlan, RunOrderIsDisplayOrder) {
 }
 
 TEST_F(Runner, RunShowsResultsPerTest) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/ok"), .tests = R"(test("a ok", () => {}))"},
           {.name = "b",
@@ -245,8 +245,8 @@ TEST_F(Runner, RunShowsResultsPerTest) {
 }
 
 TEST_F(Runner, RunCollectionWindowTitleWithoutFolder) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/ok")}});
     RunnerWindow* runner = run({});
@@ -256,8 +256,8 @@ TEST_F(Runner, RunCollectionWindowTitleWithoutFolder) {
 }
 
 TEST_F(Runner, TokenFromFirstRequestFlowsToSecond) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a-login",
            .url = server.url("/ok"),
@@ -270,8 +270,8 @@ TEST_F(Runner, TokenFromFirstRequestFlowsToSecond) {
 }
 
 TEST_F(Runner, ErrorsDoNotStopTheRun) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/ok")},
           {.name = "b", .url = server.url("/ok?x={{x}}")},
@@ -290,8 +290,8 @@ TEST_F(Runner, ErrorsDoNotStopTheRun) {
 }
 
 TEST_F(Runner, RenameDuringRunStillSends) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/hold")},
           {.name = "b", .url = server.url("/ok")},
@@ -319,8 +319,8 @@ TEST_F(Runner, RenameDuringRunStillSends) {
 }
 
 TEST_F(Runner, FolderRenameDuringRunStillSends) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/hold")},
           {.name = "b", .url = server.url("/ok")},
@@ -355,8 +355,8 @@ TEST_F(Runner, FolderRenameDuringRunStillSends) {
 }
 
 TEST_F(Runner, StopMarksRestNotRun) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a",
            .url = server.url("/ok"),
@@ -387,8 +387,8 @@ TEST_F(Runner, StopMarksRestNotRun) {
 }
 
 TEST_F(Runner, StopDuringTestsScriptMarksCancelled) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a",
            .url = server.url("/ok"),
@@ -410,8 +410,8 @@ TEST_F(Runner, StopDuringTestsScriptMarksCancelled) {
 }
 
 TEST_F(Runner, RealScriptFailureIsNotCancelled) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/ok"), .tests = "null.x;"}});
     RunnerWindow* runner = run(pets);
@@ -423,8 +423,8 @@ TEST_F(Runner, RealScriptFailureIsNotCancelled) {
 }
 
 TEST_F(Runner, ClosingMainWindowStopsRunAndWritesNothing) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/slow")},
           {.name = "b", .url = server.url("/ok"), .tests = R"(env.set("token", "late");)"}});
@@ -446,23 +446,38 @@ TEST_F(Runner, ClosingMainWindowStopsRunAndWritesNothing) {
 }
 
 TEST_F(Runner, SecondRunOfIdleRunnerRetargets) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/ok")}});
+    // A request outside the folder: the collection runs two requests, the folder one.
+    const auto outside = session->addRequest({}, "b");
+    ASSERT_TRUE(outside.has_value());
+    core::RequestItem item = *core::findRequest(session->collection(), *outside);
+    item.request.url = server.url("/ok");
+    session->updateRequest(*outside, item);
     RunnerWindow* first = run(pets);
     ASSERT_NE(first, nullptr);
     ASSERT_TRUE(waitDone(first));
+    ASSERT_EQ(seen.ok.load(), 1);
     emit tree->runRequested(session, {});
     EXPECT_EQ(runners().size(), 1U);
     EXPECT_EQ(first->windowTitle(), QString::fromUtf8("Run: Pets API \xE2\x80\x94 Dev"));
-    ASSERT_TRUE(waitFor([&] { return seen.ok.load() == 2 && !first->isRunning(); },
-                        [] { return QString("second run not done"); }));
+    // A rerun of the folder would send one more request; the collection sends two.
+    ASSERT_TRUE(waitFor([&] { return seen.ok.load() >= 3 && !first->isRunning(); },
+                        [&] { return QString("%1 requests").arg(seen.ok.load()); }));
+    EXPECT_EQ(seen.ok.load(), 3);
+    FIND(results, QTreeWidget, *first, "runResults");
+    ASSERT_EQ(results->topLevelItemCount(), 2);
+    EXPECT_TRUE(results->topLevelItem(0)->text(0).contains("GET  a"))
+        << results->topLevelItem(0)->text(0).toStdString();
+    EXPECT_TRUE(results->topLevelItem(1)->text(0).contains("GET  b"))
+        << results->topLevelItem(1)->text(0).toStdString();
 }
 
 TEST_F(Runner, RunNeverTouchesTrackedFiles) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a",
            .url = server.url("/ok"),
@@ -480,8 +495,8 @@ TEST_F(Runner, RunNeverTouchesTrackedFiles) {
 }
 
 TEST_F(Runner, SecondRunFocusesWindow) {
-    TestServer server;
     Seen seen;
+    TestServer server;
     seen.attach(server);
     open({{.name = "a", .url = server.url("/ok")}});
     RunnerWindow* first = run(pets);
@@ -511,9 +526,9 @@ TEST_F(Runner, ManualOpenedFromTheRunnerOutlivesIt) {
 }
 
 TEST_F(Runner, EachRequestHasItsOwnContext) {
-    TestServer server;
     std::mutex mutex;
     std::vector<std::string> sent;
+    TestServer server;
     server.server().Get(R"(/dir/(.*))", [&](const httplib::Request& req, httplib::Response& res) {
         {
             const std::scoped_lock lock(mutex);

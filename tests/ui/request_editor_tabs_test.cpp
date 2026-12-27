@@ -427,3 +427,42 @@ TEST(BodyTab, SwitchingKindKeepsUndo) {
     EXPECT_EQ(body->toPlainText(), "{}");
     EXPECT_EQ(editor.item().request.body.text, "{}");
 }
+
+TEST(RequestEditorTabs, DisabledAndEmptyValuedHeadersRoundTrip) {
+    RequestEditor editor;
+    core::RequestItem item = makeItem("http://h");
+    item.request.headers = {{"X-Empty", "", true},
+                            {"X-Off", "1", false},
+                            {"X-Off-Empty", "", false},
+                            {"X-On", "2", true}};
+    editor.setItem(item);
+    EXPECT_EQ(editor.item().request.headers, item.request.headers);
+    EXPECT_EQ(editor.item().request, item.request);
+}
+
+TEST(RequestEditorTabs, SwitchingBodyKindAwayAndBackKeepsFormRows) {
+    RequestEditor editor;
+    core::RequestItem item = makeItem("http://h");
+    item.request.body.kind = core::BodyKind::Form;
+    item.request.body.fields.resize(2);
+    item.request.body.fields[0].name = "a";
+    item.request.body.fields[0].value = "1";
+    item.request.body.fields[1].name = "b";
+    item.request.body.fields[1].value = "";
+    item.request.body.fields[1].enabled = false;
+    editor.setItem(item);
+    FIND(table, FieldTable, editor, "formTable");
+    setCell(table, 2, 0, "typed"); // a row the user adds before switching
+    const std::vector<core::FormField> before = editor.item().request.body.fields;
+    ASSERT_EQ(before.size(), 3U);
+    FIND(form, QRadioButton, editor, "bodyKindForm");
+    for (const char* other :
+         {"bodyKindJson", "bodyKindMultipart", "bodyKindRaw", "bodyKindFile", "bodyKindNone"}) {
+        FIND(away, QRadioButton, editor, other);
+        away->setChecked(true);
+        ASSERT_NE(editor.item().request.body.kind, core::BodyKind::Form) << other;
+        form->setChecked(true);
+        ASSERT_EQ(editor.item().request.body.kind, core::BodyKind::Form) << other;
+        EXPECT_EQ(editor.item().request.body.fields, before) << other;
+    }
+}

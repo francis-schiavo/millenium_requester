@@ -196,8 +196,8 @@ class ScriptSend : public ::testing::Test {
 } // namespace
 
 TEST_F(ScriptSend, PreRequestScriptSetsHeaderAndVariable) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo?n={{n}}"),
@@ -217,8 +217,8 @@ TEST_F(ScriptSend, PreRequestScriptSetsHeaderAndVariable) {
 }
 
 TEST_F(ScriptSend, TestsSetTokenFromResponse) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo?t={{token}}"),
@@ -234,8 +234,8 @@ TEST_F(ScriptSend, TestsSetTokenFromResponse) {
 }
 
 TEST_F(ScriptSend, ScriptOrderIsCollectionFolderRequest) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"), {.collectionPre = R"(console.log("1");)",
@@ -252,8 +252,8 @@ TEST_F(ScriptSend, ScriptOrderIsCollectionFolderRequest) {
 }
 
 TEST_F(ScriptSend, PreRequestErrorStopsSend) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"),
@@ -267,8 +267,8 @@ TEST_F(ScriptSend, PreRequestErrorStopsSend) {
 }
 
 TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     settings->setValue("scripts/timeLimitMs", 1000);
@@ -296,8 +296,8 @@ TEST_F(ScriptSend, RunawayScriptKeepsUiResponsive) {
 }
 
 TEST_F(ScriptSend, CancelDuringScript) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"),
@@ -347,8 +347,8 @@ TEST_F(ScriptSend, OpeningAndCopyAsCurlRunNoScripts) {
 }
 
 TEST_F(ScriptSend, CollectionScriptChangedOnDiskIsUsedByNextSend) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"), {.collectionPre = R"(console.log("v1");)"});
@@ -367,8 +367,8 @@ TEST_F(ScriptSend, CollectionScriptChangedOnDiskIsUsedByNextSend) {
 }
 
 TEST_F(ScriptSend, GlobalsSetIsSavedToGlobalsFile) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo?n={{g}}"), {.requestPre = R"(globals.set("g", "7");)"});
@@ -382,8 +382,8 @@ TEST_F(ScriptSend, GlobalsSetIsSavedToGlobalsFile) {
 }
 
 TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker) {
-    TestServer server;
     Echo echo;
+    TestServer server;
     echo.attach(server);
     makeWindow();
     openCollection(server.url("/echo"), {.requestPre = "while (true) {}"});
@@ -405,8 +405,8 @@ TEST_F(ScriptSend, ClosingTheWindowDuringAScriptReturnsPromptlyAndLeavesNoWorker
 }
 
 TEST_F(ScriptSend, TestRunDoesNotCopyTheBody) {
-    TestServer server;
     const std::string big(std::size_t{1} << 20U, 'x');
+    TestServer server;
     server.server().Get("/big", [&big](const httplib::Request&, httplib::Response& res) {
         res.set_content(big, "text/plain");
     });

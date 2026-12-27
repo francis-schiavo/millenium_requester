@@ -79,8 +79,8 @@ void write(const QString& path, const std::string& bytes) {
 } // namespace
 
 TEST(RequestController, EffectiveAuthAndOptionsAreApplied) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     // The collection's bearer auth and a folder's timeout, as the session would compute them.
     core::Collection collection;
@@ -110,8 +110,8 @@ TEST(RequestController, EffectiveAuthAndOptionsAreApplied) {
 }
 
 TEST(RequestController, UnresolvedVariableInEffectiveAuthSendsNothing) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     core::Auth auth;
     auth.kind = core::AuthKind::Bearer;
@@ -130,8 +130,8 @@ TEST(RequestController, UnresolvedVariableInEffectiveAuthSendsNothing) {
 }
 
 TEST(RequestController, RelativeFilePathResolvesAgainstCollection) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -234,8 +234,8 @@ TEST(SendPrepare, UnusedFieldsDoNotBlockSend) {
 }
 
 TEST(RequestController, HeaderValueWithLineBreakFromVariableIsRefused) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     core::Request request;
     request.method = "POST";
@@ -293,8 +293,8 @@ TEST(SendPrepare, BadAuthHeaderFromVariableSaysToCheckTheVariables) {
 }
 
 TEST(RequestController, DestroyedMidSendStillAppliesTheEditsOfItsScripts) {
-    TestServer server;
     std::atomic<int> hits{0};
+    TestServer server;
     server.server().Get("/slow", [&hits](const httplib::Request&, httplib::Response& res) {
         ++hits;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -368,8 +368,8 @@ TEST(SendPrepare, FolderNamesRunFromTheRequestUpToTheCollection) {
 }
 
 TEST(SendPrepare, FunctionsResolveOnSend) {
-    TestServer s;
     SeenPaths seen;
+    TestServer s;
     seen.attach(s);
     core::Request request;
     request.url = "{{base}}/f/{{ParentDir(0)}}/{{Uuidv4}}";
@@ -434,8 +434,8 @@ TEST(SendPrepare, FunctionErrorRefusesSend) {
 }
 
 TEST(RequestController, UnknownFunctionRefusesSend) {
-    TestServer s;
     SeenPaths seen;
+    TestServer s;
     seen.attach(s);
     core::Request request;
     request.url = s.url("/f/") + "{{Foo}}";
@@ -478,8 +478,8 @@ TEST(SendPrepare, CopyAsCurlKeepsFunctions) {
 }
 
 TEST(SendPrepare, OneInstantPerSend) {
-    TestServer s;
     SeenPaths seen;
+    TestServer s;
     seen.attach(s);
     core::Request request;
     request.url = s.url("/f/") + "{{Timestamp(\"iso_ms\")}}";
@@ -498,4 +498,44 @@ TEST(SendPrepare, OneInstantPerSend) {
     ASSERT_EQ(seen.paths.size(), 1U);
     EXPECT_EQ(seen.headers[0].size(), 24U) << seen.headers[0];
     EXPECT_EQ(seen.paths[0], seen.headers[0]);
+}
+
+TEST(RequestController, BodyFilePathWithDotDotIsJoinedToTheCollectionFolder) {
+    Seen seen;
+    TestServer s;
+    addEcho(s, seen);
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    ASSERT_TRUE(QDir(dir.path()).mkpath("collection/sub"));
+    write(dir.filePath("shared.bin"), "beside the collection");
+    write(dir.filePath("collection/sub/inner.bin"), "inside");
+
+    // `..` steps out of the collection folder: the path is joined as typed, never refused.
+    core::Request request;
+    request.method = "POST";
+    request.url = s.url("/echo");
+    request.body.kind = core::BodyKind::File;
+    request.body.filePath = "../shared.bin";
+    RequestController controller;
+    Outcome outcome;
+    track(controller, outcome);
+    controller.send(request,
+                    contextWith(core::Auth{}, core::Options{}, dir.filePath("collection")));
+    ASSERT_TRUE(waitFor([&] { return outcome.done; }, [&] { return outcome.message; }));
+    ASSERT_TRUE(outcome.ok) << outcome.message.toStdString();
+    {
+        const std::lock_guard<std::mutex> lock(seen.mutex);
+        EXPECT_EQ(seen.body, "beside the collection");
+    }
+
+    // A `..` in the middle resolves too.
+    request.body.filePath = "sub/../sub/inner.bin";
+    Outcome inner;
+    RequestController second;
+    track(second, inner);
+    second.send(request, contextWith(core::Auth{}, core::Options{}, dir.filePath("collection")));
+    ASSERT_TRUE(waitFor([&] { return inner.done; }, [&] { return inner.message; }));
+    ASSERT_TRUE(inner.ok) << inner.message.toStdString();
+    const std::lock_guard<std::mutex> lock(seen.mutex);
+    EXPECT_EQ(seen.body, "inside");
 }

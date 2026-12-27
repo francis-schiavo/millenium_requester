@@ -57,6 +57,97 @@ core::RequestItem makeRequest(std::string slug, std::string name) {
     return item;
 }
 
+#ifdef __linux__
+/// Runs `command` through the shell with its output dropped; true when it exits with 0.
+bool quietly(const std::string& command) {
+    return std::system((command + " >/dev/null 2>&1").c_str()) == 0;
+}
+
+/// A case-insensitive directory under `base` on Linux, when one can be made without asking
+/// anybody: a casefold directory (`chattr +F`, ext4 or tmpfs built with casefolding), a ciopfs
+/// (FUSE) mount, or a vfat loop mount (root only). `path()` is empty when none is available.
+class CaseInsensitiveDir {
+  public:
+    explicit CaseInsensitiveDir(const fs::path& base) {
+        fs::create_directories(base);
+        const fs::path folded = base / "casefold";
+        fs::create_directories(folded);
+        if (quietly("chattr +F '" + folded.string() + "'") && caseInsensitive(folded)) {
+            use(folded, "a casefold directory", {});
+            return;
+        }
+        if (quietly("command -v ciopfs") && quietly("command -v fusermount")) {
+            const fs::path backing = base / "ciopfs-backing";
+            const fs::path mount = base / "ciopfs";
+            fs::create_directories(backing);
+            fs::create_directories(mount);
+            if (quietly("ciopfs '" + backing.string() + "' '" + mount.string() + "'")) {
+                use(mount, "a ciopfs mount", "fusermount -u '" + mount.string() + "'");
+                if (caseInsensitive(mount)) {
+                    return;
+                }
+                release();
+            }
+        }
+        if (::geteuid() == 0 && quietly("command -v mkfs.vfat")) {
+            const fs::path image = base / "vfat.img";
+            const fs::path mount = base / "vfat";
+            fs::create_directories(mount);
+            if (quietly("truncate -s 16M '" + image.string() + "'") &&
+                quietly("mkfs.vfat '" + image.string() + "'") &&
+                quietly("mount -o loop '" + image.string() + "' '" + mount.string() + "'")) {
+                use(mount, "a vfat loop mount", "umount '" + mount.string() + "'");
+                if (caseInsensitive(mount)) {
+                    return;
+                }
+                release();
+            }
+        }
+    }
+
+    CaseInsensitiveDir(const CaseInsensitiveDir&) = delete;
+    CaseInsensitiveDir& operator=(const CaseInsensitiveDir&) = delete;
+
+    /// Unmounts what was mounted.
+    ~CaseInsensitiveDir() { release(); }
+
+    /// The case-insensitive directory, or empty.
+    [[nodiscard]] const fs::path& path() const { return path_; }
+
+    /// What `path()` is, for the test log.
+    [[nodiscard]] const std::string& how() const { return how_; }
+
+  private:
+    void use(const fs::path& path, std::string how, std::string unmount) {
+        path_ = path;
+        how_ = std::move(how);
+        unmount_ = std::move(unmount);
+    }
+
+    void release() {
+        if (!unmount_.empty()) {
+            quietly(unmount_);
+        }
+        path_.clear();
+        how_.clear();
+        unmount_.clear();
+    }
+
+    /// Whether a file made as "Probe.txt" in `dir` is found as "probe.txt".
+    static bool caseInsensitive(const fs::path& dir) {
+        spit(dir / "Probe.txt", "x");
+        std::error_code ec;
+        const bool folded = fs::exists(dir / "probe.txt", ec);
+        fs::remove(dir / "Probe.txt", ec);
+        return folded;
+    }
+
+    fs::path path_;
+    std::string how_;
+    std::string unmount_;
+};
+#endif
+
 core::Collection sampleCollection() {
     core::Collection c;
     c.name = "Petstore";
@@ -978,6 +1069,34 @@ TEST_F(Store, DeletingFolderTreatsMixedCaseScriptLikeTheFileSystemDoes) {
         EXPECT_FALSE(fs::exists(dir / "pets" / "_folder.test.js"));
         EXPECT_EQ(slurp(dir / "pets" / "_FOLDER.test.js"), "stray");
     }
+}
+
+// The case-insensitive branch of the test above, on Linux too: Windows and macOS CI take it on
+// their own file systems.
+TEST_F(Store, DeletingFolderOnCaseInsensitiveFileSystemDeletesMixedCaseScript) {
+#ifndef __linux__
+    GTEST_SKIP() << "the native file system covers it (DeletingFolderTreatsMixedCaseScript...)";
+#else
+    const CaseInsensitiveDir folded(dir / "ci");
+    if (folded.path().empty()) {
+        GTEST_SKIP() << "no case-insensitive file system: no casefold support, no ciopfs, and "
+                        "a vfat loop mount needs root";
+    }
+    std::cout << "case-insensitive directory: " << folded.how() << "\n";
+    const fs::path collection = folded.path() / "c";
+    ASSERT_TRUE(storage::createCollection(collection, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(collection, sampleCollection()).ok);
+    const auto script = collection / "pets" / "_Folder.pre.js";
+    spit(script, "mixed case");
+    ASSERT_TRUE(fs::exists(collection / "pets" / "_folder.pre.js"));
+    const auto loaded = storage::loadCollection(collection);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.folders[0].preRequestScript, "mixed case");
+    const auto r = storage::removeItemFiles(collection, {"pets"}, true);
+    EXPECT_TRUE(r.ok) << r.error;
+    EXPECT_FALSE(fs::exists(script));
+    EXPECT_FALSE(fs::exists(collection / "pets"));
+#endif
 }
 
 TEST_F(Store, DeletingFolderKeepsMixedCaseScriptLinkedUnderTheExactName) {

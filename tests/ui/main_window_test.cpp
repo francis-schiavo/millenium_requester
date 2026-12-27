@@ -34,6 +34,7 @@
 #include <qt_wait.h>
 #include <string>
 #include <test_server.h>
+#include <ui_helpers.h>
 
 namespace {
 
@@ -89,8 +90,8 @@ TEST(MainWindow, ShowsErrorWhenServerUnreachable) {
 }
 
 TEST(MainWindow, RefusesToSendWithUnresolvedVariable) {
-    TestServer server;
     std::atomic<int> received{0};
+    TestServer server;
     server.server().Get("/pets", [&received](const httplib::Request&, httplib::Response& res) {
         ++received;
         res.set_content("x", "text/plain");
@@ -148,10 +149,10 @@ TEST(MainWindow, ShowsBinaryBodyAsHex) {
 }
 
 TEST(MainWindow, PostsJsonBody) {
-    TestServer server;
     std::mutex mutex;
     std::string body;
     std::string contentType;
+    TestServer server;
     server.server().Post("/echo", [&](const httplib::Request& req, httplib::Response& res) {
         {
             std::scoped_lock lock(mutex);
@@ -190,21 +191,16 @@ TEST(MainWindow, SendActionTextFollowsBusyState) {
     window.show();
     FIND(url, QLineEdit, window, "urlEdit");
     FIND(send, QPushButton, window, "sendButton");
-    QAction* sendAction = nullptr;
-    for (QAction* action : window.findChildren<QAction*>()) {
-        if (action->shortcut() == QKeySequence("Ctrl+Return")) {
-            sendAction = action;
-        }
-    }
-    ASSERT_NE(sendAction, nullptr);
-    EXPECT_EQ(sendAction->text(), "&Send");
+    QAction* action = sendAction(window);
+    ASSERT_NE(action, nullptr);
+    EXPECT_EQ(action->text(), "&Send");
     url->setText(QString::fromStdString(server.url("/slow")));
     clickSend(send);
-    ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Cancel"; },
-                        [&] { return sendAction->text(); }));
+    ASSERT_TRUE(
+        waitFor([&] { return action->text() == "&Cancel"; }, [&] { return action->text(); }));
     clickSend(send);
-    ASSERT_TRUE(waitFor([&] { return sendAction->text() == "&Send"; },
-                        [&] { return sendAction->text(); }, 1000));
+    ASSERT_TRUE(
+        waitFor([&] { return action->text() == "&Send"; }, [&] { return action->text(); }, 1000));
 }
 
 TEST(MainWindow, ThirdPartyNoticesNextToBinaryThenInShareDoc) {

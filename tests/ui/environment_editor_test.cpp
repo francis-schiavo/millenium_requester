@@ -557,8 +557,8 @@ TEST(GlobalsDialogTest, SaveFromMenuReachesTheNextSend) {
     mr::ui::MainWindow window(paths, &settings);
     window.show();
 
-    TestServer server;
     Hits hits;
+    TestServer server;
     server.server().Get("/x", [&](const httplib::Request& req, httplib::Response& res) {
         {
             const std::scoped_lock lock(hits.mutex);

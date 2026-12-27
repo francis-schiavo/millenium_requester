@@ -1,6 +1,7 @@
 #include "client_seam.h"
 #include "http_version.h"
 #include "mr/http/client.h"
+#include "socket_test_helpers.h"
 #include "test_server.h"
 
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 
 namespace {
 
@@ -73,8 +75,8 @@ TEST(HttpClient, GetReturnsStatusHeadersBody) {
 }
 
 TEST(HttpClient, PostSendsBodyAndJsonContentType) {
-    TestServer s;
     Shared seenType;
+    TestServer s;
     s.server().Post("/echo", [&](const httplib::Request& req, httplib::Response& res) {
         seenType.set(req.get_header_value("Content-Type"));
         res.set_content(req.body, "text/plain");
@@ -89,9 +91,9 @@ TEST(HttpClient, PostSendsBodyAndJsonContentType) {
 }
 
 TEST(HttpClient, DisabledHeadersAreNotSent) {
-    TestServer s;
     std::atomic<bool> off{true};
     std::atomic<bool> on{false};
+    TestServer s;
     s.server().Get("/h", [&](const httplib::Request& req, httplib::Response& res) {
         off = req.has_header("X-Off");
         on = req.has_header("X-On");
@@ -106,9 +108,9 @@ TEST(HttpClient, DisabledHeadersAreNotSent) {
 }
 
 TEST(HttpClient, HeadersWithLineBreaksAreNeverSent) {
-    TestServer s;
     std::atomic<bool> evil{false};
     std::atomic<bool> good{false};
+    TestServer s;
     s.server().Get("/h", [&](const httplib::Request& req, httplib::Response& res) {
         evil = req.has_header("X-Evil");
         good = req.has_header("X-Good");
@@ -195,9 +197,9 @@ TEST(HttpClient, InvalidUrlReportsInvalidUrl) {
 }
 
 TEST(HttpClient, GetWithBodyStaysGet) {
-    TestServer s;
     Shared seenMethod;
     Shared seenLength;
+    TestServer s;
     s.server().Get("/g", [&](const httplib::Request& req, httplib::Response& res) {
         // cpp-httplib does not read GET bodies, so check the announced length instead.
         seenMethod.set(req.method);
@@ -242,8 +244,8 @@ TEST(HttpClient, SchemeLessUrlWithLaterSchemeInQueryIsHttp) {
 }
 
 TEST(HttpClient, PostRedirectedWith303BecomesGet) {
-    TestServer s;
     Shared seenMethod;
+    TestServer s;
     s.server().Post("/login", [](const httplib::Request&, httplib::Response& res) {
         res.set_redirect("/hello", 303);
     });
@@ -301,9 +303,9 @@ TEST(HttpClient, MaxRedirectsIsEnforced) {
 }
 
 TEST(HttpClient, PostWithNoBodySendsNoContentType) {
-    TestServer s;
     std::atomic<bool> hasType{true};
     Shared length;
+    TestServer s;
     s.server().Post("/p", [&](const httplib::Request& req, httplib::Response& res) {
         hasType = req.has_header("Content-Type");
         length.set(req.get_header_value("Content-Length"));
@@ -318,8 +320,8 @@ TEST(HttpClient, PostWithNoBodySendsNoContentType) {
 }
 
 TEST(HttpClient, StandardMethodsAreUpperCased) {
-    TestServer s;
     Shared seen;
+    TestServer s;
     s.server().set_pre_routing_handler([&](const httplib::Request& req, httplib::Response& res) {
         seen.set(req.method);
         res.status = 204;
@@ -358,6 +360,7 @@ TEST(HttpClient, ResolveErrorHasKindResolve) {
 
 TEST(HttpClient, TlsErrorHasKindTls) {
     TestServer s;
+    s.setReadTimeout(200ms); // the TLS hello gets no answer: drop it soon
     addHello(s);
     const auto result = mr::http::send(
         get("https://127.0.0.1:" + std::to_string(s.port()) + "/hello"), {}, CancelToken{});
@@ -506,4 +509,63 @@ TEST(HttpVersionChoice, CoversEveryCombination) {
     const auto h2No = chooseHttpVersion(HttpVersion::Http2, false);
     EXPECT_FALSE(h2No.curlValue.has_value());
     EXPECT_EQ(h2No.error, "HTTP/2 is not available in this build of libcurl");
+}
+
+// cpp-httplib refuses methods it does not know (400 before any handler), so a raw socket reads
+// what a custom method puts on the wire.
+TEST(HttpClient, CustomMethodReachesTheServerAsTyped) {
+    [[maybe_unused]] const socket_test::Network network;
+    const socket_test::Socket listener;
+    ASSERT_EQ(listener.bindTo("127.0.0.1", 0), 0);
+    ASSERT_EQ(::listen(listener.get(), 1), 0);
+    const int port = listener.localPort();
+    std::string received;
+    std::thread server([&] {
+        if (!socket_test::readableWithin(listener.get(), 10s)) {
+            return; // the client never came: the assertions below fail
+        }
+        const socket_test::Native client = ::accept(listener.get(), nullptr, nullptr);
+        if (client == socket_test::kNone) {
+            return;
+        }
+        std::string in;
+        char buffer[4096];
+        for (;;) {
+            const auto end = in.find("\r\n\r\n");
+            if (end != std::string::npos) {
+                std::size_t length = 0;
+                if (const auto at = in.find("Content-Length: "); at != std::string::npos) {
+                    length = std::stoul(in.substr(at + 16));
+                }
+                if (in.size() >= end + 4 + length) {
+                    break;
+                }
+            }
+            if (!socket_test::readableWithin(client, 10s)) {
+                break;
+            }
+            const long long n = socket_test::receiveSome(client, buffer, sizeof(buffer));
+            if (n <= 0) {
+                break;
+            }
+            in.append(buffer, static_cast<std::size_t>(n));
+        }
+        received = in;
+        const std::string reply =
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        std::ignore = socket_test::sendSome(client, reply.data(), reply.size());
+        socket_test::closeNative(client);
+    });
+    Request r = get("http://127.0.0.1:" + std::to_string(port) + "/cache/item?x=1");
+    r.method = "PURGE";
+    r.body = Body{BodyKind::Raw, "payload", "text/plain", {}, {}};
+    const auto result = mr::http::send(r, {}, CancelToken{});
+    server.join();
+    ASSERT_EQ(result.error, ErrorKind::None) << result.message;
+    EXPECT_EQ(result.response->status, 200);
+    EXPECT_EQ(result.response->body, "ok");
+    EXPECT_TRUE(received.starts_with("PURGE /cache/item?x=1 HTTP/1.1\r\n")) << received;
+    EXPECT_NE(received.find("\r\nContent-Type: text/plain\r\n"), std::string::npos) << received;
+    EXPECT_NE(received.find("\r\nContent-Length: 7\r\n"), std::string::npos) << received;
+    EXPECT_TRUE(received.ends_with("\r\n\r\npayload")) << received;
 }

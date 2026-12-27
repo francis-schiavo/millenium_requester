@@ -20,6 +20,7 @@
 #include <mutex>
 #include <qt_wait.h>
 #include <test_server.h>
+#include <ui_helpers.h>
 
 namespace {
 
@@ -59,15 +60,6 @@ void type(RequestEditor* editor) {
     auto* url = editor->findChild<QLineEdit*>("urlEdit");
     ASSERT_NE(url, nullptr);
     QTest::keyClicks(url, "x");
-}
-
-QAction* findSendAction(MainWindow& window) {
-    for (QAction* action : window.findChildren<QAction*>()) {
-        if (action->shortcut() == QKeySequence("Ctrl+Return")) {
-            return action;
-        }
-    }
-    return nullptr;
 }
 
 } // namespace
@@ -160,9 +152,9 @@ TEST(RequestTabs, DeletingLastEditorDirectlyOpensScratch) {
 }
 
 TEST(RequestTabs, ClosingTabMidRequestCancelsWithoutCrash) {
-    TestServer server;
     std::atomic<bool> started{false};
     std::atomic<long long> handlerMillis{-1};
+    TestServer server;
     // Streams a byte every 20 ms until the client goes away (a write fails), at most 2 s.
     server.server().Get("/slow", [&](const httplib::Request&, httplib::Response& res) {
         const auto begin = std::chrono::steady_clock::now();
@@ -212,8 +204,8 @@ TEST(RequestTabs, ClosingTabMidRequestCancelsWithoutCrash) {
 }
 
 TEST(RequestTabs, ClosingWindowMidRequestDoesNotCrash) {
-    TestServer server;
     std::atomic<bool> received{false};
+    TestServer server;
     server.server().Get("/slow", [&](const httplib::Request&, httplib::Response& res) {
         received = true;
         server.sleepInterruptibly(std::chrono::seconds(5));
@@ -239,9 +231,9 @@ TEST(RequestTabs, ClosingWindowMidRequestDoesNotCrash) {
 }
 
 TEST(RequestTabs, ToolbarSendActsOnCurrentTab) {
-    TestServer server;
     std::mutex mutex;
     std::string lastPath;
+    TestServer server;
     auto handler = [&](const httplib::Request& req, httplib::Response& res) {
         {
             std::scoped_lock lock(mutex);
@@ -259,7 +251,7 @@ TEST(RequestTabs, ToolbarSendActsOnCurrentTab) {
     first->setItem(makeItem("one", "GET", server.url("/one")));
     second->setItem(makeItem("two", "GET", server.url("/two")));
     ASSERT_EQ(tabs->currentEditor(), second);
-    QAction* send = findSendAction(window);
+    QAction* send = sendAction(window);
     ASSERT_NE(send, nullptr);
 
     send->trigger();
@@ -501,8 +493,8 @@ TEST(RequestTabs, QuestionText) {
 }
 
 TEST(RequestTabs, BulkCloseCancelsRunningSend) {
-    TestServer server;
     std::atomic<bool> received{false};
+    TestServer server;
     server.server().Get("/slow", [&](const httplib::Request&, httplib::Response& res) {
         received = true;
         server.sleepInterruptibly(std::chrono::seconds(5));
