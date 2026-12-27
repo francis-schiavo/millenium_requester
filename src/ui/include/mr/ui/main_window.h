@@ -12,6 +12,7 @@
 #include <QString>
 #include <QStringList>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -48,6 +49,15 @@ class MockController;
 /// `<appDir>/../share/doc/millenium-requester/THIRD_PARTY_NOTICES.txt` (the Linux install layout,
 /// AppImage and tar.gz). Returns the first that exists, or an empty string when neither does.
 QString thirdPartyNoticesPath(const QString& appDir);
+
+/// What a `QGuiApplication::commitDataRequest` is for (see `MainWindow::commitData`).
+enum class SessionSave : std::uint8_t {
+    /// The desktop session ends (logout, shutdown): the app quits next, unless the logout is
+    /// cancelled.
+    Ending,
+    /// A checkpoint: the desktop saves its session and the app goes on running.
+    Checkpoint,
+};
 
 /// Main window: the collection tree on the left, the request tabs (one `RequestEditor` each) on
 /// the right, menus, toolbar and status bar. Owns the open collections.
@@ -103,12 +113,21 @@ class MainWindow : public QMainWindow {
     /// running is left alone, so this never waits for one. A collection that cannot be saved
     /// shows "Could not save <collection name>: <error>" with Quit Anyway and Cancel (which
     /// cancels the logout) when `manager` allows interaction; otherwise each failure goes to
-    /// `qWarning`.
+    /// `qWarning`. A checkpoint (the desktop saves its session, nothing quits: X11 sends both, and
+    /// Qt does not say which, so there every call is taken as one) offers Continue instead of
+    /// Quit Anyway. Either way the failures are not asked about again only when the quit that
+    /// ends the session follows; a cancelled logout's next quit asks again.
     void commitData(QSessionManager& manager);
 
-    /// Test only: `commitData` with a session manager that allows interaction when @p mayAsk.
-    /// False when the user chose Cancel.
-    bool commitDataForTest(bool mayAsk);
+    /// Sees the application's quit while an agreement of `commitData` waits for it.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+    /// Test only: `commitData` for a call of kind @p kind, with a session manager that allows
+    /// interaction when @p mayAsk. False when the user chose Cancel.
+    bool commitDataForTest(SessionSave kind, bool mayAsk);
+    /// Test only: what ends the desktop session after `commitData` agreed: the application quits
+    /// (a `QEvent::Quit`), which closes this window. True when the window closed.
+    bool sessionQuitForTest();
 
   signals:
     /// Internal: the sample copy into `dir` ended (emitted on its worker thread; handled, queued,
@@ -180,11 +199,15 @@ class MainWindow : public QMainWindow {
     /// Flushes every collection; "Could not save <collection name>: <error>" for each one whose
     /// pending edits could not be written.
     QStringList saveAllSessions();
-    /// Shows @p failures in a box offering Quit Anyway and Cancel; true for Quit Anyway.
-    bool askQuitDespite(const QStringList& failures);
-    /// `commitData`: saves everything; with failures, asks when @p mayAsk says so (true: quit
-    /// anyway) and otherwise logs them. False when the user chose Cancel.
-    bool endSession(const std::function<bool()>& mayAsk);
+    /// Shows @p failures in a box offering Quit Anyway (Continue at a checkpoint) and Cancel; true
+    /// for Quit Anyway or Continue.
+    bool askQuitDespite(const QStringList& failures, SessionSave kind);
+    /// `commitData` for a call of kind @p kind: saves everything; with failures, asks when
+    /// @p mayAsk says so (true: go on) and otherwise logs them. False when the user chose Cancel.
+    bool endSession(SessionSave kind, const std::function<bool()>& mayAsk);
+    /// Sets `quitAnyway_` (and forgets `sessionQuitting_`); while it is set, this window filters
+    /// the application's events to see the quit that ends the session.
+    void setQuitAnyway(bool agreed);
     /// Writes the app-level data: the open collections and tabs (`AppState`), the cookie jars
     /// and the history. `closeEvent` and `endSession` both end with it.
     void flushAppData();
@@ -198,9 +221,13 @@ class MainWindow : public QMainWindow {
     /// App-level variables, read at start (edited by the Globals dialog).
     core::Globals globals_;
     bool restoring_ = false;
-    /// Set by `endSession` when it returned true despite failed saves (Quit Anyway, or logged):
-    /// the next `closeEvent` does not ask about them again, and clears it.
+    /// Set by `endSession` when it returned true despite failed saves (Quit Anyway or Continue,
+    /// or logged): `closeEvent` does not ask about them again when the quit that ends the session
+    /// (`sessionQuitting_`) closes the window, and clears it at any close.
     bool quitAnyway_ = false;
+    /// Set when the application's `QEvent::Quit` arrives while `quitAnyway_` is set: the desktop
+    /// session ends (Qt quits the app after `commitData` agreed).
+    bool sessionQuitting_ = false;
     /// Saved collections that could not be reopened at start; still remembered.
     QStringList unopened_;
     RequestTabs* tabs_;
