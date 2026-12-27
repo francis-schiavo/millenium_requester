@@ -1,3 +1,4 @@
+#include "ascii.h"
 #include "spec_internal.h"
 #include "yaml_json.h"
 
@@ -101,16 +102,15 @@ bool isUrl(const std::string& file) {
 bool startsWithDotDot(const fs::path& rel) { return !rel.empty() && *rel.begin() == ".."; }
 
 /// @p key lower-cased (ASCII) on Windows, where `A.yaml` and `a.yaml` are the same file, so file
-/// keys that differ only in case load once; unchanged elsewhere.
+/// keys that differ only in case load once; unchanged elsewhere (unless a test sets
+/// `detail::foldCaseForTesting`).
 std::string foldCase(std::string key) {
 #ifdef _WIN32
-    for (char& c : key) {
-        if (c >= 'A' && c <= 'Z') {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
-    }
+    const bool fold = true;
+#else
+    const bool fold = detail::foldCaseForTesting.load(std::memory_order_relaxed);
 #endif
-    return key;
+    return fold ? detail::lowerAscii(std::move(key)) : key;
 }
 
 /// The path (relative to @p folder, `/` separators, as written: case not folded) of @p refFile
@@ -393,7 +393,7 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
             if (known == spec.refKeys.end()) {
                 std::string written;
                 auto fresh = fileKey(spec, current, parts.file, &written);
-                if (fresh && !written.empty()) {
+                if (fresh && !written.empty() && written != *fresh) {
                     spec.writtenNames.emplace(*fresh, std::move(written));
                 }
                 known =
@@ -423,7 +423,9 @@ LoadResult loadSpecImpl(const fs::path& file, const LoadLimits& limits) {
                 pending.clear();
                 break;
             }
-            if (!readFile(spec.folder / pathFromUtf8(*key), limits.maxFileBytes, body, big)) {
+            // Read under the name the $ref wrote (the key may be case-folded).
+            if (!readFile(spec.folder / pathFromUtf8(writtenName(spec, *key)), limits.maxFileBytes,
+                          body, big)) {
                 if (big) {
                     result.warnings.push_back({cat({writtenName(spec, current), "#", at}),
                                                cat({"\"", writtenName(spec, *key),

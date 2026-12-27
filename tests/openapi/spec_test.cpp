@@ -638,3 +638,28 @@ TEST(Spec, CaseOnlyDifferentRefsLoadOnce) {
 #endif
 
 } // namespace
+
+TEST(Spec, RefsDifferingInCaseLoadOnceAndWarnAsWritten) {
+    TempDir dir;
+    writeFile(dir.path() / "Parts.yaml", "a: {$ref: \"#/missing\"}\nb: 1\n");
+    writeFile(dir.path() / "main.yaml", std::string(kHeader) + "x-1: {$ref: \"Parts.yaml#/b\"}\n"
+                                                               "x-2: {$ref: \"parts.yaml#/a\"}\n");
+    mr::openapi::detail::foldCaseForTesting = true;
+    const auto result = mr::openapi::loadSpec(dir.path() / "main.yaml");
+    mr::openapi::detail::foldCaseForTesting = false;
+    ASSERT_TRUE(result.spec.has_value()) << result.error;
+    EXPECT_TRUE(result.warnings.empty());
+    // One file for both spellings, read under the name the first $ref wrote.
+    ASSERT_EQ(result.spec->files.size(), 2U);
+    EXPECT_EQ(mr::openapi::writtenName(*result.spec, "parts.yaml"), "Parts.yaml");
+    const Json& main = result.spec->files.at("main.yaml");
+    std::vector<Problem> warnings;
+    EXPECT_NE(mr::openapi::resolve(*result.spec, main.at("x-1"), "main.yaml", warnings).node,
+              nullptr);
+    EXPECT_TRUE(warnings.empty());
+    // A broken ref inside the file: the warning names it as written, not by its folded key.
+    EXPECT_EQ(mr::openapi::resolve(*result.spec, main.at("x-2"), "main.yaml", warnings).node,
+              nullptr);
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings[0].where, "Parts.yaml");
+}

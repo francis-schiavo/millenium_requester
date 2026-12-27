@@ -640,14 +640,25 @@ TEST(Export, NonCharacterSurvivesYaml) {
     }
 }
 
-TEST(Export, YamlMakesNoFullCopy) {
-    mr::core::Collection c;
-    c.name = "Copy";
-    mr::core::addRequest(c, {}, "r", req("GET", "https://h.example.com/x"));
-    mr::openapi::detail::toYamlDocumentDumps = 0;
-    const auto out = mr::openapi::exportSpec(c, {}, Format::Yaml);
-    ASSERT_FALSE(out.text.empty());
-    EXPECT_EQ(mr::openapi::detail::toYamlDocumentDumps.load(), 0U);
+TEST(Export, YamlMarkerAvoidsTextOfTheDocument) {
+    // Strings and keys that contain the marker text (even followed by 8 hex digits, as the marker
+    // of a non-character is written) next to real non-characters: the marker chosen occurs in
+    // none of them, so the rewrite to escapes touches only the non-characters.
+    const std::string nonChar = "\xEF\xBF\xBE"; // U+FFFE
+    const Json doc = {
+        {"mrnonchar" + nonChar, "key with the marker"},
+        {"text", "mrnonchar0000FFFE and mrnoncharx0000FFFF " + nonChar},
+        {"list", {"mrnoncharxx", nonChar + "mrnonchar" + nonChar, "plain"}},
+    };
+    std::string error;
+    const std::string yaml = mr::openapi::detail::toYaml(doc, error);
+    ASSERT_TRUE(error.empty()) << error;
+    Json back;
+    mr::openapi::detail::NodeBudget budget{
+        .used = 0, .max = 1000, .bytesUsed = 0, .bytesMax = 1 << 20, .cancel = nullptr};
+    ASSERT_TRUE(mr::openapi::detail::parseToJson(yaml, back, budget, error)) << error << "\n"
+                                                                             << yaml;
+    EXPECT_EQ(back, doc) << yaml;
 }
 
 } // namespace

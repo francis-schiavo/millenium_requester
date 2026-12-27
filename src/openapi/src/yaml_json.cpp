@@ -391,6 +391,8 @@ std::string hex8(std::uint32_t value) {
 }
 
 /// True when a string or a key anywhere in @p v contains @p text.
+/// Recursion follows the document's nesting, which loading bounds (`parseToJson`, 1,000 levels;
+/// export builds shallow documents).
 bool anyStringContains(const Json& v, const std::string& text) {
     switch (v.type()) {
     case Json::value_t::object:

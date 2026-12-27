@@ -51,10 +51,6 @@ void emitString(YAML::Emitter& out, const std::string& raw, const std::string& m
 /// Writes @p v to @p out as block YAML (see `emitString` for @p marker).
 void emitYaml(YAML::Emitter& out, const Json& v, const std::string& marker);
 
-/// Test only: how many times `toYaml` has made a full JSON copy (a `dump`) of the document it
-/// writes. Never set by production code.
-inline std::atomic<std::size_t> toYamlDocumentDumps{0};
-
 /// @p doc as YAML text without a final newline. Sets @p error to the emitter's message when it
 /// failed (the text is then partial); leaves it empty otherwise. Every string survives a re-read
 /// byte for byte, non-characters included.
