@@ -774,11 +774,62 @@ TEST_F(CollectionSession, MissingFolderYamlReportedOnce) {
     }
     EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
     EXPECT_FALSE(QFile::exists(file("dogs/folder.yaml"))); // never adopted
-    // Restoring the file lets the edits through, and a later loss is reported again.
+    // Restoring the file lets the edits through (a later loss: the next test).
     writeText(file("dogs/folder.yaml"), "name: Dogs\n");
     ASSERT_TRUE(waitFor([this] { return !session->hasPendingSave(); },
                         [this] { return problems.join('\n'); }));
     EXPECT_TRUE(readText(file("dogs/rex.request.yaml")).contains("/rex5"));
+}
+
+TEST_F(CollectionSession, MissingFolderYamlReportedAgainAfterARestore) {
+    const auto folder = session->addFolder({}, "Dogs");
+    ASSERT_TRUE(folder.has_value());
+    const auto rex = session->addRequest(*folder, "Rex");
+    ASSERT_TRUE(rex.has_value());
+    ASSERT_TRUE(session->flush());
+    problems.clear();
+    const QString expected = "dogs is not a folder of this collection any more; restore its "
+                             "folder.yaml to save its requests";
+    for (int loss = 1; loss <= 2; ++loss) {
+        editUrl(*rex, "http://127.0.0.1/lost" + std::to_string(loss));
+        ASSERT_TRUE(QFile::remove(file("dogs/folder.yaml")));
+        ASSERT_TRUE(waitFor([this, &expected, loss] { return problems.count(expected) == loss; },
+                            [this] { return problems.join('\n'); }));
+        EXPECT_FALSE(session->flush());
+        EXPECT_EQ(problems.count(expected), loss) << problems.join('\n').toStdString();
+        writeText(file("dogs/folder.yaml"), "name: Dogs\n");
+        ASSERT_TRUE(waitFor([this] { return !session->hasPendingSave(); },
+                            [this] { return problems.join('\n'); }));
+        EXPECT_TRUE(readText(file("dogs/rex.request.yaml")).contains(QString("/lost%1").arg(loss)));
+    }
+}
+
+TEST_F(CollectionSession, UnwatchableFileReportsTheWatchLimitOnce) {
+#ifndef __linux__
+    GTEST_SKIP() << "relies on inotify refusing to watch a file the user cannot read";
+#else
+    const QString locked = file("locked.request.yaml");
+    writeText(locked, "name: Locked\n");
+    ASSERT_TRUE(QFile::setPermissions(locked, QFileDevice::Permissions{}));
+    if (QFile probe(locked); probe.open(QIODevice::ReadOnly)) {
+        QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        GTEST_SKIP() << "the file stays readable (running as root?)";
+    }
+    // The new file is an outside change: the reload keeps it as unreadable and watches it, which
+    // inotify refuses while the file exists.
+    const QString expected = "Too many files to watch; changes made outside the app may be missed";
+    const bool reported =
+        static_cast<bool>(waitFor([this, &expected] { return problems.contains(expected); },
+                                  [this] { return problems.join('\n'); }));
+    // Removing a request re-arms the watcher at once, which fails again: not reported twice.
+    const auto spare = session->addRequest({}, "Spare");
+    const bool saved = spare.has_value() && session->flush();
+    const bool removed = saved && session->removeItem(*spare);
+    QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    ASSERT_TRUE(reported);
+    EXPECT_TRUE(removed) << problems.join('\n').toStdString();
+    EXPECT_EQ(problems.count(expected), 1) << problems.join('\n').toStdString();
+#endif
 }
 
 TEST_F(CollectionSession, RestoreRequestKeepsFolderNames) {

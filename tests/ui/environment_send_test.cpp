@@ -134,10 +134,10 @@ class EnvironmentSend : public ::testing::Test {
 } // namespace
 
 TEST_F(EnvironmentSend, SendUsesActiveEnvironment) {
-    TestServer devServer;
-    TestServer prodServer;
     Hits devHits;
     Hits prodHits;
+    TestServer devServer;
+    TestServer prodServer;
     devHits.attach(devServer);
     prodHits.attach(prodServer);
     makeWindow();
@@ -189,8 +189,8 @@ TEST_F(EnvironmentSend, ActiveEnvironmentIsRestoredWithTheCollection) {
 }
 
 TEST_F(EnvironmentSend, SecretWithoutValueStopsSend) {
-    TestServer server;
     Hits hits;
+    TestServer server;
     hits.attach(server);
     makeWindow();
     RequestEditor* editor = nullptr;
@@ -219,8 +219,8 @@ TEST_F(EnvironmentSend, SecretWithoutValueStopsSend) {
 }
 
 TEST_F(EnvironmentSend, SecretWithoutValueUsesLowerScopeValueAndSends) {
-    TestServer server;
     Hits hits;
+    TestServer server;
     hits.attach(server);
     makeWindow();
     RequestEditor* editor = nullptr;
@@ -258,8 +258,8 @@ TEST_F(EnvironmentSend, SeveralSecretsWithoutValueUsePluralWording) {
 }
 
 TEST_F(EnvironmentSend, GlobalsResolveInScratchTabs) {
-    TestServer server;
     Hits hits;
+    TestServer server;
     hits.attach(server);
     core::Globals globals;
     globals.variables = {var("base", server.url(""))};
@@ -279,8 +279,8 @@ TEST_F(EnvironmentSend, GlobalsResolveInScratchTabs) {
 }
 
 TEST_F(EnvironmentSend, InFlightRequestKeepsItsScopes) {
-    TestServer server;
     Hits hits;
+    TestServer server;
     hits.attach(server, std::chrono::milliseconds(300));
     makeWindow();
     RequestEditor* editor = nullptr;
@@ -304,8 +304,8 @@ TEST_F(EnvironmentSend, InFlightRequestKeepsItsScopes) {
 }
 
 TEST_F(EnvironmentSend, ClosingTheTabMidSendStillAppliesItsVariableEdits) {
-    TestServer server;
     Hits hits;
+    TestServer server;
     hits.attach(server, std::chrono::milliseconds(400));
     makeWindow();
     RequestEditor* editor = nullptr;

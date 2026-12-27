@@ -20,9 +20,7 @@ class TestServer {
             std::fprintf(stderr, "TestServer: cannot bind a port on 127.0.0.1\n");
             std::abort();
         }
-        // Short read timeout so a client that speaks the wrong protocol (TLS to this plain
-        // server) is dropped quickly instead of after httplib's 5 s default.
-        server_.set_read_timeout(0, 200 * 1000);
+        setReadTimeout(kDefaultReadTimeout);
         thread_ = std::thread([this] { server_.listen_after_bind(); });
         server_.wait_until_ready();
     }
@@ -38,6 +36,15 @@ class TestServer {
             thread_.join();
         }
     }
+
+    /// How long a connection may wait for the client's next bytes: long enough that a slow or
+    /// loaded machine pausing a client does not fail a test.
+    static constexpr std::chrono::milliseconds kDefaultReadTimeout{5000};
+
+    /// Sets the read timeout of later connections (each accepted connection takes the value then
+    /// set); call it before the first request. A test whose client speaks the wrong protocol (TLS
+    /// to this plain server) sets a short one, so the connection is dropped quickly.
+    void setReadTimeout(std::chrono::milliseconds timeout) { server_.set_read_timeout(timeout); }
 
     /// The bound port.
     int port() const { return port_; }

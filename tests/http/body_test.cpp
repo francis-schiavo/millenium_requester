@@ -158,8 +158,8 @@ class ProxyEnvGuard {
 } // namespace
 
 TEST(HttpBody, FormBodyIsUrlEncoded) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     Request r = post(s);
     r.body.kind = BodyKind::Form;
@@ -174,8 +174,8 @@ TEST(HttpBody, FormBodyIsUrlEncoded) {
 }
 
 TEST(HttpBody, MultipartSendsTextAndFileParts) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     const std::string path = writeFile(dir.path() / "data.csv", std::string("a,b\0c\n", 6));
@@ -199,8 +199,8 @@ TEST(HttpBody, MultipartSendsTextAndFileParts) {
 }
 
 TEST(HttpBody, FileBodyStreamsBytes) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     std::string bytes(3 * 1024 * 1024, '\0');
@@ -229,8 +229,8 @@ TEST(HttpBody, FileBodyStreamsBytes) {
 }
 
 TEST(HttpBody, MissingBodyFileFailsBeforeSending) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     const std::string missing = utf8(dir.path() / "nope.bin");
@@ -244,8 +244,8 @@ TEST(HttpBody, MissingBodyFileFailsBeforeSending) {
 }
 
 TEST(HttpBody, MissingMultipartFileFailsBeforeSending) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     const std::string missing = utf8(dir.path() / "nope.bin");
@@ -259,8 +259,8 @@ TEST(HttpBody, MissingMultipartFileFailsBeforeSending) {
 }
 
 TEST(HttpBody, DirectoryAsBodyFileFailsBeforeSending) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     Request r = post(s);
@@ -273,8 +273,8 @@ TEST(HttpBody, DirectoryAsBodyFileFailsBeforeSending) {
 }
 
 TEST(HttpBody, EmptyPostWithUserContentTypeKeepsIt) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     Request r = post(s);
     r.headers = {{"Content-Type", "application/x-custom", true}};
@@ -286,8 +286,8 @@ TEST(HttpBody, EmptyPostWithUserContentTypeKeepsIt) {
 }
 
 TEST(HttpBody, EmptyPutAndPatchSendNoContentType) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     for (const char* method : {"PUT", "PATCH"}) {
         const auto result = mr::http::send(post(s, method), {}, CancelToken{});
@@ -300,9 +300,9 @@ TEST(HttpBody, EmptyPutAndPatchSendNoContentType) {
 }
 
 TEST(HttpProxy, ManualProxyIsUsed) {
-    TestServer proxy;
     std::mutex mutex;
     std::string target;
+    TestServer proxy;
     proxy.server().Get(R"(.*)", [&](const httplib::Request& req, httplib::Response& res) {
         const std::lock_guard<std::mutex> lock(mutex);
         target = req.target;
@@ -348,9 +348,9 @@ TEST(HttpProxy, ProxyNoneBypassesEnvironmentProxy) {
 }
 
 TEST(HttpProxy, SystemModeUsesEnvironmentVariables) {
-    TestServer proxy;
     std::mutex mutex;
     std::string target;
+    TestServer proxy;
     proxy.server().Get(R"(.*)", [&](const httplib::Request& req, httplib::Response& res) {
         const std::lock_guard<std::mutex> lock(mutex);
         target = req.target;
@@ -368,8 +368,8 @@ TEST(HttpProxy, SystemModeUsesEnvironmentVariables) {
 }
 
 TEST(HttpProxy, ManualProxyWithoutUrlFailsBeforeSending) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     SendOptions options;
     options.proxy = SendOptions::Proxy::Manual;
@@ -380,8 +380,8 @@ TEST(HttpProxy, ManualProxyWithoutUrlFailsBeforeSending) {
 }
 
 TEST(HttpBody, MultipartIgnoresUserContentTypeHeader) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     Request r = post(s);
     r.headers = {{"content-type", "application/json", true}};
@@ -396,8 +396,8 @@ TEST(HttpBody, MultipartIgnoresUserContentTypeHeader) {
 }
 
 TEST(HttpTls, ClientCertMissingFileIsReported) {
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     const std::string cert = utf8(dir.path() / "client.pem");
@@ -412,8 +412,8 @@ TEST(HttpTls, ClientCertMissingFileIsReported) {
 TEST(HttpTls, ClientCertUnderNonAsciiFolder) {
     // Windows is where this matters (libcurl would open the path in the ANSI code page); the
     // checks hold on every platform, so they run everywhere.
-    TestServer s;
     Seen seen;
+    TestServer s;
     addEcho(s, seen);
     const TempDir dir;
     const fs::path folder = dir.path() / fs::path(u8"s\u00e9rtificat");

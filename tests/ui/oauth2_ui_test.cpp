@@ -279,8 +279,8 @@ class OAuth2Ui : public ::testing::Test {
 
     [[nodiscard]] QString tokensFile() const { return dir + "/tokens.local.yaml"; }
 
-    TestServer server;
     Endpoint endpoint;
+    TestServer server;
     QTemporaryDir tmp;
     AppPaths paths;
     std::unique_ptr<QSettings> settings;
@@ -928,8 +928,8 @@ mr::ui::detail::TokenBroker::Need clientCredentialsNeed(const TestServer& server
 /// A token fetched on a worker whose broker loses its last reference there, with no event loop
 /// left to run the queued save (as at quit), is still written.
 TEST(TokenBroker, SaveLandsWhenReleasedAfterTheLoop) {
-    TestServer server;
     Endpoint endpoint;
+    TestServer server;
     endpoint.attach(server);
     QTemporaryDir tmp;
     ASSERT_TRUE(tmp.isValid());
@@ -950,8 +950,8 @@ TEST(TokenBroker, SaveLandsWhenReleasedAfterTheLoop) {
 /// An allocation failure while a fetch lands neither deadlocks that thread nor leaves the flight
 /// open: the next send for the same token fetches again.
 TEST(TokenBroker, BadAllocDoesNotDeadlock) {
-    TestServer server;
     Endpoint endpoint;
+    TestServer server;
     endpoint.attach(server);
     QTemporaryDir tmp;
     ASSERT_TRUE(tmp.isValid());
