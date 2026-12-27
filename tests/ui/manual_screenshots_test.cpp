@@ -1,8 +1,8 @@
 // Writes the screenshots of the manual (docs/manual/images/). Not a check: it is disabled and runs
 // only on request, so CI never runs it:
 //
-//   MR_WRITE_SCREENSHOTS=1 ./build/dev/tests/mr_ui_tests --gtest_also_run_disabled_tests \
-//       --gtest_filter=ManualScreenshots.*
+//   MR_WRITE_SCREENSHOTS=1 ./build/dev/tests/mr_ui_tests --gtest_also_run_disabled_tests
+//       --gtest_filter=ManualScreenshots.*   (one command line)
 //
 // It opens the bundled sample collection (a copy in a temporary folder, so no path of this machine
 // shows) in the win2000 skin at 1024×700, sends two samples to the mock server on 127.0.0.1 and
