@@ -219,11 +219,29 @@ void RequestTabs::retarget(const QString& collectionDir, const core::ItemPath& f
 
 void RequestTabs::setModified(RequestEditor* editor, bool modified) {
     auto it = infos_.find(editor);
-    if (it == infos_.end()) {
+    if (it != infos_.end()) {
+        it->modified = modified;
+    }
+}
+
+void RequestTabs::setUnsavedReason(RequestEditor* editor, const QString& reason) {
+    auto it = infos_.find(editor);
+    if (it == infos_.end() || it->unsavedReason == reason) {
         return;
     }
-    it->modified = modified;
+    it->unsavedReason = reason;
     refreshTitle(editor);
+}
+
+QString RequestTabs::unsavedReason(RequestEditor* editor) const {
+    const auto it = infos_.constFind(editor);
+    if (it == infos_.cend()) {
+        return {};
+    }
+    if (!it->unsavedReason.isEmpty()) {
+        return it->unsavedReason;
+    }
+    return isTypedScratch(editor) ? QStringLiteral("typed in a new tab") : QString();
 }
 
 void RequestTabs::refreshTitle(RequestEditor* editor) {
@@ -238,7 +256,9 @@ void RequestTabs::refreshTitle(RequestEditor* editor) {
     // A `&` is a mnemonic marker to a tab bar (it is not drawn and not counted in the tab's
     // width); `&&` shows one.
     title.replace(QLatin1Char('&'), QStringLiteral("&&"));
-    setTabText(index, (it->modified ? "• " : "") + title);
+    const QString reason = unsavedReason(editor);
+    setTabText(index, reason.isEmpty() ? title : QString(detail::kUnsavedMark) + title);
+    setTabToolTip(index, reason.isEmpty() ? QString() : "Not saved: " + reason);
 }
 
 void RequestTabs::closeTabAt(int index) {

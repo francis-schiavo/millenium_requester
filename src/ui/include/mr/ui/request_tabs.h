@@ -87,8 +87,17 @@ class RequestTabs : public QTabWidget {
     /// The item path `editor` was opened for; empty for scratch tabs.
     [[nodiscard]] core::ItemPath pathOf(RequestEditor* editor) const;
 
-    /// True while `editor`'s tab shows the "• " unsaved marker.
+    /// True while `editor`'s edits are not on disk yet (as last set by `setModified`); not shown.
     [[nodiscard]] bool isModified(RequestEditor* editor) const;
+
+    /// Sets why the request in `editor` is not saved (empty: it is, or it only waits for
+    /// autosave). A tab with a reason (see `unsavedReason`) has an italic title and the tooltip
+    /// `Not saved: <reason>`.
+    void setUnsavedReason(RequestEditor* editor, const QString& reason);
+
+    /// The reason set by `setUnsavedReason`, else `typed in a new tab` for a scratch tab the
+    /// user typed in (`isTypedScratch`), else empty.
+    [[nodiscard]] QString unsavedReason(RequestEditor* editor) const;
 
     /// Closes the tab of `editor` as if the user had closed it (emits `aboutToClose`).
     void closeEditor(RequestEditor* editor);
@@ -97,7 +106,8 @@ class RequestTabs : public QTabWidget {
     void retarget(const QString& collectionDir, const core::ItemPath& from,
                   const core::ItemPath& to);
 
-    /// Shows or hides the "• " unsaved marker on the tab of `editor`.
+    /// Records whether `editor`'s edits are not on disk yet; the title does not change (see
+    /// `setUnsavedReason` for the mark).
     void setModified(RequestEditor* editor, bool modified);
 
     /// Recomputes the tab text of `editor` from its method and name.
@@ -147,7 +157,8 @@ class RequestTabs : public QTabWidget {
         QString collectionDir;
         core::ItemPath path;
         bool modified = false;
-        bool typed = false; ///< The user edited the request after the tab was opened.
+        bool typed = false;    ///< The user edited the request after the tab was opened.
+        QString unsavedReason; ///< Set by `setUnsavedReason`.
     };
 
     RequestEditor* addEditor(const core::RequestItem& item, const TabInfo& info);
