@@ -1,0 +1,23 @@
+/// @file
+/// Empties typed credentials, for history and for a shared copy of a collection.
+#pragma once
+
+#include <mr/core/collection.h>
+#include <mr/core/model.h>
+
+namespace mr::storage {
+
+/// Empties the typed credentials of `r`: the auth password, token, API key value, OAuth 2.0
+/// client secret and client key passphrase, and the value of an `Authorization`,
+/// `Proxy-Authorization` or `Cookie` header (names compared ASCII case-insensitively). A value
+/// that consists only of `{{placeholders}}` is kept (an `Authorization` value may also start
+/// with a scheme word: `Bearer {{token}}`; a `Cookie` value may hold `name=` before each
+/// placeholder). Nothing else changes.
+void redactRequestCredentials(core::Request& r);
+
+/// Empties typed credentials everywhere in `c`: the collection's auth and its defaults' client
+/// key passphrase, every folder's auth and defaults' passphrase, and every request
+/// (`redactRequestCredentials`). Usernames, client IDs, variables and scripts are kept.
+void redactCollectionCredentials(core::Collection& c);
+
+} // namespace mr::storage
