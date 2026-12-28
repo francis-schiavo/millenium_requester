@@ -122,11 +122,48 @@ void redactOptions(core::Options& options) {
     }
 }
 
+/// Empties the password in the userinfo of `url` (`scheme://user:password@host`), with its
+/// `:`, unless it consists only of `{{placeholders}}`. A URL without a scheme (such as
+/// `{{base_url}}/x`) is left alone.
+void redactUrlPassword(std::string& url) {
+    const std::size_t scheme = url.find("://");
+    if (scheme == std::string::npos || scheme == 0 ||
+        !std::all_of(url.begin(), url.begin() + static_cast<std::ptrdiff_t>(scheme), [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '+' || c == '-' ||
+                   c == '.';
+        })) {
+        return;
+    }
+    const std::size_t start = scheme + 3;
+    const std::size_t end = std::min(url.find_first_of("/?#", start), url.size());
+    const std::size_t at = url.rfind('@', end);
+    if (at == std::string::npos || at < start || at >= end) {
+        return;
+    }
+    const std::size_t colon = url.find(':', start);
+    if (colon == std::string::npos || colon > at) {
+        return;
+    }
+    if (onlyPlaceholders(std::string_view(url).substr(colon + 1, at - colon - 1), Shape::Plain)) {
+        return;
+    }
+    url.erase(colon, at - colon);
+}
+
+void redactUrls(core::Options& options) {
+    if (options.proxyUrl) {
+        redactUrlPassword(*options.proxyUrl);
+    }
+}
+
 void redactFolder(core::Folder& folder) {
     redactAuth(folder.auth);
     redactOptions(folder.defaults);
+    redactUrls(folder.defaults);
     for (core::RequestItem& item : folder.requests) {
         redactRequestCredentials(item.request);
+        redactUrlPassword(item.request.url);
+        redactUrls(item.request.options);
     }
     for (core::Folder& sub : folder.folders) {
         redactFolder(sub);
@@ -150,6 +187,7 @@ void redactRequestCredentials(core::Request& r) {
 void redactCollectionCredentials(core::Collection& c) {
     redactAuth(c.auth);
     redactOptions(c.defaults);
+    redactUrls(c.defaults);
     redactFolder(c.root);
 }
 

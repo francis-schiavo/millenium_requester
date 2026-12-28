@@ -91,3 +91,36 @@ TEST(Redact, CollectionWalksEveryLevel) {
     EXPECT_EQ(in.requests[0].preRequestScript, "pm()");
     EXPECT_EQ(c.variables, variables);
 }
+
+TEST(Redact, CollectionEmptiesUrlPasswords) {
+    core::Collection c;
+    c.defaults.proxyUrl = "http://u:proxypw@proxy:8080";
+    core::RequestItem typed = item("typed", "");
+    typed.request.url = "https://alice:s3cret@host/x?q=1";
+    typed.request.options.proxyUrl = "http://p:pw2@proxy";
+    core::RequestItem kept = item("kept", "");
+    kept.request.url = "https://alice:{{pw}}@host/x";
+    core::RequestItem plain = item("plain", "");
+    plain.request.url = "{{base_url}}/a@b:c";
+    core::Folder f;
+    f.slug = "f";
+    f.name = "f";
+    f.defaults.proxyUrl = "http://x:y@p";
+    f.requests = {typed, kept, plain};
+    c.root.folders.push_back(f);
+    storage::redactCollectionCredentials(c);
+    EXPECT_EQ(c.defaults.proxyUrl, std::string("http://u@proxy:8080"));
+    const core::Folder& out = c.root.folders[0];
+    EXPECT_EQ(out.defaults.proxyUrl, std::string("http://x@p"));
+    EXPECT_EQ(out.requests[0].request.url, "https://alice@host/x?q=1");
+    EXPECT_EQ(out.requests[0].request.options.proxyUrl, std::string("http://p@proxy"));
+    EXPECT_EQ(out.requests[1].request.url, "https://alice:{{pw}}@host/x");
+    EXPECT_EQ(out.requests[2].request.url, "{{base_url}}/a@b:c");
+}
+
+TEST(Redact, RequestRedactionLeavesUrlsAsHistoryKeepsThem) {
+    core::Request r;
+    r.url = "https://alice:s3cret@host/x";
+    storage::redactRequestCredentials(r);
+    EXPECT_EQ(r.url, "https://alice:s3cret@host/x");
+}

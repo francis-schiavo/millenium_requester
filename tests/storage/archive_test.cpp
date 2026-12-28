@@ -1,4 +1,6 @@
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -11,6 +13,7 @@
 #include <mr/storage/archive.h>
 #include <mr/storage/redact.h>
 #include <mr/storage/store.h>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -285,10 +288,89 @@ TEST_F(Archive, ExportZipKeepsUnicodeNames) {
 }
 
 TEST_F(Archive, ExportZipLeavesNoTempFolder) {
+    // A temp folder of this test alone: other tests and programs use the system one.
+    const fs::path temp = root_ / "tmp";
+    fs::create_directories(temp);
+    // Put back afterwards: later tests in this process use the system temp folder.
+    struct Restore {
+#ifdef _WIN32
+        const wchar_t* key = L"TMP";
+        std::optional<std::wstring> old;
+        Restore() {
+            if (const wchar_t* v = _wgetenv(key)) {
+                old = v;
+            }
+        }
+        ~Restore() { _wputenv_s(key, old ? old->c_str() : L""); }
+#else
+        const char* key = "TMPDIR";
+        std::optional<std::string> old;
+        Restore() {
+            if (const char* v = std::getenv(key)) {
+                old = v;
+            }
+        }
+        ~Restore() {
+            if (old) {
+                setenv(key, old->c_str(), 1);
+            } else {
+                unsetenv(key);
+            }
+        }
+#endif
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+#ifdef _WIN32
+    _wputenv_s(L"TMP", temp.wstring().c_str());
+#else
+    setenv("TMPDIR", temp.c_str(), 1);
+#endif
+    ASSERT_EQ(fs::temp_directory_path(), temp);
     const int before = tempFolders();
     std::string error;
     EXPECT_TRUE(storage::exportCollectionZip(pets(), {}, root_ / "ok.zip", error)) << error;
     EXPECT_FALSE(storage::exportCollectionZip(pets(), {}, root_ / "missing" / "x.zip", error));
     EXPECT_FALSE(error.empty());
     EXPECT_EQ(tempFolders(), before);
+}
+
+TEST_F(Archive, ExportZipNamesCarryUnicodePathField) {
+    core::Collection c;
+    c.name = "C";
+    core::Folder f;
+    f.slug = "dossier-\u00e9";
+    f.name = "dossier \u00e9";
+    core::RequestItem r;
+    r.slug = "t\u00e9st";
+    r.name = "t\u00e9st";
+    f.requests.push_back(r);
+    f.order = {r.slug};
+    c.root.folders.push_back(f);
+    c.root.order = {f.slug};
+    std::string error;
+    ASSERT_TRUE(storage::exportCollectionZip(c, {f.slug}, root_ / "u.zip", error)) << error;
+    const auto entries = readZip(root_ / "u.zip");
+    const std::string name = "dossier-\u00e9/dossier-\u00e9/t\u00e9st.request.yaml";
+    ASSERT_TRUE(entries.contains(name));
+    // Info-ZIP Unicode Path field (0x7075): size, version 1, CRC-32 of the name, the name.
+    const auto crc = static_cast<std::uint32_t>(
+        mz_crc32(MZ_CRC32_INIT, reinterpret_cast<const unsigned char*>(name.data()), name.size()));
+    std::string field = "\x75\x70";
+    const auto size = static_cast<std::uint16_t>(5 + name.size());
+    field.push_back(static_cast<char>(size & 0xFF));
+    field.push_back(static_cast<char>(size >> 8));
+    field.push_back('\x01');
+    for (int i = 0; i < 4; ++i) {
+        field.push_back(static_cast<char>((crc >> (8 * i)) & 0xFF));
+    }
+    field += name;
+    const std::string bytes = slurp(root_ / "u.zip");
+    const auto first = bytes.find(field);
+    ASSERT_NE(first, std::string::npos) << "no Unicode Path field";
+    EXPECT_NE(bytes.find(field, first + 1), std::string::npos) << "only in one header";
+    // ASCII names need none.
+    EXPECT_EQ(bytes.find(std::string("\x75\x70\x0E\x00\x01", 5)), std::string::npos);
 }

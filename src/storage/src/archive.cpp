@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -33,6 +34,26 @@ bool readAll(const fs::path& file, std::string& out) {
     }
     out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     return !in.bad();
+}
+
+/// The Info-ZIP Unicode Path extra field (0x7075) for `name`: version 1, the CRC-32 of the
+/// header's name and the UTF-8 name. Info-ZIP `unzip` ignores the UTF-8 flag of an entry made
+/// on MS-DOS (all miniz entries) and reads its name as CP437 unless this field is present. Empty
+/// for an ASCII name.
+std::string unicodePathField(const std::string& name) {
+    if (std::ranges::all_of(name, [](char c) { return static_cast<unsigned char>(c) < 0x80; })) {
+        return {};
+    }
+    const auto crc = static_cast<std::uint32_t>(
+        mz_crc32(MZ_CRC32_INIT, reinterpret_cast<const unsigned char*>(name.data()), name.size()));
+    const auto size = static_cast<std::uint16_t>(5 + name.size());
+    std::string field{'\x75', '\x70', static_cast<char>(size & 0xFFU),
+                      static_cast<char>(size >> 8U), '\x01'};
+    for (unsigned i = 0; i < 4; ++i) {
+        field.push_back(static_cast<char>((crc >> (8U * i)) & 0xFFU));
+    }
+    field += name;
+    return field;
 }
 
 /// Ends a miniz writer in every path out of `writeZip`.
@@ -103,8 +124,13 @@ bool writeZip(const fs::path& sourceDir, const fs::path& zipFile, const std::str
             error = "Could not read " + utf8(e.rel);
             return false;
         }
-        if (mz_zip_writer_add_mem(&w.zip, e.name.c_str(), bytes.data(), bytes.size(),
-                                  e.dir ? MZ_NO_COMPRESSION : MZ_DEFAULT_COMPRESSION) == 0) {
+        const std::string extra = unicodePathField(e.name);
+        const auto extraLen = static_cast<mz_uint>(extra.size());
+        if (e.name.size() > 0xFFFFU - 16U ||
+            mz_zip_writer_add_mem_ex_v2(&w.zip, e.name.c_str(), bytes.data(), bytes.size(), nullptr,
+                                        0, e.dir ? MZ_NO_COMPRESSION : MZ_DEFAULT_COMPRESSION, 0, 0,
+                                        nullptr, extra.data(), extraLen, extra.data(),
+                                        extraLen) == 0) {
             error = "Could not add " + utf8(e.rel) + " to the zip";
             return false;
         }

@@ -35,7 +35,8 @@ overwritten).
 
 **Credentials** (`redact.h`): `redactRequestCredentials` / `redactCollectionCredentials` empty
 typed credentials (auth secrets, client key passphrase, `Authorization` / `Proxy-Authorization` /
-`Cookie` header values) unless made only of `{{placeholders}}`; history and the zip use them.
+`Cookie` header values) unless made only of `{{placeholders}}`; history uses the first, the zip
+the second, which also removes passwords from request and proxy URLs.
 
 **Zip** (`archive.h`): `writeZip` (a folder into a zip, atomically), `zipSlug`, and
 `exportCollectionZip` (Export's `Collection (zip)`: a redacted copy of the model written with

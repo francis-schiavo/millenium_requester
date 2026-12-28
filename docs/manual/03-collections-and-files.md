@@ -124,6 +124,8 @@ The zip leaves out what belongs to you alone:
 - what you typed in an auth field is emptied: the password, bearer token, API key value, OAuth
   2.0 client secret and client key passphrase;
 - the value of an `Authorization`, `Proxy-Authorization` or `Cookie` header is emptied.
+- a password in a URL or proxy URL is removed: `https://alice:secret@example.com` becomes
+  `https://alice@example.com`.
 
 A value made only of variables, such as `{{api_token}}` or `Bearer {{api_token}}`, is kept: the
 person who opens the zip fills in their own values. User names and client IDs are kept.

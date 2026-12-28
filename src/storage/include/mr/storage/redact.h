@@ -17,7 +17,10 @@ void redactRequestCredentials(core::Request& r);
 
 /// Empties typed credentials everywhere in `c`: the collection's auth and its defaults' client
 /// key passphrase, every folder's auth and defaults' passphrase, and every request
-/// (`redactRequestCredentials`). Usernames, client IDs, variables and scripts are kept.
+/// (`redactRequestCredentials`); also the password in the userinfo of every request URL and
+/// proxy URL (`https://user:password@host` becomes `https://user@host`) unless it is only
+/// `{{placeholders}}`. Usernames, client IDs, variables and scripts are kept. (History keeps URLs
+/// as typed; only `redactRequestCredentials` applies there.)
 void redactCollectionCredentials(core::Collection& c);
 
 } // namespace mr::storage
