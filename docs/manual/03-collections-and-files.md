@@ -26,7 +26,7 @@ Right-click a collection, folder or request in the tree (or use the **Collection
 | **New Request...** | Adds a request in the selected folder. |
 | **New Folder...** | Adds a folder. Folders can hold folders. |
 | **Rename...** (`F2`) | Renames the item. |
-| **Duplicate** | Makes a copy next to it. |
+| **Duplicate** | Makes a copy next to it; a folder is copied with everything in it. |
 | **Move Up** (`Alt+Up`) / **Move Down** (`Alt+Down`) | Moves the folder or request one place up or down in its folder. |
 | **Move to Folder...** | Moves it to the end of another folder (or of the collection) that you pick in the **Move to Folder** dialog. |
 | **Delete...** (`Del`) | Deletes the item and its files, after asking. |

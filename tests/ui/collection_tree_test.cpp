@@ -459,7 +459,7 @@ TEST_F(CollectionTree, CollectionMenuActsOnCurrentItem) {
     EXPECT_TRUE(actions["&Close Collection"]->isEnabled());
     tree->setCurrentItem(tree->itemFor(session, {"pets"}));
     EXPECT_TRUE(actions["Re&name...\tF2"]->isEnabled());
-    EXPECT_FALSE(actions["D&uplicate"]->isEnabled());
+    EXPECT_TRUE(actions["D&uplicate"]->isEnabled());
     tree->setCurrentItem(tree->itemFor(session, listPets));
     EXPECT_TRUE(actions["D&uplicate"]->isEnabled());
     EXPECT_TRUE(actions["&Delete...\tDel"]->isEnabled());
@@ -470,6 +470,25 @@ TEST_F(CollectionTree, CollectionMenuActsOnCurrentItem) {
     actions["&Close Collection"]->trigger();
     session = nullptr;
     EXPECT_EQ(tree->topLevelItemCount(), 0);
+}
+
+TEST_F(CollectionTree, DuplicateFolderSelectsCopy) {
+    tree->setCurrentItem(tree->itemFor(session, {"pets"}));
+    const auto copy = tree->duplicateItem(session, {"pets"});
+    ASSERT_TRUE(copy.has_value());
+    EXPECT_EQ(*copy, core::ItemPath{"pets-copy"});
+    const QTreeWidgetItem* root = tree->topLevelItem(0);
+    EXPECT_EQ(childTexts(root), (QStringList{"pets", "pets copy"}));
+    QTreeWidgetItem* item = tree->itemFor(session, *copy);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(tree->currentItem(), item);
+    EXPECT_EQ(childTexts(item), childTexts(tree->itemFor(session, {"pets"})));
+}
+
+TEST_F(CollectionTree, DuplicateRequestSelectsCopy) {
+    const auto copy = tree->duplicateItem(session, listPets);
+    ASSERT_TRUE(copy.has_value());
+    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, *copy));
 }
 
 TEST_F(CollectionTree, EnterOnRequestOpensTab) {
