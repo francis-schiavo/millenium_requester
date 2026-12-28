@@ -130,6 +130,16 @@ qt_add_resources(mr_ui skins
     FILES skins/win2000/skin.json skins/win2000/skin.qss skins/modern-light/skin.json
           skins/modern-dark/skin.json skins/high-contrast/skin.json)
 
+# The app icon at :/icons/millenium-requester-<N>.png (the 512 px one is only installed).
+set(MR_ICON_DIR "${PROJECT_SOURCE_DIR}/packaging/icons/png")
+qt_add_resources(mr_ui app_icon
+    PREFIX "/icons"
+    BASE "${MR_ICON_DIR}"
+    FILES "${MR_ICON_DIR}/millenium-requester-16.png" "${MR_ICON_DIR}/millenium-requester-24.png"
+          "${MR_ICON_DIR}/millenium-requester-32.png" "${MR_ICON_DIR}/millenium-requester-48.png"
+          "${MR_ICON_DIR}/millenium-requester-64.png" "${MR_ICON_DIR}/millenium-requester-128.png"
+          "${MR_ICON_DIR}/millenium-requester-256.png")
+
 # The user manual (docs/manual/) and the reference pages it links (docs/), read by ManualLibrary at
 # :/manual/<chapter>.md and :/manual/reference/<name>.md. List every file: a new chapter must be
 # added here.

@@ -1,0 +1,2 @@
+// Windows resources of the executable: the icon Explorer, the taskbar and shortcuts show.
+IDI_ICON1 ICON "../../packaging/icons/millenium-requester.ico"

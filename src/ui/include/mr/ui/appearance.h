@@ -1,5 +1,6 @@
 /// @file
-/// Appearance preferences: the saved skin, the font override and the highlight limit.
+/// Appearance preferences: the saved skin, the font override and the highlight limit; the app
+/// icon.
 #pragma once
 
 #include <QString>
@@ -7,6 +8,7 @@
 #include <vector>
 
 class QApplication;
+class QIcon;
 class QSettings;
 
 namespace mr::ui {
@@ -21,6 +23,9 @@ inline constexpr auto kFontFamilyKey = "ui/fontFamily";
 inline constexpr auto kFontSizeKey = "ui/fontSize";
 /// Settings key of the highlight limit in MB (1 to 8, default 2).
 inline constexpr auto kHighlightLimitKey = "ui/highlightLimitMb";
+
+/// The application icon (16 to 256 px, from `packaging/icons/png`), for every window.
+QIcon appIcon();
 
 /// Applies the saved skin (falling back to win2000) and then the saved font override to `app`,
 /// and publishes the highlight limit (see `currentHighlightLimit`). Returns the skin id used.
