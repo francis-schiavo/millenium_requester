@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
@@ -693,6 +694,15 @@ TEST_F(CollectionSession, RestoreRequestExactPathReappearedUpdates) {
     EXPECT_FALSE(QFileInfo::exists(file("list-pets-2.request.yaml")));
 }
 
+TEST_F(CollectionSession, GoneWithoutEditsThenBackClearsSaveError) {
+    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "no longer available"));
+    EXPECT_FALSE(session->lastSaveError().isEmpty());
+    ASSERT_TRUE(QDir().rename(dir + "-away", dir));
+    ASSERT_TRUE(waitForContains([this] { return problems.join('\n'); }, "is back"));
+    EXPECT_TRUE(session->lastSaveError().isEmpty()) << session->lastSaveError().toStdString();
+}
+
 TEST_F(CollectionSession, GoneSessionResumesWhenFolderReturns) {
     // Renaming the watched directory works on Windows too: no sub-directory of it is watched
     // (a handle open below a directory would make the rename fail).
@@ -896,6 +906,31 @@ TEST_F(CollectionSession, GoneMessageShownOnce) {
 }
 
 #ifndef Q_OS_WIN
+TEST_F(CollectionSession, PendingEditFoundOnDiskCountsAsSaved) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    editUrl(listPets, "http://127.0.0.1/wanted");
+    ASSERT_TRUE(session->flush());
+    const QString wanted = readText(file("list-pets.request.yaml"));
+    editUrl(listPets, "http://127.0.0.1/old");
+    ASSERT_TRUE(session->flush());
+    const QFileDevice::Permissions normal = QFileInfo(dir).permissions();
+    ASSERT_TRUE(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const auto restore = qScopeGuard([&] { QFile::setPermissions(dir, normal); });
+    editUrl(listPets, "http://127.0.0.1/wanted");
+    ASSERT_TRUE(
+        waitFor([this] { return !problems.isEmpty(); }, [this] { return problems.join('\n'); }));
+    ASSERT_FALSE(session->lastSaveError().isEmpty());
+    const int before = saves;
+    // Another program writes exactly the pending edit (the file itself is writable).
+    writeText(file("list-pets.request.yaml"), wanted);
+    ASSERT_TRUE(waitFor([this] { return !session->hasPendingSave(); },
+                        [] { return QString("still pending"); }));
+    EXPECT_TRUE(session->lastSaveError().isEmpty()) << session->lastSaveError().toStdString();
+    EXPECT_GT(saves, before); // `saved` tells the tabs nothing is pending
+}
+
 TEST_F(CollectionSession, FailedSaveRetriesPendingEdits) {
     if (::geteuid() == 0) {
         GTEST_SKIP() << "read-only directories do not stop root";

@@ -331,6 +331,18 @@ TEST_F(CollectionTree, RequestRemovedOnDiskKeepsTabOpen) {
                         [&] { return tabs->unsavedReason(editor); }));
 }
 
+TEST_F(CollectionTree, FolderBackThenTypingShowsNoMark) {
+    click(listPets);
+    RequestEditor* editor = tabs->currentEditor();
+    FIND(message, QLabel, window, "statusMessage");
+    ASSERT_TRUE(QDir().rename(dir, dir + "-away"));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "no longer available"));
+    ASSERT_TRUE(QDir().rename(dir + "-away", dir));
+    ASSERT_TRUE(waitForContains([&] { return message->text(); }, "is back"));
+    QTest::keyClicks(urlEdit(editor), "/z");
+    EXPECT_TRUE(tabs->unsavedReason(editor).isEmpty()) << tabs->unsavedReason(editor).toStdString();
+}
+
 #ifndef Q_OS_WIN
 TEST_F(CollectionTree, FailedSaveShowsItalicUntilSaved) {
     if (::geteuid() == 0) {
