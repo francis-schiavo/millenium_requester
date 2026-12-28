@@ -148,9 +148,8 @@ otherwise leave it to the existing appearance tests.
     recreates the file, `waitFor` the reason to be empty.
   - New `FailedSaveShowsItalicUntilSaved` (skip when `geteuid() == 0`, as in
     `collection_session_test.cpp:900`): open `listPets`, make `file("pets")` read-only
-    (`ReadOwner | ExeOwner`), type `/x` in the URL; `waitFor` the reason to start with
-    `"Collection folder"` or be non-empty and equal to `session->lastSaveError()`, and the
-    tooltip to equal `"Not saved: " + session->lastSaveError()`; type `/y` and
+    (`ReadOwner | ExeOwner`), type `/x` in the URL; `waitFor` the reason to be non-empty;
+    `EXPECT_EQ(reason, session->lastSaveError())`, and the tooltip to equal `"Not saved: " + session->lastSaveError()`; type `/y` and
     `EXPECT_FALSE(reason.isEmpty())` at once; restore the permissions; `waitFor` the reason to
     be empty with no new edit.
 - [ ] **Step 2: Run** `ctest --preset dev -R "CollectionTree\."` — the changed and new tests FAIL.
