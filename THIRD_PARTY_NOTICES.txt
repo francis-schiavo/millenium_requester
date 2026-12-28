@@ -102,6 +102,16 @@ https://github.com/jbeder/yaml-cpp - MIT licence (text below).
 
 
 ------------------------------------------------------------------------------
+miniz (all packages; compiled in)
+------------------------------------------------------------------------------
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+
+https://github.com/richgel999/miniz - MIT licence (text below).
+
+
+------------------------------------------------------------------------------
 JSON for Modern C++ (nlohmann/json) (all packages; compiled in)
 ------------------------------------------------------------------------------
 
@@ -121,7 +131,7 @@ without TLS, zlib or Brotli support.
 
 
 ------------------------------------------------------------------------------
-MIT licence text (QuickJS-ng, yaml-cpp, nlohmann/json, cpp-httplib,
+MIT licence text (QuickJS-ng, yaml-cpp, miniz, nlohmann/json, cpp-httplib,
 KSyntaxHighlighting, nghttp2, Linux system libraries)
 ------------------------------------------------------------------------------
 

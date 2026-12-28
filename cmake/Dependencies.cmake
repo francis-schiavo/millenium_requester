@@ -67,6 +67,26 @@ FetchContent_MakeAvailable(yaml_cpp)
 set(CMAKE_POLICY_VERSION_MINIMUM "${_mr_saved_policy_min}")
 set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
 
+# miniz: writes the collection zip (mr_storage). Static, no examples, fuzzers or install; it
+# declares cmake_minimum_required(3.0), which CMake 4.x rejects, so the policy floor is scoped.
+FetchContent_Declare(miniz
+    GIT_REPOSITORY https://github.com/richgel999/miniz.git
+    GIT_TAG 3.0.2
+    GIT_SHALLOW ON
+    SYSTEM)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_FUZZERS OFF CACHE BOOL "" FORCE)
+set(BUILD_HEADER_ONLY OFF CACHE BOOL "" FORCE)
+set(AMALGAMATE_SOURCES OFF CACHE BOOL "" FORCE)
+set(INSTALL_PROJECT OFF CACHE BOOL "" FORCE)
+set(_mr_saved_shared "${BUILD_SHARED_LIBS}")
+set(BUILD_SHARED_LIBS OFF)
+set(_mr_saved_policy_min "${CMAKE_POLICY_VERSION_MINIMUM}")
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+FetchContent_MakeAvailable(miniz)
+set(CMAKE_POLICY_VERSION_MINIMUM "${_mr_saved_policy_min}")
+set(BUILD_SHARED_LIBS "${_mr_saved_shared}")
+
 # QuickJS-ng: static library only (no qjs/qjsc executables, no examples, no tests).
 # The interrupt counter and the hash of patch_quickjs.cmake are part of the patch command, so
 # changing either makes existing build trees patch their source again.
