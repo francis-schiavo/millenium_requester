@@ -420,6 +420,37 @@ std::optional<core::ItemPath> CollectionSession::duplicateRequest(const core::It
     return copy;
 }
 
+std::optional<core::ItemPath> CollectionSession::duplicateFolder(const core::ItemPath& path) {
+    if (path.empty()) {
+        return std::nullopt;
+    }
+    syncWithDisk();
+    const core::ItemPath parent(path.begin(), path.end() - 1);
+    auto copy = withReservedSlugs(parent, {}, [&] { return core::duplicateFolder(model_, path); });
+    if (!copy) {
+        return std::nullopt;
+    }
+    // Listed as unsaved should the save fail.
+    std::vector<std::pair<core::ItemPath, const core::Folder*>> stack{
+        {*copy, core::findFolder(model_, *copy)}};
+    while (!stack.empty()) {
+        auto [at, folder] = stack.back();
+        stack.pop_back();
+        for (const auto& request : folder->requests) {
+            core::ItemPath p = at;
+            p.push_back(request.slug);
+            pending_.insert(std::move(p));
+        }
+        for (const auto& sub : folder->folders) {
+            core::ItemPath p = at;
+            p.push_back(sub.slug);
+            stack.emplace_back(std::move(p), &sub);
+        }
+    }
+    afterStructuralChange();
+    return copy;
+}
+
 std::optional<core::ItemPath> CollectionSession::restoreRequest(const core::ItemPath& path,
                                                                 const core::RequestItem& item) {
     if (path.empty()) {
