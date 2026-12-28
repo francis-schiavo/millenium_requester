@@ -119,8 +119,8 @@ Also add a missing-from-order case mirroring `DuplicateMissingFromOrderIsAppende
 
 - [ ] **Step 1: Write failing tests** in the existing fixture (collection "Pets", request
   `list-pets` at root). Build a folder with `session->addFolder({}, "Dogs")`, a request in it via
-  `addRequest`, folder scripts set through the same path the Properties dialog uses
-  (`updateFolder`, or whatever the session exposes for folder settings), then `flush()`.
+  `addRequest`, folder scripts via `updateFolderScripts({"dogs"}, "pre();", "test();")` and auth via
+  `updateFolderSettings`, then `flush()`.
   - `DuplicateFolderWritesTree`: `duplicateFolder({"dogs"})` returns `{"dogs-copy"}`;
     `file("dogs-copy/folder.yaml")` contains `Dogs copy`; the request file and `_folder.pre.js`
     exist under `dogs-copy/` with the original's content; the original's files are byte-identical.
