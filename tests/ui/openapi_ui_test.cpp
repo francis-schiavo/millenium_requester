@@ -11,6 +11,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -18,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMap>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -597,7 +599,7 @@ TEST_F(OpenApiUi, ExportWritesFile) {
         action->trigger();
         auto* dialog = window->findChild<ExportDialog*>("exportDialog");
         ASSERT_NE(dialog, nullptr);
-        EXPECT_EQ(dialog->windowTitle(), "Export OpenAPI");
+        EXPECT_EQ(dialog->windowTitle(), "Export");
         FIND(subject, QLabel, *dialog, "exportSubject");
         EXPECT_EQ(subject->text(), "Pets");
         FIND(combo, QComboBox, *dialog, "exportFormat");
@@ -966,4 +968,113 @@ TEST_F(OpenApiUi, ImportRenamesClashingApiKey) {
     const auto added = std::ranges::find(vars, std::string("api_key_2"), &core::Variable::name);
     ASSERT_NE(added, vars.end());
     EXPECT_TRUE(added->secret);
+}
+
+namespace {
+
+/// Every file under `dir`, relative path → bytes.
+QMap<QString, QByteArray> snapshot(const QString& dir) {
+    QMap<QString, QByteArray> out;
+    QDirIterator it(dir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString file = it.next();
+        QFile f(file);
+        if (f.open(QIODevice::ReadOnly)) {
+            out.insert(QDir(dir).relativeFilePath(file), f.readAll());
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_F(OpenApiUi, ExportZipFormatAndFileName) {
+    const QString dir = tmp.path() + "/c";
+    core::Collection c;
+    c.name = "Pets API";
+    const auto folder = core::addFolder(c, {}, "Pets");
+    ASSERT_TRUE(folder.has_value());
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    for (const bool wholeCollection : {true, false}) {
+        tree->setCurrentItem(tree->itemFor(session, wholeCollection ? core::ItemPath{} : *folder));
+        window->findChild<QAction*>("exportAction")->trigger();
+        auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+        ASSERT_NE(dialog, nullptr);
+        EXPECT_EQ(dialog->windowTitle(), "Export");
+        FIND(combo, QComboBox, *dialog, "exportFormat");
+        ASSERT_EQ(combo->count(), 3);
+        EXPECT_EQ(combo->itemText(0), "YAML");
+        EXPECT_EQ(combo->itemText(1), "JSON");
+        EXPECT_EQ(combo->itemText(2), "Collection (zip)");
+        combo->setCurrentText("Collection (zip)");
+        EXPECT_EQ(dialog->defaultFileName(), wholeCollection ? "pets-api.zip" : "pets.zip");
+        FIND(button, QPushButton, *dialog, "exportButton");
+        button->click();
+        auto* files = dialog->findChild<QFileDialog*>("exportFileDialog");
+        ASSERT_NE(files, nullptr);
+        EXPECT_EQ(files->defaultSuffix(), "zip");
+        EXPECT_EQ(files->nameFilters(), QStringList{"Zip archive (*.zip)"});
+        files->reject();
+        ASSERT_TRUE(waitFor([&] { return dialog->findChild<QFileDialog*>() == nullptr; },
+                            [] { return QString("file dialog still open"); }));
+        dialog->reject();
+        ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                            [] { return QString("dialog still open"); }));
+    }
+}
+
+TEST_F(OpenApiUi, ExportZipWritesArchiveAndLeavesTheFolder) {
+    const QString dir = tmp.path() + "/c";
+    core::Collection c;
+    c.name = "C";
+    core::Request request;
+    request.url = "https://x.example.com/a";
+    request.auth.kind = core::AuthKind::Bearer;
+    request.auth.token = "s3cret";
+    ASSERT_TRUE(core::addRequest(c, {}, "A", request).has_value());
+    ASSERT_TRUE(mr::storage::writeNewCollection(pathOf(dir), c).ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    const auto before = snapshot(dir);
+    tree->selectSession(session);
+    window->findChild<QAction*>("exportAction")->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(combo, QComboBox, *dialog, "exportFormat");
+    combo->setCurrentText("Collection (zip)");
+    const QString file = tmp.path() + "/c.zip";
+    dialog->exportTo(file);
+    ASSERT_TRUE(waitFor([&] { return window->findChild<ExportDialog*>() == nullptr; },
+                        [] { return QString("dialog still open"); }));
+    EXPECT_TRUE(readBytes(file).startsWith("PK"));
+    EXPECT_EQ(snapshot(dir), before);
+    FIND(status, QLabel, *window, "statusMessage");
+    EXPECT_TRUE(status->text().startsWith("Exported to ")) << status->text().toStdString();
+}
+
+TEST_F(OpenApiUi, ExportZipErrorKeepsDialogOpen) {
+    const QString dir = tmp.path() + "/c";
+    ASSERT_TRUE(mr::storage::createCollection(pathOf(dir), "C").ok);
+    CollectionSession* session = window->openCollection(dir);
+    ASSERT_NE(session, nullptr);
+    tree->selectSession(session);
+    window->findChild<QAction*>("exportAction")->trigger();
+    auto* dialog = window->findChild<ExportDialog*>("exportDialog");
+    ASSERT_NE(dialog, nullptr);
+    FIND(combo, QComboBox, *dialog, "exportFormat");
+    combo->setCurrentText("Collection (zip)");
+    dialog->exportTo(tmp.path() + "/missing/c.zip");
+    QMessageBox* box = nullptr;
+    ASSERT_TRUE(waitFor(
+        [&] {
+            box = dialog->findChild<QMessageBox*>("exportErrorBox");
+            return box != nullptr;
+        },
+        [] { return QString("no error box"); }));
+    EXPECT_TRUE(box->text().startsWith("Could not export: ")) << box->text().toStdString();
+    EXPECT_TRUE(dialog->isVisible());
+    box->close();
+    dialog->reject();
 }

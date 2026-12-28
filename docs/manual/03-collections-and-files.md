@@ -104,3 +104,30 @@ you; add the line `*.local.yaml` to it. See
 
 Scripts never run when you open a collection, so opening one you received is safe. Read its
 scripts before you send its requests: a script can change where a request goes.
+
+## Share it as a zip
+
+To send a collection to someone without git, export it as a zip:
+
+1. Choose **File › Export…**, **Export…** on the toolbar, or right-click the collection or a
+   folder in the tree and choose **Export…**.
+2. Pick the **Format:** `Collection (zip)` and press **Export…**.
+3. Choose where to save. The file name starts as `<slug>.zip`, so the collection "Pets API"
+   gives `pets-api.zip`. You are asked before an existing file is replaced.
+
+Unzipping it gives one folder; open it with **File › Open Collection...**. What you have not saved
+yet is included.
+
+The zip leaves out what belongs to you alone:
+
+- no `.local.yaml` file, so no current values, secret values or OAuth tokens;
+- what you typed in an auth field is emptied: the password, bearer token, API key value, OAuth
+  2.0 client secret and client key passphrase;
+- the value of an `Authorization`, `Proxy-Authorization` or `Cookie` header is emptied.
+
+A value made only of variables, such as `{{api_token}}` or `Bearer {{api_token}}`, is kept: the
+person who opens the zip fills in their own values. User names and client IDs are kept.
+
+The zip holds only the files the app writes for the collection, so a README or other file you
+added to the folder is not in it. Exporting a folder makes a collection named after the folder,
+with the collection's variables, environments, auth and settings, and that folder in it.
