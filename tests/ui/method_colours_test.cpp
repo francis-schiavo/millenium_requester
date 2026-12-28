@@ -288,18 +288,17 @@ TEST_F(MethodColours, TabTitlesStayIntact) {
         RequestEditor* editor = tabs->openItem(session->directory(), listPets,
                                                *core::findRequest(session->collection(), listPets));
         const int index = tabs->indexOf(editor);
-        tabs->setModified(editor, true);
-        EXPECT_EQ(tabs->tabText(index), QString::fromUtf8("\u2022 GET List pets"));
+        tabs->setUnsavedReason(editor, "the file was removed");
+        EXPECT_EQ(tabs->tabText(index), QString(QChar(0x200B)) + "GET List pets");
         auto [image, title] = tabText(index);
+        // An italic (unsaved) title keeps its method colour and its name in the normal colour.
         const Ink method = inkOf(image, title, get);
         ASSERT_GE(method.count, kMinPixels);
-        // The "•" left of the method is drawn in the normal text colour, not the method's.
         const QColor normal = tabs->tabBar()->palette().color(QPalette::WindowText);
-        const int middle = title.center().y();
-        const Ink bullet =
-            inkOf(image, QRect(title.left(), middle - 4, method.minX - title.left(), 9), normal);
-        EXPECT_GE(bullet.count, 1);
-        EXPECT_LT(bullet.minX, method.minX);
+        const Ink name = inkOf(image, title, normal);
+        EXPECT_GE(name.count, kMinPixels);
+        EXPECT_GT(name.maxX, method.maxX);
+        tabs->setUnsavedReason(editor, {});
 
         // A long name: the tab is as wide as a plain tab bar's for the same text.
         core::RequestItem longItem;
@@ -307,7 +306,7 @@ TEST_F(MethodColours, TabTitlesStayIntact) {
         longItem.request.method = "GET";
         RequestEditor* longEditor = tabs->openScratch();
         longEditor->setItem(longItem);
-        tabs->setModified(longEditor, false);
+        tabs->refreshTitle(longEditor);
         const int longIndex = tabs->indexOf(longEditor);
         const QString longText = tabs->tabText(longIndex);
         ASSERT_EQ(longText, "GET " + QString(200, 'n'));
@@ -368,7 +367,7 @@ TEST_F(MethodColours, TitlesWithAnAmpersandAreColoured) {
     item.request.method = "GET";
     RequestEditor* editor = tabs->openScratch();
     editor->setItem(item);
-    tabs->setModified(editor, false);
+    tabs->refreshTitle(editor);
     const int index = tabs->indexOf(editor);
     ASSERT_EQ(tabs->tabText(index), "GET Tom && Jerry"); // `&&` shows one `&`
     const auto [image, title] = tabText(index);
@@ -444,12 +443,11 @@ TEST_F(MethodColours, AmpersandTitleIsAsWideAsItsText) {
     item.request.method = "GET";
     item.name = "Tom & Jerry";
     editor->setItem(item);
-    tabs->setModified(editor, false); // refreshes the title
+    tabs->refreshTitle(editor);
     const int withAmpersand = hintWidth(tabs->tabBar(), tabs->indexOf(editor));
     item.name = "Tom Jerry";
     editor->setItem(item);
-    tabs->setModified(editor, true);
-    tabs->setModified(editor, false);
+    tabs->refreshTitle(editor);
     const int without = hintWidth(tabs->tabBar(), tabs->indexOf(editor));
     // The `&` and its space are part of the text, so the tab is that much wider.
     EXPECT_GE(withAmpersand - without, tabs->tabBar()->fontMetrics().horizontalAdvance("& ") - 1);
