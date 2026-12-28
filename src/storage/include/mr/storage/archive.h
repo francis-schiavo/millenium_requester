@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <mr/core/collection.h>
 #include <string>
 
 namespace mr::storage {
@@ -15,5 +16,21 @@ namespace mr::storage {
 /// error.
 bool writeZip(const std::filesystem::path& sourceDir, const std::filesystem::path& zipFile,
               const std::string& topFolder, std::string& error);
+
+/// The top folder and file-name stem of a collection zip: `folder.back()` when `folder` is not
+/// empty, else `core::slugify(c.name)`, else `collection`.
+std::string zipSlug(const core::Collection& c, const core::ItemPath& folder);
+
+/// Writes the collection zip of `c` (or of its folder `folder`, when not empty) to `zipFile`:
+/// what `writeNewCollection` writes for a copy of the model, with every typed credential emptied
+/// (`redactCollectionCredentials`), under the top folder `zipSlug(c, folder)`. A folder becomes a
+/// collection named after the folder that keeps the collection's auth, defaults, variables,
+/// environments and scripts and holds only that folder. The files are written into
+/// `<system temp>/mr-zip-<random>/`, which is removed afterwards in every case; `c` and its
+/// folder on disk are not touched. False with `error` when the folder does not exist (`The
+/// folder no longer exists`) or a step fails (its message). Touches no session: safe off the UI
+/// thread.
+bool exportCollectionZip(const core::Collection& c, const core::ItemPath& folder,
+                         const std::filesystem::path& zipFile, std::string& error);
 
 } // namespace mr::storage

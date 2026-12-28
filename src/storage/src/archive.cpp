@@ -7,7 +7,10 @@
 #include <ios>
 #include <iterator>
 #include <miniz.h>
+#include <mr/core/collection.h>
+#include <mr/storage/redact.h>
 #include <mr/storage/store.h>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -118,6 +121,64 @@ bool writeZip(const fs::path& sourceDir, const fs::path& zipFile, const std::str
     if (!ok && error.empty()) {
         error = "Could not write " + utf8(zipFile);
     }
+    return ok;
+}
+
+std::string zipSlug(const core::Collection& c, const core::ItemPath& folder) {
+    if (!folder.empty()) {
+        return folder.back();
+    }
+    std::string slug = core::slugify(c.name);
+    return slug.empty() ? "collection" : slug;
+}
+
+bool exportCollectionZip(const core::Collection& c, const core::ItemPath& folder,
+                         const fs::path& zipFile, std::string& error) {
+    error.clear();
+    core::Collection copy = c;
+    if (!folder.empty()) {
+        const core::Folder* f = core::findFolder(c, folder);
+        if (f == nullptr) {
+            error = "The folder no longer exists";
+            return false;
+        }
+        copy.name = f->name;
+        copy.root.folders = {*f};
+        copy.root.requests.clear();
+        copy.root.order = {f->slug};
+    }
+    redactCollectionCredentials(copy);
+    const std::string slug = zipSlug(c, folder);
+
+    std::error_code ec;
+    const fs::path temp = fs::temp_directory_path(ec);
+    if (ec) {
+        error = "No temporary folder: " + ec.message();
+        return false;
+    }
+    std::random_device rd;
+    fs::path work;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const fs::path candidate = temp / ("mr-zip-" + std::to_string(rd()));
+        if (fs::create_directory(candidate, ec) && !ec) {
+            // The system temp folder may be shared: only the owner may look inside.
+            fs::permissions(candidate, fs::perms::owner_all, ec);
+            work = candidate;
+            break;
+        }
+    }
+    if (work.empty()) {
+        error = "Could not create a temporary folder in " + utf8(temp);
+        return false;
+    }
+    const fs::path dir = work / fs::path(std::u8string(slug.begin(), slug.end()));
+    bool ok = false;
+    if (const SaveResult r = writeNewCollection(dir, copy); !r.ok) {
+        error = r.error;
+    } else {
+        ok = writeZip(dir, zipFile, slug, error);
+    }
+    fs::remove_all(work, ec);
     return ok;
 }
 

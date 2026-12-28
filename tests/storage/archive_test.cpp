@@ -5,7 +5,12 @@
 #include <ios>
 #include <map>
 #include <miniz.h>
+#include <mr/core/collection.h>
+#include <mr/core/environment.h>
+#include <mr/core/model.h>
 #include <mr/storage/archive.h>
+#include <mr/storage/redact.h>
+#include <mr/storage/store.h>
 #include <random>
 #include <sstream>
 #include <string>
@@ -56,6 +61,85 @@ std::map<std::string, std::string> readZip(const fs::path& file) {
     }
     mz_zip_reader_end(&zip);
     return out;
+}
+
+/// `text` as a path, read as UTF-8.
+fs::path u8path(const std::string& text) { return {std::u8string(text.begin(), text.end())}; }
+
+/// Writes each zip entry under `dir` (names are UTF-8).
+void extract(const std::map<std::string, std::string>& entries, const fs::path& dir) {
+    for (const auto& [name, bytes] : entries) {
+        if (name.ends_with('/')) {
+            fs::create_directories(dir / u8path(name));
+        } else {
+            spit(dir / u8path(name), bytes);
+        }
+    }
+}
+
+/// True when `text` is well-formed UTF-8.
+bool validUtf8(const std::string& text) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        const std::size_t n = c < 0x80           ? 1
+                              : (c >> 5) == 0x6  ? 2
+                              : (c >> 4) == 0xE  ? 3
+                              : (c >> 3) == 0x1E ? 4
+                                                 : 0;
+        if (n == 0 || i + n > text.size()) {
+            return false;
+        }
+        for (std::size_t k = 1; k < n; ++k) {
+            if ((static_cast<unsigned char>(text[i + k]) >> 6) != 0x2) {
+                return false;
+            }
+        }
+        i += n;
+    }
+    return true;
+}
+
+core::Collection pets() {
+    core::Collection c;
+    c.name = "Pets API";
+    c.auth.kind = core::AuthKind::Bearer;
+    c.auth.token = "top";
+    c.variables = {core::Variable{.name = "api_token", .value = "v", .secret = true},
+                   core::Variable{.name = "base_url", .value = "https://x"}};
+    core::Environment dev;
+    dev.slug = "dev";
+    dev.name = "dev";
+    c.environments.push_back(dev);
+    core::RequestItem list;
+    list.slug = "list";
+    list.name = "list";
+    list.request.url = "{{base_url}}/pets";
+    list.request.auth.kind = core::AuthKind::Bearer;
+    list.request.auth.token = "{{api_token}}";
+    list.request.headers = {{"Authorization", "abc", true}};
+    list.testScript = "test('ok')";
+    core::Folder folder;
+    folder.slug = "pets";
+    folder.name = "pets";
+    folder.auth.kind = core::AuthKind::Basic;
+    folder.auth.username = "bob";
+    folder.auth.password = "pw";
+    folder.requests.push_back(list);
+    folder.order = {"list"};
+    c.root.folders.push_back(folder);
+    c.root.order = {"pets"};
+    return c;
+}
+
+/// How many `mr-zip-*` entries the system temp folder holds.
+int tempFolders() {
+    int n = 0;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(fs::temp_directory_path(), ec)) {
+        n += e.path().filename().string().starts_with("mr-zip-") ? 1 : 0;
+    }
+    return n;
 }
 
 class Archive : public ::testing::Test {
@@ -112,3 +196,99 @@ TEST_F(Archive, WriteZipFailureKeepsOldFile) {
     EXPECT_EQ(slurp(root_ / "ro" / "out.zip"), "old");
 }
 #endif
+
+TEST_F(Archive, ExportZipLeavesCredentialsOut) {
+    std::string error;
+    ASSERT_TRUE(storage::exportCollectionZip(pets(), {}, root_ / "p.zip", error)) << error;
+    const auto entries = readZip(root_ / "p.zip");
+    for (const char* name :
+         {"pets-api/collection.yaml", "pets-api/.gitignore", "pets-api/pets/folder.yaml",
+          "pets-api/pets/list.request.yaml", "pets-api/pets/list.test.js"}) {
+        EXPECT_TRUE(entries.contains(name)) << name;
+    }
+    for (const auto& [name, bytes] : entries) {
+        EXPECT_TRUE(name.starts_with("pets-api/")) << name;
+        EXPECT_FALSE(name.ends_with(".local.yaml")) << name;
+        EXPECT_EQ(bytes.find("top"), std::string::npos) << name;
+        EXPECT_EQ(bytes.find("pw"), std::string::npos) << name;
+        EXPECT_EQ(bytes.find("abc"), std::string::npos) << name;
+        EXPECT_EQ(bytes.find("value: v"), std::string::npos) << name;
+    }
+    EXPECT_NE(entries.at("pets-api/pets/list.request.yaml").find("{{api_token}}"),
+              std::string::npos);
+    EXPECT_NE(entries.at("pets-api/pets/folder.yaml").find("bob"), std::string::npos);
+    EXPECT_EQ(entries.at("pets-api/pets/list.test.js"), "test('ok')");
+}
+
+TEST_F(Archive, ExportZipRoundTrips) {
+    std::string error;
+    ASSERT_TRUE(storage::exportCollectionZip(pets(), {}, root_ / "p.zip", error)) << error;
+    extract(readZip(root_ / "p.zip"), root_ / "out");
+    const storage::LoadResult loaded = storage::loadCollection(root_ / "out" / "pets-api");
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    core::Collection want = pets();
+    storage::redactCollectionCredentials(want);
+    want.variables[0].value.clear();
+    EXPECT_EQ(*loaded.collection, want);
+}
+
+TEST_F(Archive, ExportZipOfFolder) {
+    std::string error;
+    ASSERT_TRUE(storage::exportCollectionZip(pets(), {"pets"}, root_ / "f.zip", error)) << error;
+    const auto entries = readZip(root_ / "f.zip");
+    for (const auto& [name, bytes] : entries) {
+        EXPECT_TRUE(name.starts_with("pets/")) << name;
+    }
+    extract(entries, root_ / "out");
+    const storage::LoadResult loaded = storage::loadCollection(root_ / "out" / "pets");
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    const core::Collection& c = *loaded.collection;
+    EXPECT_EQ(c.name, "pets");
+    ASSERT_EQ(c.root.folders.size(), 1U);
+    EXPECT_EQ(c.root.folders[0].slug, "pets");
+    ASSERT_EQ(c.root.folders[0].requests.size(), 1U);
+    EXPECT_EQ(c.root.folders[0].requests[0].slug, "list");
+    EXPECT_EQ(c.variables.size(), 2U);
+    ASSERT_EQ(c.environments.size(), 1U);
+    EXPECT_EQ(c.environments[0].slug, "dev");
+    EXPECT_EQ(c.auth.token, "");
+}
+
+TEST_F(Archive, ExportZipMissingFolderFails) {
+    std::string error;
+    EXPECT_FALSE(storage::exportCollectionZip(pets(), {"gone"}, root_ / "g.zip", error));
+    EXPECT_EQ(error, "The folder no longer exists");
+    EXPECT_FALSE(fs::exists(root_ / "g.zip"));
+}
+
+TEST_F(Archive, ExportZipKeepsUnicodeNames) {
+    core::Collection c;
+    c.name = "Café ☕";
+    core::RequestItem r;
+    r.name = "Tést";
+    r.slug = core::slugify(r.name);
+    c.root.requests.push_back(r);
+    c.root.order = {r.slug};
+    std::string error;
+    ASSERT_TRUE(storage::exportCollectionZip(c, {}, root_ / "u.zip", error)) << error;
+    const auto entries = readZip(root_ / "u.zip");
+    for (const auto& [name, bytes] : entries) {
+        EXPECT_TRUE(validUtf8(name)) << name;
+    }
+    extract(entries, root_ / "out");
+    const storage::LoadResult loaded =
+        storage::loadCollection(root_ / "out" / u8path(storage::zipSlug(c, {})));
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->name, "Café ☕");
+    ASSERT_EQ(loaded.collection->root.requests.size(), 1U);
+    EXPECT_EQ(loaded.collection->root.requests[0].name, "Tést");
+}
+
+TEST_F(Archive, ExportZipLeavesNoTempFolder) {
+    const int before = tempFolders();
+    std::string error;
+    EXPECT_TRUE(storage::exportCollectionZip(pets(), {}, root_ / "ok.zip", error)) << error;
+    EXPECT_FALSE(storage::exportCollectionZip(pets(), {}, root_ / "missing" / "x.zip", error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(tempFolders(), before);
+}
