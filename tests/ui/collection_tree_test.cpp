@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDevice>
+#include <QFileInfo>
 #include <QHash>
 #include <QInputDialog>
 #include <QLabel>
@@ -25,6 +27,9 @@
 #include <gtest/gtest.h>
 #include <mr/storage/store.h>
 #include <qt_wait.h>
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -165,7 +170,8 @@ TEST_F(CollectionTree, EditingInTabAutosavesToDisk) {
     QLineEdit* url = urlEdit(tabs->currentEditor());
     ASSERT_NE(url, nullptr);
     QTest::keyClicks(url, "/typed");
-    EXPECT_TRUE(tabs->tabText(tabs->currentIndex()).startsWith("• "));
+    EXPECT_TRUE(tabs->isModified(tabs->currentEditor()));
+    EXPECT_TRUE(tabs->unsavedReason(tabs->currentEditor()).isEmpty()); // no mark while waiting
     const QString path = file("pets/list-pets.request.yaml");
     ASSERT_TRUE(waitForContains([&] { return readText(path); }, "/list/typed"));
     ASSERT_TRUE(waitFor([&] { return tabs->tabText(tabs->currentIndex()) == "GET List pets"; },
@@ -227,7 +233,7 @@ TEST_F(CollectionTree, ExternalChangeUpdatesUnmodifiedTab) {
     writeText(path, text);
     ASSERT_TRUE(waitFor([&] { return url->text() == "http://127.0.0.1/external"; },
                         [&] { return url->text(); }));
-    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).startsWith("• "));
+    EXPECT_TRUE(tabs->unsavedReason(tabs->currentEditor()).isEmpty());
 }
 
 TEST_F(CollectionTree, TitleAndFileLabelFollowCurrentTab) {
@@ -310,16 +316,48 @@ TEST_F(CollectionTree, RequestRemovedOnDiskKeepsTabOpen) {
     ASSERT_TRUE(waitForContains([&] { return message->text(); }, "Create pet was removed on disk"));
     EXPECT_EQ(tabs->indexOf(editor), tabs->currentIndex());
     EXPECT_TRUE(tabs->isModified(editor));
+    EXPECT_EQ(tabs->unsavedReason(editor), "the file was removed");
     EXPECT_EQ(tree->itemFor(session, createPet), nullptr);
     // Left untouched, an orphan is never written back.
     QTest::qWait(static_cast<int>((mr::ui::kReloadDelay + mr::ui::kAutosaveDelay).count()) + 400);
     EXPECT_FALSE(QFile::exists(file("pets/create-pet.request.yaml")));
     EXPECT_TRUE(tabs->isModified(editor));
+    EXPECT_EQ(tabs->unsavedReason(editor), "the file was removed");
     // The first edit recreates it.
     QTest::keyClicks(urlEdit(editor), "/still");
     ASSERT_TRUE(waitForContains([&] { return readText(file("pets/create-pet.request.yaml")); },
                                 "/create/still"));
+    EXPECT_TRUE(waitFor([&] { return tabs->unsavedReason(editor).isEmpty(); },
+                        [&] { return tabs->unsavedReason(editor); }));
 }
+
+#ifndef Q_OS_WIN
+TEST_F(CollectionTree, FailedSaveShowsItalicUntilSaved) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
+    click(listPets);
+    RequestEditor* editor = tabs->currentEditor();
+    const QString pets = file("pets");
+    const QFileDevice::Permissions normal = QFileInfo(pets).permissions();
+    ASSERT_TRUE(QFile::setPermissions(pets, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    QTest::keyClicks(urlEdit(editor), "/x");
+    const bool marked = waitFor([&] { return !tabs->unsavedReason(editor).isEmpty(); },
+                                [] { return QString("no unsaved reason"); });
+    if (!marked) {
+        QFile::setPermissions(pets, normal);
+    }
+    ASSERT_TRUE(marked);
+    EXPECT_EQ(tabs->unsavedReason(editor), session->lastSaveError());
+    EXPECT_EQ(tabs->tabToolTip(tabs->indexOf(editor)), "Not saved: " + session->lastSaveError());
+    QTest::keyClicks(urlEdit(editor), "/y");
+    EXPECT_FALSE(tabs->unsavedReason(editor).isEmpty()); // still failing: stays marked
+    ASSERT_TRUE(QFile::setPermissions(pets, normal));
+    EXPECT_TRUE(waitFor([&] { return tabs->unsavedReason(editor).isEmpty(); },
+                        [&] { return tabs->unsavedReason(editor); }));
+    EXPECT_TRUE(readText(file("pets/list-pets.request.yaml")).contains("/x/y"));
+}
+#endif
 
 TEST_F(CollectionTree, EditingOrphanRecreatesRequest) {
     click(createPet);

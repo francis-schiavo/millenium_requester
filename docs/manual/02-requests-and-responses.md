@@ -47,6 +47,11 @@ on; **Cancel** closes nothing. Tabs of saved requests and tabs you have not type
 asking. A tab opened from the History list is an unsaved tab too: it closes without asking until
 you type in it, and then it is counted in the question like an `Untitled` tab.
 
+An italic tab title means its request is not saved: an `Untitled` or History tab you typed in, a
+request whose file was removed, or edits the app could not save. Point at the tab to see why, for
+example `Not saved: the file was removed`. While the app only waits to save your typing (half a
+second), the title stays as it is.
+
 ## Sending
 
 Press **Send**, `Ctrl+Return`, or Enter in the address field. While the request runs the button
