@@ -251,6 +251,27 @@ std::optional<ItemPath> duplicateRequest(Collection& c, const ItemPath& path) {
     return result;
 }
 
+std::optional<ItemPath> duplicateFolder(Collection& c, const ItemPath& path) {
+    if (path.empty()) {
+        return std::nullopt;
+    }
+    const Folder* original = findFolder(c, path);
+    if (original == nullptr) {
+        return std::nullopt;
+    }
+    const auto [parentPath, slug] = splitPath(path);
+    Folder* parent = findFolder(c, parentPath);
+    Folder copy = *original; // copied before `folders` may reallocate
+    copy.name += " copy";
+    copy.slug = uniqueSlug(*parent, copy.name);
+    ItemPath result = parentPath;
+    result.push_back(copy.slug);
+    const auto pos = std::ranges::find(parent->order, slug);
+    parent->order.insert(pos == parent->order.end() ? pos : pos + 1, copy.slug);
+    parent->folders.push_back(std::move(copy));
+    return result;
+}
+
 bool canMoveInto(const Collection& c, const ItemPath& path, const ItemPath& newParent) {
     if (path.empty()) {
         return false;

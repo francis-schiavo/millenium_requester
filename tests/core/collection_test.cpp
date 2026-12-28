@@ -184,6 +184,81 @@ TEST(Collection, DuplicateMissingFromOrderIsAppended) {
     EXPECT_EQ(c.root.order, (Slugs{"b", "a-copy"}));
 }
 
+TEST(Collection, DuplicateFolderCopiesTreeAfterOriginal) {
+    Collection c;
+    Folder pets = folder("pets", "Pets");
+    pets.preRequestScript = "pre();";
+    pets.testScript = "test();";
+    pets.auth.kind = AuthKind::Bearer;
+    Folder inner = folder("inner", "Inner");
+    inner.requests = {req("a", "A")};
+    inner.order = {"a"};
+    pets.folders = {inner};
+    pets.requests = {req("b", "B")};
+    pets.order = {"b", "inner"};
+    c.root.folders = {pets, folder("z", "Z")};
+    c.root.order = {"pets", "z"};
+    auto p = duplicateFolder(c, {"pets"});
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(*p, (ItemPath{"pets-copy"}));
+    EXPECT_EQ(c.root.order, (Slugs{"pets", "pets-copy", "z"}));
+    const Folder* copy = findFolder(c, *p);
+    ASSERT_NE(copy, nullptr);
+    EXPECT_EQ(copy->name, "Pets copy");
+    Folder expected = *findFolder(c, {"pets"});
+    expected.slug = "pets-copy";
+    expected.name = "Pets copy";
+    EXPECT_EQ(*copy, expected);
+    EXPECT_NE(findRequest(c, {"pets-copy", "inner", "a"}), nullptr);
+}
+
+TEST(Collection, DuplicateFolderAvoidsSiblingSlug) {
+    Collection c;
+    c.root.folders = {folder("pets", "Pets"), folder("pets-copy", "Pets copy")};
+    c.root.order = {"pets", "pets-copy"};
+    auto p = duplicateFolder(c, {"pets"});
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(*p, (ItemPath{"pets-copy-2"}));
+    EXPECT_EQ(c.root.order, (Slugs{"pets", "pets-copy-2", "pets-copy"}));
+}
+
+TEST(Collection, DuplicateFolderRefusesRootAndMissing) {
+    Collection c;
+    c.root.requests = {req("a", "A")};
+    c.root.order = {"a"};
+    EXPECT_FALSE(duplicateFolder(c, {}).has_value());
+    EXPECT_FALSE(duplicateFolder(c, {"nope"}).has_value());
+    EXPECT_FALSE(duplicateFolder(c, {"a"}).has_value()); // a request, not a folder
+    EXPECT_EQ(c.root.order, (Slugs{"a"}));
+}
+
+TEST(Collection, DuplicateFolderMissingFromOrderIsAppended) {
+    Collection c;
+    c.root.folders = {folder("f", "F")};
+    c.root.requests = {req("b", "B")};
+    c.root.order = {"b"};
+    auto p = duplicateFolder(c, {"f"});
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(c.root.order, (Slugs{"b", "f-copy"}));
+}
+
+TEST(Collection, DuplicateNestedFolder) {
+    Collection c;
+    Folder outer = folder("outer", "Outer");
+    Folder inner = folder("inner", "Inner");
+    inner.requests = {req("a", "A")};
+    inner.order = {"a"};
+    outer.folders = {inner};
+    outer.order = {"inner"};
+    c.root.folders = {outer};
+    c.root.order = {"outer"};
+    auto p = duplicateFolder(c, {"outer", "inner"});
+    ASSERT_TRUE(p.has_value());
+    EXPECT_EQ(*p, (ItemPath{"outer", "inner-copy"}));
+    EXPECT_NE(findRequest(c, {"outer", "inner-copy", "a"}), nullptr);
+    EXPECT_EQ(findFolder(c, {"outer"})->order, (Slugs{"inner", "inner-copy"}));
+}
+
 TEST(Collection, DisplayOrderDedupesAndSortsCaseInsensitivelyFoldersFirst) {
     Folder f;
     f.folders = {folder("zeta", "Zeta"), folder("alpha", "alpha")};
