@@ -5,19 +5,23 @@
 #include "mr/ui/skin.h"
 
 #include <QAction>
+#include <QFontInfo>
 #include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QStyle>
 #include <QTabBar>
 #include <QTest>
 #include <QTimer>
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <qt_wait.h>
@@ -152,6 +156,61 @@ TEST(RequestTabs, ItalicTitleIsDrawnAndSizedForIt) {
         // Laid out from the size hints: the italic title gets at least the room of the plain one.
         EXPECT_GE(bar->tabRect(tabs.indexOf(b)).width(), bar->tabRect(tabs.indexOf(a)).width())
             << skin.id.toStdString();
+    }
+}
+
+TEST(RequestTabs, DiagItalic) {
+    struct SkinReset {
+        SkinReset(const SkinReset&) = delete;
+        SkinReset& operator=(const SkinReset&) = delete;
+        SkinReset() = default;
+        ~SkinReset() { mr::ui::applySkin(*qApp, mr::ui::builtInSkins().front()); }
+    } reset;
+    for (const auto& skin : mr::ui::builtInSkins()) {
+        mr::ui::applySkin(*qApp, skin);
+        RequestTabs tabs;
+        tabs.openItem("/c", {"a"}, makeItem("Same title", "GET"));
+        RequestEditor* b = tabs.openItem("/c", {"b"}, makeItem("Same title", "GET"));
+        tabs.resize(800, 300);
+        tabs.show();
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(&tabs));
+        QTabBar* bar = tabs.tabBar();
+        QFont f = bar->font();
+        QFont fi = f;
+        fi.setItalic(true);
+        const QFontInfo info(f);
+        const QFontInfo infoI(fi);
+        const QRect r0 = bar->tabRect(tabs.indexOf(b));
+        const QImage plain = bar->grab(r0).toImage();
+        tabs.setUnsavedReason(b, "x");
+        const QRect r1 = bar->tabRect(tabs.indexOf(b));
+        const QImage italic = bar->grab(r1).toImage();
+        QImage p1(200, 40, QImage::Format_ARGB32);
+        p1.fill(Qt::white);
+        QImage p2 = p1;
+        {
+            QPainter pa(&p1);
+            pa.setFont(f);
+            pa.drawText(5, 25, "GET Same title");
+        }
+        {
+            QPainter pa(&p2);
+            pa.setFont(fi);
+            pa.drawText(5, 25, "GET Same title");
+        }
+        std::cout << "DIAG skin=" << skin.id.toStdString()
+                  << " style=" << bar->style()->name().toStdString()
+                  << " fam=" << info.family().toStdString()
+                  << " styleName=" << info.styleName().toStdString()
+                  << " ifam=" << infoI.family().toStdString() << " iitalic=" << infoI.italic()
+                  << " istyleName=" << infoI.styleName().toStdString() << " r0=" << r0.width()
+                  << "x" << r0.height() << " r1=" << r1.width() << "x" << r1.height()
+                  << " img0=" << plain.width() << "x" << plain.height()
+                  << " img1=" << italic.width() << "x" << italic.height()
+                  << " same=" << (plain == italic)
+                  << " text=" << tabs.tabText(tabs.indexOf(b)).size()
+                  << " directItalicDiffers=" << (p1 != p2) << " dpr=" << bar->devicePixelRatioF()
+                  << "\n";
     }
 }
 
