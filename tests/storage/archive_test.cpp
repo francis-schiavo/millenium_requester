@@ -331,7 +331,8 @@ TEST_F(Archive, ExportZipLeavesNoTempFolder) {
 #else
     setenv("TMPDIR", temp.c_str(), 1);
 #endif
-    ASSERT_EQ(fs::temp_directory_path(), temp);
+    // Windows adds a trailing separator.
+    ASSERT_TRUE(fs::equivalent(fs::temp_directory_path(), temp)) << fs::temp_directory_path();
     const int before = tempFolders();
     std::string error;
     EXPECT_TRUE(storage::exportCollectionZip(pets(), {}, root_ / "ok.zip", error)) << error;
