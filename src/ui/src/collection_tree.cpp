@@ -375,9 +375,15 @@ std::optional<core::ItemPath> CollectionTree::duplicateItem(CollectionSession* s
     if (session == nullptr || path.empty()) {
         return std::nullopt;
     }
-    auto copy = session->duplicateRequest(path);
+    const bool isFolder = core::findFolder(session->collection(), path) != nullptr;
+    auto copy = isFolder ? session->duplicateFolder(path) : session->duplicateRequest(path);
     if (!copy) {
         emit statusMessage("Could not duplicate " + describe(path) + ": it no longer exists");
+        return copy;
+    }
+    if (QTreeWidgetItem* item = itemFor(session, *copy)) {
+        setCurrentItem(item);
+        scrollToItem(item);
     }
     return copy;
 }

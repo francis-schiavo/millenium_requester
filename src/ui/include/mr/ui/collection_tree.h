@@ -74,7 +74,8 @@ class CollectionTree : public QTreeWidget {
     /// Renames the folder or request at `path`; reports failure on the status bar.
     std::optional<core::ItemPath> renameItem(CollectionSession* session, const core::ItemPath& path,
                                              const QString& newName);
-    /// Duplicates the request at `path`; reports failure on the status bar.
+    /// Duplicates the request or folder (with everything in it) at `path` and selects the copy;
+    /// reports failure on the status bar.
     std::optional<core::ItemPath> duplicateItem(CollectionSession* session,
                                                 const core::ItemPath& path);
     /// Deletes the folder or request at `path` and its files; reports failure on the status bar.
