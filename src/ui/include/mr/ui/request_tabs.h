@@ -157,8 +157,8 @@ class RequestTabs : public QTabWidget {
         QString collectionDir;
         core::ItemPath path;
         bool modified = false;
-        bool typed = false;    ///< The user edited the request after the tab was opened.
-        QString unsavedReason; ///< Set by `setUnsavedReason`.
+        bool typed = false;      ///< The user edited the request after the tab was opened.
+        QString unsavedReason{}; ///< Set by `setUnsavedReason`.
     };
 
     RequestEditor* addEditor(const core::RequestItem& item, const TabInfo& info);

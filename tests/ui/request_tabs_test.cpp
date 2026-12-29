@@ -2,6 +2,7 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/skin.h"
 
 #include <QAction>
 #include <QImage>
@@ -127,19 +128,31 @@ TEST(RequestTabs, HistoryTabUntypedIsNotUnsaved) {
 }
 
 TEST(RequestTabs, ItalicTitleIsDrawnAndSizedForIt) {
-    RequestTabs tabs;
-    RequestEditor* a = tabs.openItem("/c", {"a"}, makeItem("Same title", "GET"));
-    RequestEditor* b = tabs.openItem("/c", {"b"}, makeItem("Same title", "GET"));
-    tabs.resize(800, 300);
-    tabs.show();
-    ASSERT_TRUE(QTest::qWaitForWindowExposed(&tabs));
-    QTabBar* bar = tabs.tabBar();
-    const QImage plain = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
-    tabs.setUnsavedReason(b, "x");
-    const QImage italic = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
-    EXPECT_NE(plain, italic);
-    // Laid out from the size hints: the italic title gets at least the room of the plain one.
-    EXPECT_GE(bar->tabRect(tabs.indexOf(b)).width(), bar->tabRect(tabs.indexOf(a)).width());
+    // Under each built-in skin's style, as the app always runs one (the platform's own style may
+    // draw tab labels without the bar's title painter).
+    struct SkinReset {
+        SkinReset(const SkinReset&) = delete;
+        SkinReset& operator=(const SkinReset&) = delete;
+        SkinReset() = default;
+        ~SkinReset() { mr::ui::applySkin(*qApp, mr::ui::builtInSkins().front()); }
+    } reset;
+    for (const auto& skin : mr::ui::builtInSkins()) {
+        mr::ui::applySkin(*qApp, skin);
+        RequestTabs tabs;
+        RequestEditor* a = tabs.openItem("/c", {"a"}, makeItem("Same title", "GET"));
+        RequestEditor* b = tabs.openItem("/c", {"b"}, makeItem("Same title", "GET"));
+        tabs.resize(800, 300);
+        tabs.show();
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(&tabs));
+        QTabBar* bar = tabs.tabBar();
+        const QImage plain = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
+        tabs.setUnsavedReason(b, "x");
+        const QImage italic = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
+        EXPECT_NE(plain, italic) << skin.id.toStdString();
+        // Laid out from the size hints: the italic title gets at least the room of the plain one.
+        EXPECT_GE(bar->tabRect(tabs.indexOf(b)).width(), bar->tabRect(tabs.indexOf(a)).width())
+            << skin.id.toStdString();
+    }
 }
 
 TEST(RequestTabs, MiddleClickCloses) {
