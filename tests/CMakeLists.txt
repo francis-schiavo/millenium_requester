@@ -32,8 +32,8 @@ gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "-${MR_OP
 gtest_discover_tests(mr_openapi_tests DISCOVERY_TIMEOUT 60 TEST_FILTER "${MR_OPENAPI_SERIAL_TESTS}"
     TEST_LIST mr_openapi_serial_tests PROPERTIES RUN_SERIAL TRUE)
 
-add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp storage/tokens_test.cpp)
-target_link_libraries(mr_storage_tests PRIVATE mr_storage GTest::gtest_main)
+add_executable(mr_storage_tests storage/format_test.cpp storage/store_test.cpp storage/environment_store_test.cpp storage/app_data_test.cpp storage/history_test.cpp storage/tokens_test.cpp storage/redact_test.cpp storage/archive_test.cpp)
+target_link_libraries(mr_storage_tests PRIVATE mr_storage miniz GTest::gtest_main)
 target_include_directories(mr_storage_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/storage/src)
 gtest_discover_tests(mr_storage_tests DISCOVERY_TIMEOUT 60)
 

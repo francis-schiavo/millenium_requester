@@ -4,6 +4,7 @@
 #include "mr/core/collection.h"
 #include "mr/openapi/export.h"
 #include "mr/openapi/spec.h"
+#include "mr/storage/archive.h"
 #include "mr/storage/store.h"
 #include "mr/ui/collection_session.h"
 
@@ -38,6 +39,9 @@ struct ExportOutcome {
     std::vector<openapi::Problem> warnings;
 };
 
+/// The format that writes a collection zip.
+const QString kZipFormat = QStringLiteral("Collection (zip)");
+
 /// Most warnings listed in the message box; the rest are counted.
 constexpr qsizetype kWarningLines = 20;
 
@@ -55,7 +59,7 @@ ExportDialog::ExportDialog(CollectionSession* session, core::ItemPath folder, QW
       exportButton_(new QPushButton("Export…")) {
     setHelpTopic(this, QStringLiteral("08-openapi.md"));
     setObjectName("exportDialog");
-    setWindowTitle("Export OpenAPI");
+    setWindowTitle("Export");
     QString name;
     if (session != nullptr) {
         if (folder_.empty()) {
@@ -67,7 +71,7 @@ ExportDialog::ExportDialog(CollectionSession* session, core::ItemPath folder, QW
     subject_->setObjectName("exportSubject");
     subject_->setText(name);
     format_->setObjectName("exportFormat");
-    format_->addItems({"YAML", "JSON"});
+    format_->addItems({"YAML", "JSON", kZipFormat});
     exportButton_->setObjectName("exportButton");
     exportButton_->setDefault(true);
 
@@ -92,6 +96,12 @@ ExportDialog::~ExportDialog() {
 }
 
 QString ExportDialog::defaultFileName() const {
+    if (format_->currentText() == kZipFormat) {
+        if (session_ == nullptr) {
+            return "collection.zip";
+        }
+        return QString::fromStdString(storage::zipSlug(session_->collection(), folder_)) + ".zip";
+    }
     std::string slug;
     if (!folder_.empty()) {
         slug = folder_.back();
@@ -105,13 +115,22 @@ QString ExportDialog::defaultFileName() const {
 }
 
 void ExportDialog::chooseFile() {
-    const bool json = format_->currentText() == "JSON";
-    auto* dialog = new QFileDialog(this, "Export OpenAPI", QDir::home().filePath(defaultFileName()),
-                                   json ? "OpenAPI JSON (*.json)" : "OpenAPI YAML (*.yaml *.yml)");
+    const QString format = format_->currentText();
+    QString filter = "OpenAPI YAML (*.yaml *.yml)";
+    QString suffix = "yaml";
+    if (format == "JSON") {
+        filter = "OpenAPI JSON (*.json)";
+        suffix = "json";
+    } else if (format == kZipFormat) {
+        filter = "Zip archive (*.zip)";
+        suffix = "zip";
+    }
+    auto* dialog =
+        new QFileDialog(this, "Export", QDir::home().filePath(defaultFileName()), filter);
     dialog->setObjectName("exportFileDialog");
     dialog->setAcceptMode(QFileDialog::AcceptSave); // confirms an overwrite
     // Added to a typed name without one, before the overwrite question.
-    dialog->setDefaultSuffix(json ? "json" : "yaml");
+    dialog->setDefaultSuffix(suffix);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(dialog, &QFileDialog::fileSelected, this, [this](const QString& file) {
         if (!file.isEmpty()) {
@@ -135,8 +154,8 @@ void ExportDialog::exportTo(const QString& chosen) {
         return;
     }
     if (session_ == nullptr) {
-        auto* box = new QMessageBox(QMessageBox::Warning, "Export OpenAPI",
-                                    "The collection was closed", QMessageBox::Ok, this);
+        auto* box = new QMessageBox(QMessageBox::Warning, "Export", "The collection was closed",
+                                    QMessageBox::Ok, this);
         box->setObjectName("exportErrorBox");
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->open();
@@ -147,12 +166,25 @@ void ExportDialog::exportTo(const QString& chosen) {
     exportButton_->setEnabled(false);
     cancelButton_->setEnabled(false);
     format_->setEnabled(false);
+    const auto path = std::filesystem::path(file.toStdU16String());
+    if (format_->currentText() == kZipFormat) {
+        // The model is copied here, on the UI thread; the worker touches no session.
+        state_->watcher.setFuture(
+            QtConcurrent::run([collection = session_->collection(), folder = folder_, path] {
+                ExportOutcome out;
+                if (!storage::exportCollectionZip(collection, folder, path, out.error) &&
+                    out.error.empty()) {
+                    out.error = "Could not write the file";
+                }
+                return out;
+            }));
+        return;
+    }
     const openapi::Format format =
         format_->currentText() == "JSON" ? openapi::Format::Json : openapi::Format::Yaml;
     // The model is copied here, on the UI thread; the worker touches no session.
     state_->watcher.setFuture(
-        QtConcurrent::run([collection = session_->collection(), folder = folder_, format,
-                           path = std::filesystem::path(file.toStdU16String())] {
+        QtConcurrent::run([collection = session_->collection(), folder = folder_, format, path] {
             openapi::ExportResult result = openapi::exportSpec(collection, folder, format);
             ExportOutcome out;
             out.warnings = std::move(result.warnings);
@@ -171,7 +203,7 @@ void ExportDialog::finish() {
     cancelButton_->setEnabled(true);
     format_->setEnabled(true);
     if (!out.error.empty()) {
-        auto* box = new QMessageBox(QMessageBox::Warning, "Export OpenAPI",
+        auto* box = new QMessageBox(QMessageBox::Warning, "Export",
                                     "Could not export: " + QString::fromStdString(out.error),
                                     QMessageBox::Ok, this);
         box->setObjectName("exportErrorBox");
@@ -191,7 +223,7 @@ void ExportDialog::finish() {
             lines << (p.where.empty() ? message : QString::fromStdString(p.where) + ": " + message);
         }
         // The dialog closes now; the box outlives it.
-        auto* box = new QMessageBox(QMessageBox::Information, "Export OpenAPI",
+        auto* box = new QMessageBox(QMessageBox::Information, "Export",
                                     "Exported to " + QDir::toNativeSeparators(state_->file) +
                                         ", but not everything could be exported:",
                                     QMessageBox::Ok, parentWidget());

@@ -166,7 +166,7 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     connect(importAction_, &QAction::triggered, this, [this] { openImportWizard(); });
     exportAction_ = new QAction("&Export…", this);
     exportAction_->setObjectName("exportAction");
-    exportAction_->setToolTip("Export the selected collection or folder to OpenAPI");
+    exportAction_->setToolTip("Export the selected collection or folder to OpenAPI or a zip");
     connect(exportAction_, &QAction::triggered, this, [this] { exportCurrent(); });
     mock_ = new detail::MockController(settings_, this);
     buildMenus();
