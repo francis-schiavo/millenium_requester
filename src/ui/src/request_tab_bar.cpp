@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QEvent>
+#include <QFont>
 #include <QFontMetricsF>
 #include <QLatin1Char>
 #include <QPainter>
@@ -13,22 +14,22 @@
 #include <QProxyStyle>
 #include <QRect>
 #include <QRegion>
+#include <QSize>
 #include <QString>
 #include <QStyleFactory>
 #include <QStyleOptionTab>
 #include <QTabBar>
 #include <QWidget>
+#include <cmath>
 #include <utility>
 
 namespace mr::ui::detail {
 
 namespace {
 
-const QString kModifiedMarker = QStringLiteral("\u2022 ");
-
-/// The span of the method word in a tab title: the first word after an optional `• `.
+/// The span of the method word in a tab title: the first word after an optional `kUnsavedMark`.
 std::pair<qsizetype, qsizetype> titleMethodSpan(const QString& title) {
-    const qsizetype start = title.startsWith(kModifiedMarker) ? kModifiedMarker.size() : 0;
+    const qsizetype start = title.startsWith(kUnsavedMark) ? 1 : 0;
     const qsizetype space = title.indexOf(QLatin1Char(' '), start);
     const qsizetype end = space < 0 ? title.size() : space;
     return {start, end - start};
@@ -42,10 +43,27 @@ class TitleStyle : public QProxyStyle {
     /// Wraps `base` (owned by the proxy).
     explicit TitleStyle(QStyle* base) : QProxyStyle(base) {}
 
-    /// Draws `text` whole with the method word's box left out, then the word in its colour.
+    /// Draws `text` whole with the method word's box left out, then the word in its colour; in
+    /// italic when it starts with `kUnsavedMark`.
     void drawItemText(QPainter* painter, const QRect& rect, int flags, const QPalette& palette,
                       bool enabled, const QString& text,
                       QPalette::ColorRole textRole) const override {
+        if (!text.startsWith(kUnsavedMark)) {
+            drawTitle(painter, rect, flags, palette, enabled, text, textRole);
+            return;
+        }
+        painter->save();
+        QFont font = painter->font();
+        font.setItalic(true);
+        painter->setFont(font);
+        drawTitle(painter, rect, flags, palette, enabled, text, textRole);
+        painter->restore();
+    }
+
+  private:
+    /// `drawItemText` in the painter's current font.
+    void drawTitle(QPainter* painter, const QRect& rect, int flags, const QPalette& palette,
+                   bool enabled, const QString& text, QPalette::ColorRole textRole) const {
         // `QTabBar` hands over its text already elided, with `&&` for a literal `&`.
         QString plain = text;
         plain.replace(QStringLiteral("&&"), QStringLiteral("&"));
@@ -71,6 +89,22 @@ class TitleStyle : public QProxyStyle {
 } // namespace
 
 RequestTabBar::RequestTabBar(QWidget* parent) : QTabBar(parent) { syncStyle(); }
+
+QSize RequestTabBar::tabSizeHint(int index) const {
+    QSize size = QTabBar::tabSizeHint(index);
+    const QString title = tabText(index);
+    if (!title.startsWith(kUnsavedMark)) {
+        return size;
+    }
+    QFont italicFont = font();
+    italicFont.setItalic(true);
+    const qreal extra = QFontMetricsF(italicFont).horizontalAdvance(title) -
+                        QFontMetricsF(font()).horizontalAdvance(title);
+    if (extra > 0) {
+        size.rwidth() += static_cast<int>(std::ceil(extra));
+    }
+    return size;
+}
 
 void RequestTabBar::syncStyle() {
     if (syncing_) {

@@ -424,6 +424,9 @@ bool CollectionSession::tryResume() {
     if (gone_) {
         return false;
     }
+    if (!dirty_) {
+        lastSaveError_.clear(); // nothing waits to be written: the "gone" error is over
+    }
     const bool saved = !dirty_ || save(Sync::AlreadyDone);
     const QString where = QDir::toNativeSeparators(dir_);
     if (!hadEdits) {
@@ -480,10 +483,17 @@ void CollectionSession::reload() {
     if (sameCollection(disk, onDisk_)) {
         // Our own write, or nothing that matters.
     } else if (sameCollection(disk, model_)) {
+        // Every pending edit is on disk already (written by another program, or by a save that
+        // failed part way): nothing to write, nothing failed.
         onDisk_ = disk;
+        const bool hadPending = dirty_;
         pending_.clear();
         dirty_ = false;
+        lastSaveError_.clear();
         autosaveTimer_.stop();
+        if (hadPending) {
+            emit saved();
+        }
     } else {
         merge(disk);
     }

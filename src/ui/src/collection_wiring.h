@@ -168,6 +168,9 @@ class CollectionWiring : public QObject {
     void onChangedOnDisk(CollectionSession* session, const core::ItemPath& path);
     void onStructureChanged(CollectionSession* session);
     void onSaved(CollectionSession* session);
+    /// Sets each tab of `session` to its reason for being unsaved: its file was removed, or its
+    /// edits are pending after a failed save (`lastSaveError`); none while autosave only waits.
+    void refreshUnsaved(CollectionSession* session);
     /// Fills the scripts of `context` (collection, folders and `own`, for the request at `path`
     /// in `session`; null for a scratch tab), the limits from the settings, and `applyEdits`,
     /// bound to `session` and the environment `env` (defined in

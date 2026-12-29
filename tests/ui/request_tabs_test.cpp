@@ -2,8 +2,11 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "mr/ui/skin.h"
 
 #include <QAction>
+#include <QFontInfo>
+#include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
@@ -85,15 +88,75 @@ TEST(RequestTabs, OpenItemFocusesExistingTab) {
     EXPECT_EQ(tabs.editorFor("/other", {"a"}), nullptr);
 }
 
-TEST(RequestTabs, ModifiedMarkerAndTitle) {
+TEST(RequestTabs, ModifiedNoLongerChangesTitle) {
     RequestTabs tabs;
     RequestEditor* e = tabs.openItem("/c", {"p"}, makeItem("Create pet", "POST"));
-    const int index = tabs.indexOf(e);
-    EXPECT_EQ(tabs.tabText(index), "POST Create pet");
     tabs.setModified(e, true);
-    EXPECT_EQ(tabs.tabText(index), "• POST Create pet");
-    tabs.setModified(e, false);
-    EXPECT_EQ(tabs.tabText(index), "POST Create pet");
+    EXPECT_EQ(tabs.tabText(tabs.indexOf(e)), "POST Create pet");
+    EXPECT_TRUE(tabs.isModified(e));
+}
+
+TEST(RequestTabs, UnsavedReasonMarksTitleAndTooltip) {
+    RequestTabs tabs;
+    RequestEditor* e = tabs.openItem("/c", {"p"}, makeItem("Create pet", "POST"));
+    const int i = tabs.indexOf(e);
+    tabs.setUnsavedReason(e, "the file was removed");
+    EXPECT_EQ(tabs.unsavedReason(e), "the file was removed");
+    EXPECT_EQ(tabs.tabText(i), QString(QChar(0x200B)) + "POST Create pet");
+    EXPECT_EQ(tabs.tabToolTip(i), "Not saved: the file was removed");
+    tabs.setUnsavedReason(e, {});
+    EXPECT_EQ(tabs.tabText(i), "POST Create pet");
+    EXPECT_TRUE(tabs.tabToolTip(i).isEmpty());
+}
+
+TEST(RequestTabs, TypedScratchIsUnsaved) {
+    RequestTabs tabs;
+    RequestEditor* e = tabs.openScratch();
+    EXPECT_TRUE(tabs.unsavedReason(e).isEmpty());
+    QTest::keyClicks(e->findChild<QLineEdit*>("urlEdit"), "x");
+    EXPECT_EQ(tabs.unsavedReason(e), "typed in a new tab");
+    EXPECT_EQ(tabs.tabToolTip(tabs.indexOf(e)), "Not saved: typed in a new tab");
+}
+
+TEST(RequestTabs, HistoryTabUntypedIsNotUnsaved) {
+    RequestTabs tabs;
+    core::HistoryEntry entry;
+    entry.request.method = "GET";
+    entry.request.url = "http://x/";
+    RequestEditor* e = tabs.openFromHistory(entry);
+    EXPECT_TRUE(tabs.unsavedReason(e).isEmpty());
+    EXPECT_TRUE(tabs.tabToolTip(tabs.indexOf(e)).isEmpty());
+}
+
+TEST(RequestTabs, ItalicTitleIsDrawnAndSizedForIt) {
+    // Under each built-in skin, as the app always runs one.
+    struct SkinReset {
+        SkinReset(const SkinReset&) = delete;
+        SkinReset& operator=(const SkinReset&) = delete;
+        SkinReset() = default;
+        ~SkinReset() { mr::ui::applySkin(*qApp, mr::ui::builtInSkins().front()); }
+    } reset;
+    for (const auto& skin : mr::ui::builtInSkins()) {
+        mr::ui::applySkin(*qApp, skin);
+        RequestTabs tabs;
+        RequestEditor* a = tabs.openItem("/c", {"a"}, makeItem("Same title", "GET"));
+        RequestEditor* b = tabs.openItem("/c", {"b"}, makeItem("Same title", "GET"));
+        tabs.resize(800, 300);
+        tabs.show();
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(&tabs));
+        QTabBar* bar = tabs.tabBar();
+        if (QFontInfo(bar->font()).family().isEmpty()) {
+            // The offscreen platform on Windows finds no fonts and draws no text.
+            GTEST_SKIP() << "No fonts on this platform: text is not drawn";
+        }
+        const QImage plain = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
+        tabs.setUnsavedReason(b, "x");
+        const QImage italic = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
+        EXPECT_NE(plain, italic) << skin.id.toStdString();
+        // Laid out from the size hints: the italic title gets at least the room of the plain one.
+        EXPECT_GE(bar->tabRect(tabs.indexOf(b)).width(), bar->tabRect(tabs.indexOf(a)).width())
+            << skin.id.toStdString();
+    }
 }
 
 TEST(RequestTabs, MiddleClickCloses) {

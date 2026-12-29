@@ -22,6 +22,7 @@
 #include <QFileInfo>
 #include <QObject>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
@@ -356,6 +357,8 @@ CollectionSession* CollectionWiring::adopt(std::unique_ptr<CollectionSession> ow
     keys_.insert(session, key(session->directory()));
     sessions_.push_back(std::move(owned));
     connect(session, &CollectionSession::problem, this, &CollectionWiring::statusMessage);
+    connect(session, &CollectionSession::problem, this,
+            [this, session] { refreshUnsaved(session); });
     connect(session, &CollectionSession::structureChanged, this,
             [this, session] { onStructureChanged(session); });
     connect(session, &CollectionSession::saved, this, [this, session] { onSaved(session); });
@@ -472,6 +475,8 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
     if (session == nullptr) {
         return;
     }
+    // Every branch below ends with the tab's mark up to date.
+    const auto refresh = qScopeGuard([this, session] { refreshUnsaved(session); });
     if (!orphans_.contains(editor)) {
         session->updateRequest(tabs_->pathOf(editor), editor->item());
         tabs_->setModified(editor, session->hasPendingSave());
@@ -508,6 +513,19 @@ void CollectionWiring::onEdited(RequestEditor* editor) {
 void CollectionWiring::onSaved(CollectionSession* session) {
     for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
         tabs_->setModified(editor, orphans_.contains(editor));
+    }
+    refreshUnsaved(session);
+}
+
+void CollectionWiring::refreshUnsaved(CollectionSession* session) {
+    for (RequestEditor* editor : tabs_->editorsIn(keyOf(session))) {
+        QString reason;
+        if (orphans_.contains(editor)) {
+            reason = QStringLiteral("the file was removed");
+        } else if (session->hasPendingEdits(tabs_->pathOf(editor))) {
+            reason = session->lastSaveError();
+        }
+        tabs_->setUnsavedReason(editor, reason);
     }
 }
 
@@ -588,6 +606,7 @@ void CollectionWiring::onStructureChanged(CollectionSession* session) {
             }
         }
     }
+    refreshUnsaved(session);
     refreshInherited(session); // a folder's auth or defaults may have changed
     emit locationsChanged();   // the collection's name may have changed on disk
 }

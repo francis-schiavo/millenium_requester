@@ -139,6 +139,10 @@ class CollectionSession : public QObject {
     [[nodiscard]] const std::shared_ptr<detail::TokenBroker>& tokens() const { return tokens_; }
     /// True while edits are not yet on disk.
     [[nodiscard]] bool hasPendingSave() const { return dirty_; }
+    /// True while edits of the request at `path` are not on disk yet.
+    [[nodiscard]] bool hasPendingEdits(const core::ItemPath& path) const {
+        return dirty_ && pending_.contains(path);
+    }
     /// Why the last save failed (the message `problem` gave, e.g. "Collection folder <dir> is no
     /// longer available"); empty after a save that worked.
     [[nodiscard]] QString lastSaveError() const { return lastSaveError_; }
@@ -306,7 +310,7 @@ class CollectionSession : public QObject {
     /// `renameEnvironment` moved an environment to another slug (after the save succeeded, and
     /// after `environmentsChanged`): `oldSlug` is gone, `newSlug` is its name now.
     void environmentRenamed(QString oldSlug, QString newSlug);
-    /// Everything pending was written.
+    /// Everything pending is on disk: written, or found there by a reload.
     void saved();
     /// Something went wrong or needs the user's attention (one line, for the status bar).
     void problem(QString message);

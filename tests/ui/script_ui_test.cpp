@@ -160,7 +160,8 @@ TEST_F(ScriptUi, ScriptTabsSaveToFiles) {
     QTest::keyClicks(pre, "console.log(1);");
     test->setFocus();
     QTest::keyClicks(test, "test('t', () => {});");
-    EXPECT_TRUE(tabs->tabText(tabs->currentIndex()).startsWith("• "));
+    EXPECT_TRUE(tabs->isModified(tabs->currentEditor()));
+    EXPECT_TRUE(tabs->unsavedReason(tabs->currentEditor()).isEmpty()); // only waits for autosave
     ASSERT_TRUE(waitFor([&] { return readText(dir + "/pets/list.pre.js") == "console.log(1);"; },
                         [&] { return readText(dir + "/pets/list.pre.js"); }));
     ASSERT_TRUE(
