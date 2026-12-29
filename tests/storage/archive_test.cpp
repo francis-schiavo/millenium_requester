@@ -297,9 +297,12 @@ TEST_F(Archive, ExportZipLeavesNoTempFolder) {
         const wchar_t* key = L"TMP";
         std::optional<std::wstring> old;
         Restore() {
-            if (const wchar_t* v = _wgetenv(key)) {
+            wchar_t* v = nullptr;
+            std::size_t length = 0;
+            if (_wdupenv_s(&v, &length, key) == 0 && v != nullptr) {
                 old = v;
             }
+            std::free(v);
         }
         ~Restore() { _wputenv_s(key, old ? old->c_str() : L""); }
 #else
