@@ -100,6 +100,10 @@ std::optional<ItemPath> renameItem(Collection& c, const ItemPath& path, std::str
 /// Copies a request (name + " copy") right after the original; returns the copy's path.
 std::optional<ItemPath> duplicateRequest(Collection& c, const ItemPath& path);
 
+/// Copies a folder and everything in it (name + " copy") right after the original; only the
+/// copy's own slug is new. Returns the copy's path; nullopt for the root or a missing folder.
+std::optional<ItemPath> duplicateFolder(Collection& c, const ItemPath& path);
+
 /// True when `path` names an existing folder or request, `newParent` names an existing folder
 /// (or is `{}`, the root), and `newParent` is neither `path` nor inside it.
 bool canMoveInto(const Collection& c, const ItemPath& path, const ItemPath& newParent);

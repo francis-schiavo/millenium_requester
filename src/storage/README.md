@@ -4,8 +4,8 @@
 (`format.h`), and reading, writing, creating and deleting collection directories (`store.h`). The
 format is documented in [docs/file-format.md](../../docs/file-format.md).
 
-**Must not:** include or link Qt, touch the network, or know about the UI. Depends only on `mr_core`
-and yaml-cpp (static, fetched by `cmake/Dependencies.cmake`).
+**Must not:** include or link Qt, touch the network, or know about the UI. Depends only on `mr_core`,
+yaml-cpp and miniz (static, fetched by `cmake/Dependencies.cmake`).
 
 **Public entry points** (`include/mr/storage/format.h`, namespace `mr::storage`): `writeRequestYaml`
 / `parseRequestYaml`, `writeFolderYaml` / `parseFolderYaml`, `writeCollectionYaml` /
@@ -33,5 +33,14 @@ file is never overwritten).
 (`<dataDir>/cookies/<key>.json`; session cookies are never written, an unreadable jar is never
 overwritten).
 
-**Test:** `ctest --preset dev -R 'Format|Store|Environment|AppData|Tokens'` or
+**Credentials** (`redact.h`): `redactRequestCredentials` / `redactCollectionCredentials` empty
+typed credentials (auth secrets, client key passphrase, `Authorization` / `Proxy-Authorization` /
+`Cookie` header values) unless made only of `{{placeholders}}`; history uses the first, the zip
+the second, which also removes passwords from request and proxy URLs.
+
+**Zip** (`archive.h`): `writeZip` (a folder into a zip, atomically), `zipSlug`, and
+`exportCollectionZip` (Export's `Collection (zip)`: a redacted copy of the model written with
+`writeNewCollection` into a temporary folder, zipped, the folder removed).
+
+**Test:** `ctest --preset dev -R 'Format|Store|Environment|AppData|Tokens|Redact|Archive'` or
 `build/dev/tests/mr_storage_tests` (sources in `tests/storage`). Tests touch only temp directories.

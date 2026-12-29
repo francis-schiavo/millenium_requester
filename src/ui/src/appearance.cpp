@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QFont>
+#include <QIcon>
 #include <QSettings>
+#include <QSize>
 #include <QString>
 #include <algorithm>
 #include <cstddef>
@@ -10,6 +12,14 @@
 #include <vector>
 
 namespace mr::ui {
+
+QIcon appIcon() {
+    QIcon icon;
+    for (const int n : {16, 24, 32, 48, 64, 128, 256}) {
+        icon.addFile(QStringLiteral(":/icons/millenium-requester-%1.png").arg(n), QSize(n, n));
+    }
+    return icon;
+}
 
 namespace {
 

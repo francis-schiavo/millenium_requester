@@ -226,7 +226,7 @@ void CollectionTree::updateActions() {
     newRequestAction_->setEnabled(any);
     newFolderAction_->setEnabled(any);
     renameAction_->setEnabled(any && kind != Kind::Root);
-    duplicateAction_->setEnabled(any && kind == Kind::Request);
+    duplicateAction_->setEnabled(any && (kind == Kind::Request || kind == Kind::Folder));
     const QTreeWidgetItem* parent = item == nullptr ? nullptr : item->parent();
     const int row = parent == nullptr ? -1 : parent->indexOfChild(item);
     moveUpAction_->setEnabled(any && kind != Kind::Root && row > 0);

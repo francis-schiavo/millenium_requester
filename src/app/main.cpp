@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QObject>
 #include <QSessionManager>
 #include <QSettings>
@@ -43,6 +44,7 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName("MilleniumRequester");
     QCoreApplication::setApplicationName("Millenium Requester");
     QApplication app(argc, argv);
+    QApplication::setWindowIcon(mr::ui::appIcon());
     if (action == mr::app::CliAction::SmokeTest) {
         return mr::app::runSmokeTest(app);
     }

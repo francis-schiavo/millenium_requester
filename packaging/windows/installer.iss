@@ -36,6 +36,8 @@ OutputBaseFilename=millenium-requester-{#AppVersion}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\millenium_requester.exe
+; Relative to this script's folder.
+SetupIconFile=..\icons\millenium-requester.ico
 UninstallDisplayName=Millenium Requester
 
 [Tasks]

@@ -16,7 +16,7 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | Module | Path | Owns | Depends on |
 |---|---|---|---|
 | `mr_core` | `src/core` | Request/response model, `{{variable}}` resolution, JSON pretty printing, digests, HMAC and Base64 | std, nlohmann/json |
-| `mr_storage` | `src/storage` | On-disk YAML format and collection directories | core, yaml-cpp |
+| `mr_storage` | `src/storage` | On-disk YAML format and collection directories; credential redaction; the collection zip | core, yaml-cpp, miniz |
 | `mr_http` | `src/http` | Blocking libcurl client with timings, timeouts, cancellation; OAuth2 token requests and the 127.0.0.1 callback listener; the in-app mock server (`MockServer`, 127.0.0.1) | core, libcurl, cpp-httplib |
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
 | `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |

@@ -247,6 +247,69 @@ TEST_F(CollectionSession, DuplicateWritesCopy) {
     EXPECT_TRUE(readText(file("list-pets-copy.request.yaml")).contains("/old"));
 }
 
+namespace {
+
+/// Adds folder "Dogs" with a request "Rex" (GET /rex), folder scripts and Bearer auth; saved.
+core::ItemPath addDogs(Session& session) {
+    const auto dogs = session.addFolder({}, "Dogs");
+    EXPECT_TRUE(dogs.has_value());
+    const auto rex = session.addRequest(*dogs, "Rex");
+    EXPECT_TRUE(rex.has_value());
+    core::RequestItem item = *core::findRequest(session.collection(), *rex);
+    item.request.url = "http://127.0.0.1/rex";
+    session.updateRequest(*rex, item);
+    EXPECT_TRUE(session.updateFolderScripts(*dogs, "pre();\n", "test();\n"));
+    core::Auth auth;
+    auth.kind = core::AuthKind::Bearer;
+    auth.token = "{{token}}";
+    EXPECT_TRUE(session.updateFolderSettings(*dogs, auth, {}));
+    EXPECT_TRUE(session.flush());
+    return *dogs;
+}
+
+} // namespace
+
+TEST_F(CollectionSession, DuplicateFolderWritesTree) {
+    const auto dogs = addDogs(*session);
+    const QString folderYaml = readText(file("dogs/folder.yaml"));
+    const QString rexYaml = readText(file("dogs/rex.request.yaml"));
+    const auto copy = session->duplicateFolder(dogs);
+    ASSERT_TRUE(copy.has_value()) << problems.join('\n').toStdString();
+    EXPECT_EQ(*copy, core::ItemPath{"dogs-copy"});
+    ASSERT_TRUE(session->flush());
+    EXPECT_TRUE(readText(file("dogs-copy/folder.yaml")).contains("Dogs copy"));
+    EXPECT_TRUE(readText(file("dogs-copy/folder.yaml")).contains("{{token}}"));
+    EXPECT_EQ(readText(file("dogs-copy/rex.request.yaml")), rexYaml);
+    EXPECT_EQ(readText(file("dogs-copy/_folder.pre.js")), "pre();\n");
+    EXPECT_EQ(readText(file("dogs-copy/_folder.test.js")), "test();\n");
+    EXPECT_EQ(readText(file("dogs/folder.yaml")), folderYaml);
+    EXPECT_EQ(readText(file("dogs/rex.request.yaml")), rexYaml);
+    EXPECT_TRUE(problems.isEmpty()) << problems.join('\n').toStdString();
+}
+
+TEST_F(CollectionSession, DuplicateFolderSkipsStrayFilesAndNames) {
+    const auto dogs = addDogs(*session);
+    writeText(file("dogs/notes.txt"), "mine\n");
+    QDir(dir).mkpath("dogs-copy");
+    const auto copy = session->duplicateFolder(dogs);
+    ASSERT_TRUE(copy.has_value()) << problems.join('\n').toStdString();
+    ASSERT_TRUE(session->flush());
+    EXPECT_NE(copy->back(), "dogs-copy");
+    const QString copyDir = file(QString::fromStdString(copy->back()));
+    EXPECT_TRUE(QFileInfo::exists(copyDir + "/rex.request.yaml"));
+    EXPECT_FALSE(QFileInfo::exists(copyDir + "/notes.txt"));
+    EXPECT_TRUE(QDir(file("dogs-copy")).isEmpty());
+    EXPECT_EQ(readText(file("dogs/notes.txt")), "mine\n");
+}
+
+TEST_F(CollectionSession, DuplicateFolderRootRefused) {
+    const QString collectionYaml = readText(file("collection.yaml"));
+    EXPECT_FALSE(session->duplicateFolder({}).has_value());
+    EXPECT_FALSE(session->duplicateFolder(listPets).has_value()); // a request
+    ASSERT_TRUE(session->flush());
+    EXPECT_EQ(readText(file("collection.yaml")), collectionYaml);
+}
+
 TEST_F(CollectionSession, OwnSaveDoesNotTriggerReload) {
     editUrl(listPets, "http://127.0.0.1/own");
     ASSERT_TRUE(waitFor([this] { return saves == 1; }, [this] { return QString::number(saves); }));

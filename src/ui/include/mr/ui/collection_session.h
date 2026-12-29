@@ -228,6 +228,10 @@ class CollectionSession : public QObject {
                                    const core::ItemPath& newParent) const;
     /// Copies a request (name + " copy") right after the original and saves; returns its path.
     std::optional<core::ItemPath> duplicateRequest(const core::ItemPath& path);
+    /// Duplicates the folder at `path` with everything in it (name + " copy", right after the
+    /// original) and saves; nullopt for the root or a missing folder. The copy's slug avoids
+    /// every name in use on disk; files the app did not write are not copied.
+    std::optional<core::ItemPath> duplicateFolder(const core::ItemPath& path);
     /// Puts back a request that vanished on disk while open (for example in a tab): takes in
     /// changes on disk first. If a request is at `path` again, this is `updateRequest(path,
     /// item)` and returns `path`. Else it recreates missing parent folders (named after their

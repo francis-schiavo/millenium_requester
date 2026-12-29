@@ -10,9 +10,8 @@ What is left, and why:
   grants, extra token and authorization parameters, a retry after a 401, and a description
   field for requests.
 - **Work that needs something the project does not have yet:** signed Windows binaries and a
-  signed `SHA256SUMS` (a code-signing certificate), the Windows exe icon (in progress
-  separately), packages for distributions older than glibc 2.35 (a different build base), and
-  mutual TLS with Schannel (a TLS test server on Windows CI).
+  signed `SHA256SUMS` (a code-signing certificate), packages for distributions older than
+  glibc 2.35 (a different build base), and mutual TLS with Schannel (a TLS test server on Windows CI).
 - **Small cleanups and test gaps** found by the reviews of the sweeps. None of them loses data
   or breaks a rule in `AGENTS.md`.
 
@@ -21,19 +20,6 @@ three bug sweeps (entries from those cite their code). File and line references 
 at the time each entry was written.
 
 ## Packaging and releases
-
-### Windows exe has no icon; no window icon anywhere
-
-- **What happens:** `millenium_requester.exe`, its Start-menu shortcut and the taskbar show the
-  default Windows program icon. Linux has `packaging/icons/millenium-requester.svg` for the desktop
-  file, but the app never calls `setWindowIcon`, so title bars show a generic icon everywhere.
-- **Where:** `src/app/CMakeLists.txt`, `src/app/main.cpp`, `packaging/icons/`,
-  `packaging/windows/installer.iss` (no `SetupIconFile`).
-- **Fix:** add a `.ico` made from the SVG and a `.rc` file with an `IDI_ICON1 ICON` line to the
-  Windows sources of the executable; set `SetupIconFile` in the installer; call
-  `QApplication::setWindowIcon` with the SVG from Qt resources.
-- **Done when:** Explorer, the installer, the Start menu and the title bar show the app icon.
-  `good first issue`
 
 ### AppImage needs glibc 2.35 or newer
 

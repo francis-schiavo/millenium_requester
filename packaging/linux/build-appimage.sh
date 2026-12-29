@@ -104,7 +104,7 @@ mkdir -p "$work"
         --appdir "$appdir" \
         --executable "$appdir/usr/bin/millenium_requester" \
         --desktop-file "$appdir/usr/share/applications/millenium-requester.desktop" \
-        --icon-file "$appdir/usr/share/icons/hicolor/scalable/apps/millenium-requester.svg" \
+        --icon-file "$appdir/usr/share/icons/hicolor/256x256/apps/millenium-requester.png" \
         --plugin qt \
         --output appimage
 )
