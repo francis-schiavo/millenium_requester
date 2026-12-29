@@ -5,6 +5,9 @@ target_link_libraries(mr_app_cli PUBLIC mr_ui)
 mr_target_defaults(mr_app_cli)
 
 add_executable(millenium_requester main.cpp)
+if(WIN32)
+    target_sources(millenium_requester PRIVATE millenium_requester.rc)
+endif()
 target_link_libraries(millenium_requester PRIVATE mr_app_cli)
 set_target_properties(millenium_requester PROPERTIES WIN32_EXECUTABLE ON)
 mr_target_defaults(millenium_requester)
@@ -31,6 +34,9 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/packaging/licenses DESTINATION ${MR_INST
 if(NOT WIN32 AND NOT APPLE)
     install(FILES ${PROJECT_SOURCE_DIR}/packaging/linux/millenium-requester.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT app)
-    install(FILES ${PROJECT_SOURCE_DIR}/packaging/icons/millenium-requester.svg
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps COMPONENT app)
+    foreach(size 16 24 32 48 64 128 256 512)
+        install(FILES ${PROJECT_SOURCE_DIR}/packaging/icons/png/millenium-requester-${size}.png
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
+                RENAME millenium-requester.png COMPONENT app)
+    endforeach()
 endif()

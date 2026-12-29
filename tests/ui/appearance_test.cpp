@@ -10,11 +10,14 @@
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QFont>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
+#include <QSize>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
@@ -130,6 +133,15 @@ TEST(Appearance, ViewMenuListsSkinsAndSwitchesLive) {
     EXPECT_TRUE(window.isVisible());
     FIND(urlAfter, QLineEdit, window, "urlEdit");
     EXPECT_EQ(urlAfter->text(), "http://example.test/kept"); // the open tab survived
+}
+
+TEST(Appearance, AppIconHasEverySize) {
+    const QIcon icon = mr::ui::appIcon();
+    ASSERT_FALSE(icon.isNull());
+    const QList<QSize> sizes = icon.availableSizes();
+    for (const int n : {16, 24, 32, 48, 64, 128, 256}) {
+        EXPECT_TRUE(sizes.contains(QSize(n, n))) << n;
+    }
 }
 
 TEST(Appearance, MissingSavedSkinFallsBackToWin2000) {

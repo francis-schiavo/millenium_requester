@@ -6,11 +6,13 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/skin.h"
 
+#include <QApplication>
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QIcon>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QWindow>
@@ -114,6 +116,11 @@ int runSmokeTest(QApplication& app) {
     QStringList warnings;
     std::vector<ui::Skin> skins = ui::loadSkins(ui::userSkinsDir(paths), &warnings);
     ui::applyAppearance(app, settings, skins);
+    QApplication::setWindowIcon(ui::appIcon());
+    if (QApplication::windowIcon().availableSizes().isEmpty()) {
+        print(stderr, "smoke-test failed: the app icon is missing\n");
+        return kExitFailure;
+    }
     ui::MainWindow window(paths, &settings);
     window.setSkins(std::move(skins), warnings);
     window.show();
