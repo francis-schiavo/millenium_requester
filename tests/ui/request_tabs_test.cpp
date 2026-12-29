@@ -211,6 +211,7 @@ TEST(RequestTabs, DiagItalic) {
                   << " text=" << tabs.tabText(tabs.indexOf(b)).size()
                   << " directItalicDiffers=" << (p1 != p2) << " dpr=" << bar->devicePixelRatioF()
                   << "\n";
+        ADD_FAILURE() << "show diag";
     }
 }
 
