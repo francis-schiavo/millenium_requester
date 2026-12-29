@@ -5,6 +5,7 @@
 #include "mr/ui/skin.h"
 
 #include <QAction>
+#include <QFontInfo>
 #include <QImage>
 #include <QLineEdit>
 #include <QMenu>
@@ -128,8 +129,7 @@ TEST(RequestTabs, HistoryTabUntypedIsNotUnsaved) {
 }
 
 TEST(RequestTabs, ItalicTitleIsDrawnAndSizedForIt) {
-    // Under each built-in skin's style, as the app always runs one (the platform's own style may
-    // draw tab labels without the bar's title painter).
+    // Under each built-in skin, as the app always runs one.
     struct SkinReset {
         SkinReset(const SkinReset&) = delete;
         SkinReset& operator=(const SkinReset&) = delete;
@@ -145,6 +145,10 @@ TEST(RequestTabs, ItalicTitleIsDrawnAndSizedForIt) {
         tabs.show();
         ASSERT_TRUE(QTest::qWaitForWindowExposed(&tabs));
         QTabBar* bar = tabs.tabBar();
+        if (QFontInfo(bar->font()).family().isEmpty()) {
+            // The offscreen platform on Windows finds no fonts and draws no text.
+            GTEST_SKIP() << "No fonts on this platform: text is not drawn";
+        }
         const QImage plain = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
         tabs.setUnsavedReason(b, "x");
         const QImage italic = bar->grab(bar->tabRect(tabs.indexOf(b))).toImage();
