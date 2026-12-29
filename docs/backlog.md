@@ -7,16 +7,16 @@ are small and need no deep knowledge of the code. Remove an entry in the PR that
 What is left, and why:
 
 - **Features, kept for later on purpose:** the OAuth 2.0 Password, Implicit and Device Code
-  grants, extra token and authorization parameters, a retry after a 401, and a description
-  field for requests.
+  grants, extra token and authorization parameters, a retry after a 401, a description
+  field for requests, and encrypted secrets.
 - **Work that needs something the project does not have yet:** signed Windows binaries and a
   signed `SHA256SUMS` (a code-signing certificate), packages for distributions older than
   glibc 2.35 (a different build base), and mutual TLS with Schannel (a TLS test server on Windows CI).
 - **Small cleanups and test gaps** found by the reviews of the sweeps. None of them loses data
   or breaks a rule in `AGENTS.md`.
 
-Sources: the deferred lists of PRs #2 to #6, the review notes of Plan 7 and the reviews of the
-three bug sweeps (entries from those cite their code). File and line references are to the code
+Sources: the deferred lists of PRs #2 to #6 and #21 to #24, the review notes of Plan 7 and the
+reviews of the three bug sweeps (entries from those cite their code). File and line references are to the code
 at the time each entry was written.
 
 ## Packaging and releases
@@ -119,6 +119,54 @@ at the time each entry was written.
   into the helper; check `.git` names in one place.
 - **Done when:** each case above has a test (the Windows ones through the platform-free helper).
 
+### Encrypted secrets
+
+- **What happens:** secret and current values (`*.local.yaml`), OAuth tokens
+  (`tokens.local.yaml`), global current values and cookie jars are stored as plain text. Dropped
+  for now in December 2026, before any design: the open question is what the lock must stop. A
+  copied disk, a backup or a synced folder is stopped by the OS keychain with no prompt; another
+  program on the user's own session only by a master password typed at start.
+- **Where:** `src/storage` (`saveLocal`, `tokens.h`, `app_data.h`); no crypto library yet.
+- **Fix:** decide the threat, then the OS keychain or a master password with a vetted library.
+- **Done when:** none of those files holds a secret in plain text.
+
+### Duplicate folder small cleanups
+
+- **What happens:**
+  - The app's check for its own writes misses the new folder's directory, so one full reload
+    that changes nothing follows a Duplicate (New Folder does the same).
+  - If a save fails and the files are then changed outside the app, the copy's folder settings,
+    scripts and empty subfolders can be lost (New Folder has the same gap).
+  - The copy's order list keeps the slugs of the original's request files that could not be read.
+  - No session test checks a two-level copy on disk; the core tests check it in memory.
+  - `docs/oauth2.md` does not say that a duplicate starts without a token.
+- **Where:** `src/core/src/collection.cpp` (`duplicateFolder`),
+  `src/ui/src/collection_session.cpp` (`duplicateFolder`), `docs/oauth2.md` (tokens).
+- **Fix:** add new directories to the expected names of the own-write check; keep the pending
+  folder files until a save works; drop unread slugs from the copy's order; add the session test
+  and the doc line.
+- **Done when:** a Duplicate is followed by no reload, and a session test reads a two-level copy
+  back from disk.
+
+### Zip export small cleanups
+
+- **What happens:**
+  - If writing the temp copy fails, the error names the `mr-zip-*` temp folder, which means
+    nothing to the user.
+  - A crash during an export leaves an `mr-zip-*` folder in the temp directory; nothing sweeps it.
+  - The temp folder has the umask's permissions for a moment before they are set to owner-only
+    (it is still empty then).
+  - A backslash in a slug made by hand on disk becomes a subfolder when the zip is unpacked on
+    Windows.
+  - F1 in the Export dialog opens the OpenAPI chapter, not "Share it as a zip".
+  - Not tried by hand on Windows (CI builds and tests it).
+- **Where:** `src/storage/src/archive.cpp` (`exportCollectionZip`, `writeZip`),
+  `src/ui/src/export_dialog.cpp` (`setHelpTopic`).
+- **Fix:** report the step that failed without the temp path; sweep old `mr-zip-*` folders of
+  this user at start; create the folder owner-only; refuse or replace `\` in entry names; point F1
+  at the zip section when that format is chosen.
+- **Done when:** each case has a test, and a zip made on Linux unpacks right on Windows.
+
 ## OpenAPI (`mr_openapi`)
 
 ### OpenAPI small cleanups
@@ -172,6 +220,27 @@ at the time each entry was written.
   two asserts to 1000 ms rather than shrinking the bodies.
 - **Done when:** the comments match the code and the stall tests pass on every CI runner.
   `good first issue`
+
+### Unsaved tab small cleanups
+
+- **What happens:**
+  - The default skin uses Tahoma, which has no italic face. Whether Windows draws an unsaved tab
+    title slanted with it is not checked: Windows CI runs the UI tests on the offscreen platform,
+    which finds no fonts there, so `ItalicTitleIsDrawnAndSizedForIt` skips its pixel check.
+  - No test pins the tab widening for italic; in most fonts italic is as wide as regular.
+  - With an elide mode set, a crowded bar can trim the last italic letter (clipped, never drawn
+    past its tab).
+  - While saves keep failing, another request you edit turns italic at once with the same error.
+  - The accessible tab name starts with U+200B; screen readers get the reason only from the
+    tooltip.
+  - `collection_wiring.cpp` still has harmless `refreshTitle` calls after `setModified`.
+  - `FailedSaveShowsItalicUntilSaved` could restore the folder permissions with a scope guard.
+- **Where:** `src/ui/src/request_tab_bar.cpp`, `src/ui/src/request_tabs.cpp` (`setUnsavedReason`),
+  `src/ui/src/collection_wiring.cpp`, `tests/ui/request_tabs_test.cpp`.
+- **Fix:** check the default skin on real Windows (or give the Windows test run a font); strip the
+  mark from the accessible name; drop the extra `refreshTitle` calls; use a scope guard.
+- **Done when:** an unsaved tab is seen in italic on Windows with the default skin, and the
+  accessible name has no U+200B.
 
 ## Skins and method colours (`mr_ui`)
 
