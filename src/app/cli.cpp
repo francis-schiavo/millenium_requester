@@ -34,25 +34,32 @@
 
 namespace mr::app {
 
-CliAction parseCli(const QStringList& args) {
+CliParse parseCliArgs(const QStringList& args) {
     if (args.isEmpty()) {
-        return CliAction::Run;
+        return {.action = CliAction::Run, .dir = {}};
     }
     if (args.size() == 1 && args.first() == "--version") {
-        return CliAction::PrintVersion;
+        return {.action = CliAction::PrintVersion, .dir = {}};
     }
     if (args.size() == 1 && args.first() == "--smoke-test") {
-        return CliAction::SmokeTest;
+        return {.action = CliAction::SmokeTest, .dir = {}};
     }
-    return CliAction::Usage;
+    if (args.size() == 2 && args.first() == "--mcp" && !args.at(1).isEmpty()) {
+        return {.action = CliAction::Mcp, .dir = args.at(1)};
+    }
+    return {.action = CliAction::Usage, .dir = {}};
 }
+
+CliAction parseCli(const QStringList& args) { return parseCliArgs(args).action; }
 
 QString versionText() { return QStringLiteral("Millenium Requester " MR_APP_VERSION); }
 
 QString usageText() {
-    return QStringLiteral("Usage: millenium_requester [--version | --smoke-test]\n"
-                          "  --version      print the version and exit\n"
-                          "  --smoke-test   start the window with temporary settings and exit\n");
+    return QStringLiteral(
+        "Usage: millenium_requester [--version | --smoke-test | --mcp <collection-dir>]\n"
+        "  --version                print the version and exit\n"
+        "  --smoke-test             start the window with temporary settings and exit\n"
+        "  --mcp <collection-dir>   serve the collection to an AI agent over stdio (MCP)\n");
 }
 
 void attachConsole() {

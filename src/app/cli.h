@@ -1,5 +1,5 @@
 /// @file
-/// Command-line handling of the application: `--version`, `--smoke-test` and usage.
+/// Command-line handling of the application: `--version`, `--smoke-test`, `--mcp` and usage.
 ///
 /// On Windows the executable is a GUI program without a console, so output of these options is
 /// attached to the parent console on a best-effort basis; scripts should check the exit code
@@ -17,7 +17,13 @@
 namespace mr::app {
 
 /// What the process was asked to do.
-enum class CliAction { Run, PrintVersion, SmokeTest, Usage };
+enum class CliAction { Run, PrintVersion, SmokeTest, Usage, Mcp };
+
+/// The parsed command line: the action and, for `Mcp`, the collection directory.
+struct CliParse {
+    CliAction action = CliAction::Run;
+    QString dir;
+};
 
 /// Process exit code of a failed `--smoke-test`.
 inline constexpr int kExitFailure = 1;
@@ -25,7 +31,11 @@ inline constexpr int kExitFailure = 1;
 inline constexpr int kExitUsage = 2;
 
 /// Maps the arguments after the program name to an action: none is Run, `--version` is
-/// PrintVersion, `--smoke-test` is SmokeTest, anything else is Usage.
+/// PrintVersion, `--smoke-test` is SmokeTest, `--mcp <collection-dir>` is Mcp (with `dir`),
+/// anything else is Usage.
+CliParse parseCliArgs(const QStringList& args);
+
+/// The action of `parseCliArgs(args)`.
 CliAction parseCli(const QStringList& args);
 
 /// The text `--version` prints: `Millenium Requester <PROJECT_VERSION>`.

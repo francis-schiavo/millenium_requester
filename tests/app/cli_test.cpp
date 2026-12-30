@@ -21,3 +21,16 @@ TEST(Cli, UsageMentionsOptions) {
     EXPECT_TRUE(mr::app::usageText().contains("--version"));
     EXPECT_TRUE(mr::app::usageText().contains("--smoke-test"));
 }
+
+TEST(Cli, McpNeedsDir) {
+    EXPECT_EQ(parseCli({"--mcp"}), CliAction::Usage);
+    EXPECT_EQ(mr::app::parseCliArgs({"--mcp"}).action, CliAction::Usage);
+    EXPECT_EQ(parseCli({"--mcp", "a", "b"}), CliAction::Usage);
+}
+
+TEST(Cli, McpWithDir) {
+    const auto parsed = mr::app::parseCliArgs({"--mcp", "/tmp/pets"});
+    EXPECT_EQ(parsed.action, CliAction::Mcp);
+    EXPECT_EQ(parsed.dir, "/tmp/pets");
+    EXPECT_TRUE(mr::app::usageText().contains("--mcp <collection-dir>"));
+}

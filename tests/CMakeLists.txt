@@ -70,3 +70,8 @@ gtest_discover_tests(mr_app_tests DISCOVERY_TIMEOUT 60)
 foreach(t mr_app_tests mr_core_tests mr_scripting_tests mr_openapi_tests mr_storage_tests mr_http_tests mr_ui_tests)
     mr_target_defaults(${t})
 endforeach()
+
+add_executable(mr_mcp_protocol_tests mcp/protocol_test.cpp)
+target_link_libraries(mr_mcp_protocol_tests PRIVATE mr_mcp_protocol GTest::gtest_main)
+gtest_discover_tests(mr_mcp_protocol_tests DISCOVERY_TIMEOUT 60)
+mr_target_defaults(mr_mcp_protocol_tests)
