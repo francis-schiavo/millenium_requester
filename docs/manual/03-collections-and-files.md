@@ -25,6 +25,7 @@ Right-click a collection, folder or request in the tree (or use the **Collection
 |---|---|
 | **New Request...** | Adds a request in the selected folder. |
 | **New Folder...** | Adds a folder. Folders can hold folders. |
+| **New Resource...** | Adds a folder of five REST requests (list, create, show, update, delete) for a path such as `/api/v1/categories`; see [New Resource](#new-resource). |
 | **Rename...** (`F2`) | Renames the item. |
 | **Duplicate** | Makes a copy next to it; a folder is copied with everything in it. |
 | **Move Up** (`Alt+Up`) / **Move Down** (`Alt+Down`) | Moves the folder or request one place up or down in its folder. |
@@ -47,6 +48,53 @@ the same collection only. Open tabs follow the item. A moved item inherits from 
 auth set to **Inherit**, options on **Use default**, and the folder's scripts. If its
 new folder already has a file of that name, the item gets a new file name; the name shown in the
 tree stays.
+
+### New Resource
+
+REST frameworks such as Ruby on Rails give each resource the same five routes. **New Resource...**
+makes them from one path. Type the path as it appears in the URL, with its plural:
+`{{base_url}}/api/v1/categories`. The dialog fills in the rest, and you can change each field:
+
+| Field | Filled in as |
+|---|---|
+| **Resource path** | What you type. A query or fragment (`?`, `#`) is not allowed. |
+| **Version folder** | Shown when a segment before the last one is `v` and digits (`v1`). Checked: see below. |
+| **Folder name** | The last segment that is not a `{{placeholder}}`: `categories`. |
+| **ID variable** | `<name>:last_id`, with `-` and `.` turned into `_`: `categories:last_id`, `blog_posts:last_id`. |
+| **ID field** | `id`: the member of the create response that holds the new id. |
+
+It makes a folder with these requests, in this order:
+
+| Request | Method and URL |
+|---|---|
+| `list` | `GET <path>` |
+| `create` | `POST <path>`, JSON body `{}` |
+| `show` | `GET <path>/{{categories:last_id}}` |
+| `update` | `PATCH <path>/{{categories:last_id}}`, JSON body `{}` |
+| `delete` | `DELETE <path>/{{categories:last_id}}` |
+
+Each request's tests check that the status is 2xx (any framework's codes pass). When `create`
+gets a 2xx, its tests also save the response's id into the ID variable with
+`collection.set('categories:last_id', ...)`; a body that is not JSON, or has no such member,
+fails that test and leaves the variable as it was. Send `create`, then `show`, `update` and
+`delete` use the new id. The variable is declared as a collection variable with no value, unless
+the collection or an environment already declares it; when an environment does, the dialog says
+`"categories:last_id" is declared by an environment, which wins over the collection; the requests use that one`.
+Delete the requests you do not need.
+
+With **Version folder** checked, the requests go in `v1 › categories` (an existing `v1` folder
+is used) and every URL reads the version from the folder name: `/api/{{ParentDir(1)}}/categories`.
+Duplicate `v1`, rename the copy `v2`, and its requests call `/api/v2/categories` with no other
+edit. Unchecked, the folder goes directly where you clicked and the path stays as typed.
+
+**Create** stays disabled while the dialog shows one of these:
+
+- `Type the resource path, for example /api/v1/categories`
+- `The path must not have a query or fragment`
+- `The path needs a resource name, for example /categories`
+- `Type a folder name`
+- `Variable name "<name>" is not snake_case`
+- `Type the ID field, for example id`
 
 ## Folders share settings
 

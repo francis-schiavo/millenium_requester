@@ -7,7 +7,8 @@ resolution, worker thread, signals) and `RequestEditor` (one request: editor, co
 curl), `ResponseView` (status, timings, size, HTTP version; Pretty/Raw/Hex/Image body modes; forced
 highlighting; headers), `RequestTabs` (closable, movable tabs of editors; scratch or tied to a
 collection item), `CollectionSession` (one open collection: model, debounced autosave through
-`mr_storage`, file watching), `CollectionTree` (open collections as a tree with a context menu),
+`mr_storage`, file watching), `CollectionTree` (open collections as a tree with a context menu, including New Resource:
+`src/new_resource_dialog.*` over `core::makeResource`),
 `PropertiesDialog` (auth and option defaults of a folder or collection; the Auth and Options tabs of
 the request editor share its `AuthEditor` / `OptionsEditor`), `CookieJars` and `CookiesDialog` (a
 cookie jar per collection and environment, viewable and clearable from Tools › Cookies…),

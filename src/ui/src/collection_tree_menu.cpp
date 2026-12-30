@@ -2,9 +2,12 @@
 /// The tree's dialogs: context menu, F2 / Delete / Enter keys and the questions they ask.
 #include "move_to_folder_dialog.h"
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
+#include "mr/core/resource.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/properties_dialog.h"
+#include "new_resource_dialog.h"
 
 #include <QAction>
 #include <QDialog>
@@ -16,9 +19,11 @@
 #include <QPoint>
 #include <QPointer>
 #include <QString>
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <string>
 
 namespace mr::ui {
 
@@ -61,6 +66,43 @@ void CollectionTree::askNew(CollectionSession* session, const core::ItemPath& fo
     } else {
         newRequest(session, folder, name);
     }
+}
+
+namespace {
+
+/// True when an environment of `c` declares `name` (it then wins over a collection variable).
+bool environmentDeclares(const core::Collection& c, const std::string& name) {
+    return std::ranges::any_of(c.environments, [&](const core::Environment& env) {
+        return std::ranges::any_of(env.variables,
+                                   [&](const core::Variable& v) { return v.name == name; });
+    });
+}
+
+QString environmentNote(const std::string& name) {
+    return QString(R"("%1" is declared by an environment, which wins over the collection; the )"
+                   "requests use that one")
+        .arg(QString::fromStdString(name));
+}
+
+} // namespace
+
+void CollectionTree::askNewResource(CollectionSession* session, const core::ItemPath& folder) {
+    QPointer<CollectionSession> guard(session);
+    detail::NewResourceDialog dialog(this);
+    connect(dialog.findChild<QLineEdit*>("resourceVariable"), &QLineEdit::textChanged, &dialog,
+            [&dialog, guard](const QString& text) {
+                const bool clash =
+                    !guard.isNull() && environmentDeclares(guard->collection(), text.toStdString());
+                dialog.setVariableNote(clash ? environmentNote(text.toStdString()) : QString());
+            });
+    if (dialog.exec() != QDialog::Accepted || guard.isNull() || rootFor(session) == nullptr) {
+        return;
+    }
+    const core::ResourceOptions options = dialog.options();
+    if (!core::resourceRefusal(options).empty()) {
+        return;
+    }
+    newResource(session, folder, core::makeResource(options));
 }
 
 void CollectionTree::askRename(CollectionSession* session, const core::ItemPath& path) {
@@ -154,6 +196,8 @@ void CollectionTree::askProperties(CollectionSession* session, const core::ItemP
 void CollectionTree::createActions() {
     newRequestAction_ = new QAction("New &Request...", this);
     newFolderAction_ = new QAction("New &Folder...", this);
+    newResourceAction_ = new QAction("New Re&source...", this);
+    newResourceAction_->setObjectName("newResourceAction");
     // F2 and Del are only shown (after the tab): keyPressEvent handles them while the tree has
     // focus, so a registered shortcut would trigger a second time or act from other widgets.
     renameAction_ = new QAction("Re&name...\tF2", this);
@@ -197,6 +241,8 @@ void CollectionTree::createActions() {
               [this](CollectionSession* s, Path, Path folder) { askNew(s, folder, false); });
     onCurrent(newFolderAction_,
               [this](CollectionSession* s, Path, Path folder) { askNew(s, folder, true); });
+    onCurrent(newResourceAction_,
+              [this](CollectionSession* s, Path, Path folder) { askNewResource(s, folder); });
     onCurrent(renameAction_, [this](CollectionSession* s, Path path, Path) { askRename(s, path); });
     onCurrent(duplicateAction_,
               [this](CollectionSession* s, Path path, Path) { duplicateItem(s, path); });
@@ -225,6 +271,7 @@ void CollectionTree::updateActions() {
     const Kind kind = kindOf(item);
     newRequestAction_->setEnabled(any);
     newFolderAction_->setEnabled(any);
+    newResourceAction_->setEnabled(any);
     renameAction_->setEnabled(any && kind != Kind::Root);
     duplicateAction_->setEnabled(any && (kind == Kind::Request || kind == Kind::Folder));
     const QTreeWidgetItem* parent = item == nullptr ? nullptr : item->parent();
@@ -244,6 +291,7 @@ void CollectionTree::updateActions() {
 void CollectionTree::addCollectionActions(QMenu* menu) const {
     menu->addAction(newRequestAction_);
     menu->addAction(newFolderAction_);
+    menu->addAction(newResourceAction_);
     menu->addSeparator();
     menu->addAction(renameAction_);
     menu->addAction(duplicateAction_);
@@ -269,6 +317,7 @@ void CollectionTree::showMenu(const QPoint& pos) {
     QMenu menu(this);
     menu.addAction(newRequestAction_);
     menu.addAction(newFolderAction_);
+    menu.addAction(newResourceAction_);
     menu.addSeparator();
     menu.addAction(renameAction_);
     menu.addAction(duplicateAction_);
