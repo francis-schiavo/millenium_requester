@@ -1,6 +1,6 @@
 # Built-in MCP server: design
 
-Date: 2026-12-29. Status: reviewed; awaiting the maintainer's approval.
+Date: 2026-12-29. Status: approved 2026-12-30.
 
 ## Intent
 

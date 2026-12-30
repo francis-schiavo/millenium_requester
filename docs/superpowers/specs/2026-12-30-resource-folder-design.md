@@ -1,6 +1,6 @@
 # New Resource: a REST folder from one path (short design)
 
-Date: 2026-12-30. Status: awaiting the maintainer's approval. Size: small change.
+Date: 2026-12-30. Status: approved 2026-12-30. Size: small change.
 
 ## Intent
 
