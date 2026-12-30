@@ -157,9 +157,10 @@ std::vector<core::VariableEdit> takeEdits(ApiState& state) {
     while (!state.edits.empty()) {
         auto node = state.edits.extract(state.edits.begin());
         ordered.emplace_back(node.mapped().order,
-                             core::VariableEdit{.scope = node.key().first,
-                                                .name = std::move(node.key().second),
-                                                .value = std::move(node.mapped().value)});
+                             core::VariableEdit{.scope = std::get<0>(node.key()),
+                                                .name = std::move(std::get<2>(node.key())),
+                                                .value = std::move(node.mapped().value),
+                                                .folder = std::move(node.mapped().folder)});
     }
     std::ranges::sort(ordered, {}, &std::pair<std::uint64_t, core::VariableEdit>::first);
     std::vector<core::VariableEdit> out;

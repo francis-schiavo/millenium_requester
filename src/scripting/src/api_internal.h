@@ -14,6 +14,7 @@
 #include <quickjs.h>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -33,7 +34,13 @@ struct EditSlot {
     std::uint64_t order = 0;
     /// The new current value; nullopt unsets it.
     std::optional<std::string> value;
+    /// The folder of a `Folder` edit.
+    core::ItemPath folder;
 };
+
+/// What an edit is about: its scope, the `core::folderKey` of its folder (empty for the other
+/// scopes) and the variable name.
+using EditKey = std::tuple<core::EditScope, std::string, std::string>;
 
 /// What the host functions behind `req`, `res`, `env`, ... read and change during one run.
 struct ApiState {
@@ -42,7 +49,7 @@ struct ApiState {
     core::ScopeValues scopes;
     const core::ScopeValues* stored = nullptr;
     /// Only the last edit per (scope, name) is kept: applying edits is last-wins per name.
-    std::map<std::pair<core::EditScope, std::string>, EditSlot> edits;
+    std::map<EditKey, EditSlot> edits;
     std::uint64_t nextEditOrder = 0;
     /// Bytes the host state grew by since the scripts started (negative when it shrank); charged
     /// against the memory limit of each script run.

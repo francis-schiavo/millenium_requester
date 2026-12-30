@@ -670,3 +670,99 @@ TEST(Api, EvalAndFunctionConstructorsWork) {
     ASSERT_EQ(out.results.size(), 1U);
     EXPECT_TRUE(out.results[0].passed) << out.results[0].message;
 }
+
+namespace {
+
+/// preInput() with folders v1 (declares `id`, stored "0") › categories (holds local-only `seen`).
+PreRequestInput folderInput() {
+    PreRequestInput in = preInput();
+    core::FolderScope outer;
+    outer.path = {"v1"};
+    outer.name = "v1";
+    outer.values = {{"id", "0"}};
+    outer.declared = {"id"};
+    core::FolderScope inner;
+    inner.path = {"v1", "categories"};
+    inner.name = "Categories";
+    inner.values = {{"seen", "yes"}};
+    inner.localOnly = {"seen"};
+    in.scopes.folders = {outer, inner};
+    core::FolderScope storedOuter = outer;
+    core::FolderScope storedInner = inner;
+    storedInner.values.clear();
+    in.stored->folders = {storedOuter, storedInner};
+    return in;
+}
+
+} // namespace
+
+TEST(Api, FolderGetNearest) {
+    auto out = runPreRequest(
+        {src("console.log(folder.get('id'), folder.get('seen'), folder.get('nope'));")},
+        folderInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.run.console.at(0).text, "0 yes undefined");
+}
+
+TEST(Api, FolderSetDeclaredTarget) {
+    auto out = runPreRequest({src("folder.set('id', '7');")}, folderInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    const std::vector<core::VariableEdit> expected{{core::EditScope::Folder, "id", "7", {"v1"}}};
+    EXPECT_EQ(out.edits, expected);
+}
+
+TEST(Api, FolderSetLocalOnlyTarget) {
+    // `seen` is local-only in the request's own folder; a parent holding it would win too.
+    PreRequestInput in = folderInput();
+    in.scopes.folders[0].values["shared"] = "1";
+    in.scopes.folders[0].localOnly = {"shared"};
+    auto out = runPreRequest({src("folder.set('shared', '2');")}, in, {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    ASSERT_EQ(out.edits.size(), 1U);
+    EXPECT_EQ(out.edits[0].folder, (core::ItemPath{"v1"}));
+}
+
+TEST(Api, FolderSetFallsBackToOwnFolder) {
+    auto out = runPreRequest({src("folder.set('fresh', 'x'); console.log(folder.get('fresh'));")},
+                             folderInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.run.console.at(0).text, "x");
+    const std::vector<core::VariableEdit> expected{
+        {core::EditScope::Folder, "fresh", "x", {"v1", "categories"}}};
+    EXPECT_EQ(out.edits, expected);
+}
+
+TEST(Api, FolderUnsetFallsBackToStored) {
+    auto out = runPreRequest(
+        {src("folder.set('id', '7'); folder.unset('id'); console.log(folder.get('id'));")},
+        folderInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.run.console.at(0).text, "0");
+}
+
+TEST(Api, FolderUnsetNoHolderDoesNothing) {
+    auto out = runPreRequest({src("folder.unset('nope');")}, folderInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_TRUE(out.edits.empty());
+}
+
+TEST(Api, FolderAtRootThrows) {
+    for (const char* code : {"folder.set('a', '1');", "folder.unset('a');"}) {
+        auto out = runPreRequest({src(code)}, preInput(), {}, {});
+        ASSERT_TRUE(out.run.error) << code;
+        EXPECT_NE(out.run.error->message.find("Error: no folder holds this request"),
+                  std::string::npos)
+            << out.run.error->message;
+    }
+    auto get = runPreRequest({src("console.log(folder.get('a'));")}, preInput(), {}, {});
+    ASSERT_FALSE(get.run.error);
+    EXPECT_EQ(get.run.console.at(0).text, "undefined");
+}
+
+TEST(Api, FolderSetVisibleToLaterScript) {
+    auto out = runPreRequest({src("folder.set('id', '8');"), src("console.log(folder.get('id'));")},
+                             folderInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.run.console.at(0).text, "8");
+    EXPECT_EQ(core::toScopes(out.scopes).lookup("id").value_or(""), "8");
+}
