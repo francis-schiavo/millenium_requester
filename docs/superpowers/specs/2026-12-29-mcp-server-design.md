@@ -104,6 +104,8 @@ Write (each goes through `mr_storage`, atomic, slugs from `namesInUse`):
   *(Builder-check call: globals are left out, because the app reads `globals.yaml` once at start
   and its Globals dialog would overwrite an agent's change; the missing rename/delete and root
   tools are added so a whole collection can be built.)*
+- `create_resource_folder` (path, parent, optional id field): the five REST requests of
+  `2026-12-30-resource-folder-design.md`, through the same generator.
 - `set_script` (pre-request or tests, on request, folder or collection).
 - `import_openapi` (a spec file path inside the collection directory or given as text; same rules as
   the import wizard: no URL fetch, no credential values).

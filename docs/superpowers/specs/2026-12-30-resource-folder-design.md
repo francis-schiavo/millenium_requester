@@ -1,0 +1,86 @@
+# New Resource: a REST folder from one path (short design)
+
+Date: 2026-12-30. Status: awaiting the maintainer's approval. Size: small change.
+
+## Intent
+
+REST frameworks (Ruby on Rails and others) give a resource five predictable routes. Typing them by
+hand is slow. The user types one path and gets a folder with all five requests, wired together by
+a script, ready to send. This comes in addition to the MCP server (`2026-12-29-mcp-server-design.md`),
+which will offer the same generator as a tool.
+
+## Goals / non-goals
+
+- Goal: from `/api/v1/categories`, make folder `categories` with list, create, show, update, delete.
+- Goal: create saves the new id; show, update and delete use it.
+- Non-goal: other route shapes, templates or a choice of routes (the user deletes what they do not
+  want). Non-goal: pluralising: the user types the path as it appears in the URL.
+- Anti-goal: anything that touches a tracked file other than the new folder's files and the one
+  declared variable.
+
+## Approaches
+
+- **A (picked): fixed generator in `mr_core` plus a dialog.** Small and testable; the MCP tool calls
+  the same function.
+- B: user-editable templates. Flexible (Django, Laravel), but needs a format, docs and
+  untrusted-input checks. Possible later on top of A.
+- C: leave it to the AI through MCP. Users without an agent get nothing.
+
+## Design
+
+**Generator** (`mr_core`, Qt-free): `makeResourceFolder(path, options) -> Folder` plus the variable
+to declare. Pure; no I/O.
+
+- Base name: the last path segment that is not a `{{placeholder}}`, lowercased, `-` and `.` turned
+  into `_`, other characters dropped. `/api/v1/blog-posts` → `blog_posts`.
+- Variable: `last_<base>_id` (`last_categories_id`). Must pass `core::isValidVariableName`.
+- Folder name: the last segment as typed (`categories`). Slug from the session as usual.
+- Requests, in this order (paths are the typed path as-is, so `{{base_url}}/api/...` works and
+  nested paths like `/users/{{last_users_id}}/posts` work too):
+
+| Name | Method | URL | Body | Tests script |
+|---|---|---|---|---|
+| `list` | GET | `<path>` | none | 2xx |
+| `create` | POST | `<path>` | JSON `{}` | 2xx; then `collection.set('<var>', String(res.json().<id field>))` |
+| `show` | GET | `<path>/{{<var>}}` | none | 2xx |
+| `update` | PATCH | `<path>/{{<var>}}` | JSON `{}` | 2xx |
+| `delete` | DELETE | `<path>/{{<var>}}` | none | 2xx |
+
+- The 2xx test is `test('status is 2xx', () => { expect(res.status).toBeGreaterThanOrEqual(200);
+  expect(res.status).toBeLessThan(300); });` — not Rails' exact codes, so other frameworks pass.
+  *(My call.)*
+- The capture runs only on a 2xx; if the body is not JSON or has no id field, a failing test says
+  so (`create returned no "id"`) and the variable is left as it was. *(My call.)*
+- Delete does not unset the variable. *(My call: rerunning show after delete should give the
+  server's 404, which is more useful than an unresolved `{{...}}`.)*
+
+**Dialog** "New Resource…" (tree context menu on the collection and on folders, next to New Folder;
+the folder is created under the item right-clicked):
+
+```
+ Resource path:  [ {{base_url}}/api/v1/categories      ]
+ Folder name:    [ categories                          ]
+ ID variable:    [ last_categories_id                  ]
+ ID field:       [ id                                  ]
+ Will create:  GET list · POST create · GET show · PATCH update · DELETE delete
+                                             [ Create ]  [ Cancel ]
+```
+
+- Folder name, variable and id field fill in from the path and stay editable. Create is disabled
+  with a one-line reason when the path is empty, the variable is not snake_case, or the id field is
+  empty. *(My call: editable fields cover odd paths without guessing.)*
+- The variable is declared as a collection variable with an empty stored value unless some scope
+  already declares it, so it shows as a normal row, not an italic local-only one. *(My call.)*
+- Saved through `CollectionSession` (slugs from `namesInUse`, atomic writes). No script runs.
+- The new folder is selected and expanded in the tree.
+
+**MCP**: the MCP design gains a tool `create_resource_folder(path, parent, id_field?)` calling the
+same generator.
+
+**Docs and tests**: a section in manual chapter `03-collections-and-files.md`; unit tests for the
+generator (base names, nested and placeholder paths, invalid variables, script text); a UI test of
+the dialog creating the folder on disk.
+
+## Left to the builder
+
+- Dialog layout details and the exact refusal messages (quoted the same in the manual).
