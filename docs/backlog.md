@@ -376,6 +376,32 @@ design, listed so they can be picked up when someone asks.
   collection; merge the tab's changes per name.
 - **Done when:** each case has a test.
 
+## MCP server (`mr_mcp`)
+
+### MCP server small cleanups
+
+- **What happens:**
+  - A line of deeply nested JSON (about 2 million `[`) crashes the server: the copy and dump of
+    the arguments recurse.
+  - `run_folder` checks Preferences › Let AI agents send requests only when the run starts.
+  - `get_request` returns `request.name`, which `update_request` refuses
+    (`Unknown request field "name"`), so a naive round trip fails.
+  - With two headers of one credential name (one unticked), an update copies the first one's
+    stored value into both.
+  - `initialize` always answers protocol version `2025-06-18`, whatever the client asked for.
+  - `ReadToolsNeverLeakValues` plants no URL password, proxy password, passphrase, client secret
+    or folder or collection auth secret (the code redacts them; no test pins it).
+  - `import_openapi` with `file` may follow a `$ref` into a `*.local.yaml` of the folder (no value
+    reached a request in tests, but local files should not be read at all).
+  - A send blocks the server until it ends; `notifications/cancelled` is ignored.
+- **Where:** `src/mcp/src/protocol.cpp`, `src/mcp/src/tools_send.cpp`,
+  `src/mcp/src/tools_write.cpp`, `src/mcp/src/tools_vars.cpp`, `tests/mcp/read_tools_test.cpp`.
+- **Fix:** cap the JSON depth in `handleLine`; check the switch before each request of a run;
+  ignore an unchanged `name`; match credential headers by position; echo a supported version;
+  plant the missing values; refuse `*.local.yaml` in spec loading; run sends off the main loop
+  and honour cancellation.
+- **Done when:** each case has a test. `good first issue`
+
 ## Main window, shutdown and manual (`mr_ui`)
 
 ### Shutdown small cleanups
