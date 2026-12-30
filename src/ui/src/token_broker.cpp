@@ -217,7 +217,10 @@ TokenBroker::Outcome TokenBroker::fetch(const Need& need, const http::CancelToke
     if (current && usable(*current, need.resolved)) {
         return {.token = current, .note = {}, .error = {}};
     }
-    if (current && core::tokenMatches(*current, need.resolved) && !current->refreshToken.empty()) {
+    // A read-only broker never refreshes: with refresh-token rotation the new refresh token would
+    // live only in its memory and the one on disk, the app's, would be dead.
+    if (!readOnly_ && current && core::tokenMatches(*current, need.resolved) &&
+        !current->refreshToken.empty()) {
         if (!need.secretRefusal.isEmpty()) {
             return {.token = std::nullopt, .note = {}, .error = need.secretRefusal};
         }

@@ -4,6 +4,7 @@
 
 #include <mr/core/collection.h>
 #include <mr/core/model.h>
+#include <string>
 
 namespace mr::storage {
 
@@ -22,5 +23,10 @@ void redactRequestCredentials(core::Request& r);
 /// `{{placeholders}}`. Usernames, client IDs, variables and scripts are kept. (History keeps URLs
 /// as typed; only `redactRequestCredentials` applies there.)
 void redactCollectionCredentials(core::Collection& c);
+
+/// Empties the password in the userinfo of `url` (`scheme://user:password@host` becomes
+/// `scheme://user@host`) unless it consists only of `{{placeholders}}`; a URL without a scheme
+/// (such as `{{base_url}}/x`) is left alone. What `redactCollectionCredentials` does to URLs.
+void redactUrlPassword(std::string& url);
 
 } // namespace mr::storage

@@ -286,14 +286,15 @@ published. See [releasing.md](releasing.md).
 ## MCP server
 
 `--mcp <dir>` builds a `QCoreApplication` (no widgets) and calls `mr::mcp::runMcp`. A reader thread
-(`StdinRelay`) reads stdin and posts each line to the main thread, where `LineBuffer` frames it and
+(`StdinRelay`) reads stdin, frames lines with `LineBuffer` and posts each to the main thread, where
 `Server` dispatches it to a tool; the reply is written to stdout at once. Tools work on one headless
 `ui::CollectionSession` (autosave off, `flush()` after each write), so they share the window's
 storage, validation, slugs and outside-change detection: an open window reloads after an agent's
 write. Read tools serve a copy redacted with `storage::redactCollectionCredentials`; write tools
 refuse typed credentials. `check_script` and the sends run in `detail::pipelinePool` (8 MiB
-stacks), the sends through `detail::runPipeline` with a read-only `TokenBroker`, cookies read and
-never stored, and no edits applied. The send switch (`mcp/allowSend`) is read at each call.
+stacks), the sends through `detail::runPipeline` with a read-only `TokenBroker` (no writes, no
+refresh), cookies read and never stored, and no edits applied (`run_folder` carries them to the
+next request in memory). The send switch (`mcp/allowSend`) is read at each call.
 
 ## Mock server
 

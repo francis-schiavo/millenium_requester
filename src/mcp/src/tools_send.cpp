@@ -1,6 +1,7 @@
 #include "collection_wiring.h"
 #include "collection_wiring_scripts.h"
 #include "mr/core/collection.h"
+#include "mr/core/cookies.h"
 #include "mr/core/environment.h"
 #include "mr/core/inherit.h"
 #include "mr/core/model.h"
@@ -92,10 +93,63 @@ std::optional<std::string> environmentFor(McpContext& context, const json& args)
     return remembered;
 }
 
+/// What sends read besides the collection: current values, globals and the cookie jar. A run
+/// keeps one in memory so each request sees what the earlier ones set, as in the runner; it is
+/// never written.
+struct Overlay {
+    core::LocalState local;
+    core::Globals globals;
+    std::vector<core::Cookie> cookies;
+};
+
+/// The overlay as on disk now.
+Overlay currentOverlay(McpContext& context, const std::optional<std::string>& env) {
+    ui::CollectionSession& session = context.session();
+    Overlay o;
+    o.local = session.localState();
+    std::string globalsError;
+    o.globals = storage::loadGlobals(context.paths().configDir / "globals.yaml", globalsError);
+    ui::CookieJars jars(context.paths().dataDir / "cookies");
+    o.cookies = jars.jarFor(ui::CollectionWiring::key(session.directory()),
+                            QString::fromStdString(env.value_or("")));
+    return o;
+}
+
+/// Applies the scripts' edits to `o` (memory only), as the app would save them.
+void applyEdits(Overlay& o, const std::vector<core::VariableEdit>& edits,
+                const std::optional<std::string>& env) {
+    for (const core::VariableEdit& e : edits) {
+        core::LocalValues* values = nullptr;
+        switch (e.scope) {
+        case core::EditScope::Collection:
+            values = &o.local.collection;
+            break;
+        case core::EditScope::Environment:
+            values = env ? &o.local.environments[*env] : nullptr;
+            break;
+        case core::EditScope::Folder:
+            values = e.folder.empty() ? nullptr : &o.local.folders[core::folderKey(e.folder)];
+            break;
+        case core::EditScope::Globals:
+            values = &o.globals.current;
+            break;
+        }
+        if (values == nullptr || e.name.empty()) {
+            continue;
+        }
+        if (e.value) {
+            (*values)[e.name] = *e.value;
+        } else {
+            values->erase(e.name);
+        }
+    }
+}
+
 /// The send context of the request at `path`, as the app builds it, except: tokens are read-only,
-/// cookies are read and never stored, script edits go nowhere.
+/// values and cookies come from `o`, and nothing is stored.
 ui::SendContext contextFor(McpContext& context, const core::ItemPath& path,
-                           const core::RequestItem& item, const std::optional<std::string>& env) {
+                           const core::RequestItem& item, const std::optional<std::string>& env,
+                           const Overlay& o) {
     ui::CollectionSession& session = context.session();
     const core::Collection& c = session.collection();
     ui::SendContext out;
@@ -111,26 +165,21 @@ ui::SendContext contextFor(McpContext& context, const core::ItemPath& path,
     out.limits = ui::detail::scriptLimits(&context.settings());
     out.collectionDir = session.directory();
     out.folderNames = ui::detail::folderNamesOf(c, path);
-    std::string globalsError;
-    const core::Globals globals =
-        storage::loadGlobals(context.paths().configDir / "globals.yaml", globalsError);
     const core::ItemPath folder(path.begin(), path.end() - 1);
-    ui::detail::fillScopes(out, &c, &session.localState(), env, &globals, folder);
-    ui::CookieJars jars(context.paths().dataDir / "cookies");
-    out.cookies = jars.jarFor(ui::CollectionWiring::key(session.directory()),
-                              QString::fromStdString(env.value_or("")));
+    ui::detail::fillScopes(out, &c, &o.local, env, &o.globals, folder);
+    out.cookies = o.cookies;
     return out;
 }
 
 ui::detail::PipelineResult send(McpContext& context, const core::ItemPath& path,
-                                const std::optional<std::string>& env) {
+                                const std::optional<std::string>& env, const Overlay& o) {
     const core::RequestItem* found = core::findRequest(context.session().collection(), path);
     if (found == nullptr) {
         throw ToolError("No request at " + shownPath(path));
     }
     const core::RequestItem item = *found;
     ui::detail::PipelineInput input =
-        ui::detail::pipelineInput(item.request, contextFor(context, path, item, env));
+        ui::detail::pipelineInput(item.request, contextFor(context, path, item, env, o));
     const auto cancel = std::make_shared<http::CancelToken>();
     return QtConcurrent::run(&ui::detail::pipelinePool(),
                              [input = std::move(input), cancel]() mutable {
@@ -170,7 +219,9 @@ void addSendTools(Server& server, McpContext& context) {
         [&context](const json& args) {
             requireSendAllowed(context);
             const core::ItemPath path = pathArg(args, "path");
-            const ui::detail::PipelineResult r = send(context, path, environmentFor(context, args));
+            const std::optional<std::string> env = environmentFor(context, args);
+            const ui::detail::PipelineResult r =
+                send(context, path, env, currentOverlay(context, env));
             json out = {{"tests", testsJson(r.tests)}};
             json console = json::array();
             for (const auto& l : r.console) {
@@ -208,8 +259,9 @@ void addSendTools(Server& server, McpContext& context) {
         {.name = "run_folder",
          .description =
              "Runs every request of a folder ([] or no path: the collection) in tree order, as "
-             "the runner does, only when sending is allowed. Returns per request the status, "
-             "test results and any error; no bodies.",
+             "the runner does: variables the scripts set and cookies received reach the later "
+             "requests of the run (in memory only; nothing is saved). Only when sending is "
+             "allowed. Returns per request the status, test results and any error; no bodies.",
          .inputSchema = {{"type", "object"},
                          {"properties",
                           {{"path", kPath},
@@ -225,6 +277,7 @@ void addSendTools(Server& server, McpContext& context) {
             }
             const std::optional<std::string> env = environmentFor(context, args);
             const std::vector<core::ItemPath> order = ui::detail::runOrder(*folder, folderPath);
+            Overlay overlay = currentOverlay(context, env);
             json results = json::array();
             int passed = 0;
             int failed = 0;
@@ -232,7 +285,11 @@ void addSendTools(Server& server, McpContext& context) {
                 if (core::findRequest(context.session().collection(), path) == nullptr) {
                     continue; // removed meanwhile
                 }
-                const ui::detail::PipelineResult r = send(context, path, env);
+                const ui::detail::PipelineResult r = send(context, path, env, overlay);
+                applyEdits(overlay, r.edits, env);
+                if (r.response) {
+                    overlay.cookies = r.cookies;
+                }
                 json one = {{"path", path}, {"tests", testsJson(r.tests)}};
                 if (r.response) {
                     one["status"] = r.response->status;

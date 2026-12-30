@@ -4,6 +4,7 @@
 #include "mr/core/resource.h"
 #include "mr/core/variables.h"
 #include "mr/mcp/protocol.h"
+#include "mr/storage/redact.h"
 #include "mr/ui/collection_session.h"
 #include "resource_add.h"
 #include "tools.h"
@@ -151,19 +152,28 @@ void addVariableTools(Server& server, McpContext& context) {
         spec("set_variable",
              "Declares or changes a variable's stored value in the collection, an environment or "
              "a folder (tracked files). `secret: true` declares a secret: it never has a stored "
-             "value; the user types it in the app. No current values are ever written.",
+             "value; the user types it in the app. An omitted `secret` keeps the variable's flag; "
+             "a secret cannot be made plain. No current values are ever written.",
              withScope({{"name", kText}, {"value", kText}, {"secret", {{"type", "boolean"}}}}),
              {"scope", "name"}),
         [&context](const json& args) {
             Write w(context);
             const Scope s = scopeArg(args, w.session().collection());
             const std::string name = checkedName(args, "name");
-            const bool secret = args.value("secret", false);
+            std::vector<core::Variable> vars = variablesOf(w.session().collection(), s);
+            const auto it = std::ranges::find(vars, name, &core::Variable::name);
+            const bool wasSecret = it != vars.end() && it->secret;
+            const bool secret = args.contains("secret") && args["secret"].is_boolean()
+                                    ? args["secret"].get<bool>()
+                                    : wasSecret;
+            if (wasSecret && !secret) {
+                // The user's typed value would then show as a plain current value.
+                throw ToolError("Variable \"" + name +
+                                "\" is secret; only the user can make it plain");
+            }
             core::Variable v{.name = name,
                              .value = secret ? std::string() : args.value("value", std::string()),
                              .secret = secret};
-            std::vector<core::Variable> vars = variablesOf(w.session().collection(), s);
-            const auto it = std::ranges::find(vars, name, &core::Variable::name);
             if (it != vars.end()) {
                 *it = std::move(v);
             } else {
@@ -216,23 +226,33 @@ void addVariableTools(Server& server, McpContext& context) {
                        const json notes = w.finish(slug.has_value());
                        return done({{"slug", *slug}}, notes);
                    });
-    server.addTool(spec("rename_environment", "Gives an environment a new display name.",
+    server.addTool(spec("rename_environment",
+                        "Gives an environment a new display name; its slug stays.",
                         {{"environment", kText}, {"name", kText}}, {"environment", "name"}),
                    [&context](const json& args) {
                        const std::string slug = environmentArg(context, args);
                        const std::string name = stringArg(args, "name");
                        Write w(context);
-                       const bool ok = w.session().renameEnvironment(slug, name);
+                       // Keep the slug: the app's active choice and cookie jar follow it.
+                       const bool ok = w.session().renameEnvironment(slug, name, true);
                        return done({{"environment", slug}}, w.finish(ok));
                    });
-    server.addTool(spec("delete_environment", "Deletes an environment and its files.",
-                        {{"environment", kText}}, {"environment"}),
-                   [&context](const json& args) {
-                       const std::string slug = environmentArg(context, args);
-                       Write w(context);
-                       const bool ok = w.session().removeEnvironment(slug);
-                       return done({{"environment", slug}}, w.finish(ok));
-                   });
+    server.addTool(
+        spec("delete_environment",
+             "Deletes an environment and its files; refused while it holds values "
+             "the user typed in the app.",
+             {{"environment", kText}}, {"environment"}),
+        [&context](const json& args) {
+            const std::string slug = environmentArg(context, args);
+            const auto& local = context.session().localState().environments;
+            if (const auto it = local.find(slug); it != local.end() && !it->second.empty()) {
+                throw ToolError("Environment \"" + slug +
+                                "\" holds values typed in the app; delete it in the app");
+            }
+            Write w(context);
+            const bool ok = w.session().removeEnvironment(slug);
+            return done({{"environment", slug}}, w.finish(ok));
+        });
     server.addTool(
         spec("create_resource_folder",
              "New Resource: from one REST path (plural, e.g. {{base_url}}/api/v1/categories) "
@@ -299,6 +319,10 @@ void addVariableTools(Server& server, McpContext& context) {
             if (!read.result) {
                 throw ToolError(read.error);
             }
+            // The importer keeps example values; an agent never stores a typed credential.
+            const core::Collection imported = read.result->collection;
+            storage::redactCollectionCredentials(read.result->collection);
+            const bool redacted = !(imported == read.result->collection);
             Write w(context);
             if (core::findFolder(w.session().collection(), parent) == nullptr) {
                 throw ToolError("No folder at " + shownPath(parent));
@@ -311,6 +335,10 @@ void addVariableTools(Server& server, McpContext& context) {
             }
             for (const auto& warning : read.warnings) {
                 notes.push_back(warning.message);
+            }
+            if (redacted) {
+                notes.push_back("Typed credentials in the spec were left out: use secret "
+                                "variables");
             }
             return done({{"path", *out.path}}, notes);
         });

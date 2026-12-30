@@ -50,8 +50,9 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   go to stderr) and opens no socket. It sends requests only while the `QSettings` key
   `mcp/allowSend` (Preferences › Let AI agents send requests, default off) is on, read at each
   call; its sends save no script edits, cookies, history or fetched tokens, and open no OAuth2
-  listener or browser. No tool result ever holds a secret or current value, a token, a cookie
-  value, a client key passphrase or the request as sent (`PipelineResult::sent`); read tools go
+  listener or browser. No tool result ever holds a secret or current value, a token, a stored cookie
+  value, a client key passphrase or the request as sent (`PipelineResult::sent`; responses come back
+  as received); read tools go
   through `redactCollectionCredentials`, and a typed credential is refused (`docs/mcp.md`).
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI

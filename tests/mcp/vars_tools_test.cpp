@@ -146,3 +146,68 @@ TEST_F(VarsTools, ImportRefusesOutsideFile) {
     EXPECT_EQ(h->error("import_openapi", {{"file", (tmp.path() + "/spec.yaml").toStdString()}}),
               "The file must be inside the collection folder");
 }
+
+TEST_F(VarsTools, EnvironmentLocalValuesSurvive) {
+    h->ok("create_environment", {{"name", "Dev"}});
+    h->ok("set_variable",
+          {{"scope", "environment"}, {"environment", "dev"}, {"name", "token"}, {"secret", true}});
+    auto& s = h->context.session();
+    ASSERT_TRUE(s.applyVariableEdits(std::string("dev"), {{.scope = core::EditScope::Environment,
+                                                           .name = "token",
+                                                           .value = "s3cret",
+                                                           .folder = {}}}));
+    ASSERT_TRUE(s.flush());
+    // Renaming keeps the slug, so the app's choice of environment, its cookies and values stay.
+    const json renamed =
+        h->ok("rename_environment", {{"environment", "dev"}, {"name", "Development"}});
+    EXPECT_EQ(renamed["environment"], "dev");
+    EXPECT_EQ(s.collection().environments.at(0).slug, "dev");
+    EXPECT_EQ(s.collection().environments.at(0).name, "Development");
+    // set_variable without "secret" keeps the flag (and so no stored value).
+    h->ok(
+        "set_variable",
+        {{"scope", "environment"}, {"environment", "dev"}, {"name", "token"}, {"value", "agent"}});
+    EXPECT_TRUE(s.collection().environments.at(0).variables.at(0).secret);
+    EXPECT_FALSE(readText(dir + "/environments/dev.yaml").contains("agent"));
+    EXPECT_EQ(h->error("set_variable", {{"scope", "environment"},
+                                        {"environment", "dev"},
+                                        {"name", "token"},
+                                        {"secret", false}}),
+              "Variable \"token\" is secret; only the user can make it plain");
+    EXPECT_EQ(h->error("delete_environment", {{"environment", "dev"}}),
+              "Environment \"dev\" holds values typed in the app; delete it in the app");
+    EXPECT_TRUE(readText(dir + "/environments/dev.local.yaml").contains("s3cret"));
+}
+
+TEST_F(VarsTools, FolderLocalValuesSurvive) {
+    h->ok("create_folder", {{"parent", json::array()}, {"name", "v1"}});
+    h->ok("set_variable",
+          {{"scope", "folder"}, {"folder", {"v1"}}, {"name", "id"}, {"value", "1"}});
+    auto& s = h->context.session();
+    ASSERT_TRUE(s.applyVariableEdits(
+        std::nullopt,
+        {{.scope = core::EditScope::Folder, .name = "id", .value = "7", .folder = {"v1"}}}));
+    ASSERT_TRUE(s.flush());
+    EXPECT_EQ(h->error("delete_item", {{"path", {"v1"}}}),
+              "Folder v1 holds values typed in the app; delete it in the app");
+    EXPECT_TRUE(QFileInfo::exists(dir + "/v1/folder.local.yaml"));
+}
+
+TEST_F(VarsTools, ImportDropsTypedCredentials) {
+    const std::string spec = R"(openapi: 3.0.3
+info: {title: Cred, version: "1"}
+paths:
+  /x:
+    get:
+      operationId: getX
+      parameters:
+        - {name: Cookie, in: header, example: "sid=typedCOOKIE"}
+      responses: {"200": {description: ok}}
+)";
+    h->ok("import_openapi", {{"text", spec}});
+    QDirIterator it(dir, {"*.yaml"}, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString f = it.next();
+        EXPECT_FALSE(readText(f).contains("typedCOOKIE")) << f.toStdString();
+    }
+}

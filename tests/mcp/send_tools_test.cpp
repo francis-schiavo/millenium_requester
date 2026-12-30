@@ -1,7 +1,9 @@
 #include "mcp_test_support.h"
 #include "mr/core/collection.h"
 #include "mr/core/model.h"
+#include "mr/core/oauth2.h"
 #include "mr/storage/store.h"
+#include "mr/storage/tokens.h"
 #include "mr/ui/app_paths.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/preferences_dialog.h"
@@ -13,6 +15,8 @@
 #include <QFile>
 #include <QIODevice>
 #include <QTemporaryDir>
+#include <atomic>
+#include <chrono>
 #include <gtest/gtest.h>
 #include <httplib.h>
 #include <map>
@@ -146,4 +150,60 @@ TEST_F(SendTools, AuthCodeWithoutTokenFails) {
     json r = h->ok("send_request", {{"path", {"pets", "list"}}});
     EXPECT_EQ(r["error"], "No usable OAuth 2.0 token; press Get New Access Token in the app first")
         << r.dump();
+}
+
+TEST_F(SendTools, ReadOnlyTokensAreNotRefreshed) {
+    allow();
+    std::atomic<int> tokenCalls{0};
+    server.server().Post("/token", [&](const httplib::Request&, httplib::Response& res) {
+        ++tokenCalls;
+        res.set_content(R"({"access_token":"new","refresh_token":"rotated"})", "application/json");
+    });
+    auto& s = h->context.session();
+    core::RequestItem item = *core::findRequest(s.collection(), {"pets", "list"});
+    item.request.auth.kind = core::AuthKind::OAuth2;
+    item.request.auth.oauth2.grant = core::OAuth2Grant::AuthorizationCode;
+    item.request.auth.oauth2.authUrl = server.url("/auth");
+    item.request.auth.oauth2.tokenUrl = server.url("/token");
+    item.request.auth.oauth2.clientId = "app";
+    s.updateRequest({"pets", "list"}, item);
+    ASSERT_TRUE(s.flush());
+    core::OAuth2Token old;
+    old.owner = core::ownerKey({"pets", "list"});
+    old.grant = core::OAuth2Grant::AuthorizationCode;
+    old.tokenUrl = server.url("/token");
+    old.authUrl = server.url("/auth");
+    old.clientId = "app";
+    old.accessToken = "expired";
+    old.refreshToken = "only-one";
+    old.expiresAt = std::chrono::system_clock::now() - std::chrono::hours(1);
+    ASSERT_TRUE(mr::storage::saveToken(pathOf(dir), old).ok);
+    h->context.reopen();
+    json r = h->ok("send_request", {{"path", {"pets", "list"}}});
+    EXPECT_EQ(r["error"], "No usable OAuth 2.0 token; press Get New Access Token in the app first");
+    EXPECT_EQ(tokenCalls.load(), 0);
+}
+
+TEST_F(SendTools, RunFolderChainsInMemory) {
+    allow();
+    server.server().Get("/use", [](const httplib::Request& req, httplib::Response& res) {
+        res.set_content(req.get_header_value("X-Id") + "|" + req.get_header_value("Cookie"),
+                        "text/plain");
+    });
+    auto& s = h->context.session();
+    core::RequestItem use;
+    use.request.url = server.url("/use");
+    use.request.headers = {{.name = "X-Id", .value = "{{base_seen}}", .enabled = true}};
+    const auto path = s.addRequest({"pets"}, "use");
+    ASSERT_TRUE(path.has_value());
+    use.slug = path->back();
+    use.name = "use";
+    use.testScript = "test('chained', () => expect(res.body).toBe('y|sid=abc'));";
+    s.updateRequest(*path, use);
+    ASSERT_TRUE(s.flush());
+    const auto before = allFiles(dir);
+    const json r = h->ok("run_folder", {{"path", {"pets"}}, {"environment", "dev"}});
+    ASSERT_EQ(r["results"].size(), 3U) << r.dump();
+    EXPECT_EQ(r["results"][2]["tests"][0]["passed"], true) << r.dump();
+    EXPECT_EQ(allFiles(dir), before);
 }

@@ -122,9 +122,28 @@ void redactOptions(core::Options& options) {
     }
 }
 
-/// Empties the password in the userinfo of `url` (`scheme://user:password@host`), with its
-/// `:`, unless it consists only of `{{placeholders}}`. A URL without a scheme (such as
-/// `{{base_url}}/x`) is left alone.
+void redactUrls(core::Options& options) {
+    if (options.proxyUrl) {
+        redactUrlPassword(*options.proxyUrl);
+    }
+}
+
+void redactFolder(core::Folder& folder) {
+    redactAuth(folder.auth);
+    redactOptions(folder.defaults);
+    redactUrls(folder.defaults);
+    for (core::RequestItem& item : folder.requests) {
+        redactRequestCredentials(item.request);
+        redactUrlPassword(item.request.url);
+        redactUrls(item.request.options);
+    }
+    for (core::Folder& sub : folder.folders) {
+        redactFolder(sub);
+    }
+}
+
+} // namespace
+
 void redactUrlPassword(std::string& url) {
     const std::size_t scheme = url.find("://");
     if (scheme == std::string::npos || scheme == 0 ||
@@ -149,28 +168,6 @@ void redactUrlPassword(std::string& url) {
     }
     url.erase(colon, at - colon);
 }
-
-void redactUrls(core::Options& options) {
-    if (options.proxyUrl) {
-        redactUrlPassword(*options.proxyUrl);
-    }
-}
-
-void redactFolder(core::Folder& folder) {
-    redactAuth(folder.auth);
-    redactOptions(folder.defaults);
-    redactUrls(folder.defaults);
-    for (core::RequestItem& item : folder.requests) {
-        redactRequestCredentials(item.request);
-        redactUrlPassword(item.request.url);
-        redactUrls(item.request.options);
-    }
-    for (core::Folder& sub : folder.folders) {
-        redactFolder(sub);
-    }
-}
-
-} // namespace
 
 void redactRequestCredentials(core::Request& r) {
     redactAuth(r.auth);

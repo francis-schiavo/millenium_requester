@@ -89,7 +89,7 @@ TEST(McpEndToEnd, StdoutIsOnlyJson) {
         if (line.isEmpty()) {
             continue;
         }
-        EXPECT_NO_THROW(static_cast<void>(json::parse(line.toStdString()))) << line.toStdString();
+        EXPECT_TRUE(json::accept(line.toStdString())) << line.toStdString();
         ++replies;
     }
     EXPECT_EQ(replies, 4);

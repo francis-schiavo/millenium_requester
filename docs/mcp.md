@@ -49,16 +49,26 @@ the collection. A tool that fails returns one line, the same message the window 
 
 ## What the agent never gets or stores
 
-- **No values of variables.** Read tools show variable names and whether they are secret; never
-  a stored value of a secret, nor any current value.
+- **No secret or current values.** Read tools show variable names, whether they are secret, and
+  the stored values of plain variables (what the tracked files hold); never a secret's value nor
+  any current value. `set_variable` without `secret` keeps a variable's flag, and a secret cannot
+  be made plain: `Variable "<name>" is secret; only the user can make it plain`.
 - **No credentials.** Requests are shown with typed passwords, tokens, API keys, client secrets,
-  passphrases and `Authorization`, `Proxy-Authorization` and `Cookie` header values emptied. An
-  agent cannot type one either: it gets
+  passphrases, `Authorization`, `Proxy-Authorization` and `Cookie` header values, and the password
+  in a URL or proxy URL (`https://user:password@host`) emptied. An agent cannot type one either:
+  it gets
   `Credentials are not stored by agents: declare a secret variable and use {{name}} in "<field>"`
-  and uses a `{{variable}}` instead. An empty credential field in an update keeps what is on disk,
-  so a read-then-write round trip never loses your password.
+  and uses a `{{variable}}` instead. An empty credential field in an update, or a URL with the
+  password left out as read, keeps what is on disk, so a read-then-write round trip never loses
+  your password. A refused `create_request` creates nothing. `import_openapi` leaves out typed
+  credentials in the spec, with the note
+  `Typed credentials in the spec were left out: use secret variables`.
 - **No local files.** No tool writes a current value, a `*.local.yaml` file, the globals, the
-  cookie jars or the history.
+  cookie jars or the history. An environment or folder that holds values you typed in the app
+  cannot be deleted by an agent:
+  `Environment "<slug>" holds values typed in the app; delete it in the app` and
+  `Folder <path> holds values typed in the app; delete it in the app`. `rename_environment`
+  changes only the name; the slug, and with it the app's active choice and cookies, stays.
 - **No files outside the folder.** `import_openapi` reads only files inside the collection
   folder: `The file must be inside the collection folder`.
 
@@ -78,13 +88,19 @@ differences:
   `environment` (its slug; `No environment "<slug>"` when there is none).
 - Variables the scripts set are not saved. Received cookies are not stored, and nothing goes into
   the history.
-- OAuth 2.0 uses the tokens the app saved. A token the agent's send fetches or refreshes is kept
-  only while the server runs. The agent cannot log in: an Authorization Code auth without a usable
-  token gives `No usable OAuth 2.0 token; press Get New Access Token in the app first`.
+- OAuth 2.0 uses the tokens the app saved. A Client Credentials token the agent's send fetches is
+  kept only while the server runs. The agent never uses a refresh token (a provider that rotates
+  them would void the app's) and cannot log in: an Authorization Code auth without a valid token
+  gives `No usable OAuth 2.0 token; press Get New Access Token in the app first` (send it once in
+  the app to refresh).
 - `send_request` returns status, headers, timings, test results, console lines and the body up to
   256 KiB, then `[truncated: <N> bytes in all]` in `bodyNote`. The request as sent (with
   resolved secrets) is never returned.
 - `run_folder` returns, per request in tree order, the status (or the error) and test results.
+  As in the runner, variables the scripts set and cookies received reach the later requests of
+  the run; they live in memory only and are gone when it ends. The switch is checked when the run
+  starts.
+- Response headers come back as received, `Set-Cookie` included.
 
 ## check_script
 

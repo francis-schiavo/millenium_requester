@@ -183,3 +183,41 @@ TEST_F(WriteTools, CreateCollectionRefusesExisting) {
     EXPECT_TRUE(QFileInfo::exists(other.path() + "/new/collection.yaml"));
     fresh.ok("create_folder", {{"parent", json::array()}, {"name", "x"}});
 }
+
+TEST_F(WriteTools, UrlPasswordsRefusedAndKept) {
+    const std::string refusal = "Credentials are not stored by agents: declare a secret variable "
+                                "and use {{name}} in ";
+    EXPECT_EQ(
+        h->error("create_request", {{"folder", json::array()},
+                                    {"name", "b"},
+                                    {"request", {{"url", "https://bob:typedPW@example.com/x"}}}}),
+        refusal + "\"url\"");
+    EXPECT_FALSE(QFileInfo::exists(dir + "/b.request.yaml"));
+    EXPECT_EQ(core::findRequest(h->context.session().collection(), {"b"}), nullptr);
+    h->ok("create_request", {{"folder", json::array()}, {"name", "c"}});
+    EXPECT_EQ(h->error("update_request",
+                       {{"path", {"c"}},
+                        {"request",
+                         {{"options",
+                           {{"proxy", "manual"}, {"proxyUrl", "http://u:proxyPW@proxy:3128"}}}}}}),
+              refusal + "\"options.proxyUrl\"");
+    EXPECT_EQ(h->error("update_collection",
+                       {{"defaults", {{"proxy", "manual"}, {"proxyUrl", "http://u:pw@p:1"}}}}),
+              refusal + "\"defaults.proxyUrl\"");
+
+    auto& s = h->context.session();
+    core::RequestItem item = *core::findRequest(s.collection(), {"c"});
+    item.request.url = "https://bob:typedPW@example.com/x";
+    item.request.options.proxy = core::ProxyMode::Manual;
+    item.request.options.proxyUrl = "http://u:proxyPW@proxy:3128";
+    s.updateRequest({"c"}, item);
+    ASSERT_TRUE(s.flush());
+    json req = h->ok("get_request", {{"path", {"c"}}})["request"];
+    EXPECT_EQ(req["url"], "https://bob@example.com/x");
+    req.erase("name");
+    req["url"] = "https://bob@example.com/y";
+    h->ok("update_request", {{"path", {"c"}}, {"request", req}});
+    const core::RequestItem* after = core::findRequest(s.collection(), {"c"});
+    EXPECT_EQ(after->request.url, "https://bob:typedPW@example.com/y");
+    EXPECT_EQ(after->request.options.proxyUrl.value_or(""), "http://u:proxyPW@proxy:3128");
+}

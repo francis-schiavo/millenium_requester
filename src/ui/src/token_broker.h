@@ -45,8 +45,9 @@ class TokenBroker : public QObject {
     Q_OBJECT
   public:
     /// Reads `<collectionDir>/tokens.local.yaml`; an empty path keeps tokens in memory only.
-    /// `readOnly`: the file is read at construction (and before a refresh) but never written; a
-    /// fetched or refreshed token lives in memory only (the MCP server's sends).
+    /// `readOnly`: the file is read at construction and before each fetch but never written, and
+    /// no refresh token is used (a rotating provider would void the one on disk); a fetched
+    /// token lives in memory only (the MCP server's sends).
     explicit TokenBroker(std::filesystem::path collectionDir, bool readOnly = false);
 
     /// Writes the tokens whose save is still queued.

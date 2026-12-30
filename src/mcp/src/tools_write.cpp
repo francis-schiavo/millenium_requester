@@ -1,4 +1,5 @@
 #include "mr/core/collection.h"
+#include "mr/core/environment.h"
 #include "mr/core/model.h"
 #include "mr/mcp/protocol.h"
 #include "mr/storage/format.h"
@@ -75,9 +76,52 @@ std::vector<Credential> credentialsOf(core::Request& after, const core::Request&
     return out;
 }
 
+[[noreturn]] void refuseCredential(const std::string& field) {
+    throw ToolError("Credentials are not stored by agents: declare a secret variable and use "
+                    "{{name}} in \"" +
+                    field + "\"");
+}
+
+/// The `scheme://userinfo@host:port` part of `url`; empty without a scheme.
+std::string authorityOf(const std::string& url) {
+    const std::size_t scheme = url.find("://");
+    if (scheme == std::string::npos) {
+        return {};
+    }
+    return url.substr(0, url.find_first_of("/?#", scheme + 3));
+}
+
+/// Guards a URL whose userinfo may hold a password: an agent URL with the authority read tools
+/// showed (password removed) gets the password on disk back; a typed password that is not the
+/// one on disk is refused.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): after, before, then the field's name
+void guardUrl(std::string& after, const std::string& before, const std::string& field) {
+    std::string redacted = after;
+    storage::redactUrlPassword(redacted);
+    if (redacted != after) {
+        if (authorityOf(after) != authorityOf(before)) {
+            refuseCredential(field);
+        }
+        return;
+    }
+    std::string shownBefore = before;
+    storage::redactUrlPassword(shownBefore);
+    const std::string shown = authorityOf(shownBefore);
+    if (shownBefore != before && !shown.empty() && authorityOf(after) == shown) {
+        after = authorityOf(before) + after.substr(shown.size());
+    }
+}
+
 /// Keeps what is on disk for every credential field `after` leaves empty, then refuses a typed
-/// credential the agent supplied (one `redactRequestCredentials` would empty).
-void guardCredentials(core::Request& after, const core::Request& before) {
+/// credential the agent supplied (one `redactRequestCredentials` would empty, or a URL
+/// password). `options` names the options in refusals (`options` or `defaults`).
+void guardCredentials(core::Request& after, const core::Request& before,
+                      const std::string& options = "options") {
+    guardUrl(after.url, before.url, "url");
+    if (after.options.proxyUrl) {
+        guardUrl(*after.options.proxyUrl, before.options.proxyUrl.value_or(""),
+                 options + ".proxyUrl");
+    }
     if ((!after.options.clientKeyPassphrase || after.options.clientKeyPassphrase->empty()) &&
         before.options.clientKeyPassphrase && !before.options.clientKeyPassphrase->empty()) {
         after.options.clientKeyPassphrase = before.options.clientKeyPassphrase;
@@ -89,22 +133,17 @@ void guardCredentials(core::Request& after, const core::Request& before) {
     }
     core::Request redacted = after;
     storage::redactRequestCredentials(redacted);
-    const auto refuse = [](const std::string& field) {
-        throw ToolError("Credentials are not stored by agents: declare a secret variable and use "
-                        "{{name}} in \"" +
-                        field + "\"");
-    };
     const std::vector<Credential> fields = credentialsOf(after, before);
     core::Request scratch = redacted;
     const std::vector<Credential> emptied = credentialsOf(scratch, before);
     for (std::size_t i = 0; i < fields.size() && i < emptied.size(); ++i) {
         if (*emptied[i].after != *fields[i].after && *fields[i].after != *fields[i].before) {
-            refuse(fields[i].field);
+            refuseCredential(fields[i].field);
         }
     }
     if (redacted.options.clientKeyPassphrase != after.options.clientKeyPassphrase &&
         after.options.clientKeyPassphrase != before.options.clientKeyPassphrase) {
-        refuse("options.clientKeyPassphrase");
+        refuseCredential(options + ".clientKeyPassphrase");
     }
 }
 
@@ -140,6 +179,20 @@ core::RequestItem patchedRequest(const core::RequestItem& current, const json& p
     item.request = parsed.value->request;
     guardCredentials(item.request, current.request);
     return item;
+}
+
+/// True when `folder` (at `path`) or a folder below it has current values (`folder.local.yaml`).
+bool holdsLocalValues(const core::Folder& folder, const core::ItemPath& path,
+                      const core::LocalState& local) {
+    if (const auto it = local.folders.find(core::folderKey(path));
+        it != local.folders.end() && !it->second.empty()) {
+        return true;
+    }
+    return std::ranges::any_of(folder.folders, [&](const core::Folder& sub) {
+        core::ItemPath subPath = path;
+        subPath.push_back(sub.slug);
+        return holdsLocalValues(sub, subPath, local);
+    });
 }
 
 ToolSpec spec(const char* name, const char* description, json properties, json required) {
@@ -202,7 +255,7 @@ ToolResult updateFolder(McpContext& context, const core::ItemPath& path, const j
         after.auth = parsed.value->auth;
         after.options = parsed.value->defaults;
     }
-    guardCredentials(after, before);
+    guardCredentials(after, before, "defaults");
     const bool ok = path.empty()
                         ? w.session().updateCollectionSettings(after.auth, after.options)
                         : w.session().updateFolderSettings(path, after.auth, after.options);
@@ -256,6 +309,13 @@ void addWriteTools(Server& server, McpContext& context) {
             Write w(context);
             if (core::findFolder(w.session().collection(), folder) == nullptr) {
                 throw ToolError("No folder at " + shownPath(folder));
+            }
+            if (args.contains("request")) {
+                // Refuse before adding, so a refused request leaves nothing behind.
+                core::RequestItem blank;
+                blank.slug = "new";
+                blank.name = name;
+                static_cast<void>(patchedRequest(blank, args["request"]));
             }
             const auto path = w.session().addRequest(folder, QString::fromStdString(name));
             if (path && args.contains("request")) {
@@ -346,8 +406,13 @@ void addWriteTools(Server& server, McpContext& context) {
             }
             Write w(context);
             const core::Collection& c = w.session().collection();
-            if (core::findFolder(c, path) == nullptr && core::findRequest(c, path) == nullptr) {
+            const core::Folder* folder = core::findFolder(c, path);
+            if (folder == nullptr && core::findRequest(c, path) == nullptr) {
                 throw ToolError("No item at " + shownPath(path));
+            }
+            if (folder != nullptr && holdsLocalValues(*folder, path, w.session().localState())) {
+                throw ToolError("Folder " + shownPath(path) +
+                                " holds values typed in the app; delete it in the app");
             }
             const bool removed = w.session().removeItem(path);
             return done({{"path", path}}, w.finish(removed));

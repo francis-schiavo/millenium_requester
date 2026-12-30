@@ -278,8 +278,10 @@ class CollectionSession : public QObject {
     std::optional<std::string> addEnvironment(const std::string& name);
     /// Gives the environment `slug` the display name `name`. If its slug would change, its file
     /// and its local file are renamed (the active choice follows); else only `name:` is
-    /// rewritten. False for an unknown slug, an empty name or a failure.
-    bool renameEnvironment(const std::string& slug, const std::string& name);
+    /// rewritten. `keepSlug`: only `name:` is rewritten, whatever the name (the MCP server, which
+    /// cannot move the app's active choice or cookie jar). False for an unknown slug, an empty
+    /// name or a failure.
+    bool renameEnvironment(const std::string& slug, const std::string& name, bool keepSlug = false);
     /// Copies the environment `slug` (name + " copy", variables only, no current values) and
     /// returns the new slug.
     std::optional<std::string> duplicateEnvironment(const std::string& slug);
