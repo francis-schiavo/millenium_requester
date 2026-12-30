@@ -16,7 +16,7 @@ namespace mr::storage {
 /// `error`. A `value` on a secret variable is ignored. A variable or current-value name that is
 /// not snake_case (`core::isValidVariableName`) refuses the whole file: empty globals and
 /// `error` = "Variable names must be snake_case (lowercase letters, digits and _, starting with
-/// a letter): <name> (<file name>), ...".
+/// a letter; one namespace before a colon is allowed): <name> (<file name>), ...".
 core::Globals loadGlobals(const std::filesystem::path& file, std::string& error);
 
 /// Writes `globals` to `file` (parent directories are created) atomically, only when the file's

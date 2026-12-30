@@ -259,6 +259,19 @@ TEST(Api, EditsCarryToLaterScripts) {
     EXPECT_EQ(out.run.console.at(0).text, "1");
 }
 
+TEST(Api, NamespacedSetAndGet) {
+    auto out = runPreRequest({src("collection.set('categories:last_id', '7');"
+                                  "console.log(collection.get('categories:last_id'));")},
+                             preInput(), {}, {});
+    ASSERT_FALSE(out.run.error) << out.run.error->message;
+    EXPECT_EQ(out.run.console.at(0).text, "7");
+    auto bad = runPreRequest({src("collection.set('a:b:c', '1');")}, preInput(), {}, {});
+    ASSERT_TRUE(bad.run.error);
+    EXPECT_NE(bad.run.error->message.find("Error: Variable name \"a:b:c\" is not snake_case"),
+              std::string::npos)
+        << bad.run.error->message;
+}
+
 TEST(Api, SetRejectsBadName) {
     for (const char* scope : {"env", "collection", "globals", "vars"}) {
         for (const char* fn : {"set", "unset"}) {

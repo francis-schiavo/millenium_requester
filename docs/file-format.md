@@ -309,15 +309,16 @@ empty; `secret: true` is omitted when false. A secret variable has **no stored v
 on one is ignored when read (reported once in the load warnings: `<file>: secret variable "<name>"
 has a value in a tracked file; it was ignored`) and dropped the next time the file is rewritten.
 
-A variable name is snake_case: lowercase letters, digits and `_`, starting with a letter
-(`^[a-z][a-z0-9_]*$`). This holds for every name in `collection.yaml`, `environments/<slug>.yaml`,
+A variable name is snake_case: lowercase letters, digits and `_`, starting with a letter, with at
+most one namespace before a colon (`base_url`, `categories:last_id`;
+`^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`). This holds for every name in `collection.yaml`, `environments/<slug>.yaml`,
 the local files (`collection.local.yaml`, `environments/<slug>.local.yaml`, including values of
 undeclared names and local files of environments that no longer exist) and `globals.yaml`. A
 collection with a name that breaks the rule is not opened, and its files are never written, deleted
 or rewritten; the error names each bad name once per file, files relative to the collection folder:
 
 ```text
-Variable names must be snake_case (lowercase letters, digits and _, starting with a letter): baseUrl (collection.yaml), apiKey (environments/dev.yaml)
+Variable names must be snake_case (lowercase letters, digits and _, starting with a letter; one namespace before a colon is allowed): baseUrl (collection.yaml), apiKey (environments/dev.yaml)
 ```
 
 The files are listed in this order: `collection.yaml`, `collection.local.yaml`, then each

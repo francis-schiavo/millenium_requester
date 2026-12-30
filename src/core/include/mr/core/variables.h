@@ -14,9 +14,11 @@ namespace mr::core {
 
 /// The rule text shown wherever a variable name is refused.
 inline constexpr std::string_view kVariableNameRule =
-    "Use snake_case: lowercase letters, digits and _, starting with a letter";
+    "Use snake_case: lowercase letters, digits and _, starting with a letter, with at most one "
+    "namespace before a colon (categories:last_id)";
 
-/// True when `name` matches `^[a-z][a-z0-9_]*$`.
+/// True when `name` matches `^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`: snake_case, optionally with
+/// one namespace before a colon (`categories:last_id`).
 bool isValidVariableName(std::string_view name);
 
 /// Variable name to value mapping.

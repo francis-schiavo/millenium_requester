@@ -44,7 +44,8 @@ struct LoadResult {
 /// (`core::isValidVariableName`): names declared in `collection.yaml` and
 /// `environments/<slug>.yaml` and current-value keys of the local files (orphans included);
 /// `error` = "Variable names must be snake_case (lowercase letters, digits and _, starting with a
-/// letter): <name> (<file>), ...", each name once per file, files relative with `/`, in the order
+/// letter; one namespace before a colon is allowed): <name> (<file>), ...", each name once per
+/// file, files relative with `/`, in the order
 /// collection.yaml, collection.local.yaml, then each environment slug in order (stored file
 /// before local file). The save functions treat such a file like one that cannot be parsed.
 LoadResult loadCollection(const std::filesystem::path& dir);

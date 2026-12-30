@@ -1,7 +1,7 @@
 # mr_core
 
 **Owns:** the data model (`model.h`: `Request`, `Response`, `Header`, `Body`, `Timings`),
-`{{variable}}` resolution and the snake_case name rule (`variables.h`: `isValidVariableName`), the
+`{{variable}}` resolution and the snake_case name rule (one optional `namespace:`) (`variables.h`: `isValidVariableName`), the
 variable and environment model with scope building (`environment.h`: `Variable`, `Environment`,
 `LocalState`, `Globals`, `buildScopes`, and `describeVariable` / `listVariables` for tooltips and
 completion) and order-preserving JSON pretty printing (`json_format.h`), and the functions of

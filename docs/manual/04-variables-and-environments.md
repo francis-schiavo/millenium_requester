@@ -130,8 +130,10 @@ Press **Apply** or **OK** to save. **Show values** reveals masked values while t
 ## Names are snake_case
 
 Variable names use lowercase letters, digits and `_`, and start with a letter: `base_url`,
-`api_key`, `user_id_2`. Any other name (`baseUrl`, `API-KEY`) is refused. The dialog says
-`Variable "baseUrl": Use snake_case: lowercase letters, digits and _, starting with a letter`,
+`api_key`, `user_id_2`. A name may have one namespace before a colon, to group related values:
+`categories:last_id`, `tags:last_id` (not `v1:categories:last_id`). Any other name (`baseUrl`,
+`API-KEY`) is refused. The dialog says
+`Variable "baseUrl": Use snake_case: lowercase letters, digits and _, starting with a letter, with at most one namespace before a colon (categories:last_id)`,
 a script gets `Error: Variable name "baseUrl" is not snake_case`, and a collection whose files
 contain such a name is not opened until you fix it by hand.
 

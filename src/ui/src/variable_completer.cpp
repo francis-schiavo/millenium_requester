@@ -47,7 +47,7 @@ constexpr int kMaxPopupWidth = 640;
 bool isNameChar(QChar c) {
     const char16_t u = c.unicode();
     return (u >= u'a' && u <= u'z') || (u >= u'A' && u <= u'Z') || (u >= u'0' && u <= u'9') ||
-           u == u'_';
+           u == u'_' || u == u':';
 }
 
 /// True when `key` types text: printable characters without Ctrl (AltGr, which some systems

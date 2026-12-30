@@ -17,8 +17,15 @@ namespace mr::core {
 bool isValidVariableName(std::string_view name) {
     const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
     const auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    return !name.empty() && lower(name.front()) &&
-           std::ranges::all_of(name, [&](char c) { return lower(c) || digit(c) || c == '_'; });
+    const auto part = [&](std::string_view p) {
+        return !p.empty() && lower(p.front()) &&
+               std::ranges::all_of(p, [&](char c) { return lower(c) || digit(c) || c == '_'; });
+    };
+    const auto colon = name.find(':');
+    if (colon == std::string_view::npos) {
+        return part(name);
+    }
+    return part(name.substr(0, colon)) && part(name.substr(colon + 1));
 }
 
 void VariableScopes::push(VariableMap scope) { scopes_.push_back(std::move(scope)); }

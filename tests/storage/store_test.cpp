@@ -1279,9 +1279,33 @@ std::map<std::string, std::string> snapshotFiles(const fs::path& root) {
 
 constexpr const char* kSnakeCasePrefix =
     "Variable names must be snake_case (lowercase letters, digits and _, starting with a "
-    "letter): ";
+    "letter; one namespace before a colon is allowed): ";
 
 } // namespace
+
+TEST_F(Store, NamespacedVariableRoundTrips) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    core::Collection c;
+    c.name = "x";
+    c.variables = {{"categories:last_id", "1", false}};
+    core::Environment env;
+    env.slug = "dev";
+    env.name = "Dev";
+    env.variables = {{"tags:last_id", "2", false}};
+    c.environments = {env};
+    const auto saved = storage::saveCollection(dir, c);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    core::LocalState local;
+    local.collection = {{"categories:last_id", "9"}};
+    local.environments["dev"] = {{"tags:last_id", "8"}};
+    ASSERT_TRUE(storage::saveLocal(dir, local).ok);
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->variables, c.variables);
+    ASSERT_EQ(loaded.collection->environments.size(), 1U);
+    EXPECT_EQ(loaded.collection->environments[0].variables, env.variables);
+    EXPECT_EQ(loaded.local, local);
+}
 
 TEST_F(Store, BadVariableNameRefusesLoad) {
     spit(dir / "collection.yaml", "version: 1\nname: x\nvariables:\n  - name: baseUrl\n    value: "

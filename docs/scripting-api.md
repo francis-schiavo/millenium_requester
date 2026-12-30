@@ -101,7 +101,8 @@ real variable) and a delete command. A secret variable can be set too (its value
 local). In a **scratch tab** (no collection) `collection.set` applies only for the rest of that
 send and is not saved.
 
-Variable names are snake_case: `^[a-z][a-z0-9_]*$`. `set` and `unset` on `env`, `collection`,
+Variable names are snake_case, with at most one namespace before a colon (`categories:last_id`):
+`^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`. `set` and `unset` on `env`, `collection`,
 `globals` and `vars` throw `Error: Variable name "<name>" is not snake_case` for any other name,
 before changing anything; `get` of such a name returns `undefined`.
 
