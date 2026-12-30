@@ -22,6 +22,7 @@ my-collection/
   _collection.test.js      optional test script of the whole collection
   pets/                    a folder
     folder.yaml            the folder (required for it to count as a folder)
+    folder.local.yaml      optional, local only: current values of the folder variables
     list-pets.request.yaml
 ```
 
@@ -56,13 +57,22 @@ order:
 | `name` | Display name. | the directory name |
 | `auth` | Authentication for the requests below that inherit; see [Auth](#auth). Omitted when `inherit`. | `inherit` |
 | `defaults` | Option defaults for the requests below; see [Options](#options). | all unset |
+| `variables` | Folder variables, the same `{name, value, secret}` list as the collection's. They apply to every request below the folder and win over the environment; see [Variables and environments](#variables-and-environments). Omitted when empty. | none |
 | `order` | Child slugs in display order, as in `collection.yaml`. Omitted when empty. | none |
 
 ```yaml
 name: Pets
+variables:
+  - name: pets:last_id
+    value: ""
 order:
   - list-pets
 ```
+
+The current values of a folder's variables (and the values a script set with `folder.set` that the
+folder does not declare) live in `folder.local.yaml` next to it, in the same `version`/`values`
+shape as `collection.local.yaml`. Renaming or moving the folder moves the file with its directory;
+deleting the folder deletes it.
 
 ## *.request.yaml
 
@@ -343,13 +353,15 @@ directory `environments` that contains a `folder.yaml` is an ordinary folder of 
 The name `environments` is reserved: new folders never take it.
 
 Names are looked up in this order, first match wins: script-local (`vars` in scripts; never stored),
-the active environment, the collection, the globals. Within a variable the current value wins over
+the folders that hold the request (the nearest first), the active environment, the collection, the
+globals. Within a variable the current value wins over
 the stored one, and an empty current value (`""`) still wins. A secret that has no current value on
 this machine does not stop the lookup: the next scope down that has a usable (non-secret) value
 provides it, and Send is refused only when no scope does.
 
 Current values live only in local files, which `.gitignore` keeps out of git:
-`collection.local.yaml` (for the collection variables) and `environments/<slug>.local.yaml`:
+`collection.local.yaml` (for the collection variables), `<folder>/folder.local.yaml` (for the
+variables of that folder) and `environments/<slug>.local.yaml`:
 
 ```yaml
 version: 1

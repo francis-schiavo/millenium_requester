@@ -72,8 +72,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   settings.
 - Send and Copy as curl share `detail::prepareRequest` (`send_prepare.h`); change request
   preparation there only.
-- Current values and secret values live only in `*.local.yaml` (never `collection.yaml` or
-  `environments/<slug>.yaml`); a secret variable has no stored value. Sending, typing a current
+- Current values and secret values live only in `*.local.yaml` (never `collection.yaml`,
+  `folder.yaml` or `environments/<slug>.yaml`); a secret variable has no stored value. Sending, typing a current
   value and switching environments must leave every tracked file byte-identical.
 - Scripts never run on open, import, edit or Copy as curl; only when the user sends a request or
   runs a folder or collection. Scripts have no host access: no file system, network, process,
@@ -86,7 +86,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - Variable names are snake_case with at most one namespace before a colon
   (`core::isValidVariableName`, e.g. `categories:last_id`); files with other names are refused on
   load, editors and scripts refuse them, import creates snake_case names.
-- Variable precedence is script-local, environment, collection, global; a current value (even `""`)
+- Variable precedence is script-local, folder (nearest first), environment, collection, global; a
+  current value (even `""`)
   beats the stored one. Current values of names no scope declares (local-only values, e.g. set by
   a script) resolve too and show as italic rows with Declare; they are not unused leftovers. The
   active environment is per collection and lives in `QSettings`, not in the collection.

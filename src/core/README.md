@@ -3,7 +3,8 @@
 **Owns:** the data model (`model.h`: `Request`, `Response`, `Header`, `Body`, `Timings`),
 `{{variable}}` resolution and the snake_case name rule (one optional `namespace:`) (`variables.h`: `isValidVariableName`), the
 variable and environment model with scope building (`environment.h`: `Variable`, `Environment`,
-`LocalState`, `Globals`, `buildScopes`, and `describeVariable` / `listVariables` for tooltips and
+`LocalState` with folder current values by `folderKey`, `Globals`, `buildScopes` with the folders
+above a request (searched before the environment), and `describeVariable` / `listVariables` for tooltips and
 completion) and order-preserving JSON pretty printing (`json_format.h`), and the functions of
 `{{...}}` placeholders (`functions.h`: `Uuidv4`, `ParentDir(n)`, `Timestamp("format")`; a
 placeholder whose name starts with `A`–`Z` is a call).

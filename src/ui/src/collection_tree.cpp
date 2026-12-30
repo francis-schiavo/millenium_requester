@@ -375,7 +375,14 @@ CollectionTree::newResource(CollectionSession* session, const core::ItemPath& pa
         emit statusMessage("Could not add the resource: its folder no longer exists");
         return std::nullopt;
     }
+    const auto declares = [&](const core::Folder& f) {
+        return std::ranges::any_of(f.variables, [&](const core::Variable& v) {
+            return v.name == generated.variable.name;
+        });
+    };
+    // With a version folder the variable is that folder's (it wins over the environment).
     const bool declared =
+        generated.versionFolder ||
         std::ranges::any_of(
             c.variables,
             [&](const core::Variable& v) { return v.name == generated.variable.name; }) ||
@@ -396,11 +403,22 @@ CollectionTree::newResource(CollectionSession* session, const core::ItemPath& pa
         if (existing != target->folders.end()) {
             core::ItemPath versionPath = parent;
             versionPath.push_back(existing->slug);
+            std::vector<core::Variable> folderVariables = existing->variables;
+            const bool add = !declares(*existing);
             path = session->importFolder(versionPath, generated.resource, variables);
+            if (path && add) {
+                folderVariables.push_back(generated.variable);
+                if (!session->updateFolderVariables(versionPath, std::move(folderVariables))) {
+                    emit statusMessage(
+                        QString("Added the resource, but could not declare \"%1\" on its folder")
+                            .arg(QString::fromStdString(generated.variable.name)));
+                }
+            }
         } else {
             core::Folder version;
             version.name = *generated.versionFolder;
             version.slug = core::slugify(version.name);
+            version.variables = {generated.variable};
             version.folders = {generated.resource};
             version.order = {generated.resource.slug};
             const auto added = session->importFolder(parent, std::move(version), variables);

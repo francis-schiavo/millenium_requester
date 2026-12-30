@@ -134,6 +134,20 @@ TEST(Resource, ScriptsMatchSpec) {
               std::string::npos);
 }
 
+TEST(Resource, VersionFolderUsesFolderStore) {
+    const auto g = makeResource(opts("/api/v1/categories", "categories", "categories:last_id"));
+    ASSERT_EQ(g.versionFolder, std::optional<std::string>("v1"));
+    EXPECT_NE(request(g, "create").testScript.find("folder.set('categories:last_id', String(id));"),
+              std::string::npos)
+        << request(g, "create").testScript;
+    EXPECT_EQ(request(g, "create").testScript.find("collection.set"), std::string::npos);
+    auto o = opts("/api/v1/categories", "categories", "categories:last_id");
+    o.useVersionFolder = false;
+    EXPECT_NE(makeResource(o).resource.requests[1].testScript.find(
+                  "collection.set('categories:last_id', String(id));"),
+              std::string::npos);
+}
+
 TEST(Resource, IdFieldIsQuotedIntoScript) {
     auto o = opts("/categories", "categories", "categories:last_id");
     o.idField = "my \"id\"";

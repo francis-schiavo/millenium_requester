@@ -10,6 +10,7 @@
 #include "new_resource_dialog.h"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QDialog>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -89,12 +90,21 @@ QString environmentNote(const std::string& name) {
 void CollectionTree::askNewResource(CollectionSession* session, const core::ItemPath& folder) {
     QPointer<CollectionSession> guard(session);
     detail::NewResourceDialog dialog(this);
+    // A version folder declares the variable itself, which wins over an environment: the note is
+    // only for a collection variable.
+    const auto updateNote = [&dialog, guard] {
+        const core::ResourceOptions o = dialog.options();
+        const bool onFolder = o.useVersionFolder && core::guessResource(o.path).version.has_value();
+        const bool clash =
+            !onFolder && !guard.isNull() && environmentDeclares(guard->collection(), o.variable);
+        dialog.setVariableNote(clash ? environmentNote(o.variable) : QString());
+    };
     connect(dialog.findChild<QLineEdit*>("resourceVariable"), &QLineEdit::textChanged, &dialog,
-            [&dialog, guard](const QString& text) {
-                const bool clash =
-                    !guard.isNull() && environmentDeclares(guard->collection(), text.toStdString());
-                dialog.setVariableNote(clash ? environmentNote(text.toStdString()) : QString());
-            });
+            updateNote);
+    connect(dialog.findChild<QCheckBox*>("resourceVersion"), &QCheckBox::toggled, &dialog,
+            updateNote);
+    connect(dialog.findChild<QLineEdit*>("resourcePath"), &QLineEdit::textChanged, &dialog,
+            updateNote);
     if (dialog.exec() != QDialog::Accepted || guard.isNull() || rootFor(session) == nullptr) {
         return;
     }

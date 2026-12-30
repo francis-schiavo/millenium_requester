@@ -161,9 +161,9 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
 
 ## Variables, environments and local files
 
-- **Scopes.** `core::buildScopes` turns the collection, the active environment, the globals and
-  their current values into `VariableScopes`, searched script-local, environment, collection, then
-  global; a current value (even `""`) beats the stored one. Current values of names that no scope
+- **Scopes.** `core::buildScopes` turns the collection, the folders above the request, the active
+  environment, the globals and their current values into `VariableScopes`, searched script-local,
+  folder (nearest first), environment, collection, then global; a current value (even `""`) beats the stored one. Current values of names that no scope
   declares (*local-only* values, e.g. set by a script) resolve too, and the environment editor shows
   them as italic rows with **Declare**. `detail::prepareRequest` is the only place that resolves
   them for Send and Copy as curl; the editors' highlighting asks the same scopes.

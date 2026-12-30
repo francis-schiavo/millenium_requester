@@ -101,15 +101,17 @@ constexpr std::string_view kStatusTest = "test('status is 2xx', () => {\n"
                                          "  expect(res.status).toBeLessThan(300);\n"
                                          "});\n";
 
-/// The create request's tests: the 2xx check, then (on a 2xx) saving `idField` into `variable`.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): both are names; the tests pin the order
-std::string createScript(const std::string& idField, const std::string& variable) {
+/// The create request's tests: the 2xx check, then (on a 2xx) saving `idField` into `variable`
+/// of the script store `store` (`collection` or `folder`).
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): all are names; the tests pin the order
+std::string createScript(const std::string& idField, const std::string& variable,
+                         const std::string& store) {
     const std::string field = nlohmann::json(idField).dump();
     const std::string name = nlohmann::json("create returned \"" + idField + "\"").dump();
     return std::string(kStatusTest) + "if (res.status >= 200 && res.status < 300) {\n" + "  test(" +
            name + ", () => {\n" + "    const id = res.json()[" + field + "];\n" +
-           "    expect(id === undefined || id === null).toBe(false);\n" + "    collection.set('" +
-           variable + "', String(id));\n" + "  });\n" + "}\n";
+           "    expect(id === undefined || id === null).toBe(false);\n" + "    " + store +
+           ".set('" + variable + "', String(id));\n" + "  });\n" + "}\n";
 }
 
 RequestItem makeItem(const std::string& name, const std::string& method, const std::string& url,
@@ -188,12 +190,13 @@ GeneratedResource makeResource(const ResourceOptions& options) {
     Folder& f = out.resource;
     f.name = std::string(trimmed(options.folderName));
     f.slug = slugify(f.name);
-    f.requests = {
-        makeItem("list", "GET", base, false, status),
-        makeItem("create", "POST", base, true, createScript(options.idField, options.variable)),
-        makeItem("show", "GET", item, false, status),
-        makeItem("update", "PATCH", item, true, status),
-        makeItem("delete", "DELETE", item, false, status)};
+    f.requests = {makeItem("list", "GET", base, false, status),
+                  makeItem("create", "POST", base, true,
+                           createScript(options.idField, options.variable,
+                                        out.versionFolder ? "folder" : "collection")),
+                  makeItem("show", "GET", item, false, status),
+                  makeItem("update", "PATCH", item, true, status),
+                  makeItem("delete", "DELETE", item, false, status)};
     for (const RequestItem& r : f.requests) {
         f.order.push_back(r.slug);
     }

@@ -44,7 +44,8 @@ struct GeneratedResource {
     Folder resource;
     /// The version folder that holds `resource` (its name), or nullopt to add it directly.
     std::optional<std::string> versionFolder;
-    /// The collection variable to declare (empty stored value).
+    /// The variable to declare (empty stored value): on the version folder when there is one (the
+    /// create script then uses `folder.set`), else on the collection (`collection.set`).
     Variable variable;
 };
 
