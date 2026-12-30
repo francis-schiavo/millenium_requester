@@ -503,7 +503,6 @@ std::optional<core::ItemPath> CollectionSession::restoreRequest(const core::Item
     dirty_ = true;
     save(Sync::AlreadyDone);
     if (finalPath != path) {
-        rekeyFolderLocals(path, finalPath);
         emit itemMoved(path, finalPath);
     }
     emit structureChanged();

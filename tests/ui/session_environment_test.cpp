@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTest>
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
@@ -430,6 +431,32 @@ TEST_F(SessionEnvironment, OutsideEditOfFolderLocalReloads) {
             const auto& f = session->localState().folders;
             return f.contains("pets") && f.at("pets").contains("id") &&
                    f.at("pets").at("id") == "42";
+        },
+        [] { return QString("not reloaded"); }));
+}
+
+TEST_F(SessionEnvironment, RestoredRequestKeepsFolderCurrentValues) {
+    addPetsWithValue(*session);
+    core::RequestItem item;
+    item.name = "pets";
+    item.slug = "pets";
+    const auto restored = session->restoreRequest({"pets"}, item);
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_NE(*restored, core::ItemPath{"pets"});
+    ASSERT_TRUE(session->localState().folders.contains("pets"));
+    EXPECT_EQ(session->localState().folders.at("pets").at("id"), "7");
+    EXPECT_FALSE(session->localState().folders.contains(core::folderKey(*restored)));
+}
+
+TEST_F(SessionEnvironment, OutsideInPlaceEditOfFolderLocalIsSeen) {
+    addPetsWithValue(*session);
+    QTest::qWait(2500); // let the reload of our own write settle
+    writeText(dir + "/pets/folder.local.yaml", "version: 1\nvalues:\n  id: \"43\"\n");
+    EXPECT_TRUE(waitFor(
+        [&] {
+            const auto& f = session->localState().folders;
+            return f.contains("pets") && f.at("pets").contains("id") &&
+                   f.at("pets").at("id") == "43";
         },
         [] { return QString("not reloaded"); }));
 }

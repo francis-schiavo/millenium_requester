@@ -400,11 +400,11 @@ class CollectionSession : public QObject {
     /// only then emits `environmentsChanged`.
     bool commitEnvironments(const EnvSnapshot& before, const std::function<void()>& undoDisk = {});
     bool environmentsWritable();
-    /// Writes the local files after `local_` changed from `before`; on failure takes the values
-    /// from disk and emits `problem`. Emits `environmentsChanged` either way.
     /// Moves the current values of the folder at `from` and of every folder below it to `to`
     /// (their files moved with the directory), or drops them when `to` is empty.
     void rekeyFolderLocals(const core::ItemPath& from, const core::ItemPath& to);
+    /// Writes the local files after `local_` changed from `before`; on failure takes the values
+    /// from disk and emits `problem`. Emits `environmentsChanged` either way.
     bool saveLocalChange(const core::LocalState& before);
     void sortEnvironments();
     /// Takes in the local values and the environments from a reload; emits what changed.

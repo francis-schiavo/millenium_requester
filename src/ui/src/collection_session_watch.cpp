@@ -635,6 +635,9 @@ void CollectionSession::rearmWatcher() {
                           const fs::path& dir) -> void {
         dirs << watchPath(dir);
         addFile(dir / (folder.slug.empty() ? "collection.yaml" : "folder.yaml"));
+        if (!folder.slug.empty()) {
+            addFile(dir / "folder.local.yaml"); // its current values, edited in place too
+        }
         // The folder's (or, at the root, the collection's) scripts: an edit in place changes no
         // directory entry, so only a watch on the file sees it.
         const char* scriptStem = folder.slug.empty() ? "_collection" : "_folder";

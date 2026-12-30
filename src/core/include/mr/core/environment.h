@@ -13,7 +13,7 @@ namespace mr::core {
 
 struct Collection;
 
-/// A folder's path from the root, as child slugs (the same type as `FolderPath` in collection.h).
+/// A folder's path from the root, as child slugs (the same type as `ItemPath` in collection.h).
 using FolderPath = std::vector<std::string>;
 
 /// The key of the folder at `path` in `LocalState::folders`: its slugs joined with `/`
