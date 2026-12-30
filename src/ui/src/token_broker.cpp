@@ -61,7 +61,8 @@ core::OAuth2Token tokenFromResponse(const TokenBroker::Need& need,
     return token;
 }
 
-TokenBroker::TokenBroker(std::filesystem::path collectionDir) : dir_(std::move(collectionDir)) {
+TokenBroker::TokenBroker(std::filesystem::path collectionDir, bool readOnly)
+    : dir_(std::move(collectionDir)), readOnly_(readOnly) {
     connect(
         this, &TokenBroker::savesQueued, this,
         [this] {
@@ -216,7 +217,10 @@ TokenBroker::Outcome TokenBroker::fetch(const Need& need, const http::CancelToke
     if (current && usable(*current, need.resolved)) {
         return {.token = current, .note = {}, .error = {}};
     }
-    if (current && core::tokenMatches(*current, need.resolved) && !current->refreshToken.empty()) {
+    // A read-only broker never refreshes: with refresh-token rotation the new refresh token would
+    // live only in its memory and the one on disk, the app's, would be dead.
+    if (!readOnly_ && current && core::tokenMatches(*current, need.resolved) &&
+        !current->refreshToken.empty()) {
         if (!need.secretRefusal.isEmpty()) {
             return {.token = std::nullopt, .note = {}, .error = need.secretRefusal};
         }
@@ -299,7 +303,7 @@ void TokenBroker::writePending() {
 }
 
 void TokenBroker::persist(const core::OAuth2Token& token) {
-    if (dir_.empty() || fileBroken_) {
+    if (dir_.empty() || fileBroken_ || readOnly_) {
         return;
     }
     const storage::SaveResult result = storage::saveToken(dir_, token);
@@ -318,8 +322,8 @@ void TokenBroker::report(const std::string& message) {
     emit problem(QString::fromStdString(message));
 }
 
-std::shared_ptr<TokenBroker> makeTokenBroker(std::filesystem::path collectionDir) {
-    return {new TokenBroker(std::move(collectionDir)), [](TokenBroker* broker) {
+std::shared_ptr<TokenBroker> makeTokenBroker(std::filesystem::path collectionDir, bool readOnly) {
+    return {new TokenBroker(std::move(collectionDir), readOnly), [](TokenBroker* broker) {
                 if (QThread::currentThread() == broker->thread()) {
                     delete broker;
                 } else {

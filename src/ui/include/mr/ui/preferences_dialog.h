@@ -5,10 +5,15 @@
 #include <QDialog>
 
 class QSettings;
+class QCheckBox;
 class QComboBox;
 class QSpinBox;
 
 namespace mr::ui {
+
+/// `QSettings` key of Preferences › Let AI agents send requests (bool, default false): whether the
+/// MCP server (`--mcp`) may send requests and run folders.
+inline constexpr auto kAllowAgentSendKey = "mcp/allowSend";
 
 /// Edits the preferences kept in `QSettings`. Appearance: `Font:` (`ui/fontFamily`, first entry
 /// "(skin default)"), `Size:` (0 = skin default, 6 to 24; `ui/fontSize`) and
@@ -43,6 +48,7 @@ class PreferencesDialog : public QDialog {
     QSpinBox* fontSize_;
     QSpinBox* highlightLimit_;
     QSpinBox* mockPort_;
+    QCheckBox* allowAgentSend_;
 };
 
 } // namespace mr::ui

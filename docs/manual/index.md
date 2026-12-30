@@ -21,6 +21,7 @@ Something not working? See [Limits and troubleshooting](12-limits-and-troublesho
 11. [Keyboard shortcuts](11-keyboard-shortcuts.md)
 12. [Limits and troubleshooting](12-limits-and-troubleshooting.md)
 13. [Samples and the mock server](13-samples-and-mock-server.md)
+14. [AI agents](14-ai-agents.md)
 
 ## Reference
 
@@ -30,3 +31,4 @@ Something not working? See [Limits and troubleshooting](12-limits-and-troublesho
 - [OpenAPI](../openapi.md)
 - [Skins](../skins.md)
 - [History](../history.md)
+- [AI agents (MCP server)](../mcp.md)

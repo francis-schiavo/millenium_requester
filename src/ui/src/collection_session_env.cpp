@@ -307,7 +307,8 @@ std::optional<std::string> CollectionSession::addEnvironment(const std::string& 
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): API fixed by the plan (slug, display name)
-bool CollectionSession::renameEnvironment(const std::string& slug, const std::string& name) {
+bool CollectionSession::renameEnvironment(const std::string& slug, const std::string& name,
+                                          bool keepSlug) {
     if (name.empty() || !environmentsWritable()) {
         return false;
     }
@@ -318,7 +319,7 @@ bool CollectionSession::renameEnvironment(const std::string& slug, const std::st
     const auto before = snapshotEnvironments();
     std::string newSlug = slug;
     const std::string base = core::slugify(name);
-    if (!base.empty() && base != lowerAscii(slug)) {
+    if (!keepSlug && !base.empty() && base != lowerAscii(slug)) {
         newSlug = freshEnvironmentSlug(name, &*it);
     }
     const bool moves = newSlug != slug;

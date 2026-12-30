@@ -21,8 +21,9 @@ The `ci` preset adds `MR_WARNINGS_AS_ERRORS=ON`. Format with `clang-format -i`. 
 | `mr_scripting` | `src/scripting` | QuickJS-ng sandbox, `req`/`res`/`env`/`test`/`expect` API, limits | core, QuickJS-ng |
 | `mr_openapi` | `src/openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import/export mapping | core, yaml-cpp, nlohmann/json |
 | `mr_ui` | `src/ui` | Qt Widgets: skins (`skin.h`, built-ins in `src/ui/skins/`) and appearance preferences, code editor, request controller and editor, send pipeline (scripts around a send), Tools › Mock Server (`MockController`), runner window, response view, request tabs, collection tree, collection sessions (autosave, file watching), app state (restored collections and tabs), OpenAPI import wizard and export dialog, the bundled manual (library: pages, anchors, links, search; viewer window, F1 context help), main window | core, http, storage, scripting, openapi, Qt 6, KSyntaxHighlighting |
+| `mr_mcp` | `src/mcp` | `--mcp <dir>`: MCP server over stdio (Qt-free JSON-RPC framing in `mr_mcp_protocol`), the agent tools on a headless `CollectionSession`, `check_script`, agent sends | ui, storage, openapi, scripting, http, core, Qt 6 Core |
 | `mr_app_cli` | `src/app` | `--version`, `--smoke-test`, usage (exit codes 0/1/2) | ui |
-| `millenium_requester` | `src/app` | `main()`: CLI, then saved skin and font, then the main window | app_cli |
+| `millenium_requester` | `src/app` | `main()`: CLI (`--mcp` runs `mr::mcp::runMcp` on a `QCoreApplication`), then saved skin and font, then the main window | app_cli, mcp |
 
 Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Tests:
 `tests/<module>/`. Each module folder has a `README.md`.
@@ -31,8 +32,10 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 
 - No Qt (header or library) in `mr_core`, `mr_storage`, `mr_http`, `mr_scripting` or `mr_openapi`;
   `mr_core` uses only std and nlohmann/json.
-- No network access outside `mr_http`, and none except the user's own requests, the token requests
-  of the OAuth2 auth they configured and the mock server the user started.
+- No external sockets that threaten privacy: no accounts, metrics, telemetry or update checks.
+  Network access lives only in `mr_http`: the user's own requests (also when an AI agent sends
+  them, with the user's switch on), the token requests of the OAuth2 auth they configured, and the
+  local listeners below that the user starts.
 - The OAuth2 callback listener (`mr_http`) starts only when the user presses Get New Access Token
   for an Authorization Code auth, binds 127.0.0.1 only (before that, a probe socket binds
   `0.0.0.0:<port>` without `listen()` and closes at once, to detect a wildcard holder), serves only
@@ -43,6 +46,14 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
   only when the user starts it (Tools › Mock Server), on 127.0.0.1 only (with the same bind-only
   `0.0.0.0` probe first, closed at once, never listening); it runs no scripts, touches no
   files and makes no outgoing connections.
+- The MCP server (`--mcp`) talks only over stdin/stdout (stdout carries JSON-RPC lines only; logs
+  go to stderr) and opens no socket. It sends requests only while the `QSettings` key
+  `mcp/allowSend` (Preferences › Let AI agents send requests, default off) is on, read at each
+  call; its sends save no script edits, cookies, history or fetched tokens, and open no OAuth2
+  listener or browser. No tool result ever holds a secret or current value, a token, a stored cookie
+  value, a client key passphrase or the request as sent (`PipelineResult::sent`; responses come back
+  as received); read tools go
+  through `redactCollectionCredentials`, and a typed credential is refused (`docs/mcp.md`).
 - Tests never touch the internet; use `tests/support/test_server.h` (127.0.0.1).
 - Network calls never block the UI: they run off the UI thread. Collection saves run on the UI
   thread. A save reads only what changed: the reload before it is skipped while the watcher
@@ -120,6 +131,8 @@ Headers: `src/<module>/include/mr/<module>/`; sources: `src/<module>/src/`. Test
 - [docs/scripting-api.md](docs/scripting-api.md): the `req`/`res`/`env`/`test`/`expect` reference,
   limits, sandbox.
 - [docs/skins.md](docs/skins.md): skin folders, `skin.json`, limits and warnings.
+- [docs/mcp.md](docs/mcp.md): the MCP server for AI agents: setup, tools, what is never returned,
+  the send switch, messages.
 - [docs/releasing.md](docs/releasing.md): version bump, tag, release workflow, checksums.
 - [docs/backlog.md](docs/backlog.md): known bugs and deferred items, issue-ready.
 - [docs/superpowers/specs/2026-12-22-millenium-requester-design.md](docs/superpowers/specs/2026-12-22-millenium-requester-design.md):

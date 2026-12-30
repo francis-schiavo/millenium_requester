@@ -8,7 +8,7 @@ add_executable(millenium_requester main.cpp)
 if(WIN32)
     target_sources(millenium_requester PRIVATE millenium_requester.rc)
 endif()
-target_link_libraries(millenium_requester PRIVATE mr_app_cli)
+target_link_libraries(millenium_requester PRIVATE mr_app_cli mr_mcp)
 set_target_properties(millenium_requester PROPERTIES WIN32_EXECUTABLE ON)
 mr_target_defaults(millenium_requester)
 

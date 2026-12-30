@@ -8,11 +8,13 @@
 #include "mr/ui/appearance.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QLabel>
 #include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -26,7 +28,7 @@ namespace mr::ui {
 PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     : QDialog(parent), settings_(settings), timeLimit_(new QSpinBox), memoryLimit_(new QSpinBox),
       fontFamily_(new QFontComboBox), fontSize_(new QSpinBox), highlightLimit_(new QSpinBox),
-      mockPort_(new QSpinBox) {
+      mockPort_(new QSpinBox), allowAgentSend_(new QCheckBox("Let AI agents send requests")) {
     setHelpTopic(this, QStringLiteral("10-skins-and-preferences.md"));
     setObjectName("preferencesDialog");
     setWindowTitle("Preferences");
@@ -84,6 +86,17 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     auto* mock = new QGroupBox("Mock server");
     auto* mockForm = new QFormLayout(mock);
     mockForm->addRow("Mock server port:", mockPort_);
+    allowAgentSend_->setObjectName("allowAgentSend");
+    allowAgentSend_->setChecked(settings != nullptr &&
+                                settings->value(kAllowAgentSendKey, false).toBool());
+    auto* agentWarning = new QLabel("The agent sees responses and everything your scripts print, "
+                                    "including any secret they print.");
+    agentWarning->setObjectName("allowAgentSendWarning");
+    agentWarning->setWordWrap(true);
+    auto* agents = new QGroupBox("AI agents (MCP)");
+    auto* agentsLayout = new QVBoxLayout(agents);
+    agentsLayout->addWidget(allowAgentSend_);
+    agentsLayout->addWidget(agentWarning);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &PreferencesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -91,6 +104,7 @@ PreferencesDialog::PreferencesDialog(QSettings* settings, QWidget* parent)
     layout->addWidget(appearance);
     layout->addWidget(group);
     layout->addWidget(mock);
+    layout->addWidget(agents);
     layout->addWidget(buttons);
 }
 
@@ -106,6 +120,7 @@ void PreferencesDialog::accept() {
         settings_->setValue(kFontSizeKey, fontSize_->value());
         settings_->setValue(kHighlightLimitKey, highlightLimit_->value());
         settings_->setValue(detail::kMockPortKey, mockPort_->value());
+        settings_->setValue(kAllowAgentSendKey, allowAgentSend_->isChecked());
         applyHighlightLimit(*qApp, *settings_);
         emit appearanceChanged();
     }

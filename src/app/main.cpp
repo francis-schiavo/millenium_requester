@@ -1,6 +1,7 @@
 /// @file
 /// Application entry point.
 #include "cli.h"
+#include "mr/mcp/run_mcp.h"
 #include "mr/ui/app_paths.h"
 #include "mr/ui/appearance.h"
 #include "mr/ui/main_window.h"
@@ -30,10 +31,11 @@ QStringList rawArguments(int argc, char** argv) {
 
 } // namespace
 
-/// Handles `--version`, `--smoke-test` and usage, otherwise applies the saved skin and font and
-/// starts the Qt event loop with the main window.
+/// Handles `--version`, `--smoke-test`, `--mcp` and usage, otherwise applies the saved skin and
+/// font and starts the Qt event loop with the main window.
 int main(int argc, char* argv[]) {
-    const mr::app::CliAction action = mr::app::parseCli(rawArguments(argc, argv));
+    const mr::app::CliParse parsed = mr::app::parseCliArgs(rawArguments(argc, argv));
+    const mr::app::CliAction action = parsed.action;
     // The version and usage need no GUI: a core application is enough (and no display).
     if (action == mr::app::CliAction::PrintVersion) {
         return mr::app::runPrintVersion();
@@ -43,6 +45,11 @@ int main(int argc, char* argv[]) {
     }
     QCoreApplication::setOrganizationName("MilleniumRequester");
     QCoreApplication::setApplicationName("Millenium Requester");
+    if (action == mr::app::CliAction::Mcp) {
+        // No GUI and no display: stdin/stdout carry MCP for an AI agent.
+        const QCoreApplication core(argc, argv);
+        return mr::mcp::runMcp(parsed.dir);
+    }
     QApplication app(argc, argv);
     QApplication::setWindowIcon(mr::ui::appIcon());
     if (action == mr::app::CliAction::SmokeTest) {

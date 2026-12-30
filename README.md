@@ -9,7 +9,7 @@ highlighting. Built with C++20, Qt 6 Widgets and libcurl.
 
 ## Status
 
-Early development; the latest release is v0.5.0. Collections and scripting work: requests live in
+Early development; the latest release is v0.6.0. Collections and scripting work: requests live in
 folders of readable YAML files, shown as a tree on the left and opened in tabs on the right. Edits
 are saved automatically, changes made by other programs are picked up live, and open collections
 and tabs come back on restart.
@@ -81,6 +81,11 @@ start, both on 127.0.0.1.
   answers them: echo, status, delay, auth, cookies, redirects, OAuth 2.0 and a small pets API. It
   runs no scripts, touches no files and makes no outgoing connections. See
   [the manual](docs/manual/13-samples-and-mock-server.md).
+- **AI agents (MCP):** `millenium_requester --mcp <collection-dir>` lets an AI agent such as
+  Claude Code build a collection (folders, requests, scripts and tests, variables, environments,
+  New Resource, OpenAPI import) through the app's own code, and check its scripts in the sandbox.
+  It never sees or stores credentials or variable values. It sends requests only when you turn on
+  Tools › Preferences › Let AI agents send requests. See [docs/mcp.md](docs/mcp.md).
 - **Skins:** View › Skin switches between Windows 2000 (the default), Modern Light, Modern Dark and
   High Contrast without a restart; the code editors' colours follow the skin, and so do the colours
   of the method words in the collection tree, the request tabs and History. You can add your own

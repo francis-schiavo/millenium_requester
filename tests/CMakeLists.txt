@@ -70,3 +70,22 @@ gtest_discover_tests(mr_app_tests DISCOVERY_TIMEOUT 60)
 foreach(t mr_app_tests mr_core_tests mr_scripting_tests mr_openapi_tests mr_storage_tests mr_http_tests mr_ui_tests)
     mr_target_defaults(${t})
 endforeach()
+
+add_executable(mr_mcp_protocol_tests mcp/protocol_test.cpp)
+target_link_libraries(mr_mcp_protocol_tests PRIVATE mr_mcp_protocol GTest::gtest_main)
+gtest_discover_tests(mr_mcp_protocol_tests DISCOVERY_TIMEOUT 60)
+mr_target_defaults(mr_mcp_protocol_tests)
+
+add_executable(mr_mcp_tests mcp/main.cpp mcp/read_tools_test.cpp mcp/write_tools_test.cpp mcp/vars_tools_test.cpp mcp/check_tools_test.cpp mcp/send_tools_test.cpp)
+target_link_libraries(mr_mcp_tests PRIVATE mr_mcp mr_ui mr_storage mr_qt_test_support)
+target_include_directories(mr_mcp_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/mcp/src ${PROJECT_SOURCE_DIR}/src/ui/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/mcp)
+gtest_discover_tests(mr_mcp_tests DISCOVERY_TIMEOUT 60)
+mr_target_defaults(mr_mcp_tests)
+
+add_executable(mr_mcp_e2e_tests mcp/main.cpp mcp/e2e_test.cpp)
+target_link_libraries(mr_mcp_e2e_tests PRIVATE Qt6::Core nlohmann_json::nlohmann_json GTest::gtest)
+target_compile_definitions(mr_mcp_e2e_tests PRIVATE MR_APP_BINARY="$<TARGET_FILE:millenium_requester>")
+add_dependencies(mr_mcp_e2e_tests millenium_requester)
+gtest_discover_tests(mr_mcp_e2e_tests DISCOVERY_TIMEOUT 60)
+mr_target_defaults(mr_mcp_e2e_tests)
