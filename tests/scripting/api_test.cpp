@@ -242,10 +242,11 @@ TEST(Api, EnvSetRecordsEdits) {
     ASSERT_FALSE(out.run.error) << out.run.error->message;
     using core::EditScope;
     // Only the last edit per (scope, name) is kept, in the order of the last writes.
-    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "n", "5"},
-                                                   {EditScope::Environment, "token", std::nullopt},
-                                                   {EditScope::Collection, "base", std::nullopt},
-                                                   {EditScope::Globals, "g", std::nullopt}};
+    const std::vector<core::VariableEdit> expected{
+        {EditScope::Environment, "n", "5", {}},
+        {EditScope::Environment, "token", std::nullopt, {}},
+        {EditScope::Collection, "base", std::nullopt, {}},
+        {EditScope::Globals, "g", std::nullopt, {}}};
     EXPECT_EQ(out.edits, expected);
     // unset falls back to the stored value (token abc, base http://stored, g 1)
     EXPECT_EQ(out.run.console.at(0).text, "abc 5 http://stored 1 local undefined");
@@ -466,7 +467,7 @@ TEST(Api, RepeatedSetKeepsOneEdit) {
     EXPECT_EQ(out.run.error->message,
               "Script stopped after 0.2 s (limit in Tools \xE2\x80\xBA Preferences)");
     ASSERT_EQ(out.edits.size(), 1U);
-    EXPECT_EQ(out.edits[0], (core::VariableEdit{core::EditScope::Environment, "a", "b"}));
+    EXPECT_EQ(out.edits[0], (core::VariableEdit{core::EditScope::Environment, "a", "b", {}}));
 }
 
 TEST(Api, EditsKeepTheOrderOfLastWrites) {
@@ -475,9 +476,9 @@ TEST(Api, EditsKeepTheOrderOfLastWrites) {
                              preInput(), {}, {});
     ASSERT_FALSE(out.run.error) << out.run.error->message;
     using core::EditScope;
-    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "b", "2"},
-                                                   {EditScope::Environment, "a", "3"},
-                                                   {EditScope::Globals, "a", "g"}};
+    const std::vector<core::VariableEdit> expected{{EditScope::Environment, "b", "2", {}},
+                                                   {EditScope::Environment, "a", "3", {}},
+                                                   {EditScope::Globals, "a", "g", {}}};
     EXPECT_EQ(out.edits, expected);
 }
 

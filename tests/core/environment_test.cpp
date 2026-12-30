@@ -307,25 +307,25 @@ TEST(Environment, ApplyEditSetAndUnset) {
     Globals g;
     g.variables = {{"a", "ga", false}};
     auto values = scopeValues(c, &dev, local, g);
-    applyEdit(values, {EditScope::Environment, "b", "new"}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Environment, "b", "new", {}}, c, &dev, local, g);
     EXPECT_EQ(toScopes(values).lookup("b"), "new");
-    applyEdit(values, {EditScope::Environment, "b", std::nullopt}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Environment, "b", std::nullopt, {}}, c, &dev, local, g);
     EXPECT_EQ(toScopes(values).lookup("b"), "eb");
-    applyEdit(values, {EditScope::Environment, "tok", "t"}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Environment, "tok", "t", {}}, c, &dev, local, g);
     EXPECT_EQ(toScopes(values).lookup("tok"), "t");
-    applyEdit(values, {EditScope::Environment, "tok", std::nullopt}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Environment, "tok", std::nullopt, {}}, c, &dev, local, g);
     EXPECT_FALSE(toScopes(values).lookup("tok"));
-    applyEdit(values, {EditScope::Collection, "undeclared", "u"}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Collection, "undeclared", "u", {}}, c, &dev, local, g);
     EXPECT_EQ(toScopes(values).lookup("undeclared"), "u");
-    applyEdit(values, {EditScope::Collection, "undeclared", std::nullopt}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Collection, "undeclared", std::nullopt, {}}, c, &dev, local, g);
     EXPECT_FALSE(toScopes(values).lookup("undeclared"));
-    applyEdit(values, {EditScope::Globals, "a", ""}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Globals, "a", "", {}}, c, &dev, local, g);
     EXPECT_EQ(values.globals.at("a"), "");
-    applyEdit(values, {EditScope::Globals, "a", std::nullopt}, c, &dev, local, g);
+    applyEdit(values, {EditScope::Globals, "a", std::nullopt, {}}, c, &dev, local, g);
     EXPECT_EQ(values.globals.at("a"), "ga");
     // No active environment: environment edits are ignored.
     auto none = scopeValues(c, nullptr, local, g);
-    applyEdit(none, {EditScope::Environment, "b", "z"}, c, nullptr, local, g);
+    applyEdit(none, {EditScope::Environment, "b", "z", {}}, c, nullptr, local, g);
     EXPECT_FALSE(none.environment);
 }
 

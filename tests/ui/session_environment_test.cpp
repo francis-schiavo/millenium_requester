@@ -411,8 +411,6 @@ TEST_F(SessionEnvironment, DuplicateCopiesStoredNotCurrent) {
 
 TEST_F(SessionEnvironment, FolderEditDroppedWhenFolderGone) {
     addPetsWithValue(*session);
-    QStringList problems;
-    QObject::connect(session.get(), &Session::problem, [&](const QString& m) { problems << m; });
     session->applyVariableEdits(std::nullopt,
                                 {{core::EditScope::Folder, "id", "9", core::ItemPath{"gone"}}});
     EXPECT_TRUE(problems.contains(R"(Not saved: the folder of "id" changed during the send)"))
