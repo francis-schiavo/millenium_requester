@@ -110,7 +110,7 @@ Write (each goes through `mr_storage`, atomic, slugs from `namesInUse`):
 - `import_openapi` (a spec file path inside the collection directory or given as text; same rules as
   the import wizard: no URL fetch, no credential values).
 
-Every write refuses what the app refuses (non-snake_case names, bad slugs) with the app's own
+Every write refuses what the app refuses (names that break the variable name rule, bad slugs) with the app's own
 one-line message. The app itself stores typed credentials as typed (`docs/file-format.md`); the
 agent may not: a value for a field `storage::redactRequestCredentials` would empty (auth secrets,
 client key passphrase, `Authorization` / `Proxy-Authorization` / `Cookie` values) is refused unless

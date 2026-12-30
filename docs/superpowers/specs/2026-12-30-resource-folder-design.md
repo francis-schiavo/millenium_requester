@@ -35,10 +35,11 @@ to declare. Pure; no I/O.
 
 - Base name: the last path segment that is not a `{{placeholder}}`, lowercased, `-` and `.` turned
   into `_`, other characters dropped. `/api/v1/blog-posts` → `blog_posts`.
-- Variable: `last_<base>_id` (`last_categories_id`). Must pass `core::isValidVariableName`.
+- Variable: `<base>:last_id` (`categories:last_id`), using the one-level namespace the variable
+  name rule now allows (see "Variable names" below). Must pass `core::isValidVariableName`.
 - Folder name: the last segment as typed (`categories`). Slug from the session as usual.
 - Requests, in this order (paths are the typed path as-is, so `{{base_url}}/api/...` works and
-  nested paths like `/users/{{last_users_id}}/posts` work too):
+  nested paths like `/users/{{users:last_id}}/posts` work too):
 
 | Name | Method | URL | Body | Tests script |
 |---|---|---|---|---|
@@ -65,7 +66,7 @@ found):
 - In every URL that segment becomes `{{ParentDir(1)}}`:
   `/api/v1/categories` → `/api/{{ParentDir(1)}}/categories`. Segments between the version and the
   resource stay as typed.
-- The variable keeps no version: `last_categories_id`, shared by `v1` and a duplicated `v2`.
+- The variable keeps no version: `categories:last_id`, shared by `v1` and a duplicated `v2`.
   *(Maintainer's choice, option A: Duplicate the `v1` folder, rename the copy `v2`, and every URL
   follows with no edits. Separate ids per version come later with folder variables, see below.)*
 
@@ -79,7 +80,7 @@ the folder is created under the item right-clicked):
  Resource path:  [ {{base_url}}/api/v1/categories      ]
  [x] Version folder: v1   (URL uses {{ParentDir(1)}})
  Folder name:    [ categories                          ]
- ID variable:    [ last_categories_id                  ]
+ ID variable:    [ categories:last_id                  ]
  ID field:       [ id                                  ]
  Will create:  GET list · POST create · GET show · PATCH update · DELETE delete
                                              [ Create ]  [ Cancel ]
@@ -95,8 +96,14 @@ the folder is created under the item right-clicked):
 
 **Later: folder variables** (agreed order: New Resource, then the MCP server, then a design of
 its own). Folders get their own variables and a `folder` script store; New Resource then declares
-`last_<base>_id` on the version folder instead of the collection, so `v1` and `v2` keep separate
+`<base>:last_id` on the version folder instead of the collection, so `v1` and `v2` keep separate
 ids.
+
+**Variable names** (maintainer's decision, 2026-12-30; breaking older versions is accepted): a
+name may carry one namespace: `^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`, so `categories:last_id` is
+valid and `v1:categories:last_id` is not. One level is enough: folder variables will keep `v1` and
+`v2` apart. This changes `core::isValidVariableName`, the rule text, autocomplete after `{{`, the
+docs that quote the rule and `AGENTS.md`; it is the first task of the New Resource plan.
 
 **MCP**: the MCP design gains a tool `create_resource_folder(path, parent, id_field?)` calling the
 same generator.
