@@ -3,10 +3,12 @@
 #include "mr/core/collection.h"
 #include "mr/mcp/protocol.h"
 #include "mr/ui/collection_session.h"
+#include "token_broker.h"
 
 #include <QObject>
 #include <QSettings>
 #include <QString>
+#include <filesystem>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -21,7 +23,15 @@ McpContext::McpContext(QString dir, QSettings* settings)
 
 McpContext::~McpContext() = default;
 
+std::shared_ptr<ui::detail::TokenBroker> McpContext::tokens() {
+    if (!tokens_) {
+        tokens_ = ui::detail::makeTokenBroker(std::filesystem::path(dir_.toStdU16String()), true);
+    }
+    return tokens_;
+}
+
 bool McpContext::reopen() {
+    tokens_.reset();
     QString error;
     session_ = ui::CollectionSession::open(dir_, error);
     openError_ = session_ ? QString() : error;
@@ -99,6 +109,7 @@ void addTools(Server& server, McpContext& context) {
     addWriteTools(server, context);
     addVariableTools(server, context);
     addCheckTools(server, context);
+    addSendTools(server, context);
 }
 
 } // namespace mr::mcp

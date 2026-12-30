@@ -27,7 +27,9 @@ json resultReply(const json& id, json result) {
 json toolReply(const ToolResult& r) {
     json out;
     const std::string text =
-        !r.text.empty() || r.structured.is_null() ? r.text : r.structured.dump();
+        !r.text.empty() || r.structured.is_null()
+            ? r.text
+            : r.structured.dump(-1, ' ', false, json::error_handler_t::replace);
     out["content"] = json::array({{{"type", "text"}, {"text", text}}});
     if (r.structured.is_object()) {
         out["structuredContent"] = r.structured;

@@ -4,6 +4,7 @@
 
 #include "mr/core/collection.h"
 #include "mr/mcp/protocol.h"
+#include "mr/ui/app_paths.h"
 
 #include <QMetaObject>
 #include <QString>
@@ -17,7 +18,10 @@ class QSettings;
 
 namespace mr::ui {
 class CollectionSession;
+namespace detail {
+class TokenBroker;
 }
+} // namespace mr::ui
 
 namespace mr::mcp {
 
@@ -45,12 +49,18 @@ class McpContext {
     [[nodiscard]] QSettings& settings() const { return *settings_; }
     /// Tries to open the collection again (after `create_collection`); true on success.
     bool reopen();
+    /// The app's config and data directories (globals, cookie jars).
+    [[nodiscard]] const ui::AppPaths& paths() const { return paths_; }
+    /// The OAuth 2.0 tokens of MCP sends: read from `tokens.local.yaml`, never written.
+    std::shared_ptr<ui::detail::TokenBroker> tokens();
 
   private:
     QString dir_;
     QSettings* settings_;
     std::unique_ptr<ui::CollectionSession> session_;
     QString openError_;
+    ui::AppPaths paths_ = ui::AppPaths::standard();
+    std::shared_ptr<ui::detail::TokenBroker> tokens_;
 };
 
 /// The item path in `args[key]`: an array of slugs (`[]` is the root). Throws `ToolError`
@@ -100,6 +110,10 @@ void addVariableTools(Server& server, McpContext& context);
 
 /// Registers `check_script`.
 void addCheckTools(Server& server, McpContext& context);
+
+/// Registers `send_request` and `run_folder` (refused unless Preferences › Let AI agents send
+/// requests is on).
+void addSendTools(Server& server, McpContext& context);
 
 /// Registers the read tools (`get_collection`, `get_request`, `get_folder`, the help texts).
 void addReadTools(Server& server, McpContext& context);

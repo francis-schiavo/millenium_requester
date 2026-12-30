@@ -7,6 +7,7 @@
 #include <KSyntaxHighlighting/Theme>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QFont>
@@ -306,4 +307,24 @@ TEST(Appearance, RaisingTheLimitRefreshesAnOpenResponse) {
     view.refreshLimit();
     ASSERT_TRUE(waitFor([&] { return editor->isHighlighting(); },
                         [&] { return editor->toPlainText().left(40); }, 30000));
+}
+
+TEST(Appearance, AgentSendSwitchSaves) {
+    QTemporaryDir tmp;
+    QSettings settings(tmp.path() + "/s.ini", QSettings::IniFormat);
+    {
+        mr::ui::PreferencesDialog dialog(&settings);
+        FIND(box, QCheckBox, dialog, "allowAgentSend");
+        FIND(warning, QLabel, dialog, "allowAgentSendWarning");
+        EXPECT_EQ(box->text(), "Let AI agents send requests");
+        EXPECT_FALSE(box->isChecked());
+        EXPECT_EQ(warning->text(), "The agent sees responses and everything your scripts print, "
+                                   "including any secret they print.");
+        box->setChecked(true);
+        dialog.accept();
+    }
+    EXPECT_TRUE(settings.value(mr::ui::kAllowAgentSendKey).toBool());
+    mr::ui::PreferencesDialog again(&settings);
+    FIND(box, QCheckBox, again, "allowAgentSend");
+    EXPECT_TRUE(box->isChecked());
 }

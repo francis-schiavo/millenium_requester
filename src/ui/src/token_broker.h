@@ -45,7 +45,9 @@ class TokenBroker : public QObject {
     Q_OBJECT
   public:
     /// Reads `<collectionDir>/tokens.local.yaml`; an empty path keeps tokens in memory only.
-    explicit TokenBroker(std::filesystem::path collectionDir);
+    /// `readOnly`: the file is read at construction (and before a refresh) but never written; a
+    /// fetched or refreshed token lives in memory only (the MCP server's sends).
+    explicit TokenBroker(std::filesystem::path collectionDir, bool readOnly = false);
 
     /// Writes the tokens whose save is still queued.
     ~TokenBroker() override;
@@ -147,6 +149,8 @@ class TokenBroker : public QObject {
     /// written again this session (it is not ours to overwrite); tokens live in memory only.
     /// Never changes afterwards, so worker threads read it without the lock.
     bool fileBroken_ = false;
+    /// Set at construction: never write the file (see the constructor).
+    bool readOnly_ = false;
     mutable std::mutex mutex_;
     std::condition_variable flightDone_;
     std::map<Key, core::OAuth2Token> tokens_;
@@ -173,6 +177,7 @@ core::OAuth2Token tokenFromResponse(const TokenBroker::Need& need,
 /// A new broker for `collectionDir` (empty: memory only) whose last reference deletes it on the
 /// thread that called this (with `deleteLater` when that is another thread, which first writes
 /// the saves still queued: `deleteLater` never runs once that thread's event loop has ended).
-std::shared_ptr<TokenBroker> makeTokenBroker(std::filesystem::path collectionDir);
+std::shared_ptr<TokenBroker> makeTokenBroker(std::filesystem::path collectionDir,
+                                             bool readOnly = false);
 
 } // namespace mr::ui::detail
