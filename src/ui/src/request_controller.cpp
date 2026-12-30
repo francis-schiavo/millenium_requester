@@ -71,7 +71,8 @@ void RequestController::send(const core::Request& request, const SendContext& co
         const detail::PreparedRequest prepared = detail::prepareRequest(
             request, core::toScopes(context.scopeValues), context.auth, context.options,
             context.collectionDir, context.secretNames, &functions);
-        if (const QString refusal = detail::refusalMessage(prepared); !refusal.isEmpty()) {
+        if (const QString refusal = detail::refusalMessage(prepared, context.folderSecretNames);
+            !refusal.isEmpty()) {
             lastWasSent_ = false;
             emit testsFinished({});
             emit consoleOutput({});

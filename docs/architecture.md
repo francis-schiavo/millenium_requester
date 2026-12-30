@@ -161,14 +161,14 @@ A collection is a folder of readable files (see [file-format.md](file-format.md)
 
 ## Variables, environments and local files
 
-- **Scopes.** `core::buildScopes` turns the collection, the active environment, the globals and
-  their current values into `VariableScopes`, searched script-local, environment, collection, then
-  global; a current value (even `""`) beats the stored one. Current values of names that no scope
+- **Scopes.** `core::buildScopes` turns the collection, the folders above the request, the active
+  environment, the globals and their current values into `VariableScopes`, searched script-local,
+  folder (nearest first), environment, collection, then global; a current value (even `""`) beats the stored one. Current values of names that no scope
   declares (*local-only* values, e.g. set by a script) resolve too, and the environment editor shows
   them as italic rows with **Declare**. `detail::prepareRequest` is the only place that resolves
   them for Send and Copy as curl; the editors' highlighting asks the same scopes.
   A request in flight keeps the scopes captured when it was sent.
-- **Names are snake_case.** `core::isValidVariableName` (`^[a-z][a-z0-9_]*$`) is the one rule:
+- **Names are snake_case.** `core::isValidVariableName` (`^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`) is the one rule:
   a collection with another name in any of its files is not opened and globals with one are not
   loaded (nothing is written; `docs/file-format.md`), the variable editors refuse it on Apply,
   scripts' `set`/`unset` throw, and OpenAPI import converts names.

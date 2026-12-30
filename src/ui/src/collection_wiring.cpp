@@ -71,7 +71,7 @@ namespace detail {
 /// null) and `globals`.
 void fillScopes(SendContext& context, const core::Collection* collection,
                 const core::LocalState* local, const std::optional<std::string>& active,
-                const core::Globals* globals) {
+                const core::Globals* globals, const core::ItemPath& folder) {
     static const core::Collection kNoCollection;
     static const core::LocalState kNoLocal;
     static const core::Globals kNoGlobals;
@@ -79,12 +79,12 @@ void fillScopes(SendContext& context, const core::Collection* collection,
     const core::LocalState& l = local != nullptr ? *local : kNoLocal;
     const core::Globals& g = globals != nullptr ? *globals : kNoGlobals;
     const std::string* env = active ? &*active : nullptr;
-    context.scopeValues = core::scopeValues(c, env, l, g);
+    context.scopeValues = core::scopeValues(c, env, l, g, folder);
     context.hasEnvironment = context.scopeValues.environment.has_value();
     // What a script's `unset` falls back to: stored values only (secrets have none).
     core::Globals storedGlobals;
     storedGlobals.variables = g.variables;
-    context.storedValues = core::scopeValues(c, env, core::LocalState{}, storedGlobals);
+    context.storedValues = core::scopeValues(c, env, core::LocalState{}, storedGlobals, folder);
     // Every name declared secret in a scope that applies; `missingSecrets` keeps those without a
     // value on this machine.
     std::vector<std::string> declared;
@@ -104,7 +104,30 @@ void fillScopes(SendContext& context, const core::Collection* collection,
             }
         }
     }
-    context.secretNames = core::missingSecrets(c, env, l, g, declared);
+    std::vector<std::string> folderDeclared;
+    const core::Folder* at = &c.root;
+    for (const std::string& slug : folder) {
+        const auto child = std::ranges::find(at->folders, slug, &core::Folder::slug);
+        if (child == at->folders.end()) {
+            break;
+        }
+        at = &*child;
+        for (const core::Variable& v : at->variables) {
+            if (v.secret) {
+                declared.push_back(v.name);
+                folderDeclared.push_back(v.name);
+            }
+        }
+    }
+    context.secretNames = core::missingSecrets(c, env, l, g, declared, folder);
+    context.folderSecretNames.clear();
+    for (const std::string& name : core::missingSecrets(c, env, l, g, folderDeclared, folder)) {
+        // A folder secret is reported as one only when no environment or collection secret of
+        // that name is missing too.
+        if (core::missingSecrets(c, env, l, g, {name}).empty()) {
+            context.folderSecretNames.push_back(name);
+        }
+    }
 }
 
 /// Captures the jar of (`collectionKey`, `envSlug`) into `context`: its cookies now, and where the
@@ -130,16 +153,18 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
     connect(tree_, &CollectionTree::statusMessage, this, &CollectionWiring::statusMessage);
     connect(tree_, &CollectionTree::propertiesDialogOpening, this,
             [this](PropertiesDialog* dialog, CollectionSession* session) {
-                dialog->setVariableSupport(lookupFor(session), listerFor(session));
-                dialog->setTokenContext([this, guard = QPointer<CollectionSession>(session)] {
-                    SendContext context;
-                    if (guard != nullptr) {
-                        detail::fillScopes(context, &guard->collection(), &guard->localState(),
-                                           guard->activeEnvironment(), globals_);
-                        context.collectionDir = guard->directory();
-                    }
-                    return context;
-                });
+                const core::ItemPath folder = dialog->path();
+                dialog->setVariableSupport(lookupFor(session, folder), listerFor(session, folder));
+                dialog->setTokenContext(
+                    [this, guard = QPointer<CollectionSession>(session), folder] {
+                        SendContext context;
+                        if (guard != nullptr) {
+                            detail::fillScopes(context, &guard->collection(), &guard->localState(),
+                                               guard->activeEnvironment(), globals_, folder);
+                            context.collectionDir = guard->directory();
+                        }
+                        return context;
+                    });
             });
     tabs_->setSendContextProvider([this](RequestEditor* editor) {
         CollectionSession* session = sessionOf(editor);
@@ -166,10 +191,10 @@ CollectionWiring::CollectionWiring(RequestTabs* tabs, CollectionTree* tree, QObj
         return context;
     });
     tabs_->setVariableDescriber([this](RequestEditor* editor, std::string_view name) {
-        return lookupFor(sessionOf(editor))(name);
+        return lookupFor(sessionOf(editor), folderOf(editor))(name);
     });
     tabs_->setVariableLister(
-        [this](RequestEditor* editor) { return listerFor(sessionOf(editor))(); });
+        [this](RequestEditor* editor) { return listerFor(sessionOf(editor), folderOf(editor))(); });
     connect(tabs_, &RequestTabs::edited, this, &CollectionWiring::onEdited);
     // Every tab of a collection learns what it inherits (and its token store), however opened.
     connect(tabs_, &RequestTabs::editorAdded, this, [this](RequestEditor* editor) {
@@ -232,17 +257,26 @@ VariableData variableData(const CollectionSession* session, const core::Globals*
 
 } // namespace
 
-VariableLookup CollectionWiring::lookupFor(const CollectionSession* session) const {
-    return [this, session](std::string_view name) {
+core::ItemPath CollectionWiring::folderOf(RequestEditor* editor) const {
+    core::ItemPath path = sessionOf(editor) != nullptr ? tabs_->pathOf(editor) : core::ItemPath{};
+    if (!path.empty()) {
+        path.pop_back(); // the request's own slug
+    }
+    return path;
+}
+
+VariableLookup CollectionWiring::lookupFor(const CollectionSession* session,
+                                           const core::ItemPath& folder) const {
+    return [this, session, folder](std::string_view name) {
         const VariableData data = variableData(session, globals_);
         const std::string* env = data.active ? &*data.active : nullptr;
         std::optional<core::VariableSource> source =
-            core::describeVariable(name, data.collection, env, data.local, data.globals);
+            core::describeVariable(name, data.collection, env, data.local, data.globals, folder);
         if (!source) {
             // A secret declared here without a value on this machine: told apart from an unknown
             // name (see `isMissingSecret`).
             const std::vector<std::string> missing = core::missingSecrets(
-                data.collection, env, data.local, data.globals, {std::string(name)});
+                data.collection, env, data.local, data.globals, {std::string(name)}, folder);
             if (!missing.empty()) {
                 source = core::VariableSource{.value = {}, .scope = {}, .secret = true};
             }
@@ -251,11 +285,12 @@ VariableLookup CollectionWiring::lookupFor(const CollectionSession* session) con
     };
 }
 
-VariableLister CollectionWiring::listerFor(const CollectionSession* session) const {
-    return [this, session] {
+VariableLister CollectionWiring::listerFor(const CollectionSession* session,
+                                           const core::ItemPath& folder) const {
+    return [this, session, folder] {
         const VariableData data = variableData(session, globals_);
         const std::string* env = data.active ? &*data.active : nullptr;
-        return core::listVariables(data.collection, env, data.local, data.globals);
+        return core::listVariables(data.collection, env, data.local, data.globals, folder);
     };
 }
 

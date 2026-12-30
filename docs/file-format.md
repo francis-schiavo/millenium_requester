@@ -22,6 +22,7 @@ my-collection/
   _collection.test.js      optional test script of the whole collection
   pets/                    a folder
     folder.yaml            the folder (required for it to count as a folder)
+    folder.local.yaml      optional, local only: current values of the folder variables
     list-pets.request.yaml
 ```
 
@@ -56,13 +57,22 @@ order:
 | `name` | Display name. | the directory name |
 | `auth` | Authentication for the requests below that inherit; see [Auth](#auth). Omitted when `inherit`. | `inherit` |
 | `defaults` | Option defaults for the requests below; see [Options](#options). | all unset |
+| `variables` | Folder variables, the same `{name, value, secret}` list as the collection's. They apply to every request below the folder and win over the environment; see [Variables and environments](#variables-and-environments). Omitted when empty. | none |
 | `order` | Child slugs in display order, as in `collection.yaml`. Omitted when empty. | none |
 
 ```yaml
 name: Pets
+variables:
+  - name: pets:last_id
+    value: ""
 order:
   - list-pets
 ```
+
+The current values of a folder's variables (and the values a script set with `folder.set` that the
+folder does not declare) live in `folder.local.yaml` next to it, in the same `version`/`values`
+shape as `collection.local.yaml`. Renaming or moving the folder moves the file with its directory;
+deleting the folder deletes it.
 
 ## *.request.yaml
 
@@ -309,15 +319,16 @@ empty; `secret: true` is omitted when false. A secret variable has **no stored v
 on one is ignored when read (reported once in the load warnings: `<file>: secret variable "<name>"
 has a value in a tracked file; it was ignored`) and dropped the next time the file is rewritten.
 
-A variable name is snake_case: lowercase letters, digits and `_`, starting with a letter
-(`^[a-z][a-z0-9_]*$`). This holds for every name in `collection.yaml`, `environments/<slug>.yaml`,
+A variable name is snake_case: lowercase letters, digits and `_`, starting with a letter, with at
+most one namespace before a colon (`base_url`, `categories:last_id`;
+`^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`). This holds for every name in `collection.yaml`, `environments/<slug>.yaml`,
 the local files (`collection.local.yaml`, `environments/<slug>.local.yaml`, including values of
 undeclared names and local files of environments that no longer exist) and `globals.yaml`. A
 collection with a name that breaks the rule is not opened, and its files are never written, deleted
 or rewritten; the error names each bad name once per file, files relative to the collection folder:
 
 ```text
-Variable names must be snake_case (lowercase letters, digits and _, starting with a letter): baseUrl (collection.yaml), apiKey (environments/dev.yaml)
+Variable names must be snake_case (lowercase letters, digits and _, starting with a letter; one namespace before a colon is allowed): baseUrl (collection.yaml), apiKey (environments/dev.yaml)
 ```
 
 The files are listed in this order: `collection.yaml`, `collection.local.yaml`, then each
@@ -342,13 +353,15 @@ directory `environments` that contains a `folder.yaml` is an ordinary folder of 
 The name `environments` is reserved: new folders never take it.
 
 Names are looked up in this order, first match wins: script-local (`vars` in scripts; never stored),
-the active environment, the collection, the globals. Within a variable the current value wins over
+the folders that hold the request (the nearest first), the active environment, the collection, the
+globals. Within a variable the current value wins over
 the stored one, and an empty current value (`""`) still wins. A secret that has no current value on
 this machine does not stop the lookup: the next scope down that has a usable (non-secret) value
 provides it, and Send is refused only when no scope does.
 
 Current values live only in local files, which `.gitignore` keeps out of git:
-`collection.local.yaml` (for the collection variables) and `environments/<slug>.local.yaml`:
+`collection.local.yaml` (for the collection variables), `<folder>/folder.local.yaml` (for the
+variables of that folder) and `environments/<slug>.local.yaml`:
 
 ```yaml
 version: 1

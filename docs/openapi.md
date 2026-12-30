@@ -200,7 +200,9 @@ flatten into their top-level folder; a warning says so). Each request becomes an
   environment has one is the collection variable's stored value used. When neither has a value
   there is no server: `Variable "<name>" has no stored value; no server added for it`. A secret
   variable, or one with a credential-looking name (see Parameters), counts as having no stored
-  value. User info in a URL (`user:pass@`) is stripped, with a warning.
+  value. User info in a URL (`user:pass@`) is stripped, with a warning. Folder variables are not
+  read for servers: only environments and the collection are. Import never creates folder
+  variables.
 - **Paths:** `{{id}}` in a path becomes `{id}` with a path parameter. Paths that differ only in
   parameter names merge; the first spelling wins.
 - **Functions** (`{{Uuidv4}}`, `{{Timestamp}}`, ...) stay plain text: never a path parameter or a

@@ -16,7 +16,9 @@
 #include "script_examples.h"
 #include "send_prepare.h"
 #include "variable_highlight.h"
+#include "variable_table.h"
 
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -25,6 +27,7 @@
 #include <QPointer>
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <QWidget>
 #include <chrono>
 #include <functional>
 #include <optional>
@@ -92,6 +95,34 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
     setHelpTopic(testPage, QStringLiteral("06-scripting-tutorial.md"));
     tabs->addTab(prePage, "Pre-request Script");
     tabs->addTab(testPage, "Tests");
+    if (folder != nullptr) {
+        variables_ = new VariableTable;
+        variables_->setObjectName("propertiesVariables");
+        variables_->setScopeName("this folder");
+        shownVariables_ = folder->variables;
+        if (const auto it = session->localState().folders.find(core::folderKey(path_));
+            it != session->localState().folders.end()) {
+            shownCurrent_ = it->second;
+        }
+        variables_->load(shownVariables_, shownCurrent_);
+        variablesProblem_ = new QLabel;
+        variablesProblem_->setObjectName("propertiesVariablesProblem");
+        variablesProblem_->setStyleSheet("color: #c00000");
+        variablesProblem_->setWordWrap(true);
+        connect(variables_, &VariableTable::edited, variablesProblem_, &QLabel::clear);
+        auto* show = new QCheckBox("Show values");
+        show->setObjectName("propertiesShowSecrets");
+        connect(show, &QCheckBox::toggled, variables_, &VariableTable::setShowSecrets);
+        auto* page = new QWidget;
+        auto* pageLayout = new QVBoxLayout(page);
+        pageLayout->addWidget(new QLabel("Folder variables (win over the environment for the "
+                                         "requests in this folder):"));
+        pageLayout->addWidget(variables_, 1);
+        pageLayout->addWidget(show);
+        pageLayout->addWidget(variablesProblem_);
+        setHelpTopic(page, QStringLiteral("04-variables-and-environments.md"));
+        tabs->addTab(page, "Variables");
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &PropertiesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -108,9 +139,48 @@ PropertiesDialog::PropertiesDialog(CollectionSession* session, core::ItemPath pa
 
 PropertiesDialog::~PropertiesDialog() = default;
 
+bool PropertiesDialog::applyVariables() {
+    if (variables_ == nullptr) {
+        return true;
+    }
+    const std::vector<core::Variable> declared = variables_->variables();
+    if (declared != shownVariables_) {
+        if (!session_->updateFolderVariables(path_, declared)) {
+            return false;
+        }
+        shownVariables_ = declared;
+    }
+    // Only what the user changed against the loaded copy: a value a script set meanwhile stays.
+    const core::LocalValues now = variables_->currentValues();
+    for (const auto& [name, before] : shownCurrent_) {
+        const auto it = now.find(name);
+        if (it == now.end()) {
+            if (!session_->setFolderCurrentValue(path_, name, std::nullopt)) {
+                return false;
+            }
+        } else if (it->second != before &&
+                   !session_->setFolderCurrentValue(path_, name, it->second)) {
+            return false;
+        }
+    }
+    for (const auto& [name, value] : now) {
+        if (!shownCurrent_.contains(name) && !session_->setFolderCurrentValue(path_, name, value)) {
+            return false;
+        }
+    }
+    shownCurrent_ = now;
+    return true;
+}
+
 bool PropertiesDialog::apply() {
     if (session_.isNull()) {
         return false;
+    }
+    if (variables_ != nullptr) {
+        if (const QString p = variables_->problem(); !p.isEmpty()) {
+            variablesProblem_->setText(p);
+            return false;
+        }
     }
     // An untouched auth keeps what is stored (a hand-edited "inherit" on the collection shows as
     // "No auth" but is not rewritten). Once the user touched the combo, what it shows is written,
@@ -134,15 +204,14 @@ bool PropertiesDialog::apply() {
     if (test != shownTest_) {
         newTest = test.toStdString();
     }
-    if (!newPre && !newTest) {
-        return true;
+    if (newPre || newTest) {
+        if (!session_->updateFolderScripts(path_, newPre, newTest)) {
+            return false;
+        }
+        shownPre_ = pre;
+        shownTest_ = test;
     }
-    if (!session_->updateFolderScripts(path_, newPre, newTest)) {
-        return false;
-    }
-    shownPre_ = pre;
-    shownTest_ = test;
-    return true;
+    return applyVariables();
 }
 
 void PropertiesDialog::setVariableSupport(

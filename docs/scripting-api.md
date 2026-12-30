@@ -75,9 +75,9 @@ test('created', () => {
 });
 ```
 
-## `env`, `collection`, `globals`, `vars`
+## `env`, `collection`, `globals`, `vars`, `folder`
 
-Four variable stores with the same three methods. Names and values are strings (`set` converts its
+Five variable stores with the same three methods. Names and values are strings (`set` converts its
 arguments with `String`).
 
 | Call | Meaning |
@@ -92,21 +92,23 @@ arguments with `String`).
 | `collection` | The collection's variables. |
 | `globals` | The app-level globals. |
 | `vars` | Script-local: lives until the end of this send, is visible to the tests of the same send, is never saved and has no stored values. |
+| `folder` | The variables of the folders above the request. `get` returns the value from the nearest folder that has one. `set` and `unset` write to the nearest folder that declares the name, else the nearest folder that already holds a local-only value for it, else (`set` only) the folder holding the request; `unset` of a name no folder holds does nothing. For a request at the top of the collection (no folder above it) or in a scratch tab, `folder.get` returns `undefined` and `folder.set` / `folder.unset` throw `Error: no folder holds this request`. |
 
-Values set through `env`, `collection` and `globals` are **current values**: they are written to
-`*.local.yaml` (globals: the app's `globals.yaml`), never to a tracked file, and they win over the
+Values set through `env`, `collection`, `globals` and `folder` are **current values**: they are
+written to `*.local.yaml` (a folder's: its `folder.local.yaml`; globals: the app's `globals.yaml`), never to a tracked file, and they win over the
 stored value. Setting a name that no scope declares creates a *local-only* value: it resolves in
 `{{name}}`, and the environment editor shows it as an italic row with **Declare** (to make it a
 real variable) and a delete command. A secret variable can be set too (its value is only ever
 local). In a **scratch tab** (no collection) `collection.set` applies only for the rest of that
 send and is not saved.
 
-Variable names are snake_case: `^[a-z][a-z0-9_]*$`. `set` and `unset` on `env`, `collection`,
-`globals` and `vars` throw `Error: Variable name "<name>" is not snake_case` for any other name,
+Variable names are snake_case, with at most one namespace before a colon (`categories:last_id`):
+`^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?$`. `set` and `unset` on `env`, `collection`,
+`globals`, `vars` and `folder` throw `Error: Variable name "<name>" is not snake_case` for any other name,
 before changing anything; `get` of such a name returns `undefined`.
 
-When a name exists in several stores, `{{name}}` takes: script-local (`vars`), environment,
-collection, globals. A script sees its own edits at once; they are saved when the send ends, and
+When a name exists in several stores, `{{name}}` takes: script-local (`vars`), the folders above
+the request (nearest first), environment, collection, globals. A script sees its own edits at once; they are saved when the send ends, and
 the edits of a script that threw are kept up to the error.
 
 ```js

@@ -1,6 +1,7 @@
 #include "mr/core/variables.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <mr/core/collection.h>
@@ -16,11 +17,17 @@ namespace mr::core {
 
 namespace {
 
+/// What a scope view is.
+enum class ViewKind : std::uint8_t { Folder, Environment, Collection, Globals };
+
 /// One scope in precedence order (highest first).
 struct ScopeView {
     std::string label;
     const std::vector<Variable>* variables;
     const LocalValues* current;
+    ViewKind kind = ViewKind::Collection;
+    /// The folder's path (Folder views only).
+    ItemPath path;
 };
 
 const LocalValues& noValues() {
@@ -28,19 +35,43 @@ const LocalValues& noValues() {
     return empty;
 }
 
+const LocalValues& folderValues(const LocalState& local, const ItemPath& path) {
+    const auto it = local.folders.find(folderKey(path));
+    return it != local.folders.end() ? it->second : noValues();
+}
+
 std::vector<ScopeView> scopeViews(const Collection& c, const std::string* activeEnvSlug,
-                                  const LocalState& local, const Globals& globals) {
+                                  const LocalState& local, const Globals& globals,
+                                  const ItemPath& folder) {
     std::vector<ScopeView> views;
+    // The folders on the way to `folder`, innermost first (it wins).
+    std::vector<ScopeView> folders;
+    const Folder* at = &c.root;
+    ItemPath path;
+    for (const std::string& slug : folder) {
+        const auto child = std::ranges::find(at->folders, slug, &Folder::slug);
+        if (child == at->folders.end()) {
+            break;
+        }
+        at = &*child;
+        path.push_back(slug);
+        folders.push_back({"Folder: " + at->name, &at->variables, &folderValues(local, path),
+                           ViewKind::Folder, path});
+    }
+    views.insert(views.end(), folders.rbegin(), folders.rend());
     if (activeEnvSlug != nullptr) {
         const auto env = std::ranges::find(c.environments, *activeEnvSlug, &Environment::slug);
         if (env != c.environments.end()) {
             const auto cur = local.environments.find(*activeEnvSlug);
-            views.push_back({"Environment: " + env->name, &env->variables,
-                             cur != local.environments.end() ? &cur->second : &noValues()});
+            views.push_back({"Environment: " + env->name,
+                             &env->variables,
+                             cur != local.environments.end() ? &cur->second : &noValues(),
+                             ViewKind::Environment,
+                             {}});
         }
     }
-    views.push_back({"Collection", &c.variables, &local.collection});
-    views.push_back({"Globals", &globals.variables, &globals.current});
+    views.push_back({"Collection", &c.variables, &local.collection, ViewKind::Collection, {}});
+    views.push_back({"Globals", &globals.variables, &globals.current, ViewKind::Globals, {}});
     return views;
 }
 
@@ -93,18 +124,55 @@ VariableMap mapOf(const ScopeView& view) {
     return map;
 }
 
+FolderScope folderScopeOf(const ScopeView& view) {
+    FolderScope scope;
+    scope.path = view.path;
+    scope.name = view.label.substr(std::string_view("Folder: ").size());
+    for (auto& entry : entriesOf(view)) {
+        if (entry.localOnly) {
+            scope.localOnly.push_back(entry.name);
+        }
+        scope.values.emplace(entry.name, std::move(entry.value));
+    }
+    for (const Variable& v : *view.variables) {
+        if (std::ranges::find(scope.declared, v.name) == scope.declared.end()) {
+            scope.declared.push_back(v.name);
+        }
+    }
+    return scope;
+}
+
 } // namespace
 
+std::string folderKey(const ItemPath& path) {
+    std::string key;
+    for (const std::string& slug : path) {
+        if (!key.empty()) {
+            key += '/';
+        }
+        key += slug;
+    }
+    return key;
+}
+
 ScopeValues scopeValues(const Collection& c, const std::string* activeEnvSlug,
-                        const LocalState& local, const Globals& globals) {
+                        const LocalState& local, const Globals& globals, const ItemPath& folder) {
     ScopeValues values;
-    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
-        if (view.label == "Collection") {
+    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals, folder)) {
+        switch (view.kind) {
+        case ViewKind::Collection:
             values.collection = mapOf(view);
-        } else if (view.label == "Globals") {
+            break;
+        case ViewKind::Globals:
             values.globals = mapOf(view);
-        } else {
+            break;
+        case ViewKind::Environment:
             values.environment = mapOf(view);
+            break;
+        case ViewKind::Folder:
+            // Views are innermost first; `folders` is outermost first.
+            values.folders.insert(values.folders.begin(), folderScopeOf(view));
+            break;
         }
     }
     return values;
@@ -118,21 +186,24 @@ VariableScopes toScopes(const ScopeValues& values) {
     if (values.environment) {
         scopes.push(*values.environment);
     }
+    for (const FolderScope& folder : values.folders) {
+        scopes.push(folder.values);
+    }
     scopes.push(values.local);
     return scopes;
 }
 
 VariableScopes buildScopes(const Collection& c, const std::string* activeEnvSlug,
-                           const LocalState& local, const Globals& globals,
-                           VariableMap scriptLocal) {
-    auto values = scopeValues(c, activeEnvSlug, local, globals);
+                           const LocalState& local, const Globals& globals, VariableMap scriptLocal,
+                           const ItemPath& folder) {
+    auto values = scopeValues(c, activeEnvSlug, local, globals, folder);
     values.local = std::move(scriptLocal);
     return toScopes(values);
 }
 
 void applyEdit(ScopeValues& values, const VariableEdit& edit, const Collection& c,
                const std::string* activeEnvSlug, const LocalState& /*local*/,
-               const Globals& globals) {
+               const Globals& globals, const ItemPath& /*folder*/) {
     VariableMap* map = nullptr;
     const std::vector<Variable>* declared = nullptr;
     switch (edit.scope) {
@@ -153,6 +224,16 @@ void applyEdit(ScopeValues& values, const VariableEdit& edit, const Collection& 
         map = &values.globals;
         declared = &globals.variables;
         break;
+    case EditScope::Folder: {
+        const auto scope = std::ranges::find(values.folders, edit.folder, &FolderScope::path);
+        if (scope == values.folders.end()) {
+            return;
+        }
+        map = &scope->values;
+        const Folder* f = findFolder(c, edit.folder);
+        declared = f != nullptr ? &f->variables : nullptr;
+        break;
+    }
     }
     if (edit.value) {
         (*map)[edit.name] = *edit.value;
@@ -167,10 +248,13 @@ void applyEdit(ScopeValues& values, const VariableEdit& edit, const Collection& 
     }
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters): names then a path; the tests pin the order
 std::vector<std::string> missingSecrets(const Collection& c, const std::string* activeEnvSlug,
                                         const LocalState& local, const Globals& globals,
-                                        const std::vector<std::string>& unresolved) {
-    const auto views = scopeViews(c, activeEnvSlug, local, globals);
+                                        const std::vector<std::string>& unresolved,
+                                        const ItemPath& folder) {
+    // NOLINTEND(bugprone-easily-swappable-parameters)
+    const auto views = scopeViews(c, activeEnvSlug, local, globals, folder);
     std::vector<std::string> missing;
     for (const auto& name : unresolved) {
         const bool secretWithoutValue = std::ranges::any_of(views, [&](const ScopeView& view) {
@@ -187,8 +271,9 @@ std::vector<std::string> missingSecrets(const Collection& c, const std::string* 
 
 std::optional<VariableSource> describeVariable(std::string_view name, const Collection& c,
                                                const std::string* activeEnvSlug,
-                                               const LocalState& local, const Globals& globals) {
-    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
+                                               const LocalState& local, const Globals& globals,
+                                               const ItemPath& folder) {
+    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals, folder)) {
         for (auto& entry : entriesOf(view)) {
             if (entry.name == name) {
                 return VariableSource{.value = std::move(entry.value),
@@ -202,10 +287,11 @@ std::optional<VariableSource> describeVariable(std::string_view name, const Coll
 }
 
 std::vector<NamedVariable> listVariables(const Collection& c, const std::string* activeEnvSlug,
-                                         const LocalState& local, const Globals& globals) {
+                                         const LocalState& local, const Globals& globals,
+                                         const ItemPath& folder) {
     std::map<std::string, NamedVariable, std::less<>> found;
     std::set<std::string, std::less<>> secretNames;
-    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals)) {
+    for (const auto& view : scopeViews(c, activeEnvSlug, local, globals, folder)) {
         for (auto& entry : entriesOf(view)) {
             const std::string scope = view.label + (entry.localOnly ? " (local only)" : "");
             // A secret's value never leaves this function.

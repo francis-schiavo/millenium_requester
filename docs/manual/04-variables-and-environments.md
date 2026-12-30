@@ -127,11 +127,25 @@ Press **Apply** or **OK** to save. **Show values** reveals masked values while t
 
 **Environment › Globals…** holds variables for every collection, such as your user name.
 
+### Folder variables
+
+A folder can have its own variables: right-click it, choose **Properties…** and open the
+**Variables** tab (same columns as above). They apply to every request below the folder and win
+over the environment, so `v1` and `v2` folders can each keep their own `categories:last_id`. The
+stored values go in the folder's `folder.yaml`, the current values in `folder.local.yaml`. A
+script sets them with `folder.set(...)` (see the [Scripting API](../scripting-api.md)). The
+collection's Properties has no Variables tab: collection variables are in **Manage
+Environments**. A secret folder variable with no value on this machine stops Send with
+`Secret variable "<name>" has no value on this machine; set its current value in the folder's
+Properties › Variables`.
+
 ## Names are snake_case
 
 Variable names use lowercase letters, digits and `_`, and start with a letter: `base_url`,
-`api_key`, `user_id_2`. Any other name (`baseUrl`, `API-KEY`) is refused. The dialog says
-`Variable "baseUrl": Use snake_case: lowercase letters, digits and _, starting with a letter`,
+`api_key`, `user_id_2`. A name may have one namespace before a colon, to group related values:
+`categories:last_id`, `tags:last_id` (not `v1:categories:last_id`). Any other name (`baseUrl`,
+`API-KEY`) is refused. The dialog says
+`Variable "baseUrl": Use snake_case: lowercase letters, digits and _, starting with a letter, with at most one namespace before a colon (categories:last_id)`,
 a script gets `Error: Variable name "baseUrl" is not snake_case`, and a collection whose files
 contain such a name is not opened until you fix it by hand.
 
@@ -147,9 +161,10 @@ switching never changes a file of the collection.
 When the same name is defined in several places, the first of these that has it wins:
 
 1. script-local values (`vars` in a script; see the [Scripting tutorial](06-scripting-tutorial.md)),
-2. the active environment,
-3. the collection variables,
-4. the globals.
+2. the variables of the folders that hold the request, the nearest folder first,
+3. the active environment,
+4. the collection variables,
+5. the globals.
 
 Within one variable, the current value beats the stored value, even when the current value is
 empty (`""`). A secret with no value on this machine is skipped, so a lower place that has a
@@ -158,9 +173,10 @@ usable value is used (the exact rule is in
 
 ## Keep secrets out of git
 
-Stored values are written to `collection.yaml` and `environments/<slug>.yaml` (for example
-`environments/dev.yaml`), which you commit. Current values and secret values are written only to
-files ending in `.local.yaml` (`collection.local.yaml`, `environments/dev.local.yaml`), which the
+Stored values are written to `collection.yaml`, `folder.yaml` and `environments/<slug>.yaml` (for
+example `environments/dev.yaml`), which you commit. Current values and secret values are written
+only to files ending in `.local.yaml` (`collection.local.yaml`, `folder.local.yaml`,
+`environments/dev.local.yaml`), which the
 collection's `.gitignore` keeps out of git. Typing a current value, sending and switching
 environments never change a tracked file.
 

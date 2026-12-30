@@ -36,7 +36,7 @@ inline constexpr int kMaxPreviewChars = 60;
 inline constexpr const char* kFunctionScopeText = "Function";
 
 /// The index right after the last `{{` of `textBeforeCursor` when the text after it is
-/// `[A-Za-z0-9_]*` (an unclosed variable name or function name being typed); nullopt otherwise.
+/// `[A-Za-z0-9_:]*` (an unclosed variable name or function name being typed); nullopt otherwise.
 std::optional<int> completionStart(const QString& textBeforeCursor);
 
 /// The variables of `all` whose name starts with `typed`, then those whose name contains it, each

@@ -58,9 +58,9 @@ struct PreRequestOutput {
     std::vector<TestResult> tests;
 };
 
-/// Runs @p scripts in order on the same request and scopes (`req`, `env`, `collection`, `globals`
-/// and `vars` are available; `res` is not). Stops at the first error: later scripts do not run.
-/// Same thread-stack requirement as `runScript`.
+/// Runs @p scripts in order on the same request and scopes (`req`, `env`, `collection`, `globals`,
+/// `vars` and `folder` are available; `res` is not). Stops at the first error: later scripts do not
+/// run. Same thread-stack requirement as `runScript`.
 PreRequestOutput runPreRequest(const std::vector<ScriptSource>& scripts, PreRequestInput input,
                                const ScriptLimits& limits, const CancelCheck& cancelled);
 

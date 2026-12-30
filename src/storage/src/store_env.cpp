@@ -295,6 +295,28 @@ void saveEnvironments(SaveCtx& ctx, const core::Collection& c) {
     }
 }
 
+void loadFolderLocal(LoadCtx& ctx, const fs::path& dir, const std::string& key) {
+    const auto file = dir / pathFromUtf8(kFolderLocal);
+    if (isRegularFile(file)) {
+        loadLocalFile(ctx, file, ctx.result.local.folders[key]);
+    }
+}
+
+void saveFolderLocals(SaveCtx& ctx, const core::LocalState& local) {
+    for (const auto& [key, values] : local.folders) {
+        const auto folderDir = ctx.root / pathFromUtf8(key);
+        if (key.empty() || !isRegularFile(folderDir / "folder.yaml")) {
+            continue;
+        }
+        saveLocalFile(ctx, folderDir / pathFromUtf8(kFolderLocal), values);
+    }
+}
+
+bool isReadableLocalFile(const fs::path& file) {
+    std::string text;
+    return readFile(file, text) && readableLocal(text);
+}
+
 } // namespace detail
 
 SaveResult saveLocal(const fs::path& dir, const core::LocalState& local) {
@@ -337,6 +359,7 @@ SaveResult saveLocal(const fs::path& dir, const core::LocalState& local) {
         }
         saveLocalFile(ctx, file, values);
     }
+    saveFolderLocals(ctx, local);
     if (r.ok && !r.skipped.empty()) {
         fail(r, "Not saved: " + utf8(r.skipped.front()) + " could not be read on disk");
     }

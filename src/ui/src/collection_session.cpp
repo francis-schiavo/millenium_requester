@@ -316,6 +316,7 @@ std::optional<core::ItemPath> CollectionSession::renameItem(const core::ItemPath
         rearmWatcher();
     }
     if (moved) {
+        rekeyFolderLocals(path, *newPath);
         emit itemMoved(path, *newPath);
     }
     emit structureChanged();
@@ -399,6 +400,7 @@ std::optional<core::ItemPath> CollectionSession::moveItem(const core::ItemPath& 
     dirty_ = true;
     save(Sync::AlreadyDone);
     if (moved) {
+        rekeyFolderLocals(path, *newPath);
         emit itemMoved(path, *newPath);
     }
     emit structureChanged();
@@ -529,6 +531,9 @@ bool CollectionSession::removeItem(const core::ItemPath& path) {
             // so only a forced reload shows what is there.
             syncWithDisk(SyncMode::Always);
         }
+    }
+    if (isFolder) {
+        rekeyFolderLocals(path, {});
     }
     emit itemRemoved(path);
     emit structureChanged();

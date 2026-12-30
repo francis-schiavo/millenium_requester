@@ -367,8 +367,9 @@ TEST_F(ScriptUi, LocalOnlyRowsShowAndDeclare) {
 
 TEST_F(ScriptUi, EnvironmentEditorDeclaresAndDeletesLocalOnly) {
     openCollection("http://127.0.0.1:1/x");
-    ASSERT_TRUE(session->applyVariableEdits("dev", {{core::EditScope::Environment, "tmp", "1"},
-                                                    {core::EditScope::Environment, "keep", "2"}}));
+    ASSERT_TRUE(
+        session->applyVariableEdits("dev", {{core::EditScope::Environment, "tmp", "1", {}},
+                                            {core::EditScope::Environment, "keep", "2", {}}}));
     mr::ui::EnvironmentEditor env(session);
     env.show();
     auto* list = env.findChild<QListWidget*>("environmentList");

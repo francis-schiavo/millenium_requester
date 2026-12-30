@@ -37,6 +37,9 @@ struct Folder {
     /// Test script run after the requests below (`_folder.test.js`); for the root folder this
     /// is the collection's (`_collection.test.js`).
     std::string testScript;
+    /// Folder variables (stored values, in `folder.yaml`); current values live in
+    /// `LocalState::folders`. Always empty for the root folder.
+    std::vector<Variable> variables;
     bool operator==(const Folder&) const = default;
 };
 
@@ -62,9 +65,6 @@ struct Collection {
     bool operator==(const Collection&) const = default;
 };
 
-/// Child slugs from the root; empty means the root.
-using ItemPath = std::vector<std::string>;
-
 /// Turns a display name into a file-safe slug (lower-case ASCII letters and digits
 /// separated by single dashes, at most 60 characters, never empty, never a
 /// Windows reserved name).
@@ -76,6 +76,9 @@ std::string uniqueSlug(const Folder& parent, std::string_view name);
 /// Child slugs of `folder` in display order: those of `order` that exist, then the
 /// remaining ones sorted by name (case-insensitive), folders before requests.
 std::vector<std::string> displayOrder(const Folder& folder);
+
+/// Child slugs from the root; empty means the root.
+using ItemPath = std::vector<std::string>;
 
 /// Finds the folder at `folderPath`; nullptr if absent.
 Folder* findFolder(Collection& c, const ItemPath& folderPath);

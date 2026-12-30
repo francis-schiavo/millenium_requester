@@ -66,13 +66,16 @@ QString shownHeaderName(const std::string& name);
 
 /// Why Send must not go ahead, or empty when it may: the missing-secret message
 /// (`Secret variable "token" has no value on this machine; set its current value in Environment
-/// › Manage Environments`, or the plural wording for several) when `prepared.missingSecrets` is
+/// › Manage Environments`, or the plural wording for several; when every missing secret is in
+/// `folderSecrets`: `... set its current value in the folder's Properties › Variables`) when
+/// `prepared.missingSecrets` is
 /// not empty, else `Unresolved variable: a, b`, else `Function {{<text>}}: <reason>` for the first
 /// of `prepared.functionErrors` (`<text>` per `core::shownFunctionText`), followed by
 /// ` (and <k> more)` when there are more, else `Header "<name>" contains a line break; not
 /// sent` when `prepared.badHeader` is not empty (`<name>` per `shownHeaderName`), followed by
 /// ` (check the variables it uses)` when `prepared.badHeaderUsesVariables`.
-QString refusalMessage(const PreparedRequest& prepared);
+QString refusalMessage(const PreparedRequest& prepared,
+                       const std::vector<std::string>& folderSecrets = {});
 
 /// What Send and Copy as curl both do first, in this order: resolve the request, resolve the
 /// effective auth and the text options (proxy URL, certificate paths) with `scopes`, apply the

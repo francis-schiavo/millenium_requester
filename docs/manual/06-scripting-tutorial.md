@@ -144,7 +144,7 @@ folder (see [Auth](05-auth.md)).
 
 To read a variable in a script, use `env.get('name')` (or `collection.get`, `globals.get`). It
 returns `undefined` when the name has no value. See
-[env, collection, globals, vars](../scripting-api.md#env-collection-globals-vars).
+[env, collection, globals, vars, folder](../scripting-api.md#env-collection-globals-vars-folder).
 
 ## Change the request before it is sent
 

@@ -177,8 +177,10 @@ TEST_F(AppData, BadGlobalNameRefusesGlobals) {
     std::string error;
     const auto g = storage::loadGlobals(file, error);
     EXPECT_EQ(g, core::Globals{});
-    EXPECT_EQ(error, "Variable names must be snake_case (lowercase letters, digits and _, starting "
-                     "with a letter): baseUrl (globals.yaml), Token (globals.yaml)");
+    EXPECT_EQ(error,
+              "Variable names must be snake_case (lowercase letters, digits and _, starting "
+              "with a letter; one namespace before a colon is allowed): baseUrl (globals.yaml), "
+              "Token (globals.yaml)");
     core::Globals good;
     good.variables = {{.name = "base_url", .value = "h", .secret = false}};
     EXPECT_FALSE(storage::saveGlobals(file, good, error));

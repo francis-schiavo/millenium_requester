@@ -72,6 +72,8 @@ TEST(Completer, Start) {
     EXPECT_EQ(completionStart("{{Ti"), 2); // a function name being typed
     EXPECT_EQ(completionStart("{{Timestamp("), std::nullopt);
     EXPECT_EQ(completionStart("{{a b"), std::nullopt);
+    EXPECT_EQ(completionStart("{{categories:"), 2); // a namespaced name being typed
+    EXPECT_EQ(completionStart("x {{categories:la"), 4);
     EXPECT_EQ(completionStart("abc"), std::nullopt);
     EXPECT_EQ(completionStart(""), std::nullopt);
 }

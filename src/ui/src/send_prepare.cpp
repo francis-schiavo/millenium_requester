@@ -97,17 +97,24 @@ http::SendOptions toSendOptions(const core::Options& options) {
     return out;
 }
 
-QString refusalMessage(const PreparedRequest& prepared) {
+QString refusalMessage(const PreparedRequest& prepared,
+                       const std::vector<std::string>& folderSecrets) {
     if (!prepared.missingSecrets.empty()) {
         QStringList names;
         for (const std::string& name : prepared.missingSecrets) {
             names << "\"" + QString::fromStdString(name) + "\"";
         }
         const bool several = names.size() > 1;
+        const bool inFolders =
+            std::ranges::all_of(prepared.missingSecrets, [&](const std::string& name) {
+                return std::ranges::find(folderSecrets, name) != folderSecrets.end();
+            });
         return QString("Secret variable%1 %2 ha%3 no value on this machine; set %4 current value "
-                       "in Environment \u203a Manage Environments")
+                       "in %5")
             .arg(several ? "s" : "", names.join(", "), several ? "ve" : "s",
-                 several ? "their" : "its");
+                 several ? "their" : "its",
+                 inFolders ? "the folder's Properties \u203a Variables"
+                           : "Environment \u203a Manage Environments");
     }
     if (!prepared.unresolved.empty()) {
         QStringList names;

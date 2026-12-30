@@ -8,6 +8,7 @@
 #include "mr/ui/properties_dialog.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "variable_table.h"
 
 #include <QCheckBox>
 #include <QClipboard>
@@ -693,4 +694,39 @@ TEST(ScratchTab, ScratchTabCopyAsCurlUsesOwnOptions) {
     text = QGuiApplication::clipboard()->text();
     EXPECT_TRUE(text.contains("--insecure")) << text.toStdString();
     EXPECT_TRUE(text.contains("Authorization: Bearer scratch-token")) << text.toStdString();
+}
+
+TEST_F(AuthWindow, FolderPropertiesHasVariablesTab) {
+    {
+        PropertiesDialog dialog(session, {"pets"});
+        FIND(table, mr::ui::VariableTable, dialog, "propertiesVariables");
+    }
+    PropertiesDialog root(session, {});
+    EXPECT_EQ(root.findChild<mr::ui::VariableTable*>("propertiesVariables"), nullptr);
+}
+
+TEST_F(AuthWindow, FolderVariablesTabSaves) {
+    PropertiesDialog dialog(session, {"pets"});
+    FIND(table, mr::ui::VariableTable, dialog, "propertiesVariables");
+    table->load({core::Variable{.name = "pets:last_id", .value = "0"}},
+                {{"pets:last_id", "7"}, {"made", "here"}});
+    ASSERT_TRUE(dialog.apply());
+    const QString folderYaml = readText(dir + "/pets/folder.yaml");
+    EXPECT_TRUE(folderYaml.contains("name: pets:last_id")) << folderYaml.toStdString();
+    EXPECT_FALSE(folderYaml.contains("7"));
+    const QString local = readText(dir + "/pets/folder.local.yaml");
+    EXPECT_TRUE(local.contains("7")) << local.toStdString();
+    EXPECT_TRUE(local.contains("made"));
+    EXPECT_EQ(session->localState().folders.at("pets").at("pets:last_id"), "7");
+}
+
+TEST_F(AuthWindow, FolderVariablesTabRefusesBadName) {
+    PropertiesDialog dialog(session, {"pets"});
+    FIND(table, mr::ui::VariableTable, dialog, "propertiesVariables");
+    FIND(problem, QLabel, dialog, "propertiesVariablesProblem");
+    table->load({core::Variable{.name = "petId", .value = "0"}}, {});
+    EXPECT_FALSE(dialog.apply());
+    EXPECT_TRUE(problem->text().startsWith("Variable \"petId\": "))
+        << problem->text().toStdString();
+    EXPECT_FALSE(readText(dir + "/pets/folder.yaml").contains("petId"));
 }

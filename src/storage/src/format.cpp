@@ -214,6 +214,7 @@ std::string writeFolderYaml(const core::Folder& folder) {
     emitKey(out, 0, "name", folder.name);
     emitAuth(out, folder.auth, core::AuthKind::Inherit);
     emitOptions(out, "defaults", folder.defaults);
+    emitVariables(out, folder.variables);
     emitOrder(out, folder.order);
     return out;
 }
@@ -226,6 +227,7 @@ Parsed<core::Folder> parseFolderYaml(std::string_view yaml, std::string slug) {
         folder.slug = std::move(slug);
         folder.auth = readAuth(root, core::AuthKind::Inherit);
         folder.defaults = readOptions(root, "defaults");
+        folder.variables = readVariables(root, nullptr);
         folder.order = readOrder(root);
         return folder;
     });

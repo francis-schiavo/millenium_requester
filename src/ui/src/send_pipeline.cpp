@@ -209,6 +209,7 @@ PipelineInput pipelineInput(const core::Request& request, const SendContext& con
     input.collectionDir = context.collectionDir;
     input.folderNames = context.folderNames;
     input.secretNames = context.secretNames;
+    input.folderSecretNames = context.folderSecretNames;
     input.cookies = context.cookies;
     input.preScripts = context.preScripts;
     input.testScripts = context.testScripts;
@@ -263,7 +264,7 @@ PipelineResult runPipeline(PipelineInput input, const std::shared_ptr<http::Canc
     const core::VariableScopes resolveWith = core::toScopes(scopes);
     PreparedRequest prepared = prepareRequest(request, resolveWith, input.auth, input.options,
                                               input.collectionDir, input.secretNames, &functions);
-    if (QString refusal = refusalMessage(prepared); !refusal.isEmpty()) {
+    if (QString refusal = refusalMessage(prepared, input.folderSecretNames); !refusal.isEmpty()) {
         result.error = std::move(refusal);
         return result;
     }

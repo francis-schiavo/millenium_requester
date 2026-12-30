@@ -131,7 +131,8 @@ class ScriptSend : public ::testing::Test {
     /// "Pets" and request "list" (URL `url`) in it, with `scripts`; opens it with Dev active and
     /// the request in a tab.
     void openCollection(const std::string& url, const Scripts& scripts,
-                        std::vector<core::Variable> envVars = {}) {
+                        std::vector<core::Variable> envVars = {},
+                        std::vector<core::Variable> folderVars = {}) {
         core::Collection c;
         c.name = "Pets API";
         c.environments.push_back({.slug = "dev", .name = "Dev", .variables = std::move(envVars)});
@@ -142,6 +143,7 @@ class ScriptSend : public ::testing::Test {
         core::Folder* pets = core::findFolder(c, *folder);
         pets->preRequestScript = scripts.folderPre;
         pets->testScript = scripts.folderTest;
+        pets->variables = std::move(folderVars);
         core::Request request;
         request.url = url;
         const auto path = core::addRequest(c, *folder, "list", request);
@@ -451,4 +453,46 @@ TEST_F(ScriptSend, ClosingDrainsThePipelinePool) {
     EXPECT_EQ(running, 0);
     EXPECT_TRUE(finished.load());
     mr::ui::detail::pipelinePool().waitForDone(); // never leave the task behind the test
+}
+
+TEST_F(ScriptSend, SendUsesFolderValue) {
+    Echo echo;
+    TestServer server;
+    echo.attach(server);
+    makeWindow();
+    openCollection(server.url("/echo?n={{n}}"), {}, {core::Variable{.name = "n", .value = "env"}},
+                   {core::Variable{.name = "n", .value = "folder"}});
+    sendAndSettle();
+    EXPECT_EQ(echo.seen(&Echo::n), "folder");
+}
+
+TEST_F(ScriptSend, FolderSetKeepsTrackedFiles) {
+    Echo echo;
+    TestServer server;
+    echo.attach(server);
+    makeWindow();
+    openCollection(server.url("/echo?t={{pets:last_id}}"),
+                   {.requestTest = R"(folder.set("pets:last_id", res.json().token);)"}, {},
+                   {core::Variable{.name = "pets:last_id", .value = ""}});
+    const auto before = trackedFiles(dir);
+    sendAndSettle();
+    EXPECT_EQ(echo.seen(&Echo::t), "");
+    EXPECT_TRUE(QFile::exists(dir + "/pets/folder.local.yaml"));
+    EXPECT_TRUE(readAll(dir + "/pets/folder.local.yaml").contains("abc"));
+    EXPECT_EQ(session->localState().folders.at("pets").at("pets:last_id"), "abc");
+    sendAndSettle();
+    EXPECT_EQ(echo.seen(&Echo::t), "abc");
+    EXPECT_EQ(trackedFiles(dir), before);
+}
+
+TEST_F(ScriptSend, MissingFolderSecretMessage) {
+    TestServer server;
+    makeWindow();
+    openCollection(server.url("/echo?t={{key}}"), {}, {},
+                   {core::Variable{.name = "key", .value = "", .secret = true}});
+    sendAndSettle();
+    EXPECT_TRUE(editor->statusText().contains(
+        "Secret variable \"key\" has no value on this machine; set its current value in the "
+        "folder's Properties › Variables"))
+        << editor->statusText().toStdString();
 }

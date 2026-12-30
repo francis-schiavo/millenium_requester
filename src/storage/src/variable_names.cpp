@@ -38,7 +38,7 @@ std::string BadNames::error() const {
         return {};
     }
     std::string text = "Variable names must be snake_case (lowercase letters, digits and _, "
-                       "starting with a letter): ";
+                       "starting with a letter; one namespace before a colon is allowed): ";
     for (std::size_t i = 0; i < names_.size(); ++i) {
         if (i > 0) {
             text += ", ";

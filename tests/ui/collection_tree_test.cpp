@@ -1,10 +1,14 @@
+#include "mr/core/resource.h"
 #include "mr/ui/collection_session.h"
 #include "mr/ui/collection_tree.h"
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -23,6 +27,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QTreeWidget>
+#include <algorithm>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <mr/storage/store.h>
@@ -746,4 +751,150 @@ TEST_F(CollectionTree, FailingRestoreIsNotRetriedPerKeystroke) {
     EXPECT_TRUE(message->text().contains("could not be put back")) << message->text().toStdString();
     EXPECT_TRUE(tabs->isModified(editor));
     EXPECT_EQ(window.unsavedEditsReport(), QStringList{"Create pet"});
+}
+
+namespace {
+
+core::GeneratedResource categories() {
+    core::ResourceOptions o;
+    o.path = "/api/v1/categories";
+    o.folderName = "categories";
+    o.variable = "categories:last_id";
+    return core::makeResource(o);
+}
+
+} // namespace
+
+TEST_F(CollectionTree, NewResourceCreatesVersionAndFiles) {
+    const auto path = tree->newResource(session, {}, categories());
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (core::ItemPath{"v1", "categories"}));
+    for (const char* slug : {"list", "create", "show", "update", "delete"}) {
+        EXPECT_TRUE(QFileInfo::exists(file(QString("v1/categories/%1.request.yaml").arg(slug))))
+            << slug;
+    }
+    QFile script(file("v1/categories/create.test.js"));
+    ASSERT_TRUE(script.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(script.readAll().contains("folder.set('categories:last_id'"));
+    QFile collection(file("collection.yaml"));
+    ASSERT_TRUE(collection.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(collection.readAll().contains("categories:last_id"));
+    const core::Folder* v1 = core::findFolder(session->collection(), {"v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->variables, (std::vector<core::Variable>{{"categories:last_id", "", false}}));
+    QFile folderYaml(file("v1/folder.yaml"));
+    ASSERT_TRUE(folderYaml.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(folderYaml.readAll().contains("categories:last_id"));
+    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, *path));
+}
+
+TEST_F(CollectionTree, ReusesExistingVersionFolder) {
+    ASSERT_TRUE(session->addFolder({}, "v1").has_value());
+    const auto path = tree->newResource(session, {}, categories());
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (core::ItemPath{"v1", "categories"}));
+    EXPECT_FALSE(QFileInfo::exists(file("v1-2")));
+    const core::Folder* v1 = core::findFolder(session->collection(), {"v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->variables, (std::vector<core::Variable>{{"categories:last_id", "", false}}));
+    // A second resource with the same variable does not declare it twice.
+    auto again = categories();
+    again.resource.name = "categories 2";
+    again.resource.slug = "categories-2";
+    ASSERT_TRUE(tree->newResource(session, {}, again).has_value());
+    v1 = core::findFolder(session->collection(), {"v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->variables.size(), 1U);
+}
+
+TEST_F(CollectionTree, NewResourceWithoutVersionDeclaresOnCollection) {
+    core::ResourceOptions o;
+    o.path = "/api/v1/tags";
+    o.folderName = "tags";
+    o.variable = "tags:last_id";
+    o.useVersionFolder = false;
+    ASSERT_TRUE(tree->newResource(session, {}, core::makeResource(o)).has_value());
+    QFile collection(file("collection.yaml"));
+    ASSERT_TRUE(collection.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(collection.readAll().contains("tags:last_id"));
+}
+
+TEST_F(CollectionTree, EnvironmentDeclaredVariableIsNotRedeclared) {
+    const auto env = session->addEnvironment("dev");
+    ASSERT_TRUE(env.has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables(*env, {{"categories:last_id", "", false}}));
+    core::ResourceOptions o;
+    o.path = "/api/v1/categories";
+    o.folderName = "categories";
+    o.variable = "categories:last_id";
+    o.useVersionFolder = false;
+    ASSERT_TRUE(tree->newResource(session, {}, core::makeResource(o)).has_value());
+    QFile collection(file("collection.yaml"));
+    ASSERT_TRUE(collection.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(collection.readAll().contains("categories:last_id"));
+}
+
+TEST_F(CollectionTree, NewResourceActionInMenus) {
+    FIND(action, QAction, *tree, "newResourceAction");
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    EXPECT_TRUE(action->isEnabled());
+    tree->setCurrentItem(nullptr);
+    EXPECT_FALSE(action->isEnabled());
+    QMenu* menu = nullptr;
+    for (QAction* a : window.menuBar()->actions()) {
+        if (a->text() == "&Collection") {
+            menu = a->menu();
+        }
+    }
+    ASSERT_NE(menu, nullptr);
+    const QList<QAction*> actions = menu->actions();
+    const auto folderAt = std::find_if(actions.begin(), actions.end(),
+                                       [](QAction* a) { return a->text() == "New &Folder..."; });
+    ASSERT_NE(folderAt, actions.end());
+    ASSERT_NE(folderAt + 1, actions.end());
+    EXPECT_EQ(*(folderAt + 1), action);
+}
+
+TEST_F(CollectionTree, NewResourceDialogShowsNoteAndCreates) {
+    const auto env = session->addEnvironment("dev");
+    ASSERT_TRUE(env.has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables(*env, {{"tags:last_id", "", false}}));
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    QString note;
+    bool noteVisible = false;
+    bool versionHidesNote = false;
+    int dialogs = 0;
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (dialog == nullptr || dialog->objectName() != "newResourceDialog") {
+            return;
+        }
+        ++dialogs;
+        auto* path = dialog->findChild<QLineEdit*>("resourcePath");
+        auto* version = dialog->findChild<QCheckBox*>("resourceVersion");
+        auto* label = dialog->findChild<QLabel*>("resourceNote");
+        auto* create = dialog->findChild<QPushButton*>("resourceCreateButton");
+        if (path == nullptr || version == nullptr || label == nullptr || create == nullptr) {
+            dialog->reject();
+            return;
+        }
+        path->setText("/api/v1/tags");
+        versionHidesNote = label->isHidden();
+        version->setChecked(false);
+        note = label->text();
+        noteVisible = !label->isHidden();
+        create->click();
+    });
+    driver.start(20);
+    FIND(action, QAction, *tree, "newResourceAction");
+    action->trigger();
+    driver.stop();
+    EXPECT_EQ(dialogs, 1);
+    EXPECT_TRUE(versionHidesNote); // the folder variable wins over the environment
+    EXPECT_TRUE(noteVisible);
+    EXPECT_EQ(note, R"("tags:last_id" is declared by an environment, which wins over the )"
+                    "collection; the requests use that one");
+    EXPECT_TRUE(QFileInfo::exists(file("tags/create.request.yaml")));
+    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, {"tags"}));
 }

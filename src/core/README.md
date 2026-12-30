@@ -1,9 +1,10 @@
 # mr_core
 
 **Owns:** the data model (`model.h`: `Request`, `Response`, `Header`, `Body`, `Timings`),
-`{{variable}}` resolution and the snake_case name rule (`variables.h`: `isValidVariableName`), the
+`{{variable}}` resolution and the snake_case name rule (one optional `namespace:`) (`variables.h`: `isValidVariableName`), the
 variable and environment model with scope building (`environment.h`: `Variable`, `Environment`,
-`LocalState`, `Globals`, `buildScopes`, and `describeVariable` / `listVariables` for tooltips and
+`LocalState` with folder current values by `folderKey`, `Globals`, `buildScopes` with the folders
+above a request (searched before the environment), and `describeVariable` / `listVariables` for tooltips and
 completion) and order-preserving JSON pretty printing (`json_format.h`), and the functions of
 `{{...}}` placeholders (`functions.h`: `Uuidv4`, `ParentDir(n)`, `Timestamp("format")`; a
 placeholder whose name starts with `A`–`Z` is a call).
@@ -12,7 +13,8 @@ placeholder whose name starts with `A`–`Z` is a call).
 library and nlohmann/json.
 
 **Public entry points** (`include/mr/core/`, namespace `mr::core`): `resolveVariables`,
-`resolveRequest`, `VariableScopes`, `isValidVariableName`, `listVariables`, `prettyPrintJson`,
+`resolveRequest`, `VariableScopes`, `isValidVariableName`, `guessResource` / `resourceRefusal` /
+`makeResource` (resource.h: the five REST requests of New Resource), `listVariables`, `prettyPrintJson`,
 `kMaxPrettyPrintBytes` (2 MB), `toCurl` (curl_export.h), `parseFunctionCall` / `evaluateFunction` /
 `callFunction` / `checkFunctionCall` / `functionList` with `FunctionContext` (folder names, one
 instant, a random source) and `FunctionError` (functions.h; `resolveVariables` with a context

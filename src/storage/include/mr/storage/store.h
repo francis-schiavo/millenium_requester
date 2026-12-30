@@ -24,7 +24,8 @@ struct LoadResult {
     /// Files that failed to parse, relative to the collection directory (`/` separators).
     std::vector<std::filesystem::path> unreadable;
     /// Current values from `collection.local.yaml` and `environments/*.local.yaml`, including
-    /// those of environments that no longer exist (orphans, kept so they are not lost).
+    /// those of environments that no longer exist (orphans, kept so they are not lost), and from
+    /// each loaded folder's `folder.local.yaml` (keyed by `core::folderKey`).
     core::LocalState local;
 };
 
@@ -44,7 +45,8 @@ struct LoadResult {
 /// (`core::isValidVariableName`): names declared in `collection.yaml` and
 /// `environments/<slug>.yaml` and current-value keys of the local files (orphans included);
 /// `error` = "Variable names must be snake_case (lowercase letters, digits and _, starting with a
-/// letter): <name> (<file>), ...", each name once per file, files relative with `/`, in the order
+/// letter; one namespace before a colon is allowed): <name> (<file>), ...", each name once per
+/// file, files relative with `/`, in the order
 /// collection.yaml, collection.local.yaml, then each environment slug in order (stored file
 /// before local file). The save functions treat such a file like one that cannot be parsed.
 LoadResult loadCollection(const std::filesystem::path& dir);
@@ -184,13 +186,14 @@ class SaveCache {
 SaveResult saveCollection(const std::filesystem::path& dir, const core::Collection& c,
                           SaveCache* cache = nullptr);
 
-/// Writes the local (untracked) files of `local` below `dir`: `collection.local.yaml` and
-/// `environments/<slug>.local.yaml` for every entry, only when their meaning changed and never
-/// as a new empty file. Before it creates a local file it makes sure git will not see it: a
-/// missing `<dir>/.gitignore` is created with `*.local.yaml`; an existing one is never edited and,
-/// if no line covers the file (`*.local.yaml`, `**/*.local.yaml` or its exact path), `warning` is
-/// set. A local file that cannot be parsed is not touched (listed in `skipped`, `ok == false`).
-/// `saveCollection` never writes local files, and nothing is ever deleted.
+/// Writes the local (untracked) files of `local` below `dir`: `collection.local.yaml`,
+/// `environments/<slug>.local.yaml` for every entry and `<folder>/folder.local.yaml` for every
+/// folder entry whose directory still has a `folder.yaml` (others are skipped), only when their
+/// meaning changed and never as a new empty file. Before it creates a local file it makes sure git
+/// will not see it: a missing `<dir>/.gitignore` is created with `*.local.yaml`; an existing one is
+/// never edited and, if no line covers the file (`*.local.yaml`, `**/*.local.yaml` or its exact
+/// path), `warning` is set. A local file that cannot be parsed is not touched (listed in `skipped`,
+/// `ok == false`). `saveCollection` never writes local files, and nothing is ever deleted.
 SaveResult saveLocal(const std::filesystem::path& dir, const core::LocalState& local);
 
 /// Every name in use in `<dir>/environments`, ASCII lower-cased: the stem of each `*.yaml`,

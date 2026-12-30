@@ -180,6 +180,18 @@ TEST(Variables, NameRule) {
     }
 }
 
+TEST(Variables, NamespacedNames) {
+    for (const char* ok : {"categories:last_id", "a:b", "a1_x:y2"}) {
+        EXPECT_TRUE(isValidVariableName(ok)) << ok;
+    }
+    for (const char* bad : {":x", "x:", "a:b:c", "A:b", "a:B", "a::b", "1a:b", "a:1b", "a :b"}) {
+        EXPECT_FALSE(isValidVariableName(bad)) << bad;
+    }
+    VariableScopes scopes;
+    scopes.push({{"categories:last_id", "7"}});
+    EXPECT_EQ(resolveVariables("/c/{{categories:last_id}}", scopes).text, "/c/7");
+}
+
 TEST(Variables, ResolveAuthCoversOAuth2) {
     VariableScopes s;
     s.push({{"x", "v"}});

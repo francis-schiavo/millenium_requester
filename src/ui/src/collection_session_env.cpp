@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mr/storage/store.h>
 #include <optional>
 #include <string>
@@ -175,6 +176,74 @@ bool CollectionSession::saveLocalChange(const core::LocalState& before) {
     return true;
 }
 
+bool CollectionSession::updateFolderVariables(const core::ItemPath& path,
+                                              std::vector<core::Variable> variables) {
+    if (path.empty() || core::findFolder(model_, path) == nullptr) {
+        return false;
+    }
+    syncWithDisk();
+    core::Folder* folder = core::findFolder(model_, path);
+    if (folder == nullptr) {
+        return false;
+    }
+    normalize(variables);
+    if (folder->variables == variables) {
+        return true;
+    }
+    const std::vector<core::Variable> old = folder->variables;
+    const bool wasDirty = dirty_;
+    folder->variables = std::move(variables);
+    if (afterStructuralChange()) {
+        emit environmentsChanged();
+        return true;
+    }
+    if (core::Folder* again = core::findFolder(model_, path); again != nullptr) {
+        again->variables = old;
+    }
+    dirty_ = wasDirty;
+    emit structureChanged();
+    return false;
+}
+
+bool CollectionSession::setFolderCurrentValue(const core::ItemPath& path, const std::string& name,
+                                              const std::optional<std::string>& value) {
+    if (path.empty() || name.empty() || !environmentsWritable() ||
+        core::findFolder(model_, path) == nullptr) {
+        return false;
+    }
+    const auto before = local_;
+    const std::string key = core::folderKey(path);
+    if (value) {
+        local_.folders[key][name] = *value;
+    } else if (const auto it = local_.folders.find(key); it != local_.folders.end()) {
+        it->second.erase(name); // the entry stays, so saving rewrites the file
+    }
+    if (local_ == before) {
+        return true;
+    }
+    return saveLocalChange(before);
+}
+
+void CollectionSession::rekeyFolderLocals(const core::ItemPath& from, const core::ItemPath& to) {
+    const std::string oldKey = core::folderKey(from);
+    const std::string newKey = core::folderKey(to);
+    std::map<std::string, core::LocalValues, std::less<>> moved;
+    for (auto it = local_.folders.begin(); it != local_.folders.end();) {
+        const std::string& key = it->first;
+        if (key == oldKey || key.starts_with(oldKey + "/")) {
+            if (!to.empty()) {
+                moved.emplace(newKey + key.substr(oldKey.size()), std::move(it->second));
+            }
+            it = local_.folders.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto& [key, values] : moved) {
+        local_.folders.insert_or_assign(key, std::move(values));
+    }
+}
+
 bool CollectionSession::applyVariableEdits(const std::optional<std::string>& envSlug,
                                            const std::vector<core::VariableEdit>& edits) {
     const bool any = std::ranges::any_of(edits, [](const core::VariableEdit& e) {
@@ -189,6 +258,20 @@ bool CollectionSession::applyVariableEdits(const std::optional<std::string>& env
         });
     const auto before = local_;
     for (const core::VariableEdit& edit : edits) {
+        if (edit.scope == core::EditScope::Folder && !edit.name.empty()) {
+            if (edit.folder.empty() || core::findFolder(model_, edit.folder) == nullptr) {
+                emit problem(QString(R"(Not saved: the folder of "%1" changed during the send)")
+                                 .arg(QString::fromStdString(edit.name)));
+                continue;
+            }
+            auto& values = local_.folders[core::folderKey(edit.folder)];
+            if (edit.value) {
+                values[edit.name] = *edit.value;
+            } else {
+                values.erase(edit.name);
+            }
+            continue;
+        }
         if (edit.name.empty() || edit.scope == core::EditScope::Globals ||
             (edit.scope == core::EditScope::Environment && !envKnown)) {
             continue;

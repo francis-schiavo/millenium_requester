@@ -7,6 +7,7 @@
 #include "mr/core/model.h"
 
 #include <QDialog>
+#include <QLabel>
 #include <QPointer>
 #include <QString>
 #include <functional>
@@ -21,11 +22,15 @@ class CodeEditor;
 class CollectionSession;
 class OptionsEditor;
 struct SendContext;
+class VariableTable;
 
 /// Edits the auth, the option defaults and the pre-request and test scripts (tabs `Pre-request
 /// Script` and `Tests`, editors `propertiesPreScript` and `propertiesTestScript`) of the folder at
-/// `path`, or of the collection when `path` is empty (the collection has no Inherit choice). The
-/// name is shown read-only: renaming stays in the tree. OK saves through the session at once.
+/// `path`, or of the collection when `path` is empty (the collection has no Inherit choice). A
+/// folder also gets a `Variables` tab (table `propertiesVariables`, problem line
+/// `propertiesVariablesProblem`): its declared variables go to `folder.yaml`, their current values
+/// to `folder.local.yaml`; the collection's variables stay in Environment › Manage Environments.
+/// The name is shown read-only: renaming stays in the tree. OK saves through the session at once.
 /// Changes made on disk while the dialog is open are taken in first; a script the user did not
 /// touch is not written, so it never undoes such a change. The dialog closes (as Cancel) when its
 /// session is destroyed.
@@ -34,6 +39,9 @@ class PropertiesDialog : public QDialog {
   public:
     /// Opens the dialog for `session` (which must outlive it) and the item at `path`.
     PropertiesDialog(CollectionSession* session, core::ItemPath path, QWidget* parent = nullptr);
+
+    /// The folder this dialog edits (`{}`: the collection).
+    [[nodiscard]] const core::ItemPath& path() const { return path_; }
 
     /// Destroys the dialog.
     ~PropertiesDialog() override;
@@ -73,6 +81,13 @@ class PropertiesDialog : public QDialog {
     CodeEditor* testScript_;
     QString shownPre_;
     QString shownTest_;
+    /// The folder's Variables table (null for the collection) and what it was loaded with.
+    VariableTable* variables_ = nullptr;
+    QLabel* variablesProblem_ = nullptr;
+    std::vector<core::Variable> shownVariables_;
+    core::LocalValues shownCurrent_;
+    /// Saves the Variables tab (nothing when untouched); false after a refusal or failed save.
+    bool applyVariables();
 };
 
 } // namespace mr::ui

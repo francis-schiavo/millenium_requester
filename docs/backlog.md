@@ -339,6 +339,43 @@ design, listed so they can be picked up when someone asks.
   its thread has no event loop.
 - **Done when:** the test joins its thread and no broker is left at quit. `good first issue`
 
+## New Resource and folder variables (`mr_core`, `mr_ui`)
+
+### New Resource small cleanups
+
+- **What happens:**
+  - A global with the ID variable's name is not counted as a declaration, so the collection still
+    declares it (harmless: the collection wins over globals).
+  - A failed save says `Could not add the resource: its folder no longer exists`, which is wrong
+    for that case.
+  - An existing version folder is matched by its exact name: `V1` is not reused for `v1`.
+  - OpenAPI export writes `{categories:last_id}` path parameters and `{{ParentDir(1)}}` as text.
+- **Where:** `src/ui/src/collection_tree.cpp` (`newResource`), `src/openapi/src/export.cpp`.
+- **Fix:** count globals; give the failed save its own message; match ignoring ASCII case; map a
+  namespaced name to a snake_case parameter and resolve `ParentDir` from the folder on export.
+- **Done when:** each case has a test.
+
+### Folder variables small cleanups
+
+- **What happens:**
+  - A folder delete that fails part way and brings the folder back on reload may drop its
+    in-memory current values; the next write to its `folder.local.yaml` then loses them.
+  - The OAuth 2.0 token-request refusal for a missing folder secret points at Manage
+    Environments, not the folder's Properties › Variables.
+  - `Not saved: the folder of "<name>" changed during the send` shows in the status bar only,
+    not in the Console.
+  - A secret value typed by hand in `folder.yaml` is dropped without the warning
+    `collection.yaml` gives.
+  - The Properties Variables tab writes its whole list once touched, so a variable added on disk
+    while it was open is lost (as in Manage Environments).
+- **Where:** `src/ui/src/collection_session.cpp` (`removeItem`), `src/ui/src/send_pipeline.cpp`
+  (`unresolvedRefusal`), `src/ui/src/collection_session_env.cpp` (`applyVariableEdits`),
+  `src/storage/src/format.cpp`, `src/ui/src/properties_dialog.cpp`.
+- **Fix:** re-key only when the folder is gone after the delete; pass the folder secrets to the
+  OAuth 2.0 refusal; return the dropped edits so the Console shows them; warn as for the
+  collection; merge the tab's changes per name.
+- **Done when:** each case has a test.
+
 ## Main window, shutdown and manual (`mr_ui`)
 
 ### Shutdown small cleanups

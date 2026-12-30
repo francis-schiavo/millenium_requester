@@ -290,6 +290,15 @@ class CollectionSession : public QObject {
     bool updateEnvironmentVariables(const std::string& slug, std::vector<core::Variable> variables);
     /// Replaces the collection variables.
     bool updateCollectionVariables(std::vector<core::Variable> variables);
+    /// Replaces the variables of the folder at `path` (not the root) and saves its `folder.yaml`
+    /// at once, after taking in changes on disk. False if there is no such folder or the save
+    /// failed (after `problem`; the model keeps the old variables).
+    bool updateFolderVariables(const core::ItemPath& path, std::vector<core::Variable> variables);
+    /// Sets (or, with nullopt, unsets) the current value of `name` in the folder at `path` (not
+    /// the root) and writes its `folder.local.yaml`; tracked files are never touched. False if
+    /// there is no such folder, the name is empty or the write failed (after `problem`).
+    bool setFolderCurrentValue(const core::ItemPath& path, const std::string& name,
+                               const std::optional<std::string>& value);
 
     /// Saves now if anything is pending (resuming first if the collection folder is back).
     /// Returns false (after emitting `problem`) when the save fails or the folder is gone.
@@ -391,6 +400,9 @@ class CollectionSession : public QObject {
     /// only then emits `environmentsChanged`.
     bool commitEnvironments(const EnvSnapshot& before, const std::function<void()>& undoDisk = {});
     bool environmentsWritable();
+    /// Moves the current values of the folder at `from` and of every folder below it to `to`
+    /// (their files moved with the directory), or drops them when `to` is empty.
+    void rekeyFolderLocals(const core::ItemPath& from, const core::ItemPath& to);
     /// Writes the local files after `local_` changed from `before`; on failure takes the values
     /// from disk and emits `problem`. Emits `environmentsChanged` either way.
     bool saveLocalChange(const core::LocalState& before);
