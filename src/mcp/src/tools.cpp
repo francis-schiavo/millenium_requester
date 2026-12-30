@@ -4,6 +4,7 @@
 #include "mr/mcp/protocol.h"
 #include "mr/ui/collection_session.h"
 
+#include <QObject>
 #include <QSettings>
 #include <QString>
 #include <memory>
@@ -51,6 +52,40 @@ core::ItemPath pathArg(const nlohmann::json& args, const char* key) {
     return path;
 }
 
+std::string stringArg(const nlohmann::json& args, const char* key) {
+    const auto it = args.find(key);
+    if (it == args.end() || !it->is_string() || it->get<std::string>().empty()) {
+        throw ToolError(std::string("\"") + key + "\" must be a non-empty string");
+    }
+    return it->get<std::string>();
+}
+
+ToolResult done(nlohmann::json structured, const nlohmann::json& notes) {
+    if (!notes.empty()) {
+        structured["notes"] = notes;
+    }
+    return {.structured = std::move(structured), .text = "", .isError = false};
+}
+
+Write::Write(McpContext& context) : session_(context.session()) {
+    connection_ = QObject::connect(&session_, &ui::CollectionSession::problem,
+                                   [this](const QString& m) { problems_ << m; });
+}
+
+Write::~Write() { QObject::disconnect(connection_); }
+
+nlohmann::json Write::finish(bool ok, const std::string& fallback) {
+    const bool saved = session_.flush();
+    if (!ok || !saved) {
+        throw ToolError(problems_.isEmpty() ? fallback : problems_.first().toStdString());
+    }
+    nlohmann::json notes = nlohmann::json::array();
+    for (const QString& p : problems_) {
+        notes.push_back(p.toStdString());
+    }
+    return notes;
+}
+
 std::string shownPath(const core::ItemPath& path) {
     std::string out;
     for (const std::string& part : path) {
@@ -62,6 +97,7 @@ std::string shownPath(const core::ItemPath& path) {
 void addTools(Server& server, McpContext& context) {
     addReadTools(server, context);
     addWriteTools(server, context);
+    addVariableTools(server, context);
 }
 
 } // namespace mr::mcp

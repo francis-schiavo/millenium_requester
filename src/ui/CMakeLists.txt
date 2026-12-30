@@ -81,6 +81,10 @@ add_library(mr_ui STATIC
     src/history_store.cpp
     src/history_dock.cpp
     src/import_wizard.cpp
+    src/import_into_open.cpp
+    src/import_into_open.h
+    src/resource_add.cpp
+    src/resource_add.h
     src/export_dialog.cpp
     src/manual_library.cpp
     src/manual_library.h

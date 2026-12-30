@@ -5,7 +5,9 @@
 #include "mr/core/collection.h"
 #include "mr/mcp/protocol.h"
 
+#include <QMetaObject>
 #include <QString>
+#include <QStringList>
 #include <memory>
 #include <nlohmann/json.hpp> // IWYU pragma: keep (json_fwd is ignored by the include check)
 #include <stdexcept>
@@ -55,6 +57,34 @@ class McpContext {
 /// otherwise.
 core::ItemPath pathArg(const nlohmann::json& args, const char* key);
 
+/// The non-empty string in `args[key]`; throws `ToolError` otherwise.
+std::string stringArg(const nlohmann::json& args, const char* key);
+
+/// A successful result: `structured`, with `notes` added when there are any.
+ToolResult done(nlohmann::json structured, const nlohmann::json& notes);
+
+/// Collects the session's `problem` messages while a tool writes, then saves once.
+class Write {
+  public:
+    /// Starts collecting; throws `ToolError` when no collection is open.
+    explicit Write(McpContext& context);
+    ~Write();
+    Write(const Write&) = delete;
+    Write& operator=(const Write&) = delete;
+
+    /// The session being written.
+    ui::CollectionSession& session() { return session_; }
+
+    /// Saves what is pending. Throws the first problem (or `fallback`) when `ok` is false or
+    /// the save failed; else returns the problems as notes.
+    nlohmann::json finish(bool ok, const std::string& fallback = "Could not save the collection");
+
+  private:
+    ui::CollectionSession& session_;
+    QMetaObject::Connection connection_;
+    QStringList problems_;
+};
+
 /// `a/b` for the path `{a, b}`.
 std::string shownPath(const core::ItemPath& path);
 
@@ -64,6 +94,9 @@ void addTools(Server& server, McpContext& context);
 /// Registers the write tools for items and scripts (`create_*`, `update_*`, `rename_item`,
 /// `move_item`, `delete_item`, `set_script`). Every write saves once through the session.
 void addWriteTools(Server& server, McpContext& context);
+
+/// Registers the variable, environment, New Resource and OpenAPI import tools.
+void addVariableTools(Server& server, McpContext& context);
 
 /// Registers the read tools (`get_collection`, `get_request`, `get_folder`, the help texts).
 void addReadTools(Server& server, McpContext& context);

@@ -33,54 +33,6 @@ using nlohmann::json;
 
 json fromYaml(const std::string& yaml) { return json::parse(yamlToJson(yaml).dump()); }
 
-/// Collects the session's `problem` messages while a tool writes, then saves once.
-class Write {
-  public:
-    explicit Write(McpContext& context) : session_(context.session()) {
-        connection_ = QObject::connect(&session_, &ui::CollectionSession::problem,
-                                       [this](const QString& m) { problems_ << m; });
-    }
-    ~Write() { QObject::disconnect(connection_); }
-    Write(const Write&) = delete;
-    Write& operator=(const Write&) = delete;
-
-    ui::CollectionSession& session() { return session_; }
-
-    /// Saves what is pending. Throws the first problem (or `fallback`) when `done` is false or
-    /// the save failed; else returns the problems as notes.
-    json finish(bool done, const std::string& fallback = "Could not save the collection") {
-        const bool saved = session_.flush();
-        if (!done || !saved) {
-            throw ToolError(problems_.isEmpty() ? fallback : problems_.first().toStdString());
-        }
-        json notes = json::array();
-        for (const QString& p : problems_) {
-            notes.push_back(p.toStdString());
-        }
-        return notes;
-    }
-
-  private:
-    ui::CollectionSession& session_;
-    QMetaObject::Connection connection_;
-    QStringList problems_;
-};
-
-ToolResult done(json structured, const json& notes) {
-    if (!notes.empty()) {
-        structured["notes"] = notes;
-    }
-    return {.structured = std::move(structured), .text = "", .isError = false};
-}
-
-std::string stringArg(const json& args, const char* key) {
-    const auto it = args.find(key);
-    if (it == args.end() || !it->is_string() || it->get<std::string>().empty()) {
-        throw ToolError(std::string("\"") + key + "\" must be a non-empty string");
-    }
-    return it->get<std::string>();
-}
-
 bool iequals(std::string_view a, std::string_view b) {
     return std::ranges::equal(a, b, [](char x, char y) {
         const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
