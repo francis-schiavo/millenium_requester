@@ -13,6 +13,8 @@ which will offer the same generator as a tool.
 
 - Goal: from `/api/v1/categories`, make folder `categories` with list, create, show, update, delete.
 - Goal: create saves the new id; show, update and delete use it.
+- Goal: a version segment (`v1`) becomes a `v1` folder and `{{ParentDir(1)}}` in the URLs, so
+  Duplicate makes a working `v2`.
 - Non-goal: other route shapes, templates or a choice of routes (the user deletes what they do not
   want). Non-goal: pluralising: the user types the path as it appears in the URL.
 - Anti-goal: anything that touches a tracked file other than the new folder's files and the one
@@ -54,11 +56,28 @@ to declare. Pure; no I/O.
 - Delete does not unset the variable. *(My call: rerunning show after delete should give the
   server's 404, which is more useful than an unresolved `{{...}}`.)*
 
+**Version folder.** When a path segment is a version (`v` then digits, `^v[0-9]+$`, the first
+such segment), and the dialog's **Version folder** box is checked (on by default when one is
+found):
+
+- The requests go in `<version> › <resource>` (`v1 › categories`) under the folder right-clicked.
+  An existing child folder with that exact name is reused, else it is created.
+- In every URL that segment becomes `{{ParentDir(1)}}`:
+  `/api/v1/categories` → `/api/{{ParentDir(1)}}/categories`. Segments between the version and the
+  resource stay as typed.
+- The variable keeps no version: `last_categories_id`, shared by `v1` and a duplicated `v2`.
+  *(Maintainer's choice, option A: Duplicate the `v1` folder, rename the copy `v2`, and every URL
+  follows with no edits. Separate ids per version come later with folder variables, see below.)*
+
+Unchecked, or with no version segment, the folder is made directly under the item right-clicked and
+the path is used as typed.
+
 **Dialog** "New Resource…" (tree context menu on the collection and on folders, next to New Folder;
 the folder is created under the item right-clicked):
 
 ```
  Resource path:  [ {{base_url}}/api/v1/categories      ]
+ [x] Version folder: v1   (URL uses {{ParentDir(1)}})
  Folder name:    [ categories                          ]
  ID variable:    [ last_categories_id                  ]
  ID field:       [ id                                  ]
@@ -73,6 +92,11 @@ the folder is created under the item right-clicked):
   already declares it, so it shows as a normal row, not an italic local-only one. *(My call.)*
 - Saved through `CollectionSession` (slugs from `namesInUse`, atomic writes). No script runs.
 - The new folder is selected and expanded in the tree.
+
+**Later: folder variables** (agreed order: New Resource, then the MCP server, then a design of
+its own). Folders get their own variables and a `folder` script store; New Resource then declares
+`last_<base>_id` on the version folder instead of the collection, so `v1` and `v2` keep separate
+ids.
 
 **MCP**: the MCP design gains a tool `create_resource_folder(path, parent, id_field?)` calling the
 same generator.
