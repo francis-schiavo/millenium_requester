@@ -80,8 +80,8 @@ struct ManualHit {
 inline constexpr std::size_t kMaxHitsPerPage = 5;
 
 /// The most search hits in all by default (`ManualLibrary::search`): room for the per-page share
-/// of every page of the manual (19 pages × `kMaxHitsPerPage` = 95).
-inline constexpr std::size_t kMaxSearchHits = 100;
+/// of every page of the manual (22 pages × `kMaxHitsPerPage` = 110).
+inline constexpr std::size_t kMaxSearchHits = 150;
 
 /// The GitHub anchor of a heading, without the duplicate suffix: lowercase, characters that are not
 /// letters, marks, digits, spaces, `-` or `_` dropped, then spaces turned into `-`.

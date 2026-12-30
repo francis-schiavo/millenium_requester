@@ -39,10 +39,10 @@ const QStringList kChapters = {
 };
 
 const QStringList kReference = {
-    QStringLiteral("reference/file-format.md"),   QStringLiteral("reference/history.md"),
-    QStringLiteral("reference/mcp.md"),
-    QStringLiteral("reference/oauth2.md"),        QStringLiteral("reference/openapi.md"),
-    QStringLiteral("reference/scripting-api.md"), QStringLiteral("reference/skins.md"),
+    QStringLiteral("reference/file-format.md"), QStringLiteral("reference/history.md"),
+    QStringLiteral("reference/mcp.md"),         QStringLiteral("reference/oauth2.md"),
+    QStringLiteral("reference/openapi.md"),     QStringLiteral("reference/scripting-api.md"),
+    QStringLiteral("reference/skins.md"),
 };
 
 TEST(Library, LoadsBundle) {

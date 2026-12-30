@@ -248,7 +248,7 @@ resources (`qt_add_resources(mr_ui manual …)` in `src/ui/CMakeLists.txt`, ever
 `:/manual/<chapter>.md` and `:/manual/reference/<name>.md`. `detail::ManualLibrary` loads them once:
 the pages and their `##` headings with GitHub-style anchors, link resolution (`resolve`: a bundled
 page, an `http`/`https` link, a missing page or a refused link) and a plain-text search (page order,
-at most 5 hits per page and 100 in all; a phrase may run across two adjacent text blocks of one
+at most 5 hits per page and 150 in all; a phrase may run across two adjacent text blocks of one
 section, never into a heading). `ManualWindow` is the one non-modal manual window
 (`ManualWindow::show`): contents, search (250 ms after typing stops), Back and Forward, the page
 and a message line. It is owned by the root window above the widget that asked, never by a popup
