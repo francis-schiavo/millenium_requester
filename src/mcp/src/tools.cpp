@@ -59,6 +59,9 @@ std::string shownPath(const core::ItemPath& path) {
     return out;
 }
 
-void addTools(Server& server, McpContext& context) { addReadTools(server, context); }
+void addTools(Server& server, McpContext& context) {
+    addReadTools(server, context);
+    addWriteTools(server, context);
+}
 
 } // namespace mr::mcp

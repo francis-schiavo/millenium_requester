@@ -61,6 +61,10 @@ std::string shownPath(const core::ItemPath& path);
 /// Registers every tool on `server`; `context` must outlive it.
 void addTools(Server& server, McpContext& context);
 
+/// Registers the write tools for items and scripts (`create_*`, `update_*`, `rename_item`,
+/// `move_item`, `delete_item`, `set_script`). Every write saves once through the session.
+void addWriteTools(Server& server, McpContext& context);
+
 /// Registers the read tools (`get_collection`, `get_request`, `get_folder`, the help texts).
 void addReadTools(Server& server, McpContext& context);
 

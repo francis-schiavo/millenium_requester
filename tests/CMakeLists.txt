@@ -76,7 +76,7 @@ target_link_libraries(mr_mcp_protocol_tests PRIVATE mr_mcp_protocol GTest::gtest
 gtest_discover_tests(mr_mcp_protocol_tests DISCOVERY_TIMEOUT 60)
 mr_target_defaults(mr_mcp_protocol_tests)
 
-add_executable(mr_mcp_tests mcp/main.cpp mcp/read_tools_test.cpp)
+add_executable(mr_mcp_tests mcp/main.cpp mcp/read_tools_test.cpp mcp/write_tools_test.cpp)
 target_link_libraries(mr_mcp_tests PRIVATE mr_mcp mr_ui mr_storage mr_qt_test_support)
 target_include_directories(mr_mcp_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/mcp/src ${PROJECT_SOURCE_DIR}/src/ui/src
     ${CMAKE_CURRENT_SOURCE_DIR}/mcp)
