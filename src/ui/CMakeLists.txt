@@ -60,6 +60,8 @@ add_library(mr_ui STATIC
     src/collection_tree_menu.cpp
     src/move_to_folder_dialog.cpp
     src/move_to_folder_dialog.h
+    src/new_resource_dialog.cpp
+    src/new_resource_dialog.h
     src/collection_wiring.cpp
     src/collection_wiring.h
     src/collection_wiring_scripts.cpp
