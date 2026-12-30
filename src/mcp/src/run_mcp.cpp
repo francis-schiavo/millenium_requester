@@ -2,7 +2,9 @@
 
 #include "mr/mcp/protocol.h"
 #include "stdio_loop.h"
+#include "tools.h"
 
+#include <QSettings>
 #include <QString>
 
 #ifndef MR_APP_VERSION
@@ -12,8 +14,10 @@
 namespace mr::mcp {
 
 int runMcp(const QString& dir) {
-    (void)dir; // the tools that use it come with the read and write tools
+    QSettings settings;
+    McpContext context(dir, &settings);
     Server server(MR_APP_VERSION);
+    addTools(server, context);
     return runStdio(server);
 }
 
