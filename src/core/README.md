@@ -12,7 +12,8 @@ placeholder whose name starts with `A`–`Z` is a call).
 library and nlohmann/json.
 
 **Public entry points** (`include/mr/core/`, namespace `mr::core`): `resolveVariables`,
-`resolveRequest`, `VariableScopes`, `isValidVariableName`, `listVariables`, `prettyPrintJson`,
+`resolveRequest`, `VariableScopes`, `isValidVariableName`, `guessResource` / `resourceRefusal` /
+`makeResource` (resource.h: the five REST requests of New Resource), `listVariables`, `prettyPrintJson`,
 `kMaxPrettyPrintBytes` (2 MB), `toCurl` (curl_export.h), `parseFunctionCall` / `evaluateFunction` /
 `callFunction` / `checkFunctionCall` / `functionList` with `FunctionContext` (folder names, one
 instant, a random source) and `FunctionError` (functions.h; `resolveVariables` with a context

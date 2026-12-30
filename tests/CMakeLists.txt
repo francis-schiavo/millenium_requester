@@ -9,7 +9,7 @@ add_library(mr_qt_test_support INTERFACE)
 target_link_libraries(mr_qt_test_support INTERFACE mr_test_support GTest::gtest Qt6::Test)
 
 add_executable(mr_core_tests core/collection_test.cpp core/variables_test.cpp core/environment_test.cpp core/json_format_test.cpp core/url_test.cpp
-                         core/curl_export_test.cpp core/inherit_test.cpp core/cookies_test.cpp core/oauth2_test.cpp core/digest_test.cpp core/functions_test.cpp)
+                         core/curl_export_test.cpp core/inherit_test.cpp core/cookies_test.cpp core/oauth2_test.cpp core/digest_test.cpp core/functions_test.cpp core/resource_test.cpp)
 target_link_libraries(mr_core_tests PRIVATE mr_core GTest::gtest_main)
 gtest_discover_tests(mr_core_tests DISCOVERY_TIMEOUT 60)
 
