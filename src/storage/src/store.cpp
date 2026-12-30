@@ -56,6 +56,7 @@ void loadChildren(LoadCtx& ctx, const fs::path& dir, core::Folder& folder) {
             }
             auto child = std::move(*parsed.value);
             child.slug = fname;
+            loadFolderLocal(ctx, path, relPath(ctx.root, path));
             loadChildren(ctx, path, child);
             folder.folders.push_back(std::move(child));
         } else if (endsWith(fname, kRequestSuffix) && isRegularFile(path)) {
@@ -305,9 +306,10 @@ void planRemoval(const fs::path& dir, RemovalPlan& plan) {
         // `_collection.pre.js` and friends belong to no request (and, below the root, to nobody).
         const bool reservedScript = isReservedScriptStem(stem) && !endsWith(name, kRequestSuffix);
         const bool ours =
-            plainFile && (name == "folder.yaml" ||
-                          (isFolderScriptFile(path, all) && !existsButUnreadable(path)) ||
-                          (!reservedScript && isOurRequest(dir, stem, folderDirs)));
+            plainFile &&
+            (name == "folder.yaml" || (name == kFolderLocal && isReadableLocalFile(path)) ||
+             (isFolderScriptFile(path, all) && !existsButUnreadable(path)) ||
+             (!reservedScript && isOurRequest(dir, stem, folderDirs)));
         if (plainDir && isRegularFile(path / "folder.yaml") && hasReadableFolderYaml(path)) {
             planRemoval(path, plan);
         } else if (ours) {
@@ -431,6 +433,26 @@ std::string badVariableNamesOf(const core::Collection& c, const core::LocalState
     return bad.error();
 }
 
+/// Adds the bad names of the folders below `folder` (at `prefix`, '/'-joined): each folder's
+/// `folder.yaml`, then its `folder.local.yaml`, then its sub-folders, in model order.
+void addFolderBadNames(detail::BadNames& bad, const core::Folder& folder,
+                       const core::LocalState& local, const std::string& prefix) {
+    for (const core::Folder& child : folder.folders) {
+        const std::string key = prefix.empty() ? child.slug : prefix + "/" + child.slug;
+        bad.addDeclared(child.variables, key + "/folder.yaml");
+        if (const auto it = local.folders.find(key); it != local.folders.end()) {
+            bad.addCurrent(it->second, key + "/folder.local.yaml");
+        }
+        addFolderBadNames(bad, child, local, key);
+    }
+}
+
+std::string badFolderVariableNamesOf(const core::Collection& c, const core::LocalState& local) {
+    detail::BadNames bad;
+    addFolderBadNames(bad, c.root, local, "");
+    return bad.error();
+}
+
 } // namespace
 
 LoadResult loadCollection(const fs::path& dir) {
@@ -464,6 +486,11 @@ LoadResult loadCollection(const fs::path& dir) {
         return refused;
     }
     loadChildren(ctx, dir, r.collection->root);
+    if (std::string bad = badFolderVariableNamesOf(*r.collection, r.local); !bad.empty()) {
+        LoadResult refused;
+        refused.error = std::move(bad);
+        return refused;
+    }
     return r;
 }
 

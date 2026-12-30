@@ -208,6 +208,20 @@ bool ensureLocalIgnored(SaveCtx& ctx, const fs::path& file);
 /// (its collection must be set).
 void loadEnvironments(LoadCtx& ctx);
 
+/// Name of a folder's local file (current values of its variables).
+inline constexpr std::string_view kFolderLocal = "folder.local.yaml";
+
+/// Reads `dir/folder.local.yaml`, when present, into `ctx.result.local.folders[key]`; an
+/// unreadable file is reported and loads as no values.
+void loadFolderLocal(LoadCtx& ctx, const fs::path& dir, const std::string& key);
+
+/// Writes `folder.local.yaml` of every folder in `local.folders` whose directory still has a
+/// `folder.yaml`; others are left alone.
+void saveFolderLocals(SaveCtx& ctx, const core::LocalState& local);
+
+/// True when `file` holds a local file that parses.
+bool isReadableLocalFile(const fs::path& file);
+
 /// Writes `environments/<slug>.yaml` for every environment of `c`.
 void saveEnvironments(SaveCtx& ctx, const core::Collection& c);
 

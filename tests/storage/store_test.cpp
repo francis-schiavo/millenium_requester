@@ -4,6 +4,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <mr/storage/format.h>
 #include <mr/storage/store.h>
@@ -1757,4 +1758,105 @@ TEST_F(Store, LargeHandFormattedFileIsKeptAfterForget) {
         }
     }
     EXPECT_EQ(cache.filesReadLastSave(), 1U);
+}
+
+namespace {
+
+/// A collection `x` with folder `pets` (display name Pets) holding folder `cats`.
+core::Collection petsCollection() {
+    core::Collection c;
+    c.name = "x";
+    core::Folder cats;
+    cats.slug = "cats";
+    cats.name = "Cats";
+    core::Folder pets;
+    pets.slug = "pets";
+    pets.name = "Pets";
+    pets.folders = {cats};
+    pets.order = {"cats"};
+    c.root.folders = {pets};
+    c.root.order = {"pets"};
+    return c;
+}
+
+std::string slurpText(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+} // namespace
+
+TEST_F(Store, FolderVariablesRoundTrip) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    auto c = petsCollection();
+    c.root.folders[0].variables = {{"pets:last_id", "1", false}, {"token", "", true}};
+    c.root.folders[0].folders[0].variables = {{"cats:last_id", "", false}};
+    const auto saved = storage::saveCollection(dir, c);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    core::LocalState local;
+    local.folders["pets"] = {{"token", "s"}};
+    local.folders["pets/cats"] = {{"cats:last_id", "9"}, {"made", "m"}};
+    ASSERT_TRUE(storage::saveLocal(dir, local).ok);
+    EXPECT_TRUE(fs::exists(dir / "pets" / "folder.local.yaml"));
+    EXPECT_TRUE(fs::exists(dir / "pets" / "cats" / "folder.local.yaml"));
+    EXPECT_EQ(slurpText(dir / "pets" / "folder.yaml").find("\"s\""), std::string::npos);
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    EXPECT_EQ(loaded.collection->root.folders[0].variables, c.root.folders[0].variables);
+    EXPECT_EQ(loaded.collection->root.folders[0].folders[0].variables,
+              c.root.folders[0].folders[0].variables);
+    EXPECT_EQ(loaded.local.folders, local.folders);
+}
+
+TEST_F(Store, FolderYamlWithoutVariablesUnchanged) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    const auto c = petsCollection();
+    ASSERT_TRUE(storage::saveCollection(dir, c).ok);
+    EXPECT_EQ(slurpText(dir / "pets" / "folder.yaml").find("variables"), std::string::npos);
+}
+
+TEST_F(Store, BadFolderVariableNameRefusesLoad) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(dir, petsCollection()).ok);
+    spit(dir / "pets" / "folder.yaml",
+         "version: 1\nname: Pets\nvariables:\n  - name: petId\norder:\n  - cats\n");
+    spit(dir / "pets" / "cats" / "folder.local.yaml", "version: 1\nvalues:\n  Bad: v\n");
+    const auto loaded = storage::loadCollection(dir);
+    EXPECT_FALSE(loaded.collection);
+    EXPECT_EQ(loaded.error, std::string(kSnakeCasePrefix) +
+                                "petId (pets/folder.yaml), Bad (pets/cats/folder.local.yaml)");
+}
+
+TEST_F(Store, BrokenFolderLocalIsKept) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(dir, petsCollection()).ok);
+    spit(dir / "pets" / "folder.local.yaml", "values: [oops\n");
+    const auto loaded = storage::loadCollection(dir);
+    ASSERT_TRUE(loaded.collection) << loaded.error;
+    ASSERT_EQ(loaded.warnings.size(), 1U);
+    EXPECT_EQ(loaded.warnings[0].rfind("Skipped pets/folder.local.yaml", 0), 0U)
+        << loaded.warnings[0];
+    core::LocalState local;
+    local.folders["pets"] = {{"x", "1"}};
+    EXPECT_FALSE(storage::saveLocal(dir, local).ok);
+    EXPECT_EQ(slurpText(dir / "pets" / "folder.local.yaml"), "values: [oops\n");
+}
+
+TEST_F(Store, FolderLocalNotWrittenIntoMissingFolder) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    core::LocalState local;
+    local.folders["gone"] = {{"x", "1"}};
+    storage::saveLocal(dir, local);
+    EXPECT_FALSE(fs::exists(dir / "gone"));
+}
+
+TEST_F(Store, DeleteFolderRemovesItsLocalFile) {
+    ASSERT_TRUE(storage::createCollection(dir, "x").ok);
+    ASSERT_TRUE(storage::saveCollection(dir, petsCollection()).ok);
+    core::LocalState local;
+    local.folders["pets"] = {{"x", "1"}};
+    ASSERT_TRUE(storage::saveLocal(dir, local).ok);
+    const auto removed = storage::removeItemFiles(dir, {"pets"}, true);
+    EXPECT_TRUE(removed.ok) << removed.error;
+    EXPECT_FALSE(fs::exists(dir / "pets"));
 }
