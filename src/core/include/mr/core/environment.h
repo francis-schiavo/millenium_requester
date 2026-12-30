@@ -13,12 +13,12 @@ namespace mr::core {
 
 struct Collection;
 
-/// Child slugs from the root; empty means the root.
-using ItemPath = std::vector<std::string>;
+/// A folder's path from the root, as child slugs (the same type as `FolderPath` in collection.h).
+using FolderPath = std::vector<std::string>;
 
 /// The key of the folder at `path` in `LocalState::folders`: its slugs joined with `/`
 /// (`v1/categories`); empty for the root.
-std::string folderKey(const ItemPath& path);
+std::string folderKey(const FolderPath& path);
 
 /// A named variable with its stored (git-tracked) value.
 struct Variable {
@@ -62,7 +62,7 @@ struct Globals {
 /// The effective values of one folder above a request.
 struct FolderScope {
     /// The folder's path from the root.
-    ItemPath path;
+    FolderPath path;
     /// Its display name.
     std::string name;
     /// Effective values (same rule as the other scopes).
@@ -93,7 +93,7 @@ struct ScopeValues {
 /// the way to it gives a scope.
 ScopeValues scopeValues(const Collection& c, const std::string* activeEnvSlug,
                         const LocalState& local, const Globals& globals,
-                        const ItemPath& folder = {});
+                        const FolderPath& folder = {});
 
 /// Scope stack from `values`: globals, collection, environment, folders (outer to inner), local
 /// (last wins).
@@ -109,7 +109,7 @@ struct VariableEdit {
     /// The new current value; nullopt unsets the current value.
     std::optional<std::string> value;
     /// The folder a `Folder` edit applies to (unused for the other scopes).
-    ItemPath folder;
+    FolderPath folder;
     bool operator==(const VariableEdit&) const = default;
 };
 
@@ -118,7 +118,7 @@ struct VariableEdit {
 /// environment is active, a Folder edit when `values` has no scope for its folder.
 void applyEdit(ScopeValues& values, const VariableEdit& edit, const Collection& c,
                const std::string* activeEnvSlug, const LocalState& local, const Globals& globals,
-               const ItemPath& folder = {});
+               const FolderPath& folder = {});
 
 /// Builds the scope stack for a send. Precedence, highest first: `scriptLocal`, the folders
 /// above the request (`folder`, nearest first), the active
@@ -128,14 +128,14 @@ void applyEdit(ScopeValues& values, const VariableEdit& edit, const Collection& 
 /// (local-only variables). Equals `toScopes(scopeValues(...))` with `scriptLocal` as `local`.
 VariableScopes buildScopes(const Collection& c, const std::string* activeEnvSlug,
                            const LocalState& local, const Globals& globals,
-                           VariableMap scriptLocal = {}, const ItemPath& folder = {});
+                           VariableMap scriptLocal = {}, const FolderPath& folder = {});
 
 /// The names in `unresolved` that are declared secret in some scope (folders above `folder`,
 /// active environment, collection, globals) and have no current value there.
 std::vector<std::string> missingSecrets(const Collection& c, const std::string* activeEnvSlug,
                                         const LocalState& local, const Globals& globals,
                                         const std::vector<std::string>& unresolved,
-                                        const ItemPath& folder = {});
+                                        const FolderPath& folder = {});
 
 /// Where a variable's value comes from.
 struct VariableSource {
@@ -152,7 +152,7 @@ struct VariableSource {
 std::optional<VariableSource> describeVariable(std::string_view name, const Collection& c,
                                                const std::string* activeEnvSlug,
                                                const LocalState& local, const Globals& globals,
-                                               const ItemPath& folder = {});
+                                               const FolderPath& folder = {});
 
 /// A variable name in scope with the scope that provides it.
 struct NamedVariable {
@@ -167,6 +167,6 @@ struct NamedVariable {
 /// anywhere is also listed with empty scope.
 std::vector<NamedVariable> listVariables(const Collection& c, const std::string* activeEnvSlug,
                                          const LocalState& local, const Globals& globals,
-                                         const ItemPath& folder = {});
+                                         const FolderPath& folder = {});
 
 } // namespace mr::core

@@ -42,6 +42,8 @@ struct PipelineInput {
     std::vector<std::string> folderNames;
     /// Secret variables declared in some scope that have no value on this machine.
     std::vector<std::string> secretNames;
+    /// The part of `secretNames` declared by a folder above the request.
+    std::vector<std::string> folderSecretNames;
     /// The jar's cookies the transfer starts with.
     std::vector<core::Cookie> cookies;
     /// Pre-request scripts in run order (collection, folders outermost first, request).

@@ -35,6 +35,9 @@ class PropertiesDialog : public QDialog {
     /// Opens the dialog for `session` (which must outlive it) and the item at `path`.
     PropertiesDialog(CollectionSession* session, core::ItemPath path, QWidget* parent = nullptr);
 
+    /// The folder this dialog edits (`{}`: the collection).
+    [[nodiscard]] const core::ItemPath& path() const { return path_; }
+
     /// Destroys the dialog.
     ~PropertiesDialog() override;
 

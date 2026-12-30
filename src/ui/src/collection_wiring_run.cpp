@@ -33,7 +33,10 @@ SendContext CollectionWiring::contextFor(CollectionSession* session, const core:
     fillScripts(context, session, path, ownItem, env);
     context.collectionDir = session->directory();
     context.folderNames = detail::folderNamesOf(session->collection(), path);
-    detail::fillScopes(context, &session->collection(), &session->localState(), env, globals_);
+    const core::ItemPath folder =
+        path.empty() ? core::ItemPath{} : core::ItemPath(path.begin(), path.end() - 1);
+    detail::fillScopes(context, &session->collection(), &session->localState(), env, globals_,
+                       folder);
     detail::fillCookies(context, cookieJars_, keyOf(session),
                         QString::fromStdString(env.value_or("")));
     return context;

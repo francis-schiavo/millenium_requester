@@ -351,3 +351,85 @@ TEST_F(SessionEnvironment, UncoveringGitignoreIsReportedOnce) {
     }
     EXPECT_EQ(hits, 1) << problems.join('\n').toStdString();
 }
+
+namespace {
+
+/// Adds folder `pets` with folder variable `id` and current value `7`; returns its path.
+core::ItemPath addPetsWithValue(Session& s) {
+    const auto pets = s.addFolder({}, "pets");
+    EXPECT_TRUE(pets.has_value());
+    EXPECT_TRUE(s.updateFolderVariables(*pets, {var("id", "0")}));
+    EXPECT_TRUE(s.setFolderCurrentValue(*pets, "id", std::string("7")));
+    return pets.value_or(core::ItemPath{});
+}
+
+} // namespace
+
+TEST_F(SessionEnvironment, FolderVariablesSave) {
+    const auto pets = addPetsWithValue(*session);
+    EXPECT_TRUE(readText(dir + "/pets/folder.yaml").contains("name: id"));
+    EXPECT_TRUE(readText(dir + "/pets/folder.local.yaml").contains("7"));
+    EXPECT_FALSE(readText(dir + "/pets/folder.yaml").contains("7"));
+    EXPECT_EQ(session->localState().folders.at("pets").at("id"), "7");
+    EXPECT_TRUE(session->setFolderCurrentValue(pets, "id", std::nullopt));
+    EXPECT_FALSE(session->localState().folders.at("pets").contains("id"));
+}
+
+TEST_F(SessionEnvironment, RenameKeepsFolderCurrentValues) {
+    const auto pets = addPetsWithValue(*session);
+    const auto renamed = session->renameItem(pets, "Dogs");
+    ASSERT_TRUE(renamed.has_value());
+    EXPECT_EQ(session->localState().folders.at("dogs").at("id"), "7");
+    EXPECT_FALSE(session->localState().folders.contains("pets"));
+    EXPECT_TRUE(readText(dir + "/dogs/folder.local.yaml").contains("7"));
+}
+
+TEST_F(SessionEnvironment, MoveKeepsFolderCurrentValues) {
+    const auto pets = addPetsWithValue(*session);
+    const auto inner = session->addFolder(pets, "cats");
+    ASSERT_TRUE(inner.has_value());
+    ASSERT_TRUE(session->setFolderCurrentValue(*inner, "c", std::string("1")));
+    const auto zoo = session->addFolder({}, "zoo");
+    ASSERT_TRUE(zoo.has_value());
+    const auto moved = session->moveItem(pets, *zoo, 0);
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(session->localState().folders.at("zoo/pets").at("id"), "7");
+    EXPECT_EQ(session->localState().folders.at("zoo/pets/cats").at("c"), "1");
+    EXPECT_FALSE(session->localState().folders.contains("pets"));
+}
+
+TEST_F(SessionEnvironment, DuplicateCopiesStoredNotCurrent) {
+    const auto pets = addPetsWithValue(*session);
+    const auto copy = session->duplicateFolder(pets);
+    ASSERT_TRUE(copy.has_value());
+    const core::Folder* f = core::findFolder(session->collection(), *copy);
+    ASSERT_NE(f, nullptr);
+    EXPECT_EQ(f->variables, (std::vector<core::Variable>{var("id", "0")}));
+    EXPECT_FALSE(session->localState().folders.contains(core::folderKey(*copy)));
+}
+
+TEST_F(SessionEnvironment, FolderEditDroppedWhenFolderGone) {
+    addPetsWithValue(*session);
+    QStringList problems;
+    QObject::connect(session.get(), &Session::problem, [&](const QString& m) { problems << m; });
+    session->applyVariableEdits(std::nullopt,
+                                {{core::EditScope::Folder, "id", "9", core::ItemPath{"gone"}}});
+    EXPECT_TRUE(problems.contains(R"(Not saved: the folder of "id" changed during the send)"))
+        << problems.join("|").toStdString();
+    EXPECT_FALSE(session->localState().folders.contains("gone"));
+    session->applyVariableEdits(std::nullopt,
+                                {{core::EditScope::Folder, "id", "9", core::ItemPath{"pets"}}});
+    EXPECT_EQ(session->localState().folders.at("pets").at("id"), "9");
+}
+
+TEST_F(SessionEnvironment, OutsideEditOfFolderLocalReloads) {
+    addPetsWithValue(*session);
+    writeText(dir + "/pets/folder.local.yaml", "version: 1\nvalues:\n  id: \"42\"\n");
+    EXPECT_TRUE(waitFor(
+        [&] {
+            const auto& f = session->localState().folders;
+            return f.contains("pets") && f.at("pets").contains("id") &&
+                   f.at("pets").at("id") == "42";
+        },
+        [] { return QString("not reloaded"); }));
+}

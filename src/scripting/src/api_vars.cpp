@@ -65,7 +65,7 @@ constexpr int kFolderStore = 4;
 /// @p shown is what the map holds afterwards.
 JSValue change(JSContext* ctx, ApiState& st, int scope, core::VariableMap& map,
                const std::string& name, const std::optional<std::string>& value,
-               const std::string* shown, const core::ItemPath& folder = {}) {
+               const std::string* shown, const core::FolderPath& folder = {}) {
     const auto it = map.find(name);
     std::int64_t delta =
         bytesOf(name, shown) - bytesOf(name, it != map.end() ? &it->second : nullptr);
@@ -127,6 +127,7 @@ core::FolderScope* folderTarget(ApiState& st, const std::string& name, bool forS
 }
 
 /// `folder.get/set/unset`.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): name then value, as in the glue
 JSValue folderFn(JSContext* ctx, ApiState& st, int magic, const std::string& name,
                  const std::string& value) {
     auto& folders = st.scopes.folders;

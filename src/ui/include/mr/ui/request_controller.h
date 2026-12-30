@@ -58,6 +58,8 @@ struct SendContext {
     scripting::ScriptLimits limits;
     /// Secret variables declared in some scope that have no value on this machine.
     std::vector<std::string> secretNames;
+    /// The part of `secretNames` declared by a folder above the request.
+    std::vector<std::string> folderSecretNames;
     /// The cookies of the jar for this collection and environment, captured when Send or Copy as
     /// curl was pressed; sent where they match.
     std::vector<core::Cookie> cookies;

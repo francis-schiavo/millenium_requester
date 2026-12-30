@@ -39,7 +39,7 @@ class TokenBroker;
 /// not null) and `globals`.
 void fillScopes(SendContext& context, const core::Collection* collection,
                 const core::LocalState* local, const std::optional<std::string>& active,
-                const core::Globals* globals);
+                const core::Globals* globals, const core::ItemPath& folder = {});
 /// Captures the jar of (`collectionKey`, `envSlug`) into `context`: its cookies now, and where
 /// the cookies of the response go when it arrives.
 void fillCookies(SendContext& context, const QPointer<CookieJars>& jars,
@@ -136,12 +136,20 @@ class CollectionWiring : public QObject {
 
     /// What a `{{name}}` resolves to in `session` (null: a scratch tab, globals only) with its
     /// active environment and the globals, read at each call; a secret declared there without a
-    /// value on this machine gives `isMissingSecret`. `session` must outlive the result.
-    [[nodiscard]] VariableLookup lookupFor(const CollectionSession* session) const;
+    /// value on this machine gives `isMissingSecret`. The folders on the way to `folder` (the one
+    /// holding the request, or the folder a Properties dialog edits) count too. `session` must
+    /// outlive the result.
+    [[nodiscard]] VariableLookup lookupFor(const CollectionSession* session,
+                                           const core::ItemPath& folder = {}) const;
 
     /// Every variable in scope in `session` (null: globals only), as `core::listVariables` with
     /// the same data as `lookupFor`, read at each call. `session` must outlive the result.
-    [[nodiscard]] VariableLister listerFor(const CollectionSession* session) const;
+    [[nodiscard]] VariableLister listerFor(const CollectionSession* session,
+                                           const core::ItemPath& folder = {}) const;
+
+    /// The folder holding the request of `editor` (`{}` for a scratch tab or a request at the
+    /// top of its collection).
+    [[nodiscard]] core::ItemPath folderOf(RequestEditor* editor) const;
 
     /// Opens the runner window for the folder at `folder` of `session` (empty: the whole
     /// collection) and starts the run; with a runner already open for `session`: focused when it is

@@ -35,7 +35,7 @@ struct EditSlot {
     /// The new current value; nullopt unsets it.
     std::optional<std::string> value;
     /// The folder of a `Folder` edit.
-    core::ItemPath folder;
+    core::FolderPath folder;
 };
 
 /// What an edit is about: its scope, the `core::folderKey` of its folder (empty for the other

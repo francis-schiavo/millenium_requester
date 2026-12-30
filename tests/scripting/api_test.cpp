@@ -719,7 +719,7 @@ TEST(Api, FolderSetLocalOnlyTarget) {
     auto out = runPreRequest({src("folder.set('shared', '2');")}, in, {}, {});
     ASSERT_FALSE(out.run.error) << out.run.error->message;
     ASSERT_EQ(out.edits.size(), 1U);
-    EXPECT_EQ(out.edits[0].folder, (core::ItemPath{"v1"}));
+    EXPECT_EQ(out.edits[0].folder, (core::FolderPath{"v1"}));
 }
 
 TEST(Api, FolderSetFallsBackToOwnFolder) {

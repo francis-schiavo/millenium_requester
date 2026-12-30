@@ -77,6 +77,9 @@ std::string uniqueSlug(const Folder& parent, std::string_view name);
 /// remaining ones sorted by name (case-insensitive), folders before requests.
 std::vector<std::string> displayOrder(const Folder& folder);
 
+/// Child slugs from the root; empty means the root.
+using ItemPath = std::vector<std::string>;
+
 /// Finds the folder at `folderPath`; nullptr if absent.
 Folder* findFolder(Collection& c, const ItemPath& folderPath);
 /// Finds the folder at `folderPath`; nullptr if absent.
