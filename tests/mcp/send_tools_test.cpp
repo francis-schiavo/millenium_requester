@@ -144,6 +144,6 @@ TEST_F(SendTools, AuthCodeWithoutTokenFails) {
     s.updateRequest({"pets", "list"}, item);
     ASSERT_TRUE(s.flush());
     json r = h->ok("send_request", {{"path", {"pets", "list"}}});
-    EXPECT_NE(r["error"].get<std::string>().find("press Get New Access Token"), std::string::npos)
+    EXPECT_EQ(r["error"], "No usable OAuth 2.0 token; press Get New Access Token in the app first")
         << r.dump();
 }

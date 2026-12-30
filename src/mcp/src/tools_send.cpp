@@ -39,6 +39,24 @@ namespace {
 
 using nlohmann::json;
 
+/// What an agent gets when an Authorization Code auth has no usable token: only the user can log
+/// in (the MCP server opens no listener and no browser).
+constexpr auto kNoUsableToken =
+    "No usable OAuth 2.0 token; press Get New Access Token in the app first";
+
+/// The app's own message for that case (`TokenBroker::obtain`), which names a button the agent
+/// cannot press.
+constexpr auto kAppNoTokenPrefix = "No access token: press Get New Access Token";
+
+/// The error of `result` as the agent sees it.
+std::string errorText(const ui::detail::PipelineResult& result) {
+    std::string text = result.error.toStdString();
+    if (text.starts_with(kAppNoTokenPrefix)) {
+        return kNoUsableToken;
+    }
+    return text;
+}
+
 /// The most response body `send_request` returns: 256 KiB.
 constexpr std::size_t kMcpBodyCap = std::size_t{256} * 1024;
 
@@ -163,7 +181,7 @@ void addSendTools(Server& server, McpContext& context) {
                 out["tokenNote"] = r.tokenNote.toStdString();
             }
             if (!r.response) {
-                out["error"] = r.error.toStdString();
+                out["error"] = errorText(r);
                 return ToolResult{.structured = out, .text = "", .isError = false};
             }
             const core::Response& res = *r.response;
@@ -219,7 +237,7 @@ void addSendTools(Server& server, McpContext& context) {
                 if (r.response) {
                     one["status"] = r.response->status;
                 } else {
-                    one["error"] = r.error.toStdString();
+                    one["error"] = errorText(r);
                 }
                 for (const auto& t : r.tests) {
                     (t.passed ? passed : failed) += 1;
