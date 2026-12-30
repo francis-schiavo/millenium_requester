@@ -37,6 +37,9 @@ struct Folder {
     /// Test script run after the requests below (`_folder.test.js`); for the root folder this
     /// is the collection's (`_collection.test.js`).
     std::string testScript;
+    /// Folder variables (stored values, in `folder.yaml`); current values live in
+    /// `LocalState::folders`. Always empty for the root folder.
+    std::vector<Variable> variables;
     bool operator==(const Folder&) const = default;
 };
 
@@ -61,9 +64,6 @@ struct Collection {
     std::vector<Environment> environments;
     bool operator==(const Collection&) const = default;
 };
-
-/// Child slugs from the root; empty means the root.
-using ItemPath = std::vector<std::string>;
 
 /// Turns a display name into a file-safe slug (lower-case ASCII letters and digits
 /// separated by single dashes, at most 60 characters, never empty, never a

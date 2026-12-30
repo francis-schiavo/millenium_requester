@@ -385,3 +385,109 @@ TEST(Environment, ListVariablesIsFastWithManyNames) {
     EXPECT_EQ(list.size(), 4000U);
     EXPECT_LT(elapsed, std::chrono::milliseconds(500));
 }
+
+namespace {
+
+/// `sample()` plus folders v1 › categories, each declaring `x`.
+Collection withFolders() {
+    Collection c = sample();
+    Folder inner;
+    inner.slug = "categories";
+    inner.name = "Categories";
+    inner.variables = {{"x", "inner", false}};
+    Folder outer;
+    outer.slug = "v1";
+    outer.name = "v1";
+    outer.variables = {{"x", "outer", false}, {"y", "outer_y", false}, {"key", "", true}};
+    outer.folders = {inner};
+    c.root.folders = {outer};
+    return c;
+}
+
+const ItemPath kInner{"v1", "categories"};
+const ItemPath kOuter{"v1"};
+
+} // namespace
+
+TEST(Environment, FolderBeatsEnvironment) {
+    const auto c = withFolders();
+    const std::string dev = "dev";
+    EXPECT_EQ(buildScopes(c, &dev, {}, {}, {}, kOuter).lookup("x"), "outer");
+    EXPECT_EQ(buildScopes(c, &dev, {}, {}, {}, kOuter).lookup("y"), "outer_y");
+    // Script-local still wins.
+    EXPECT_EQ(buildScopes(c, &dev, {}, {}, {{"x", "local"}}, kOuter).lookup("x"), "local");
+}
+
+TEST(Environment, InnerFolderBeatsOuter) {
+    const auto c = withFolders();
+    EXPECT_EQ(buildScopes(c, nullptr, {}, {}, {}, kInner).lookup("x"), "inner");
+    EXPECT_EQ(buildScopes(c, nullptr, {}, {}, {}, kInner).lookup("y"), "outer_y");
+    LocalState local;
+    local.folders["v1"] = {{"x", "outer_current"}};
+    EXPECT_EQ(buildScopes(c, nullptr, local, {}, {}, kOuter).lookup("x"), "outer_current");
+    EXPECT_EQ(buildScopes(c, nullptr, local, {}, {}, kInner).lookup("x"), "inner");
+    const ScopeValues values = scopeValues(c, nullptr, local, {}, kInner);
+    ASSERT_EQ(values.folders.size(), 2U);
+    EXPECT_EQ(values.folders[0].path, kOuter);
+    EXPECT_EQ(values.folders[0].name, "v1");
+    EXPECT_EQ(values.folders[1].path, kInner);
+    EXPECT_EQ(values.folders[1].values.at("x"), "inner");
+    EXPECT_EQ(values.folders[0].declared, (std::vector<std::string>{"x", "y", "key"}));
+}
+
+TEST(Environment, FolderLocalOnlyValue) {
+    const auto c = withFolders();
+    LocalState local;
+    local.folders["v1/categories"] = {{"z", "made"}};
+    EXPECT_EQ(buildScopes(c, nullptr, local, {}, {}, kInner).lookup("z"), "made");
+    const auto source = describeVariable("z", c, nullptr, local, {}, kInner);
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->scope, "Folder: Categories (local only)");
+    const ScopeValues values = scopeValues(c, nullptr, local, {}, kInner);
+    EXPECT_EQ(values.folders[1].localOnly, std::vector<std::string>{"z"});
+}
+
+TEST(Environment, DescribeFolderLabel) {
+    const auto c = withFolders();
+    const auto source = describeVariable("y", c, nullptr, {}, {}, kInner);
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->scope, "Folder: v1");
+    EXPECT_EQ(source->value, "outer_y");
+}
+
+TEST(Environment, ListIncludesFolder) {
+    const auto c = withFolders();
+    const auto list = listVariables(c, nullptr, {}, {}, kInner);
+    const auto x = std::ranges::find(list, "x", &NamedVariable::name);
+    ASSERT_NE(x, list.end());
+    EXPECT_EQ(x->source.scope, "Folder: Categories");
+    EXPECT_NE(std::ranges::find(list, "key", &NamedVariable::name), list.end());
+}
+
+TEST(Environment, MissingFolderSecret) {
+    const auto c = withFolders();
+    EXPECT_EQ(missingSecrets(c, nullptr, {}, {}, {"key"}, kInner), std::vector<std::string>{"key"});
+    EXPECT_TRUE(missingSecrets(c, nullptr, {}, {}, {"key"}).empty());
+    LocalState local;
+    local.folders["v1"] = {{"key", "s"}};
+    EXPECT_TRUE(missingSecrets(c, nullptr, local, {}, {"key"}, kInner).empty());
+}
+
+TEST(Environment, ApplyEditFolder) {
+    const auto c = withFolders();
+    ScopeValues values = scopeValues(c, nullptr, {}, {}, kInner);
+    applyEdit(values, {EditScope::Folder, "x", "new", kOuter}, c, nullptr, {}, {}, kInner);
+    EXPECT_EQ(values.folders[0].values.at("x"), "new");
+    applyEdit(values, {EditScope::Folder, "x", std::nullopt, kOuter}, c, nullptr, {}, {}, kInner);
+    EXPECT_EQ(values.folders[0].values.at("x"), "outer");
+    applyEdit(values, {EditScope::Folder, "w", "1", kInner}, c, nullptr, {}, {}, kInner);
+    EXPECT_EQ(values.folders[1].values.at("w"), "1");
+}
+
+TEST(Environment, NoFolderPathIgnoresFolders) {
+    const auto c = withFolders();
+    EXPECT_EQ(buildScopes(c, nullptr, {}, {}).lookup("x"), "c");
+    EXPECT_TRUE(scopeValues(c, nullptr, {}, {}).folders.empty());
+    EXPECT_EQ(folderKey({"v1", "categories"}), "v1/categories");
+    EXPECT_EQ(folderKey({}), "");
+}
