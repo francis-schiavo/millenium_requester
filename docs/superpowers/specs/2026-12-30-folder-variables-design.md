@@ -87,7 +87,12 @@ environment, collection and global, so `v1` and `v2` share every id.
 ### Scripting (`mr_scripting`)
 
 - New store `folder` with `get`, `set`, `unset`. `get` returns the effective value from the folder
-  scopes (nearest first). `set`/`unset` pick the target per the maintainer's rule above. With no
+  scopes (nearest first). `set`/`unset` pick the target per the maintainer's rule above, with one
+  refinement *(Claude's call, builder check)*: when no folder declares the name but a folder above
+  already holds a local-only current value for it, that folder is the target, so ids do not split
+  between sibling folders. Order: nearest declaring folder, else nearest folder holding a
+  local-only value, else the request's own folder. `unset` with no folder holding the name does
+  nothing. `FolderScope` therefore also lists the names with a local-only value. With no
   folder above the request (root or scratch tab), `set` and `unset` throw
   `Error: no folder holds this request`; `get` returns `undefined`.
 - The edits come back as `VariableEdit{Folder, name, value, folder}` and are saved to that
@@ -106,8 +111,31 @@ environment, collection and global, so `v1` and `v2` share every id.
 
 - With a version folder: the variable is declared on the version folder (not the collection) and
   the create script uses `folder.set('<base>:last_id', ...)`. `v1` and a duplicated `v2` then keep
-  separate ids. The environment-clash note no longer applies there (folders beat environments).
+  separate ids. Only the version folder's own declarations are checked: it is declared unless that
+  folder already declares it (new folder: in its `Folder::variables`; existing folder: a session
+  call that adds one folder variable). The environment-clash note shows only when no version
+  folder is used, and follows the version checkbox too. *(Claude's calls, builder check.)*
 - Without a version folder: unchanged (collection variable, `collection.set`).
+
+### Details settled after the builder check *(Claude's calls)*
+
+- **Highlight colour:** a folder placeholder uses the collection colour (no new skin key).
+- **A folder renamed, moved or deleted while a send runs:** the folder edits of that send whose
+  folder path no longer exists are dropped, with the status message
+  `Not saved: the folder of "<name>" changed during the send` (rare; no rename map is kept).
+- **Delete:** `storage` counts `folder.local.yaml` as the app's own file, so deleting a folder
+  removes it and the directory.
+- **Missing secret message** for a folder secret: `Secret variable "<name>" has no value on this
+  machine; set its current value in the folder's Properties › Variables`.
+- **Properties of a folder:** auth fields and Get New Access Token resolve with that folder as the
+  innermost folder; the collection's Properties shows no Variables tab.
+- **Zip of one folder** keeps that folder's variables but not those of folders above it; the
+  manual says so.
+- Call sites the builder check listed (`collection_wiring*.cpp` `fillScopes` / `lookupFor` /
+  `listerFor`, the runner's `contextFor`, `applyEdits` and `applyVariableEdits`, `api_vars.cpp`
+  scope numbering and edit keys, `send_prepare.cpp`, `store.cpp` `planRemoval`, `store_env.cpp`,
+  `variable_names.cpp`, `collection_session_watch.cpp`, `variable_table`, `resource.*`) are in
+  scope.
 
 ### Rules and docs
 
