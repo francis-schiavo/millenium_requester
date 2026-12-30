@@ -147,6 +147,24 @@ TEST(Resource, VariableIsDeclaredEmpty) {
     EXPECT_EQ(g.variable, (Variable{"categories:last_id", "", false}));
 }
 
+TEST(Resource, HostOnlyUrlHasNoResourceName) {
+    for (const char* path : {"https://api.example.com", "https://api.example.com/", "https://"}) {
+        EXPECT_EQ(guessResource(path).folderName, "") << path;
+        auto o = opts(path, "x", "x:last_id");
+        EXPECT_EQ(resourceRefusal(o), "The path needs a resource name, for example /categories")
+            << path;
+    }
+    EXPECT_EQ(guessResource("{{base_url}}").folderName, "");
+    EXPECT_EQ(guessResource("https://api.example.com/users").folderName, "users");
+}
+
+TEST(Resource, CreateTestNamesTheField) {
+    const auto g = makeResource(opts("/categories", "categories", "categories:last_id"));
+    EXPECT_NE(request(g, "create").testScript.find(R"(test("create returned \"id\"", )"),
+              std::string::npos)
+        << request(g, "create").testScript;
+}
+
 TEST(Resource, Refusals) {
     auto ok = opts("/categories", "categories", "categories:last_id");
     EXPECT_EQ(resourceRefusal(ok), "");

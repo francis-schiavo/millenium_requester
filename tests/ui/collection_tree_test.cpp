@@ -7,6 +7,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -817,4 +819,45 @@ TEST_F(CollectionTree, NewResourceActionInMenus) {
     ASSERT_NE(folderAt, actions.end());
     ASSERT_NE(folderAt + 1, actions.end());
     EXPECT_EQ(*(folderAt + 1), action);
+}
+
+TEST_F(CollectionTree, NewResourceDialogShowsNoteAndCreates) {
+    const auto env = session->addEnvironment("dev");
+    ASSERT_TRUE(env.has_value());
+    ASSERT_TRUE(session->updateEnvironmentVariables(*env, {{"tags:last_id", "", false}}));
+    tree->setCurrentItem(tree->itemFor(session, {}));
+    QString note;
+    bool noteVisible = false;
+    int dialogs = 0;
+    QTimer driver;
+    QObject::connect(&driver, &QTimer::timeout, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (dialog == nullptr || dialog->objectName() != "newResourceDialog") {
+            return;
+        }
+        ++dialogs;
+        auto* path = dialog->findChild<QLineEdit*>("resourcePath");
+        auto* version = dialog->findChild<QCheckBox*>("resourceVersion");
+        auto* label = dialog->findChild<QLabel*>("resourceNote");
+        auto* create = dialog->findChild<QPushButton*>("resourceCreateButton");
+        if (path == nullptr || version == nullptr || label == nullptr || create == nullptr) {
+            dialog->reject();
+            return;
+        }
+        path->setText("/api/v1/tags");
+        version->setChecked(false);
+        note = label->text();
+        noteVisible = !label->isHidden();
+        create->click();
+    });
+    driver.start(20);
+    FIND(action, QAction, *tree, "newResourceAction");
+    action->trigger();
+    driver.stop();
+    EXPECT_EQ(dialogs, 1);
+    EXPECT_TRUE(noteVisible);
+    EXPECT_EQ(note, R"("tags:last_id" is declared by an environment, which wins over the )"
+                    "collection; the requests use that one");
+    EXPECT_TRUE(QFileInfo::exists(file("tags/create.request.yaml")));
+    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, {"tags"}));
 }

@@ -19,7 +19,8 @@ class BadNames {
     /// True when no bad name was added.
     [[nodiscard]] bool empty() const { return names_.empty(); }
     /// "Variable names must be snake_case (lowercase letters, digits and _, starting with a
-    /// letter; one namespace before a colon is allowed): <name> (<file>), ..."; empty when no bad name was added.
+    /// letter; one namespace before a colon is allowed): <name> (<file>), ..."; empty when no bad
+    /// name was added.
     [[nodiscard]] std::string error() const;
 
   private:

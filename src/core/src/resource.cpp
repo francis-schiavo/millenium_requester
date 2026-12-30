@@ -62,13 +62,18 @@ Segments split(std::string_view path) {
         }
         start = slash + 1;
     }
-    for (std::size_t i = s.parts.size(); i-- > 0;) {
+    // "https://host/..." : the scheme, the empty part and the host are never the resource.
+    std::size_t first = 0;
+    if (!s.parts.empty() && s.parts[0].ends_with(':')) {
+        first = s.parts.size() > 1 && s.parts[1].empty() ? 3 : 1;
+    }
+    for (std::size_t i = s.parts.size(); i-- > first;) {
         if (!s.parts[i].empty() && !isPlaceholder(s.parts[i])) {
             s.base = i;
             break;
         }
     }
-    for (std::size_t i = 0; s.base != std::string::npos && i < s.base; ++i) {
+    for (std::size_t i = first; s.base != std::string::npos && i < s.base; ++i) {
         if (isVersion(s.parts[i])) {
             s.version = i;
             break;
@@ -100,10 +105,11 @@ constexpr std::string_view kStatusTest = "test('status is 2xx', () => {\n"
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): both are names; the tests pin the order
 std::string createScript(const std::string& idField, const std::string& variable) {
     const std::string field = nlohmann::json(idField).dump();
-    return std::string(kStatusTest) + "if (res.status >= 200 && res.status < 300) {\n" +
-           "  test('create returned ' + " + field + ", () => {\n" + "    const id = res.json()[" +
-           field + "];\n" + "    expect(id === undefined || id === null).toBe(false);\n" +
-           "    collection.set('" + variable + "', String(id));\n" + "  });\n" + "}\n";
+    const std::string name = nlohmann::json("create returned \"" + idField + "\"").dump();
+    return std::string(kStatusTest) + "if (res.status >= 200 && res.status < 300) {\n" + "  test(" +
+           name + ", () => {\n" + "    const id = res.json()[" + field + "];\n" +
+           "    expect(id === undefined || id === null).toBe(false);\n" + "    collection.set('" +
+           variable + "', String(id));\n" + "  });\n" + "}\n";
 }
 
 RequestItem makeItem(const std::string& name, const std::string& method, const std::string& url,
