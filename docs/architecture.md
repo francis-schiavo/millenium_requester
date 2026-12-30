@@ -12,7 +12,8 @@ Each module is a CMake library with its own tests; lower layers know nothing of 
 | `scripting` | QuickJS-ng sandbox, the `req`/`res`/`env`/`test`/`expect` API and the time and memory limits ([scripting-api.md](scripting-api.md)) | core, QuickJS-ng |
 | `openapi` | OpenAPI 3.0/3.1 load, `$ref`, example generation, import to and export from a collection ([openapi.md](openapi.md)) | core, yaml-cpp, nlohmann/json |
 | `ui` | Qt Widgets: main window, import wizard and export dialog, collection tree, tabs, editors, sessions, skin, request controller, send pipeline, runner | core, storage, http, scripting, openapi, Qt 6, KSyntaxHighlighting |
-| `app` | `mr_app_cli` (`--version`, `--smoke-test`, usage) and `main()` | ui |
+| `mcp` | `--mcp <dir>`: the MCP server for AI agents over stdio ([mcp.md](mcp.md)); `mr_mcp_protocol` (JSON-RPC framing and the tool registry) is Qt-free | ui, storage, openapi, scripting, http, core, Qt 6 Core |
+| `app` | `mr_app_cli` (`--version`, `--smoke-test`, `--mcp`, usage) and `main()` | ui, mcp |
 
 ## Dependency direction
 
@@ -281,6 +282,18 @@ refused. The manual makes no network access of its own.
 temporary settings and paths and exits, anything else prints usage with exit code 2. The packaging
 scripts in `packaging/` and the release workflow run both options on every package before it is
 published. See [releasing.md](releasing.md).
+
+## MCP server
+
+`--mcp <dir>` builds a `QCoreApplication` (no widgets) and calls `mr::mcp::runMcp`. A reader thread
+(`StdinRelay`) reads stdin and posts each line to the main thread, where `LineBuffer` frames it and
+`Server` dispatches it to a tool; the reply is written to stdout at once. Tools work on one headless
+`ui::CollectionSession` (autosave off, `flush()` after each write), so they share the window's
+storage, validation, slugs and outside-change detection: an open window reloads after an agent's
+write. Read tools serve a copy redacted with `storage::redactCollectionCredentials`; write tools
+refuse typed credentials. `check_script` and the sends run in `detail::pipelinePool` (8 MiB
+stacks), the sends through `detail::runPipeline` with a read-only `TokenBroker`, cookies read and
+never stored, and no edits applied. The send switch (`mcp/allowSend`) is read at each call.
 
 ## Mock server
 

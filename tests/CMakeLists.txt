@@ -82,3 +82,10 @@ target_include_directories(mr_mcp_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/mcp/sr
     ${CMAKE_CURRENT_SOURCE_DIR}/mcp)
 gtest_discover_tests(mr_mcp_tests DISCOVERY_TIMEOUT 60)
 mr_target_defaults(mr_mcp_tests)
+
+add_executable(mr_mcp_e2e_tests mcp/main.cpp mcp/e2e_test.cpp)
+target_link_libraries(mr_mcp_e2e_tests PRIVATE Qt6::Core nlohmann_json::nlohmann_json GTest::gtest)
+target_compile_definitions(mr_mcp_e2e_tests PRIVATE MR_APP_BINARY="$<TARGET_FILE:millenium_requester>")
+add_dependencies(mr_mcp_e2e_tests millenium_requester)
+gtest_discover_tests(mr_mcp_e2e_tests DISCOVERY_TIMEOUT 60)
+mr_target_defaults(mr_mcp_e2e_tests)

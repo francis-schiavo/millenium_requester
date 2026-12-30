@@ -43,7 +43,7 @@ your disk. Every field, the folder on each system, the limits and every message 
 
 ## Preferences
 
-**Tools › Preferences…** has three groups. Changes apply when you press OK.
+**Tools › Preferences…** has four groups. Changes apply when you press OK.
 
 **Appearance**
 
@@ -77,6 +77,19 @@ The port that **Tools › Mock Server** listens on, on 127.0.0.1 only. A changed
 next time you start the mock server; a running one keeps its port until you stop and start it.
 Change `base_url` in the sample collection's environment to match
 ([Change the port](13-samples-and-mock-server.md#change-the-port)).
+
+**AI agents (MCP)**
+
+| Setting | Values | Default |
+|---|---|---|
+| **Let AI agents send requests** | on or off | off |
+
+Whether an AI agent connected through `--mcp` may send requests and run folders. The line under
+it says what that means:
+
+> The agent sees responses and everything your scripts print, including any secret they print.
+
+See [AI agents](14-ai-agents.md).
 
 ## What else is remembered
 

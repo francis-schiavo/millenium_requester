@@ -166,12 +166,14 @@ qt_add_resources(mr_ui manual
           "${MR_DOCS_DIR}/manual/10-skins-and-preferences.md"
           "${MR_DOCS_DIR}/manual/11-keyboard-shortcuts.md"
           "${MR_DOCS_DIR}/manual/12-limits-and-troubleshooting.md"
-          "${MR_DOCS_DIR}/manual/13-samples-and-mock-server.md")
+          "${MR_DOCS_DIR}/manual/13-samples-and-mock-server.md"
+          "${MR_DOCS_DIR}/manual/14-ai-agents.md")
 qt_add_resources(mr_ui manual_reference
     PREFIX "/manual/reference"
     BASE "${MR_DOCS_DIR}"
     FILES "${MR_DOCS_DIR}/scripting-api.md" "${MR_DOCS_DIR}/oauth2.md" "${MR_DOCS_DIR}/file-format.md"
-          "${MR_DOCS_DIR}/openapi.md" "${MR_DOCS_DIR}/skins.md" "${MR_DOCS_DIR}/history.md")
+          "${MR_DOCS_DIR}/openapi.md" "${MR_DOCS_DIR}/skins.md" "${MR_DOCS_DIR}/history.md"
+          "${MR_DOCS_DIR}/mcp.md")
 # Images of the manual at :/manual/images/<file> (none yet is fine): lowercase .png, .svg, .jpg,
 # .jpeg, .gif or .webp; other files there are not bundled.
 file(GLOB MR_MANUAL_IMAGES CONFIGURE_DEPENDS "${MR_DOCS_DIR}/manual/images/*.png"

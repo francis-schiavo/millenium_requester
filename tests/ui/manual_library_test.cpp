@@ -35,10 +35,12 @@ const QStringList kChapters = {
     QStringLiteral("11-keyboard-shortcuts.md"),
     QStringLiteral("12-limits-and-troubleshooting.md"),
     QStringLiteral("13-samples-and-mock-server.md"),
+    QStringLiteral("14-ai-agents.md"),
 };
 
 const QStringList kReference = {
     QStringLiteral("reference/file-format.md"),   QStringLiteral("reference/history.md"),
+    QStringLiteral("reference/mcp.md"),
     QStringLiteral("reference/oauth2.md"),        QStringLiteral("reference/openapi.md"),
     QStringLiteral("reference/scripting-api.md"), QStringLiteral("reference/skins.md"),
 };

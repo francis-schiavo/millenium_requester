@@ -11,6 +11,7 @@ writes is what the app itself would write.
 current values, tokens or cookie values; send a request unless the user turned on Preferences ›
 Let AI agents send requests.
 
-**Depends on:** `mr_ui`, `mr_storage`, `mr_core`, Qt 6 Core, nlohmann/json.
+**Depends on:** `mr_ui`, `mr_storage`, `mr_openapi`, `mr_scripting`, `mr_http`, `mr_core`, Qt 6 Core
+and Concurrent, nlohmann/json. Rules, tools and messages: [docs/mcp.md](../../docs/mcp.md).
 
-**Test:** `ctest --preset dev -R 'Protocol|Server|Mcp'`.
+**Test:** `ctest --preset dev -R 'Protocol|Server|Tools|Mcp'` (`McpEndToEnd` runs the app binary).
