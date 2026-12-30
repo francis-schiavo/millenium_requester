@@ -98,6 +98,9 @@ void addWriteTools(Server& server, McpContext& context);
 /// Registers the variable, environment, New Resource and OpenAPI import tools.
 void addVariableTools(Server& server, McpContext& context);
 
+/// Registers `check_script`.
+void addCheckTools(Server& server, McpContext& context);
+
 /// Registers the read tools (`get_collection`, `get_request`, `get_folder`, the help texts).
 void addReadTools(Server& server, McpContext& context);
 

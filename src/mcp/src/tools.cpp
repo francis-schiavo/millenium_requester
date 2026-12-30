@@ -98,6 +98,7 @@ void addTools(Server& server, McpContext& context) {
     addReadTools(server, context);
     addWriteTools(server, context);
     addVariableTools(server, context);
+    addCheckTools(server, context);
 }
 
 } // namespace mr::mcp
