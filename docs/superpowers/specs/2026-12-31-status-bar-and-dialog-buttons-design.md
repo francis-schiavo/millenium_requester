@@ -1,5 +1,8 @@
 # Status bar Offline label and dialog title buttons
 
+**Dialog part dropped:** KWin shows minimize and maximize on dialogs whatever the window flags
+say, and Windows and GNOME show none already, so the app has nothing to change.
+
 Short design (small change).
 
 ## Intent

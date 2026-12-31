@@ -84,6 +84,10 @@ git commit -s -m "ui: drop the Offline status bar label"
 
 ### Task 2: Dialogs show only the close button
 
+**Dropped (2026-12-31):** KWin (KDE, Wayland and X11) shows minimize and maximize on dialogs
+whatever the window flags say (the X11 Motif hints were sent correctly and ignored); Windows and
+GNOME show none on dialogs already. Nothing below was merged.
+
 **Files:**
 - Create: `src/ui/src/dialog_buttons.h`, `src/ui/src/dialog_buttons.cpp` (add both to `mr_ui` in
   `src/ui/CMakeLists.txt`)
