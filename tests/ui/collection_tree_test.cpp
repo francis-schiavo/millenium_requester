@@ -845,7 +845,11 @@ TEST_F(CollectionTree, NewResourceReusesFirstShownOfSameNamedFolders) {
     EXPECT_EQ(*path, (core::ItemPath{"api", moved->back(), "categories"}));
 }
 
+#ifndef Q_OS_WIN // read-only directories do not stop writes on Windows
 TEST_F(CollectionTree, NewResourceFailedSaveSaysSo) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
     const QFileDevice::Permissions normal = QFileInfo(dir).permissions();
     ASSERT_TRUE(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
     const auto out = mr::ui::detail::addResource(*session, {}, categories());
@@ -855,6 +859,9 @@ TEST_F(CollectionTree, NewResourceFailedSaveSaysSo) {
 }
 
 TEST_F(CollectionTree, NewResourceReportsUndeclaredVariable) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "read-only directories do not stop root";
+    }
     ASSERT_TRUE(session->addFolder({}, "api").has_value());
     ASSERT_TRUE(session->addFolder({"api"}, "v1").has_value());
     const QString v1 = file("api/v1");
@@ -873,6 +880,7 @@ TEST_F(CollectionTree, NewResourceReportsUndeclaredVariable) {
     EXPECT_EQ(out.message,
               R"(Added the resource, but could not declare "categories:last_id" on its folder)");
 }
+#endif
 
 TEST_F(CollectionTree, NewResourceCreatesMissingLevels) {
     ASSERT_TRUE(session->addFolder({}, "api").has_value());
