@@ -110,13 +110,14 @@ TEST_F(VarsTools, EnvironmentCrud) {
 
 TEST_F(VarsTools, ResourceFolder) {
     const json r = h->ok("create_resource_folder", {{"path", "{{base_url}}/api/v1/categories"}});
-    EXPECT_EQ(r["path"], json({"v1", "categories"}));
+    EXPECT_EQ(r["path"], json({"api", "v1", "categories"}));
     EXPECT_EQ(r["variable"], "categories:last_id");
-    const core::Folder* v1 = core::findFolder(h->context.session().collection(), {"v1"});
+    const core::Folder* v1 = core::findFolder(h->context.session().collection(), {"api", "v1"});
     ASSERT_NE(v1, nullptr);
     EXPECT_EQ(v1->variables.at(0).name, "categories:last_id");
     for (const char* slug : {"list", "create", "show", "update", "delete"}) {
-        EXPECT_TRUE(QFileInfo::exists(dir + "/v1/categories/" + slug + ".request.yaml")) << slug;
+        EXPECT_TRUE(QFileInfo::exists(dir + "/api/v1/categories/" + slug + ".request.yaml"))
+            << slug;
     }
     EXPECT_EQ(h->error("create_resource_folder", {{"path", ""}}),
               "Type the resource path, for example /api/v1/categories");

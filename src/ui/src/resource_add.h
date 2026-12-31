@@ -22,14 +22,14 @@ struct AddResourceOutcome {
     QString message;
 };
 
-/// Adds the folder New Resource made below `parent`: into the child folder named
-/// `generated.versionFolder` when there is one, else into a new version folder holding it, or
-/// directly when it has no version. With a version folder the variable is declared on it (unless
-/// it already declares it); without one it is declared on the collection unless the collection or
-/// an environment already declares that name. Messages:
+/// Adds the folder New Resource made, with `generated.parents` as the folders from `start` down to
+/// it: at each level the first child folder of that exact name is reused, and the missing levels
+/// are created (in one save). The resource folder is always new. With a version folder the
+/// variable is declared on it (unless it already declares it); without one it is declared on the
+/// collection unless the collection or an environment already declares that name. Messages:
 /// `Could not add the resource: its folder no longer exists`,
 /// `Added the resource, but could not declare "<name>" on its folder`.
-AddResourceOutcome addResource(CollectionSession& session, const core::ItemPath& parent,
+AddResourceOutcome addResource(CollectionSession& session, const core::ItemPath& start,
                                const core::GeneratedResource& generated);
 
 } // namespace detail

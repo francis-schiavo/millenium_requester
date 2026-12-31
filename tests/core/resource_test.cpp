@@ -65,7 +65,8 @@ TEST(Resource, LastSegmentIsNeverTheVersion) {
 TEST(Resource, FullUrlAndPlaceholderPrefix) {
     const auto full =
         makeResource(opts("https://api.example.com/v2/users", "users", "users:last_id"));
-    EXPECT_EQ(full.versionFolder, "v2");
+    EXPECT_EQ(full.parents, (std::vector<std::string>{"v2"}));
+    EXPECT_EQ(full.versionIndex, std::optional<std::size_t>(0));
     EXPECT_EQ(request(full, "list").request.url, "https://api.example.com/{{ParentDir(1)}}/users");
     const auto base =
         makeResource(opts("{{base_url}}/api/v1/categories", "categories", "categories:last_id"));
@@ -84,7 +85,7 @@ TEST(Resource, NestedPlaceholderPath) {
     EXPECT_EQ(guessResource("/users/{{users:last_id}}/posts").folderName, "posts");
     const auto g = makeResource(opts("/users/{{users:last_id}}/posts", "posts", "posts:last_id"));
     EXPECT_EQ(request(g, "list").request.url, "/users/{{users:last_id}}/posts");
-    EXPECT_EQ(g.versionFolder, std::nullopt);
+    EXPECT_EQ(g.versionIndex, std::nullopt);
 }
 
 TEST(Resource, FiveRequestsInOrder) {
@@ -118,7 +119,8 @@ TEST(Resource, VersionFolderOffKeepsPath) {
     auto o = opts("/api/v1/categories", "categories", "categories:last_id");
     o.useVersionFolder = false;
     const auto g = makeResource(o);
-    EXPECT_EQ(g.versionFolder, std::nullopt);
+    EXPECT_EQ(g.versionIndex, std::nullopt);
+    EXPECT_EQ(g.parents, (std::vector<std::string>{"api", "v1"}));
     EXPECT_EQ(request(g, "list").request.url, "/api/v1/categories");
 }
 
@@ -136,7 +138,7 @@ TEST(Resource, ScriptsMatchSpec) {
 
 TEST(Resource, VersionFolderUsesFolderStore) {
     const auto g = makeResource(opts("/api/v1/categories", "categories", "categories:last_id"));
-    ASSERT_EQ(g.versionFolder, std::optional<std::string>("v1"));
+    ASSERT_EQ(g.versionIndex, std::optional<std::size_t>(1));
     EXPECT_NE(request(g, "create").testScript.find("folder.set('categories:last_id', String(id));"),
               std::string::npos)
         << request(g, "create").testScript;
@@ -145,6 +147,46 @@ TEST(Resource, VersionFolderUsesFolderStore) {
     o.useVersionFolder = false;
     EXPECT_NE(makeResource(o).resource.requests[1].testScript.find(
                   "collection.set('categories:last_id', String(id));"),
+              std::string::npos);
+}
+
+TEST(Resource, ParentsFollowPath) {
+    const auto g = makeResource(opts("/api/v1/users", "users", "users:last_id"));
+    EXPECT_EQ(g.parents, (std::vector<std::string>{"api", "v1"}));
+    EXPECT_EQ(g.versionIndex, std::optional<std::size_t>(1));
+    EXPECT_EQ(request(g, "list").request.url, "/api/{{ParentDir(1)}}/users");
+    EXPECT_EQ(request(g, "show").request.url, "/api/{{ParentDir(1)}}/users/{{users:last_id}}");
+}
+
+TEST(Resource, ParentDirCountsFoldersBetween) {
+    const auto g = makeResource(opts("https://h/api/v1/admin/users", "users", "users:last_id"));
+    EXPECT_EQ(g.parents, (std::vector<std::string>{"api", "v1", "admin"}));
+    EXPECT_EQ(g.versionIndex, std::optional<std::size_t>(1));
+    EXPECT_EQ(request(g, "list").request.url, "https://h/api/{{ParentDir(2)}}/admin/users");
+}
+
+TEST(Resource, PlaceholdersAreNotFolders) {
+    const auto g =
+        makeResource(opts("{{base_url}}/users/{{user_id}}/posts", "posts", "posts:last_id"));
+    EXPECT_EQ(g.parents, (std::vector<std::string>{"users"}));
+    EXPECT_EQ(g.versionIndex, std::nullopt);
+    EXPECT_EQ(request(g, "list").request.url, "{{base_url}}/users/{{user_id}}/posts");
+}
+
+TEST(Resource, NoParentsForTopResource) {
+    const auto g = makeResource(opts("/users", "users", "users:last_id"));
+    EXPECT_TRUE(g.parents.empty());
+    EXPECT_EQ(g.versionIndex, std::nullopt);
+}
+
+TEST(Resource, VersionOffKeepsFolderPlain) {
+    auto o = opts("/api/v1/tags", "tags", "tags:last_id");
+    o.useVersionFolder = false;
+    const auto g = makeResource(o);
+    EXPECT_EQ(g.parents, (std::vector<std::string>{"api", "v1"}));
+    EXPECT_EQ(g.versionIndex, std::nullopt);
+    EXPECT_EQ(request(g, "list").request.url, "/api/v1/tags");
+    EXPECT_NE(request(g, "create").testScript.find("collection.set('tags:last_id'"),
               std::string::npos);
 }
 

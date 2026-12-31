@@ -39,7 +39,7 @@ outside changes and reloads, as it does for an edit in a text editor.
 | `set_script` | Sets the pre-request (`pre`) or test (`tests`) script of an item. |
 | `set_variable`, `delete_variable`, `rename_variable` | Variables of the collection, an environment or a folder. |
 | `create_environment`, `rename_environment`, `delete_environment` | Environments. |
-| `create_resource_folder` | **New Resource** (five REST requests with scripts) from a path. |
+| `create_resource_folder` | **New Resource** (five REST requests with scripts) from a path; the path's folders are made under `parent` (default: the collection root), reusing those of the same name. |
 | `import_openapi` | Imports a spec (a file inside the collection folder, or the text itself). |
 | `check_script` | Runs a script in the sandbox against values the agent gives; no network. |
 | `send_request`, `run_folder` | Send one request or run a folder, only when allowed (below). |

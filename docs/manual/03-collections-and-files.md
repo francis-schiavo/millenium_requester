@@ -83,12 +83,20 @@ environment already declares it; when an environment does, the dialog says
 `"categories:last_id" is declared by an environment, which wins over the collection; the requests use that one`.
 Delete the requests you do not need.
 
-With **Version folder** checked, the requests go in `v1 › categories` (an existing `v1` folder
-is used) and every URL reads the version from the folder name: `/api/{{ParentDir(1)}}/categories`.
-The ID variable is then a [folder variable](04-variables-and-environments.md#folder-variables) of
-`v1` (declared there unless `v1` already declares it), which wins over any environment, so the
-environment note is not shown. Duplicate `v1`, rename the copy `v2`, and its requests call
-`/api/v2/categories` with no other edit and keep their own id. Unchecked, the folder goes directly where you clicked and the path stays as typed.
+The folders follow the path from the collection root, wherever you clicked:
+`/api/v1/categories` makes `api › v1 › categories`. At each level an existing folder of the same
+name is used, and only the missing ones are made; the resource folder itself is always new (run it
+twice and you get a second one beside the first). The scheme and host, empty segments and
+`{{placeholder}}` segments are not folders: `{{base_url}}/users/{{users:last_id}}/posts` makes
+`users › posts`.
+
+With **Version folder** checked, every URL reads the version from the folder name:
+`/api/{{ParentDir(1)}}/categories`, where the number counts the folders from the resource folder
+up to `v1` (`/api/v1/admin/categories` gives `{{ParentDir(2)}}`). The ID variable is then a
+[folder variable](04-variables-and-environments.md#folder-variables) of `v1` (declared there unless
+`v1` already declares it), which wins over any environment, so the environment note is not shown.
+Duplicate `v1`, rename the copy `v2`, and its requests call `/api/v2/categories` with no other edit
+and keep their own id. Unchecked, `v1` is a plain folder and the path stays as typed.
 
 **Create** stays disabled while the dialog shows one of these:
 
