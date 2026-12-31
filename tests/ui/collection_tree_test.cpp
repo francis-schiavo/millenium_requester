@@ -4,6 +4,7 @@
 #include "mr/ui/main_window.h"
 #include "mr/ui/request_editor.h"
 #include "mr/ui/request_tabs.h"
+#include "resource_add.h"
 
 #include <QAction>
 #include <QApplication>
@@ -827,6 +828,50 @@ TEST_F(CollectionTree, NewResourceKeepsVersionVariablesChangedOnDisk) {
     ASSERT_NE(v1, nullptr);
     EXPECT_EQ(v1->variables,
               (std::vector<core::Variable>{{"foo", "", false}, {"categories:last_id", "", false}}));
+}
+
+TEST_F(CollectionTree, NewResourceReusesFirstShownOfSameNamedFolders) {
+    ASSERT_TRUE(session->addFolder({}, "api").has_value());
+    const auto first = session->addFolder({"api"}, "v1");
+    const auto second = session->addFolder({"api"}, "v1");
+    ASSERT_TRUE(first.has_value());
+    ASSERT_TRUE(second.has_value());
+    ASSERT_NE(*first, *second);
+    // Shown first in the tree, though loaded second.
+    const auto moved = session->moveItem(*second, {"api"}, 0);
+    ASSERT_TRUE(moved.has_value());
+    const auto path = tree->newResource(session, categories());
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (core::ItemPath{"api", moved->back(), "categories"}));
+}
+
+TEST_F(CollectionTree, NewResourceFailedSaveSaysSo) {
+    const QFileDevice::Permissions normal = QFileInfo(dir).permissions();
+    ASSERT_TRUE(QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const auto out = mr::ui::detail::addResource(*session, {}, categories());
+    ASSERT_TRUE(QFile::setPermissions(dir, normal));
+    EXPECT_FALSE(out.path.has_value());
+    EXPECT_EQ(out.message, "Could not add the resource: it could not be saved");
+}
+
+TEST_F(CollectionTree, NewResourceReportsUndeclaredVariable) {
+    ASSERT_TRUE(session->addFolder({}, "api").has_value());
+    ASSERT_TRUE(session->addFolder({"api"}, "v1").has_value());
+    const QString v1 = file("api/v1");
+    const QFileDevice::Permissions normal = QFileInfo(v1).permissions();
+    // Lock v1 once the resource is in, so declaring the variable on it fails.
+    const auto lock = QObject::connect(session, &CollectionSession::structureChanged, [&] {
+        if (QFileInfo::exists(file("api/v1/categories"))) {
+            QFile::setPermissions(v1, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        }
+    });
+    const auto out = mr::ui::detail::addResource(*session, {}, categories());
+    QObject::disconnect(lock);
+    ASSERT_TRUE(QFile::setPermissions(v1, normal));
+    ASSERT_TRUE(out.path.has_value());
+    EXPECT_EQ(*out.path, (core::ItemPath{"api", "v1", "categories"}));
+    EXPECT_EQ(out.message,
+              R"(Added the resource, but could not declare "categories:last_id" on its folder)");
 }
 
 TEST_F(CollectionTree, NewResourceCreatesMissingLevels) {

@@ -83,11 +83,11 @@ environment already declares it; when an environment does, the dialog says
 `"categories:last_id" is declared by an environment, which wins over the collection; the requests use that one`.
 Delete the requests you do not need.
 
-The folders follow the path from the collection root, wherever you clicked:
-`/api/v1/categories` makes `api › v1 › categories`. At each level an existing folder of the same
-name is used, and only the missing ones are made; the resource folder itself is always new (run it
-twice and you get a second one beside the first). The scheme and host (also a host typed without
-one, such as `localhost:8080`), empty segments, `{{placeholder}}` segments, route parameters
+The folders follow the path from the collection root, wherever you clicked: `/api/v1/categories`
+makes `api › v1 › categories`. At each level an existing folder of the same name is used (the first
+one the tree shows), and only the missing ones are made; the resource folder itself is always new
+(run it twice and you get a second one beside the first). The scheme and host (also a host typed
+without one, such as `localhost:8080`), empty segments, `{{placeholder}}` segments, route parameters
 (`:id`, `{id}`), `.` and `..` are not folders: `{{base_url}}/users/{{users:last_id}}/posts` makes
 `users › posts`. A `v1 › categories` made at the top by an older version is not found by
 `/api/v1/...`; move it into an `api` folder to have it reused.
