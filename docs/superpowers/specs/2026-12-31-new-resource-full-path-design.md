@@ -38,8 +38,10 @@ same wherever the user clicks.
 - `mr_core` (`resource.h`): `GeneratedResource` holds the folder names from the root
   (`std::vector<std::string> parents`) and the index of the version folder among them, in place of
   `versionFolder`. `makeResource` computes `ParentDir(n)`.
-- `mr_ui` (`resource_add.cpp`): `addResource` walks or creates the parents from the root, then
-  adds the resource. It no longer takes a parent path.
+- `mr_ui` (`resource_add.cpp`): `addResource` walks or creates the parents from its `parent`
+  argument down, then adds the resource. The app always passes the root. (My call.)
+- MCP `create_resource_folder`: its optional `parent` keeps working as the folder the path starts
+  from (default: the root), so an agent gets the same tree as the app. (My call.)
 - `CollectionTree::newResource` and `askNewResource` drop their folder argument.
 - Manual (`03-collections-and-files.md`, New Resource): describe the full path, folder reuse and
   `ParentDir(n)`. Remove "the folder goes directly where you clicked".

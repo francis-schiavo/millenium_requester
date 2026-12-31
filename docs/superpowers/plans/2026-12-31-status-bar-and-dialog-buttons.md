@@ -155,3 +155,90 @@ shows only close; the dialog resizes by its edge.
 git add src/ui/src/dialog_buttons.h src/ui/src/dialog_buttons.cpp src/ui/CMakeLists.txt src/ui/src/*_dialog.cpp src/ui/src/environment_editor.cpp src/ui/src/import_wizard.cpp src/ui/src/oauth2_login.cpp tests/ui/dialog_buttons_test.cpp tests/CMakeLists.txt
 git commit -s -m "ui: dialogs show only the close button"
 ```
+
+### Task 3: New Resource folders follow the full path
+
+**Spec:** `docs/superpowers/specs/2026-12-31-new-resource-full-path-design.md`
+
+**Files:**
+- Modify: `src/core/include/mr/core/resource.h`, `src/core/src/resource.cpp`
+- Modify: `src/ui/src/resource_add.h`, `src/ui/src/resource_add.cpp`
+- Modify: `src/ui/include/mr/ui/collection_tree.h`, `src/ui/src/collection_tree.cpp`,
+  `src/ui/src/collection_tree_menu.cpp`
+- Modify: `docs/manual/03-collections-and-files.md` (New Resource), `docs/mcp.md`
+  (`create_resource_folder` row: the path's folders are made under `parent`, default the root),
+  the tool description in `src/mcp/src/tools_vars.cpp`
+- Test: `tests/core/resource_test.cpp`, `tests/ui/collection_tree_test.cpp`,
+  `tests/mcp/vars_tools_test.cpp`
+
+**Interfaces:**
+- `core::GeneratedResource`: replace `versionFolder` with
+  `std::vector<std::string> parents;` (folder names from the start folder down, not including the
+  resource folder) and `std::optional<std::size_t> versionIndex;` (index into `parents` of the
+  version folder, set only when the version folder is used).
+- `detail::addResource(CollectionSession&, const core::ItemPath& start, const GeneratedResource&)`:
+  unchanged signature; `start` is where `parents` begin.
+- `CollectionTree::newResource(CollectionSession*, const core::GeneratedResource&)` and
+  `CollectionTree::askNewResource(CollectionSession*)`: the folder argument is gone; they pass `{}`.
+
+- [ ] **Step 1: Write the failing core tests** (`tests/core/resource_test.cpp`)
+
+  - `ParentsFollowPath`: `/api/v1/users` → `parents == {"api","v1"}`, `versionIndex == 1`, list URL
+    `/api/{{ParentDir(1)}}/users`.
+  - `ParentDirCountsFoldersBetween`: `https://h/api/v1/admin/users` → `parents == {"api","v1","admin"}`,
+    list URL `https://h/api/{{ParentDir(2)}}/admin/users`.
+  - `PlaceholdersAreNotFolders`: `{{base_url}}/users/{{user_id}}/posts` → `parents == {"users"}`,
+    no `versionIndex`, URL as typed.
+  - `NoParentsForTopResource`: `/users` → `parents` empty.
+  - `VersionOffKeepsFolderPlain`: `/api/v1/tags`, `useVersionFolder = false` → `parents ==
+    {"api","v1"}`, no `versionIndex`, URL `/api/v1/tags`, create script uses `collection.set`.
+  - Update existing tests that read `versionFolder`.
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `cmake --build --preset dev && ctest --preset dev -R Resource`
+Expected: build errors on `parents` / `versionIndex`.
+
+- [ ] **Step 3: Implement in `resource.cpp`**
+
+`parents` = non-empty, non-placeholder segments after the scheme and host and before the base.
+`n` for `ParentDir(n)` = `parents.size() - versionIndex`. The create script uses `folder` when
+`versionIndex` is set.
+
+- [ ] **Step 4: Write the failing UI and MCP tests** (`tests/ui/collection_tree_test.cpp`)
+
+  - Update `NewResourceCreatesVersionAndFiles` / `ReusesExistingVersionFolder`: path
+    `{"api","v1","categories"}`, files under `api/v1/categories/`, variable on `api › v1`.
+  - `NewResourceReusesExistingFolders`: add `api` then `api › v1`, select `api › v1`, call
+    `newResource` → path `{"api","v1","categories"}`; `api` has one child folder `v1`
+    (no `v1 › v1`); `v1` declares `categories:last_id` once.
+  - `NewResourceCreatesMissingLevels`: add only `api` → `api › v1 › categories`, `v1` created
+    with the variable.
+  - `NewResourceTwiceAddsSecondFolder`: run twice → two resource folders under `api › v1`
+    (second slug differs), variable declared once.
+  - `tests/mcp/vars_tools_test.cpp`: `create_resource_folder` with `{{base_url}}/api/v1/categories`
+    returns `path == ["api","v1","categories"]`.
+
+- [ ] **Step 5: Implement `addResource` and drop the tree's folder argument**
+
+Walk `parents` from `start`: reuse the first child folder with the same name, else
+`session.addFolder`. Declare the variable on the version level (unless it declares it), or on the
+collection when there is no version level (the current "declared" rules stay). Then
+`importFolder` the resource under the last level. Update the doc comments.
+
+- [ ] **Step 6: Update the manual and `docs/mcp.md`**
+
+New Resource section: folders follow the path from the collection root, existing folders of the
+same name are reused, `ParentDir(n)` counts the folders up to the version folder, placeholders are
+not folders. Remove "the folder goes directly where you clicked".
+
+- [ ] **Step 7: Run the whole suite**
+
+Run: `cmake --build --preset dev && ctest --preset dev`
+Expected: all pass.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git commit -s -m "New Resource: folders follow the full path from the root" -- <changed files>
+```
