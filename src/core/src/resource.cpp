@@ -42,6 +42,13 @@ bool isPlaceholder(std::string_view segment) {
     return segment.find("{{") != std::string_view::npos;
 }
 
+/// A segment that is not a folder of New Resource: a placeholder, a route parameter (`:id`,
+/// `{id}`), `.` or `..`.
+bool isNotFolder(std::string_view segment) {
+    return segment.empty() || isPlaceholder(segment) || segment.front() == ':' ||
+           (segment.front() == '{' && segment.back() == '}') || segment == "." || segment == "..";
+}
+
 bool isVersion(std::string_view segment) {
     return segment.size() >= 2 && segment.front() == 'v' &&
            std::all_of(segment.begin() + 1, segment.end(),
@@ -68,6 +75,10 @@ Segments split(std::string_view path) {
     std::size_t& first = s.first;
     if (!s.parts.empty() && s.parts[0].ends_with(':')) {
         first = s.parts.size() > 1 && s.parts[1].empty() ? 3 : 1;
+    } else if (s.parts.size() > 1 && !isPlaceholder(s.parts[0]) &&
+               s.parts[0].find_first_of(".:") != std::string::npos) {
+        // A host typed without a scheme: "api.example.com/..." or "localhost:8080/...".
+        first = 1;
     }
     for (std::size_t i = s.parts.size(); i-- > first;) {
         if (!s.parts[i].empty() && !isPlaceholder(s.parts[i])) {
@@ -180,7 +191,7 @@ GeneratedResource makeResource(const ResourceOptions& options) {
     // placeholders.
     std::size_t versionAt = std::string::npos;
     for (std::size_t i = s.first; i < s.base && i < s.parts.size(); ++i) {
-        if (s.parts[i].empty() || isPlaceholder(s.parts[i])) {
+        if (isNotFolder(s.parts[i])) {
             continue;
         }
         if (i == s.version && options.useVersionFolder) {

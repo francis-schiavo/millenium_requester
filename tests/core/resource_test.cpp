@@ -173,6 +173,27 @@ TEST(Resource, PlaceholdersAreNotFolders) {
     EXPECT_EQ(request(g, "list").request.url, "{{base_url}}/users/{{user_id}}/posts");
 }
 
+TEST(Resource, RouteParamsAndDotsAreNotFolders) {
+    for (const char* path : {"/users/:id/posts", "/users/{id}/posts", "/x/../users/./posts"}) {
+        const auto g = makeResource(opts(path, "posts", "posts:last_id"));
+        const auto want = std::string(path).starts_with("/x")
+                              ? std::vector<std::string>{"x", "users"}
+                              : std::vector<std::string>{"users"};
+        EXPECT_EQ(g.parents, want) << path;
+        EXPECT_EQ(request(g, "list").request.url, path) << path;
+    }
+}
+
+TEST(Resource, HostWithoutSchemeIsNotAFolder) {
+    for (const char* path : {"api.example.com/v1/users", "localhost:8080/v1/users"}) {
+        const auto g = makeResource(opts(path, "users", "users:last_id"));
+        EXPECT_EQ(g.parents, (std::vector<std::string>{"v1"})) << path;
+    }
+    // Without a dot or a port the first segment is a folder, as in "api/v1/users".
+    const auto g = makeResource(opts("api/v1/users", "users", "users:last_id"));
+    EXPECT_EQ(g.parents, (std::vector<std::string>{"api", "v1"}));
+}
+
 TEST(Resource, NoParentsForTopResource) {
     const auto g = makeResource(opts("/users", "users", "users:last_id"));
     EXPECT_TRUE(g.parents.empty());

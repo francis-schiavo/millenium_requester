@@ -53,13 +53,10 @@ AddResourceOutcome addResource(CollectionSession& session, const core::ItemPath&
     }
     const bool versionExists = generated.versionIndex && *generated.versionIndex < level;
     core::ItemPath versionPath;
-    std::vector<core::Variable> versionVariables;
     if (versionExists) {
         versionPath.assign(existing.begin(),
                            existing.end() -
                                static_cast<std::ptrdiff_t>(level - *generated.versionIndex - 1));
-        const core::Folder* version = core::findFolder(c, versionPath);
-        versionVariables = version->variables;
     }
     // The missing levels, innermost first, wrap the resource; they are added in one save.
     core::Folder added = generated.resource;
@@ -84,7 +81,11 @@ AddResourceOutcome addResource(CollectionSession& session, const core::ItemPath&
     }
     core::ItemPath path = *top;
     path.insert(path.end(), below.begin(), below.end());
-    if (versionExists && !declares(versionVariables)) {
+    // Read the version folder's variables after the save: it reloaded what changed on disk.
+    const core::Folder* version =
+        versionExists ? core::findFolder(session.collection(), versionPath) : nullptr;
+    if (version != nullptr && !declares(version->variables)) {
+        std::vector<core::Variable> versionVariables = version->variables;
         versionVariables.push_back(generated.variable);
         if (!session.updateFolderVariables(versionPath, std::move(versionVariables))) {
             out.message = QString("Added the resource, but could not declare \"%1\" on its folder")

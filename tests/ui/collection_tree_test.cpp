@@ -811,6 +811,24 @@ TEST_F(CollectionTree, ReusesExistingVersionFolder) {
     EXPECT_EQ(v1->folders.size(), 1U);
 }
 
+TEST_F(CollectionTree, NewResourceKeepsVersionVariablesChangedOnDisk) {
+    ASSERT_TRUE(session->addFolder({}, "api").has_value());
+    ASSERT_TRUE(session->addFolder({"api"}, "v1").has_value());
+    ASSERT_TRUE(session->updateFolderVariables({"api", "v1"}, {{"foo", "", false}}));
+    QFile withFoo(file("api/v1/folder.yaml"));
+    ASSERT_TRUE(withFoo.open(QIODevice::ReadOnly));
+    const QString onDisk = QString::fromUtf8(withFoo.readAll());
+    withFoo.close();
+    ASSERT_TRUE(session->updateFolderVariables({"api", "v1"}, {}));
+    // An outside change (a git pull) the watcher has not reported yet.
+    writeText(file("api/v1/folder.yaml"), onDisk);
+    ASSERT_TRUE(tree->newResource(session, categories()).has_value());
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->variables,
+              (std::vector<core::Variable>{{"foo", "", false}, {"categories:last_id", "", false}}));
+}
+
 TEST_F(CollectionTree, NewResourceCreatesMissingLevels) {
     ASSERT_TRUE(session->addFolder({}, "api").has_value());
     const auto path = tree->newResource(session, categories());
