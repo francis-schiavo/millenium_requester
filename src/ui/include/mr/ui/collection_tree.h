@@ -72,13 +72,10 @@ class CollectionTree : public QTreeWidget {
     /// Adds a folder named `name` below `parent`; reports failure on the status bar.
     std::optional<core::ItemPath> newFolder(CollectionSession* session,
                                             const core::ItemPath& parent, const QString& name);
-    /// Adds the folder New Resource made below `parent`: into the child folder named
-    /// `generated.versionFolder` when there is one, else into a new version folder holding it, or
-    /// directly when it has no version. Declares `generated.variable` unless the collection or an
-    /// environment already declares that name. Selects and expands the resource folder and returns
-    /// its path; reports failure on the status bar.
+    /// Adds the folder New Resource made, under the folders of its path from the collection root
+    /// (existing ones of the same name are reused; see `detail::addResource`). Selects and expands
+    /// the resource folder and returns its path; reports failure on the status bar.
     std::optional<core::ItemPath> newResource(CollectionSession* session,
-                                              const core::ItemPath& parent,
                                               const core::GeneratedResource& generated);
     /// Renames the folder or request at `path`; reports failure on the status bar.
     std::optional<core::ItemPath> renameItem(CollectionSession* session, const core::ItemPath& path,
@@ -172,7 +169,7 @@ class CollectionTree : public QTreeWidget {
     void askDelete(CollectionSession* session, const core::ItemPath& path);
     void askProperties(CollectionSession* session, const core::ItemPath& path);
     void askNew(CollectionSession* session, const core::ItemPath& folder, bool isFolder);
-    void askNewResource(CollectionSession* session, const core::ItemPath& folder);
+    void askNewResource(CollectionSession* session);
     void askMoveToFolder(CollectionSession* session, const core::ItemPath& path);
     void moveBy(CollectionSession* session, const core::ItemPath& path, int delta);
     [[nodiscard]] std::optional<DropTarget> dropTargetAt(const QMimeData* mime,

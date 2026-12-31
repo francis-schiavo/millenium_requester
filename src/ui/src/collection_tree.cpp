@@ -362,12 +362,11 @@ std::optional<core::ItemPath> CollectionTree::newFolder(CollectionSession* sessi
 }
 
 std::optional<core::ItemPath>
-CollectionTree::newResource(CollectionSession* session, const core::ItemPath& parent,
-                            const core::GeneratedResource& generated) {
+CollectionTree::newResource(CollectionSession* session, const core::GeneratedResource& generated) {
     if (session == nullptr) {
         return std::nullopt;
     }
-    const detail::AddResourceOutcome out = detail::addResource(*session, parent, generated);
+    const detail::AddResourceOutcome out = detail::addResource(*session, {}, generated);
     if (!out.message.isEmpty()) {
         emit statusMessage(out.message);
     }

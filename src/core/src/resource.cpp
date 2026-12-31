@@ -19,9 +19,11 @@ namespace mr::core {
 namespace {
 
 /// The parts of a resource path: its segments (split on '/', trailing '/' dropped), the index of
-/// the base segment and of the version segment (npos when absent).
+/// the first segment after the scheme and host, of the base segment and of the version segment
+/// (npos when absent).
 struct Segments {
     std::vector<std::string> parts;
+    std::size_t first = 0;
     std::size_t base = std::string::npos;
     std::size_t version = std::string::npos;
 };
@@ -38,6 +40,13 @@ std::string_view trimmed(std::string_view s) {
 
 bool isPlaceholder(std::string_view segment) {
     return segment.find("{{") != std::string_view::npos;
+}
+
+/// A segment that is not a folder of New Resource: a placeholder, a route parameter (`:id`,
+/// `{id}`), `.` or `..`.
+bool isNotFolder(std::string_view segment) {
+    return segment.empty() || isPlaceholder(segment) || segment.front() == ':' ||
+           (segment.front() == '{' && segment.back() == '}') || segment == "." || segment == "..";
 }
 
 bool isVersion(std::string_view segment) {
@@ -63,9 +72,13 @@ Segments split(std::string_view path) {
         start = slash + 1;
     }
     // "https://host/..." : the scheme, the empty part and the host are never the resource.
-    std::size_t first = 0;
+    std::size_t& first = s.first;
     if (!s.parts.empty() && s.parts[0].ends_with(':')) {
         first = s.parts.size() > 1 && s.parts[1].empty() ? 3 : 1;
+    } else if (s.parts.size() > 1 && !isPlaceholder(s.parts[0]) &&
+               s.parts[0].find_first_of(".:") != std::string::npos) {
+        // A host typed without a scheme: "api.example.com/..." or "localhost:8080/...".
+        first = 1;
     }
     for (std::size_t i = s.parts.size(); i-- > first;) {
         if (!s.parts[i].empty() && !isPlaceholder(s.parts[i])) {
@@ -174,9 +187,23 @@ std::string resourceRefusal(const ResourceOptions& options) {
 GeneratedResource makeResource(const ResourceOptions& options) {
     Segments s = split(options.path);
     GeneratedResource out;
-    if (options.useVersionFolder && s.version != std::string::npos) {
-        out.versionFolder = s.parts[s.version];
-        s.parts[s.version] = "{{ParentDir(1)}}";
+    // The folders: the segments between the host and the resource that are not empty and not
+    // placeholders.
+    std::size_t versionAt = std::string::npos;
+    for (std::size_t i = s.first; i < s.base && i < s.parts.size(); ++i) {
+        if (isNotFolder(s.parts[i])) {
+            continue;
+        }
+        if (i == s.version && options.useVersionFolder) {
+            out.versionIndex = out.parents.size();
+            versionAt = i;
+        }
+        out.parents.push_back(s.parts[i]);
+    }
+    if (out.versionIndex) {
+        // ParentDir(0) is the resource folder; each folder below the version one adds one.
+        s.parts[versionAt] =
+            "{{ParentDir(" + std::to_string(out.parents.size() - *out.versionIndex) + ")}}";
     }
     std::string base;
     for (std::size_t i = 0; i < s.parts.size(); ++i) {
@@ -193,7 +220,7 @@ GeneratedResource makeResource(const ResourceOptions& options) {
     f.requests = {makeItem("list", "GET", base, false, status),
                   makeItem("create", "POST", base, true,
                            createScript(options.idField, options.variable,
-                                        out.versionFolder ? "folder" : "collection")),
+                                        out.versionIndex ? "folder" : "collection")),
                   makeItem("show", "GET", item, false, status),
                   makeItem("update", "PATCH", item, true, status),
                   makeItem("delete", "DELETE", item, false, status)};

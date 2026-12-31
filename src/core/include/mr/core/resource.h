@@ -2,11 +2,13 @@
 /// New Resource: the five REST requests of one resource path, wired by a script.
 #pragma once
 
+#include <cstddef>
 #include <mr/core/collection.h>
 #include <mr/core/environment.h>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mr::core {
 
@@ -42,8 +44,12 @@ struct ResourceOptions {
 struct GeneratedResource {
     /// The resource folder with its five requests (list, create, show, update, delete).
     Folder resource;
-    /// The version folder that holds `resource` (its name), or nullopt to add it directly.
-    std::optional<std::string> versionFolder;
+    /// The folders above `resource`, outermost first: the path's segments between the host and
+    /// the resource that are not empty and not `{{placeholders}}` (`/api/v1/users`: `api`, `v1`).
+    std::vector<std::string> parents;
+    /// The index in `parents` of the version folder, when it is used: the URLs then read its name
+    /// through `{{ParentDir(n)}}`, n being the number of folders from `resource` up to it.
+    std::optional<std::size_t> versionIndex;
     /// The variable to declare (empty stored value): on the version folder when there is one (the
     /// create script then uses `folder.set`), else on the collection (`collection.set`).
     Variable variable;

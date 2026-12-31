@@ -766,45 +766,110 @@ core::GeneratedResource categories() {
 } // namespace
 
 TEST_F(CollectionTree, NewResourceCreatesVersionAndFiles) {
-    const auto path = tree->newResource(session, {}, categories());
+    const auto path = tree->newResource(session, categories());
     ASSERT_TRUE(path.has_value());
-    EXPECT_EQ(*path, (core::ItemPath{"v1", "categories"}));
+    EXPECT_EQ(*path, (core::ItemPath{"api", "v1", "categories"}));
     for (const char* slug : {"list", "create", "show", "update", "delete"}) {
-        EXPECT_TRUE(QFileInfo::exists(file(QString("v1/categories/%1.request.yaml").arg(slug))))
+        EXPECT_TRUE(QFileInfo::exists(file(QString("api/v1/categories/%1.request.yaml").arg(slug))))
             << slug;
     }
-    QFile script(file("v1/categories/create.test.js"));
+    QFile script(file("api/v1/categories/create.test.js"));
     ASSERT_TRUE(script.open(QIODevice::ReadOnly));
     EXPECT_TRUE(script.readAll().contains("folder.set('categories:last_id'"));
     QFile collection(file("collection.yaml"));
     ASSERT_TRUE(collection.open(QIODevice::ReadOnly));
     EXPECT_FALSE(collection.readAll().contains("categories:last_id"));
-    const core::Folder* v1 = core::findFolder(session->collection(), {"v1"});
+    const core::Folder* api = core::findFolder(session->collection(), {"api"});
+    ASSERT_NE(api, nullptr);
+    EXPECT_TRUE(api->variables.empty());
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
     ASSERT_NE(v1, nullptr);
     EXPECT_EQ(v1->variables, (std::vector<core::Variable>{{"categories:last_id", "", false}}));
-    QFile folderYaml(file("v1/folder.yaml"));
+    QFile folderYaml(file("api/v1/folder.yaml"));
     ASSERT_TRUE(folderYaml.open(QIODevice::ReadOnly));
     EXPECT_TRUE(folderYaml.readAll().contains("categories:last_id"));
     EXPECT_EQ(tree->currentItem(), tree->itemFor(session, *path));
 }
 
 TEST_F(CollectionTree, ReusesExistingVersionFolder) {
-    ASSERT_TRUE(session->addFolder({}, "v1").has_value());
-    const auto path = tree->newResource(session, {}, categories());
+    ASSERT_TRUE(session->addFolder({}, "api").has_value());
+    ASSERT_TRUE(session->addFolder({"api"}, "v1").has_value());
+    // Where the user clicked does not matter: the path starts at the root.
+    tree->setCurrentItem(tree->itemFor(session, {"api", "v1"}));
+    const auto path = tree->newResource(session, categories());
     ASSERT_TRUE(path.has_value());
-    EXPECT_EQ(*path, (core::ItemPath{"v1", "categories"}));
-    EXPECT_FALSE(QFileInfo::exists(file("v1-2")));
-    const core::Folder* v1 = core::findFolder(session->collection(), {"v1"});
+    EXPECT_EQ(*path, (core::ItemPath{"api", "v1", "categories"}));
+    EXPECT_FALSE(QFileInfo::exists(file("api/v1/v1")));
+    EXPECT_FALSE(QFileInfo::exists(file("api/v1/api")));
+    EXPECT_FALSE(QFileInfo::exists(file("api-2")));
+    const core::Folder* api = core::findFolder(session->collection(), {"api"});
+    ASSERT_NE(api, nullptr);
+    EXPECT_EQ(api->folders.size(), 1U);
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
     ASSERT_NE(v1, nullptr);
     EXPECT_EQ(v1->variables, (std::vector<core::Variable>{{"categories:last_id", "", false}}));
-    // A second resource with the same variable does not declare it twice.
-    auto again = categories();
-    again.resource.name = "categories 2";
-    again.resource.slug = "categories-2";
-    ASSERT_TRUE(tree->newResource(session, {}, again).has_value());
-    v1 = core::findFolder(session->collection(), {"v1"});
+    EXPECT_EQ(v1->folders.size(), 1U);
+}
+
+TEST_F(CollectionTree, NewResourceKeepsVersionVariablesChangedOnDisk) {
+    ASSERT_TRUE(session->addFolder({}, "api").has_value());
+    ASSERT_TRUE(session->addFolder({"api"}, "v1").has_value());
+    ASSERT_TRUE(session->updateFolderVariables({"api", "v1"}, {{"foo", "", false}}));
+    QFile withFoo(file("api/v1/folder.yaml"));
+    ASSERT_TRUE(withFoo.open(QIODevice::ReadOnly));
+    const QString onDisk = QString::fromUtf8(withFoo.readAll());
+    withFoo.close();
+    ASSERT_TRUE(session->updateFolderVariables({"api", "v1"}, {}));
+    // An outside change (a git pull) the watcher has not reported yet.
+    writeText(file("api/v1/folder.yaml"), onDisk);
+    ASSERT_TRUE(tree->newResource(session, categories()).has_value());
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
     ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->variables,
+              (std::vector<core::Variable>{{"foo", "", false}, {"categories:last_id", "", false}}));
+}
+
+TEST_F(CollectionTree, NewResourceCreatesMissingLevels) {
+    ASSERT_TRUE(session->addFolder({}, "api").has_value());
+    const auto path = tree->newResource(session, categories());
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (core::ItemPath{"api", "v1", "categories"}));
+    const core::Folder* api = core::findFolder(session->collection(), {"api"});
+    ASSERT_NE(api, nullptr);
+    EXPECT_TRUE(api->variables.empty());
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->variables, (std::vector<core::Variable>{{"categories:last_id", "", false}}));
+}
+
+TEST_F(CollectionTree, NewResourceTwiceAddsSecondFolder) {
+    const auto first = tree->newResource(session, categories());
+    ASSERT_TRUE(first.has_value());
+    const auto second = tree->newResource(session, categories());
+    ASSERT_TRUE(second.has_value());
+    EXPECT_NE(*first, *second);
+    EXPECT_EQ(second->size(), 3U);
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_EQ(v1->folders.size(), 2U);
     EXPECT_EQ(v1->variables.size(), 1U);
+    const core::Folder* api = core::findFolder(session->collection(), {"api"});
+    ASSERT_NE(api, nullptr);
+    EXPECT_EQ(api->folders.size(), 1U);
+}
+
+TEST_F(CollectionTree, NewResourceWithoutVersionKeepsPlainFolders) {
+    core::ResourceOptions o;
+    o.path = "/api/v1/tags";
+    o.folderName = "tags";
+    o.variable = "tags:last_id";
+    o.useVersionFolder = false;
+    const auto path = tree->newResource(session, core::makeResource(o));
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, (core::ItemPath{"api", "v1", "tags"}));
+    const core::Folder* v1 = core::findFolder(session->collection(), {"api", "v1"});
+    ASSERT_NE(v1, nullptr);
+    EXPECT_TRUE(v1->variables.empty());
 }
 
 TEST_F(CollectionTree, NewResourceWithoutVersionDeclaresOnCollection) {
@@ -813,7 +878,7 @@ TEST_F(CollectionTree, NewResourceWithoutVersionDeclaresOnCollection) {
     o.folderName = "tags";
     o.variable = "tags:last_id";
     o.useVersionFolder = false;
-    ASSERT_TRUE(tree->newResource(session, {}, core::makeResource(o)).has_value());
+    ASSERT_TRUE(tree->newResource(session, core::makeResource(o)).has_value());
     QFile collection(file("collection.yaml"));
     ASSERT_TRUE(collection.open(QIODevice::ReadOnly));
     EXPECT_TRUE(collection.readAll().contains("tags:last_id"));
@@ -828,7 +893,7 @@ TEST_F(CollectionTree, EnvironmentDeclaredVariableIsNotRedeclared) {
     o.folderName = "categories";
     o.variable = "categories:last_id";
     o.useVersionFolder = false;
-    ASSERT_TRUE(tree->newResource(session, {}, core::makeResource(o)).has_value());
+    ASSERT_TRUE(tree->newResource(session, core::makeResource(o)).has_value());
     QFile collection(file("collection.yaml"));
     ASSERT_TRUE(collection.open(QIODevice::ReadOnly));
     EXPECT_FALSE(collection.readAll().contains("categories:last_id"));
@@ -895,6 +960,6 @@ TEST_F(CollectionTree, NewResourceDialogShowsNoteAndCreates) {
     EXPECT_TRUE(noteVisible);
     EXPECT_EQ(note, R"("tags:last_id" is declared by an environment, which wins over the )"
                     "collection; the requests use that one");
-    EXPECT_TRUE(QFileInfo::exists(file("tags/create.request.yaml")));
-    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, {"tags"}));
+    EXPECT_TRUE(QFileInfo::exists(file("api/v1/tags/create.request.yaml")));
+    EXPECT_EQ(tree->currentItem(), tree->itemFor(session, {"api", "v1", "tags"}));
 }

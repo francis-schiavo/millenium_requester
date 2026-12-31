@@ -47,6 +47,13 @@ void clickSend(QPushButton* button) { QTest::mouseClick(button, Qt::LeftButton);
 
 } // namespace
 
+TEST(MainWindow, StatusBarHasNoOfflineLabel) {
+    MainWindow window;
+    EXPECT_EQ(window.findChild<QLabel*>("offlineLabel"), nullptr);
+    EXPECT_NE(window.findChild<QLabel*>("fileLabel"), nullptr);
+    EXPECT_NE(window.findChild<QLabel*>("statusEnvironment"), nullptr);
+}
+
 TEST(MainWindow, SendsGetAndShowsPrettyJson) {
     TestServer server;
     server.server().Get("/pets", [](const httplib::Request&, httplib::Response& res) {

@@ -257,7 +257,9 @@ void addVariableTools(Server& server, McpContext& context) {
         spec("create_resource_folder",
              "New Resource: from one REST path (plural, e.g. {{base_url}}/api/v1/categories) "
              "makes a folder with list, create, show, update and delete; create's tests save the "
-             "new id in `<name>:last_id`. A vN segment becomes a version folder.",
+             "new id in `<name>:last_id`. The path's segments become folders under `parent` "
+             "(default: "
+             "the root), reusing those of the same name; a vN segment becomes a version folder.",
              {{"path", kText},
               {"parent", kPath},
               {"folder_name", kText},

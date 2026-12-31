@@ -87,7 +87,7 @@ QString environmentNote(const std::string& name) {
 
 } // namespace
 
-void CollectionTree::askNewResource(CollectionSession* session, const core::ItemPath& folder) {
+void CollectionTree::askNewResource(CollectionSession* session) {
     QPointer<CollectionSession> guard(session);
     detail::NewResourceDialog dialog(this);
     // A version folder declares the variable itself, which wins over an environment: the note is
@@ -112,7 +112,7 @@ void CollectionTree::askNewResource(CollectionSession* session, const core::Item
     if (!core::resourceRefusal(options).empty()) {
         return;
     }
-    newResource(session, folder, core::makeResource(options));
+    newResource(session, core::makeResource(options));
 }
 
 void CollectionTree::askRename(CollectionSession* session, const core::ItemPath& path) {
@@ -251,8 +251,7 @@ void CollectionTree::createActions() {
               [this](CollectionSession* s, Path, Path folder) { askNew(s, folder, false); });
     onCurrent(newFolderAction_,
               [this](CollectionSession* s, Path, Path folder) { askNew(s, folder, true); });
-    onCurrent(newResourceAction_,
-              [this](CollectionSession* s, Path, Path folder) { askNewResource(s, folder); });
+    onCurrent(newResourceAction_, [this](CollectionSession* s, Path, Path) { askNewResource(s); });
     onCurrent(renameAction_, [this](CollectionSession* s, Path path, Path) { askRename(s, path); });
     onCurrent(duplicateAction_,
               [this](CollectionSession* s, Path path, Path) { duplicateItem(s, path); });
