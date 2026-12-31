@@ -42,14 +42,21 @@ AddResourceOutcome addResource(CollectionSession& session, const core::ItemPath&
     core::ItemPath existing = start;
     std::size_t level = 0;
     for (; level < generated.parents.size(); ++level) {
-        const auto child = std::ranges::find_if(folder->folders, [&](const core::Folder& f) {
-            return f.name == generated.parents[level];
-        });
-        if (child == folder->folders.end()) {
+        // The first folder of that name in the order the tree shows them.
+        const core::Folder* match = nullptr;
+        for (const std::string& slug : core::displayOrder(*folder)) {
+            const auto child = std::ranges::find_if(
+                folder->folders, [&](const core::Folder& f) { return f.slug == slug; });
+            if (child != folder->folders.end() && child->name == generated.parents[level]) {
+                match = &*child;
+                break;
+            }
+        }
+        if (match == nullptr) {
             break;
         }
-        existing.push_back(child->slug);
-        folder = &*child;
+        existing.push_back(match->slug);
+        folder = match;
     }
     const bool versionExists = generated.versionIndex && *generated.versionIndex < level;
     core::ItemPath versionPath;
@@ -76,7 +83,9 @@ AddResourceOutcome addResource(CollectionSession& session, const core::ItemPath&
     const std::optional<core::ItemPath> top =
         session.importFolder(existing, std::move(added), variables);
     if (!top) {
-        out.message = gone;
+        out.message = core::findFolder(session.collection(), existing) == nullptr
+                          ? gone
+                          : QString("Could not add the resource: it could not be saved");
         return out;
     }
     core::ItemPath path = *top;

@@ -346,12 +346,10 @@ design, listed so they can be picked up when someone asks.
 - **What happens:**
   - A global with the ID variable's name is not counted as a declaration, so the collection still
     declares it (harmless: the collection wins over globals).
-  - A failed save says `Could not add the resource: its folder no longer exists`, which is wrong
-    for that case.
   - An existing version folder is matched by its exact name: `V1` is not reused for `v1`.
   - OpenAPI export writes `{categories:last_id}` path parameters and `{{ParentDir(1)}}` as text.
 - **Where:** `src/ui/src/collection_tree.cpp` (`newResource`), `src/openapi/src/export.cpp`.
-- **Fix:** count globals; give the failed save its own message; match ignoring ASCII case; map a
+- **Fix:** count globals; match ignoring ASCII case; map a
   namespaced name to a snake_case parameter and resolve `ParentDir` from the folder on export.
 - **Done when:** each case has a test.
 
