@@ -246,7 +246,6 @@ class MainWindow : public QMainWindow {
     std::unique_ptr<CollectionWiring> wiring_;
     QLabel* fileLabel_;
     QLabel* statusMessage_;
-    QLabel* offlineLabel_;
     QAction* sendAction_;
     QAction* copyCurlAction_;
     QAction* importAction_ = nullptr;

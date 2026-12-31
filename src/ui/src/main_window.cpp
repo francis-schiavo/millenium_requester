@@ -181,8 +181,6 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
     statusMessage_->setObjectName("statusMessage");
     fileLabel_ = new QLabel;
     fileLabel_->setObjectName("fileLabel");
-    offlineLabel_ = new QLabel("Offline");
-    offlineLabel_->setObjectName("offlineLabel");
     statusBar()->addWidget(statusMessage_, 1);
     environmentStatus_ = new QLabel("Env: none");
     environmentStatus_->setObjectName("statusEnvironment");
@@ -204,7 +202,6 @@ MainWindow::MainWindow(AppPaths paths, QSettings* settings, QWidget* parent)
                 }
             });
     statusBar()->addPermanentWidget(fileLabel_);
-    statusBar()->addPermanentWidget(offlineLabel_);
 
     cookieJars_ = new CookieJars(paths_.dataDir / "cookies", this);
     connect(cookieJars_, &CookieJars::problem, this,

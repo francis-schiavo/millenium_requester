@@ -16,7 +16,7 @@ up).
   response below it.
 - **Toolbar**: **Send**, **Import OpenAPI…**, **Export…** and the **Environment:** list.
 - **Status bar**: messages such as `Ready` or `Sending…`, the active environment (`Env: none`
-  when there is none), the file of the current request, and `Offline`.
+  when there is none), and the file of the current request.
 
 When the app starts with nothing open, it shows one empty tab called `Untitled`.
 
